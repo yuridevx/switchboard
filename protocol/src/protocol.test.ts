@@ -170,6 +170,27 @@ describe("инструменты: одна таблица для страниц�
     expect(toolLook({ name: "browser_open", kind: "other", input: { url: "https://example.com" } })).toEqual({ word: "browser_open", icon: "wrench", body: "plain", open: false, sum: "https://example.com" });
     expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
+  // чьё: закреплено в дизайне скилов 22 дек. — «лента называет взятый скил» у любой модели; файл скила открывают чтением или командой
+  it("чтение файла скила — строка «Скил» с именем: инструментом чтения и командой, которая только его и читает", () => {
+    const dir = "/home/me/memory/fleet/skills/owner-word", win = "C:\\Users\\me\\memory\\fleet\\skills\\owner-word";
+    const read = (path: string) => toolLook({ name: "Read", kind: "read", input: { path } });
+    const command = (text: string) => toolLook({ name: "exec_command", kind: "command", input: { command: text } });
+    const skill = { word: "Скил", icon: "sparkles", body: "output", open: false, sum: "owner-word" };
+    // тот же вид, что у инструмента Skill
+    expect(toolLook({ name: "Skill", input: { skill: "owner-word" } })).toEqual(skill);
+    for (const path of [`${dir}/SKILL.md`, `${win}\\SKILL.md`]) expect(read(path)).toEqual(skill);
+    for (const text of [
+      `cat ${dir}/SKILL.md`, `type ${win}\\SKILL.md`, `Get-Content -Raw "${win}\\SKILL.md"`, `gc -LiteralPath '${win}\\SKILL.md' -Encoding UTF8`,
+      // в обёртке оболочки — так команду записывает Codex
+      `/bin/bash -lc 'cat ${dir}/SKILL.md'`, `"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command 'Get-Content -Raw ${win}\\SKILL.md'`,
+      `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Get-Content -LiteralPath \\"${win}\\SKILL.md\\""`,
+    ]) expect([text, command(text)]).toEqual([text, skill]);
+    expect(toolLine({ name: "exec_command", kind: "command", input: { command: `cat ${dir}/SKILL.md` } })).toBe("Скил owner-word");
+    // соседний файл скила — чтение; команда, где файл скила лишь упомянут среди другого, — команда
+    expect(read(`${dir}/references/words.md`).word).toBe("Чтение");
+    for (const text of [`cat ${dir}/references/words.md`, `cat ${dir}/SKILL.md notes.md`, `cat notes.md ${dir}/SKILL.md`, `cat ${dir}/SKILL.md; ls`, `cat ${dir}/SKILL.md | head`, `rm ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", `/bin/bash -lc 'cd ${dir} && cat SKILL.md'`, `gc a.md,${dir}/SKILL.md`])
+      expect([text, command(text).word]).toEqual([text, "Команда"]);
+  });
   // чьё: факт — красный выкладки 10 дек. (шов «страница в браузере»): страница подписалась на ленту по открытию сокета зрителя, ответ модели
   // в ленту не пришёл. Договор провода: соединение принято только после hello.ok — до него вход кадров соединению не шлёт
   it("«на связи» — с первого кадра входа, а не с открытия сокета: вход отклонил hello — «на связи» не было вовсе", () => {

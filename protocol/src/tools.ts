@@ -102,20 +102,36 @@ export function toolWord(name: string, kind: Action = "other"): string {
   return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
 }
 
+/** Путь к файлу скила: имя — папка файла SKILL.md. */
+const SKILL_FILE = /(?:^|[\\/])skills[\\/]+([\p{L}\d._-]+)[\\/]+SKILL\.md$/u;
+/** Команда в обёртке оболочки, как её записывает Codex: bash -lc '…', powershell.exe -Command "…". */
+const IN_SHELL = /(?:sh|powershell)(?:\.exe)?["']?\s+(?:-\w+\s+)+(["'])(.*)\1\s*$/is;
+/** Команда, которая только читает один файл: cat, type, Get-Content, gc с их ключами. */
+const READS_FILE = /^\s*(?:cat|type|gc|get-content)\s+(?:-\w+\s+(?:\w+\s+)?)*(?:\\?"([^"\n]+?)\\?"|'([^'\n]+)'|([^\s"'`,;|&<>(){}]+))(?:\s+-\w+(?:\s+\w+)?)*\s*$/i;
+
+/** Скил открывают чтением его файла — инструментом чтения или командой: такой вызов — «Скил» с именем, у любого харнеса. Остальные — как есть. */
+function asSkill(tool: Call): Call {
+  const command = tool.kind === "command" ? String(tool.input?.command ?? "") : "", file = READS_FILE.exec(IN_SHELL.exec(command)?.[2] ?? command);
+  const skill = SKILL_FILE.exec(tool.kind === "read" ? String(tool.input?.path ?? "") : (file?.[1] ?? file?.[2] ?? file?.[3] ?? ""))?.[1];
+  return skill ? { name: "Skill", input: { skill } } : tool;
+}
+
 /** Подпись, значок, суть и вид тела — всё, что нужно карточке инструмента. */
-export function toolLook(tool: Call | undefined) {
-  const name = tool?.name ?? "";
-  const kind = tool?.kind ?? "other";
+export function toolLook(call: Call | undefined) {
+  const tool = asSkill(call ?? {});
+  const name = tool.name ?? "";
+  const kind = tool.kind ?? "other";
   const known = TOOL_KINDS[name];
   const act = kind === "other" ? undefined : ACTION_LOOK[kind];
   return {
     word: toolWord(name, kind), icon: known?.icon ?? act?.icon ?? "wrench", body: (act?.body ?? known?.body ?? "plain"),
-    open: known?.open ?? !!act?.open, sum: toolSummary(tool ?? {}),
+    open: known?.open ?? !!act?.open, sum: toolSummary(tool),
   };
 }
 
 /** «Чем занят ход» одной строкой для картины флота: подпись и суть. */
-export function toolLine(tool: Call, max = 120): string {
+export function toolLine(call: Call, max = 120): string {
+  const tool = asSkill(call);
   const sum = toolSummary(tool);
   const word = toolWord(tool.name ?? "", tool.kind);
   const line = sum ? `${word} ${sum}` : word;
