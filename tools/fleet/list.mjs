@@ -180,6 +180,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ...errands("", [fleet, device, machine], {}),
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
+  ["поручение: проект без мастерской", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "bare" }, "коробка руками", HEAVY],
   ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
 ];
 

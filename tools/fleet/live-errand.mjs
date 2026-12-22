@@ -2,9 +2,9 @@
 // Поручение — тикет, который одна сессия даёт другой и сама принимает (договор «Поручение»). Проверка сверяет факты: у кого тикет, что в его
 // хронологии, каким видом пришёл ввод, — а не слова модели: настоящая модель их пересказывает. Харнес — SB2_HARNESS, ключ и модель — SB2_KEY и SB2_MODEL.
 // Части (SB2_PART): child — дочь с задачей: ответ, второй круг, ожидание фоновой работы, отказ; three — три дочери разом;
-// gone — кто ушёл: дочь упала, поручившей нет; pass — десятая передача (только в коробке: на настоящих моделях это двадцать пустых ходов).
+// gone — кто ушёл: дочь упала, поручившей нет; bare — проект без мастерской; pass — десятая передача (только в коробке: на настоящих моделях это двадцать пустых ходов).
 import { PROJECT } from "../box/docs.mjs";
-import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, LIVE_PROJECT, TOOLS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
 const do_ = (fields) => TOOLS.fleet("board_do", fields);
@@ -14,7 +14,7 @@ const ASKED = { in: "1h", or: "сниму сама" };
 const back = (line, more = {}) => do_({ do: "give", ticket: "{поручение}", line, ...more });
 
 await check(async (t) => {
-  const { tag } = t, child = t.only("child"), three = t.only("three"), gone = t.only("gone"), pass = t.only("pass");
+  const { tag } = t, child = t.only("child"), three = t.only("three"), gone = t.only("gone"), bare = t.only("bare"), pass = t.only("pass");
   const ticketOf = async (id) => (await t.must("board.get", { ticket: id })).ticket;
   /** Тикет, для которого fits верно; что видели последним — в причине отказа. */
   const ticket = (id, what, fits) => {
@@ -35,7 +35,7 @@ await check(async (t) => {
     for (const g of got) if (g.refused) throw new Failed(`${tool}: ${g.text.slice(0, 300)}`);
     return got.map((g) => JSON.parse(g.text));
   };
-  const lead = (name) => t.session({ name, project: PROJECT });
+  const lead = (name, project = PROJECT) => t.session({ name, project });
   /** Просьба сессии to — сообщением сессии from. Ход самой проверки — слово человека: сессия с человеком поручений не берёт, и ход ей не возвращают. */
   const ask = (from, to, step) => from.turn(script(TOOLS.fleet("message", { to: to.callsign, text: script(step, say("сделала")) }), say("попросила")));
   /** Открыть дочь с задачей — как это делает сама сессия: ответ называет номер поручения. Заголовок назван: без него им стала бы первая строка
@@ -51,7 +51,21 @@ await check(async (t) => {
     if (!r.ticket) throw new Failed(`session_open не назвал поручения: ${JSON.stringify(r)}`);
     return { kid, id: r.ticket };
   };
-  const close = async (s, ...ids) => {
+  /** Уронить сессию: папки нет — новый процесс не встаёт. Windows папку живого процесса убрать не даёт: скрипт машины убирает её, как только
+   *  процесс вышел по просьбе о перезапуске. Успел встать раньше — просьба повторяется. */
+  const fall = async (k) => {
+    const rm = t.node(t.machine, `const dir = ${JSON.stringify(k.cwd)}; for (const end = Date.now() + 60_000; Date.now() < end && fs.existsSync(dir); ) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} await new Promise((r) => setTimeout(r, 5)); } process.stdout.write(String(fs.existsSync(dir)))`);
+    const state = () => t.wait(`${k.callsign} поднялась или упала`, async () => { const x = (await t.must("fleet.list", { machine: t.machine, q: k.callsign })).sessions.find((y) => y.callsign === k.callsign); return (x?.state === "idle" || x?.state === "failed") && x.state; });
+    for (let n = 0; n < 5 && (await state()) !== "failed"; n++) await t.call("session.call", { to: k.callsign, method: "restart" });
+    if ((await rm) === "true") throw new Failed(`папка ${k.cwd} не убрана`);
+    if ((await state()) !== "failed") throw new Failed(`${k.callsign} не упала: ${await state()}`);
+  };
+  /** Поручение вернулось поручившей со словами line. Настоящая модель вправе принять ответ сразу, не дожидаясь просьбы проверки. */
+  const returned = (id, s, line) => ticket(id, `вернулось со словами «${line}»`, (x) => (x.holder === s.callsign || x.state === "closed") && said(x, line));
+  /** Поручившая принимает поручения — те, что ещё не приняла сама. */
+  const close = async (s, ...all) => {
+    const open = await Promise.all(all.map(async (id) => ((await ticketOf(id)).state === "closed" ? [] : [id]))), ids = open.flat();
+    if (!ids.length) return;
     const { records } = await s.turn(script(...ids.map((ticket) => do_({ do: "close", ticket, outcome: "done", line: `accepted-${tag}` })), say("принято")));
     answers(records, "board_do", ids.length);
     for (const id of ids) await ticket(id, "закрыт поручившей", (x) => x.state === "closed" && x.outcome === "done");
@@ -85,11 +99,16 @@ await check(async (t) => {
     // команда стоит на воротах: ход кончается, пока она идёт. У харнеса без фоновых команд дочь просто ждёт
     const g = t.gate(t.machine, `${parent.cwd}/er-wait`), bg = TOOLS.background ? [TOOLS.background(g.command())] : [];
     const next = await daughter(parent, "er-wait", script(...bg, do_({ do: "add", ticket: "{поручение}", in: "1h", or: "верну как есть" }), say("жду")));
-    await ticket(next.id, "срок назван", (x) => x.holder === next.kid.callsign && !!x.term);
+    // настоящая модель может вернуть поручение, не дожидаясь: это её поступок, а не свойство флота — случай держит коробка
+    const early = (x) => !t.lacks("mind") && x.lines.some((l) => l.by === next.kid.callsign && l.text.startsWith("вернул ") && !l.text.includes(`waited-${tag}`));
+    const skipped = async (x) => (await close(parent, next.id), `не проверено: модель вернула поручение сама — «${x.lines.at(-1).text.slice(0, 80)}»`);
+    const named = await ticket(next.id, "срок назван", (x) => early(x) || (x.holder === next.kid.callsign && !!x.term));
+    if (early(named)) return skipped(named);
     await next.kid.idle();
     if (bg.length) await g.open();
     await ask(parent, next.kid, do_({ do: "give", ticket: next.id, line: `waited-${tag}` }));
-    await ticket(next.id, "вернулось до срока", (x) => x.holder === parent.callsign && !x.term && said(x, `waited-${tag}`));
+    const end = await ticket(next.id, "вернулось до срока", (x) => early(x) || ((x.holder === parent.callsign || x.state === "closed") && !x.term && said(x, `waited-${tag}`)));
+    if (early(end)) return skipped(end);
     await close(parent, next.id);
     return `${next.id}: час не настал${bg.length ? ", фоновая команда кончилась" : ""}`;
   });
@@ -98,7 +117,7 @@ await check(async (t) => {
   // называет только двойник: итог вопроса Antigravity в запись разговора не кладёт. У настоящей модели сверяется, что вопрос вернулся
   if (TOOLS.question) await child("вопрос дочери: на встроенный модель получила отказ, который называет, кого и как спросить; вопрос вернулся поручением", async () => {
     const next = await daughter(parent, "er-ask", script(TOOLS.question("Какой цвет", ["синий", "белый"]), back(`question-${tag}`), say("{итог 1}")));
-    await ticket(next.id, "вернулось с вопросом", (x) => x.holder === parent.callsign && said(x, `question-${tag}`));
+    await returned(next.id, parent, `question-${tag}`);
     const end = await t.wait("дочь кончила ход", async () => (await next.kid.records()).findLast((r) => r.kind === "end"));
     if (t.lacks("mind") && !String(end.text).includes(`спроси ${parent.callsign} сам`)) throw new Failed(`модель слов отказа не получила: «${String(end.text).slice(0, 300)}»`);
     await close(parent, next.id);
@@ -121,10 +140,11 @@ await check(async (t) => {
     parent = await lead("er-three");
     const names = ["er-a", "er-b", "er-c"], opens = await Promise.all(names.map((n) => opening(parent, n, script(back(`voice-${n}-${tag}`), say("вернула")))));
     const { records } = await parent.turn(script(...opens, say("открыты")));
-    const got = answers(records, "session_open", 3), ids = got.map((r) => r.ticket);
-    got.forEach((r, k) => t.own(r.callsign, `${parent.cwd}/${names[k]}`));
+    // порядок ответов — не порядок имён: чья дочь, говорит её позывной
+    const got = answers(records, "session_open", 3).map((r) => ({ ...r, name: names.find((n) => r.callsign.startsWith(`${n}-`)) })), ids = got.map((r) => r.ticket);
+    for (const r of got) t.own(r.callsign, `${parent.cwd}/${r.name}`);
     if (new Set(ids).size !== 3 || ids.some((x) => !x)) throw new Failed(`поручений не три: ${ids}`);
-    for (const x of ids) await ticket(x, "вернулось", (y) => y.holder === parent.callsign && said(y, tag)), await came(parent, x, "result");
+    for (const r of got) await returned(r.ticket, parent, `voice-${r.name}-${tag}`), await came(parent, r.ticket, "result");
     await parent.idle();
     await close(parent, ...ids);
     return ids.join(", ");
@@ -135,8 +155,7 @@ await check(async (t) => {
     parent = await lead("er-gone");
     const seen = [];
     for (const [name, words, leave] of [
-      // папки нет — процесс не встаёт: сессия упала, а не остановлена
-      ["er-fall", "упала", async (k) => (await t.node(t.machine, `fs.rmSync(${JSON.stringify(k.cwd)}, { recursive: true, force: true })`), await t.call("session.call", { to: k.callsign, method: "restart" }))],
+      ["er-fall", "упала", fall],
       ["er-stop", "остановлена", (k) => t.must("session.stop", { to: k.callsign })],
       ["er-away", "убрана", (k) => t.must("session.remove", { to: k.callsign })],
     ]) {
@@ -144,7 +163,7 @@ await check(async (t) => {
       await ticket(next.id, "срок назван", (x) => x.holder === next.kid.callsign && !!x.term);
       await next.kid.idle();
       await leave(next.kid);
-      const x = await ticket(next.id, `вернулось: ${words}`, (x) => x.holder === parent.callsign && said(x, words));
+      const x = await returned(next.id, parent, words);
       seen.push(x.lines.find((l) => l.text.includes(words)).text);
       await came(parent, next.id, "result");
       await parent.idle();
@@ -166,6 +185,25 @@ await check(async (t) => {
     await ticket(own, "на доске", (x) => x.state === "free");
     await t.must("board.do", { do: "close", ticket: own, outcome: "dropped", line: "проба кончена" });
     return `${own}: на доске`;
+  });
+
+  /* ===== проект без мастерской ===== */
+  await bare("у проекта определения нет: дочь ответила поручением, поручившая закрыла; отданное на доску лежит на доске проекта", async () => {
+    parent = await lead("er-bare", LIVE_PROJECT);
+    const next = await daughter(parent, "er-plain", script(back(`answer-${tag}`), say("вернула")));
+    await ticket(next.id, "вернулось поручившей", (x) => x.holder === parent.callsign && said(x, `answer-${tag}`));
+    await came(parent, next.id, "result");
+    await parent.idle();
+    await close(parent, next.id);
+    const other = await daughter(parent, "er-left", script(back(`refused-${tag}`), say("отказалась")));
+    await ticket(other.id, "вернулось с отказом", (x) => x.holder === parent.callsign && said(x, `refused-${tag}`));
+    const { records } = await parent.turn(script(do_({ do: "give", ticket: other.id, line: `board-${tag}`, ...ASKED }), say("отдала")));
+    answers(records, "board_do");
+    await ticket(other.id, "свободен", (x) => x.state === "free" && !x.asker);
+    const board = (await t.must("board.get", { project: LIVE_PROJECT })).boards.find((b) => b.tickets.some((x) => x.id === other.id));
+    if (!board) throw new Failed(`на досках проекта ${LIVE_PROJECT} тикета ${other.id} нет`);
+    await t.must("board.do", { do: "close", ticket: other.id, outcome: "dropped", line: "проба кончена" });
+    return `${next.id} закрыт · ${other.id} на доске «${board.title}»`;
   });
 
   /* ===== перекидывают ===== */
