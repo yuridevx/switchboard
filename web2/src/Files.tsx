@@ -3,7 +3,8 @@ import type { FileNote } from "@sb/protocol";
 import { useState } from "react";
 import { sayError } from "./api.ts";
 import { download, sizeWord, usePicture, useText, viewOf } from "./files.ts";
-import { Prose, Scheme, Sheet, toast, Zoom } from "./ui.tsx";
+import { toast } from "./toast.ts";
+import { Prose, Scheme, Sheet, Zoom } from "./ui.tsx";
 
 type Stored = FileNote & { hash: string };
 const save = (file: FileNote) => void download(file).catch((e) => toast(sayError(e), true));

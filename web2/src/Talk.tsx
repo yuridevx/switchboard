@@ -6,7 +6,8 @@ import { Attached, FileView } from "./Files.tsx";
 import { isBusy, lampOf, machineOf, nameOf, titleOf, useFleet, useSession } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { type Item, type Step, useMarkRead, useTalk } from "./talk.ts";
-import { Ago, Field, LampDot, modelWord, Prose, span, toast, useNow } from "./ui.tsx";
+import { toast } from "./toast.ts";
+import { Ago, Field, LampDot, modelWord, Prose, span, useNow } from "./ui.tsx";
 
 const draftKey = (c: string) => `sb2.draft.${c}`;
 const setDraft = (c: string, text: string) => (text ? localStorage.setItem(draftKey(c), text) : localStorage.removeItem(draftKey(c)));
@@ -176,7 +177,7 @@ function StepRow({ s }: { s: Step }) {
 }
 
 function Turn({ x, s }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow }) {
-  const f = useFleet(), now = useNow(), live = x.ms === undefined && !!s && isBusy(s), [open, setOpen] = useState<boolean>();
+  const f = useFleet(), now = useNow(), live = !!x.live, [open, setOpen] = useState<boolean>();
   const done = x.steps.filter((p) => p.kind !== "note").reduce((n, p) => n + p.count, 0);
   // идёт — видны последние шаги; кончено — работа одной строкой, на виду ответ
   const shown = (open ?? false) ? x.steps : live ? x.steps.slice(-4) : [];

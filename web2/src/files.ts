@@ -17,16 +17,19 @@ export function viewOf(name: string): "image" | "html" | "scheme" | "prose" | "t
 }
 export const sizeWord = (n: number) => (n < 1000 ? `${n} Б` : n < 1e6 ? `${Math.round(n / 1000)} КБ` : `${(n / 1e6).toFixed(1).replace(".", ",")} МБ`);
 
-const stored = (r: Response): Response => {
+/** Подписанная ссылка живёт час — это и предел обмена по ней. */
+const LINK_MS = 3_600_000;
+async function store(url: string, o: RequestInit = {}): Promise<Response> {
+  const r = await fetch(url, { ...o, signal: AbortSignal.timeout(LINK_MS) });
   if (!r.ok) throw new Error(`Хранилище ответило ${r.status}`);
   return r;
-};
+}
 /** Содержимое под хэшем не меняется: берётся один раз на страницу; не взялось — следующий читатель спросит снова. */
 const blobs = new Map<string, Promise<Blob>>();
 export function blobOf(hash: string): Promise<Blob> {
   const was = blobs.get(hash);
   if (was) return was;
-  const got = api.call(filesGet, { hash }).then(({ url }) => fetch(url)).then((r) => stored(r).blob());
+  const got = api.call(filesGet, { hash }).then(({ url }) => store(url)).then((r) => r.blob());
   blobs.set(hash, got);
   got.catch(() => blobs.delete(hash));
   return got;
@@ -37,7 +40,7 @@ export async function upload(file: File): Promise<FileIn> {
   const sum = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   const hash = [...new Uint8Array(sum)].map((x) => x.toString(16).padStart(2, "0")).join(""), size = file.size;
   const link = (await api.call(filesPut, { files: [{ hash, size }] })).upload[hash];
-  if (link) stored(await fetch(link, { method: "PUT", body: file }));
+  if (link) await store(link, { method: "PUT", body: file });
   blobs.set(hash, Promise.resolve(file));
   return { name: file.name, hash, size };
 }

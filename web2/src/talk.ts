@@ -12,7 +12,7 @@ export type Step = { id: string; kind: Extract<OutPart, { t: "call" }>["kind"] |
 export type Sent = { title?: string } & ({ file: FileNote } | { url: string });
 export type Item =
   | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string }
-  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; ms?: number; seq?: number; stop?: string; why?: string }
+  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; why?: string }
   | { t: "said"; key: string; q: string; a: string }
   | { t: "mark"; key: string; text: string; bad?: boolean };
 type Turn = Extract<Item, { t: "turn" }>;
@@ -35,7 +35,10 @@ function labelOf(p: Extract<OutPart, { t: "call" }>): string {
 const answerWords = (a: unknown): string => (typeof a === "string" ? (a === "cancelled" ? "" : a) : a && typeof a === "object" ? Object.values((a as { answers?: object }).answers ?? a).join("; ") : "");
 
 export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
-  const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), calls = new Map<string, { turn: Turn; tool?: string; title?: string }>();
+  const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), calls = new Map<string, { turn: Turn; tool: string; title?: string }>();
+  // работа субагента и фона: шаг, которым она начата, — по её номеру; вызовы субагента считают и записи, и сводка машины
+  const tasks = new Map<string, Step>(), under = new Map<string, number>();
+  const reached = (s: Step, n: number) => void (s.steps = Math.max(s.steps ?? 0, n));
   let turn: Turn | undefined, typing = "";
   const begin = (key: string, at: number): Turn => (turn ??= (out.push({ t: "turn", key, steps: [], text: "", opened: [], sent: [], from: at }), out.at(-1) as Turn));
   /** текст, за которым пошла работа, — не ответ, а слово по ходу: он встаёт шагом */
@@ -44,7 +47,14 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
   for (const e of events) {
     if (!isRecord(e)) {
       if (e.t === "delta" && !e.under && e.part === "text") typing += e.text;
-      else if (e.t === "task" && e.call && steps.has(e.call)) Object.assign(steps.get(e.call)!, { steps: e.steps, open: !e.end });
+      else if (e.t === "task") {
+        // вызов назван только в первом событии работы, дальше она идёт под своим номером
+        const s = tasks.get(e.id) ?? steps.get(e.call ?? "");
+        if (!s) continue;
+        tasks.set(e.id, s);
+        s.open = !e.end;
+        if (e.steps) reached(s, e.steps);
+      }
       else if (e.t === "trouble" && e.level === "error") out.push({ t: "mark", key: `x${e.at}`, text: [e.msg, e.why].filter(Boolean).join(": "), bad: true });
       else if (e.t === "note" && e.what !== "info") out.push({ t: "mark", key: `n${out.length}`, text: e.text });
       else if (e.t === "queue") {
@@ -58,7 +68,11 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
     if (!seen.has(r.seq)) continue;
     if (r.under) {
       const s = steps.get(r.under);
-      if (s && r.kind === "out") (s.model ??= r.model), (s.steps = (s.steps ?? 0) + r.parts.filter((p) => p.t === "call").length);
+      if (s && r.kind === "out") {
+        s.model ??= r.model;
+        under.set(s.id, (under.get(s.id) ?? 0) + r.parts.filter((p) => p.t === "call").length);
+        reached(s, under.get(s.id)!);
+      }
       continue;
     }
     if (r.kind === "in") {
@@ -76,12 +90,13 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
           aside(t);
           const label = labelOf(p), was = t.steps.at(-1);
           // подряд идущее чтение и поиск — один шаг со счётом: человеку важно, что искали, а не каждый файл
-          if (was && was.kind === p.kind && (p.kind === "read" || p.kind === "search")) (was.count++, (was.label = label), steps.set(p.id, was));
+          if (was && was.kind === p.kind && (p.kind === "read" || p.kind === "search")) (was.count++, (was.label = label), (was.open = true), steps.set(p.id, was));
           else {
             const s: Step = { id: p.id, kind: p.kind, label, count: 1, open: true, ...(p.kind === "agent" ? { model: str(p.input.model) || undefined } : {}) };
             t.steps.push(s), steps.set(p.id, s);
           }
-          calls.set(p.id, { turn: t, tool: fleetTool(p.tool), title: str(p.input.title) || undefined });
+          const own = fleetTool(p.tool);
+          if (own) calls.set(p.id, { turn: t, tool: own, title: str(p.input.title) || undefined });
         }
       }
     } else if (r.kind === "tool") {
@@ -113,6 +128,8 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
     aside(t);
     t.text = typing;
   }
+  // идёт только последний ход: прежний без записи конца (его прервало слово или ответ человека) уже кончен
+  if (busy && turn) turn.live = true;
   if (!busy) for (const x of out) if (x.t === "turn") x.steps.forEach((s) => (s.open = false));
   return [...out, ...queue];
 }
@@ -136,29 +153,32 @@ export function useTalk(callsign: string): Talk {
     setEvents([]), setLocals([]), setMeta({ loading: true, more: false });
 
     const take = (f: Frame) => {
-      const add = f.events as FeedEvent[];
-      for (const e of add) if (isRecord(e) && e.seq > last + 1) return void start();
-      const fresh = add.filter((e) => !isRecord(e) || e.seq > last);
-      last = Math.max(last, ...fresh.filter(isRecord).map((r) => r.seq));
+      const fresh = (f.events as FeedEvent[]).filter((e) => !isRecord(e) || e.seq > last);
+      let next = last;
+      for (const e of fresh) if (isRecord(e) && e.seq !== ++next) return void start();
+      last = next;
       setEvents((l) => [...l, ...fresh]);
     };
-    /** История с конца, затем подписка с её последнего места. Дыра между ними — всё чтение заново: своей починки у ленты нет. */
-    const start = async (): Promise<void> => {
+    /** История с конца, затем подписка с её последнего места. Дыра между ними — всё чтение заново: своей починки у ленты нет.
+     *  Записей между историей и машиной нет и после второго чтения — лента говорит об этом словами, а не молчит. */
+    const start = async (again = true): Promise<void> => {
       early ??= [];
       try {
         const h = await api.call(sessionHistory, { to: callsign, limit: PAGE });
         if (!alive) return;
         last = h.records.at(-1)?.seq ?? 0;
-        let list: FeedEvent[] = [...h.records];
+        let list: FeedEvent[] = [...h.records], error: string | undefined;
         if (online) {
           const w = await api.call(sessionWatch, { to: callsign, after: last });
           if (!alive) return;
+          if (w.gap && again) return start(false);
+          if (w.gap) error = `История отстала от машины: записей с ${last + 1} по ${w.seq} здесь нет`;
           const more = (w.events ?? []).filter((e) => !isRecord(e) || e.seq > last);
           list = [...list, ...more, ...(w.live ?? [])];
           last = Math.max(last, w.seq);
         }
         setEvents(list);
-        setMeta({ loading: false, more: h.cut });
+        setMeta({ loading: false, more: h.cut, error });
         const waited = early;
         early = null;
         waited?.forEach(take);
@@ -185,16 +205,21 @@ export function useTalk(callsign: string): Talk {
 
   const older = useCallback(() => {
     const first = events.find(isRecord)?.seq;
-    if (first) void act(sessionHistory, { to: callsign, before: first, limit: PAGE }).then((h) => h && (setEvents((l) => [...h.records, ...l]), setMeta((m) => ({ ...m, more: h.cut }))));
+    if (first) void act(sessionHistory, { to: callsign, before: first, limit: PAGE }).then((h) => h && (setEvents((l) => [...h.records.filter((r) => r.seq < (l.find(isRecord)?.seq ?? Infinity)), ...l]), setMeta((m) => ({ ...m, more: h.cut }))));
   }, [callsign, events]);
 
   const send = useCallback<Talk["send"]>(async (text, o = {}) => {
     const key = crypto.randomUUID(), put = (p: Partial<Local>) => setLocals((l) => l.map((x) => (x.key === key ? { ...x, ...p } : x)));
     setLocals((l) => [...l, { key, text, ...o }]);
     try {
-      const files = await Promise.all((o.files ?? []).map(upload));
-      await ready.current;
-      const r = await api.call(message, { to: callsign, text, ...(o.priority ? { priority: o.priority } : {}), ...(files.length ? { files } : {}) });
+      // слова уходят по порядку: следующее не обгонит то, чьи файлы ещё грузятся
+      const before = ready.current, sent = (async () => {
+        const files = await Promise.all((o.files ?? []).map(upload));
+        await before;
+        return api.call(message, { to: callsign, text, ...(o.priority ? { priority: o.priority } : {}), ...(files.length ? { files } : {}) });
+      })();
+      ready.current = sent.catch(() => {});
+      const r = await sent;
       r.uuid ? put({ id: r.uuid }) : setLocals((l) => l.filter((x) => x.key !== key));
       return true;
     } catch (e) {

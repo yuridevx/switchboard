@@ -5,6 +5,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type Lamp, titleOf, useFleet } from "./fleet.ts";
 import { href, useRoute } from "./route.ts";
+import { useToast } from "./toast.ts";
 
 const LAMP: Record<Lamp, string> = { ask: "ждёт ответа", fail: "сбой", new: "закончила, не прочитано", busy: "работает", idle: "свободна", off: "остановлена" };
 export const LampDot = ({ lamp }: { lamp: Lamp }) => <i className="lamp" data-lamp={lamp} role="img" aria-label={LAMP[lamp]} />;
@@ -33,16 +34,8 @@ export const Ago = ({ at }: { at?: number }) => {
 export const day = (at: number) => new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /* ===== Тост ===== */
-let shown: { text: string; bad: boolean } | null = null, off = 0;
-const seats = new Set<() => void>();
-export function toast(text: string, bad = false): void {
-  const put = (t: typeof shown) => ((shown = t), seats.forEach((f) => f()));
-  clearTimeout(off);
-  put({ text, bad });
-  off = window.setTimeout(() => put(null), bad ? 7000 : 2500);
-}
 export const Toast = () => {
-  const t = useSyncExternalStore((f) => (seats.add(f), () => void seats.delete(f)), () => shown);
+  const t = useToast();
   return <div className="toast" role="status" data-bad={t?.bad || undefined} hidden={!t}>{t?.text}</div>;
 };
 
