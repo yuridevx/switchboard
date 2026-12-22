@@ -155,7 +155,7 @@ export type WsLine = z.infer<typeof WsLine>;
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), round: z.number().optional(),
-  /** поручение: asker — кто поручил и примет, позывной сессии или человек; passes — сколько раз передано из рук в руки; у обычного тикета поля нет */
+  /** поручение: asker — кто поручил и примет, позывной сессии; passes — сколько раз передано из рук в руки; у обычного тикета поля нет */
   asker: z.string().optional(), passes: z.number().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
