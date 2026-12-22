@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { inGoal } from "./book.ts";
 import { checkOutcome, termMs } from "./workshop.ts";
 
 describe("сроки и исход команды — правила договора мастерской", () => {
@@ -19,4 +20,8 @@ describe("сроки и исход команды — правила догов�
   it("длинный вывод: в работу идёт конец — последние 4000 знаков", () => {
     expect(checkOutcome(check, { state: "failed", code: 1, out: "a".repeat(1000) + "b".repeat(4000) })).toEqual({ word: "fail", text: "проверка «npm test» не прошла: код 1\n" + "b".repeat(4000) });
   });
+});
+
+it("цель числа — знак и число: значение судит одно правило", () => {
+  expect([inGoal(7.7, "≤ 7.7 в час"), inGoal(8.6, "<= 7,7"), inGoal(71, "≥ 60 %"), inGoal(59.9, ">= 60"), inGoal(0, "= 0"), inGoal(1, "< 1"), inGoal(2, "> 1")]).toEqual([true, false, true, false, true, false, true]);
 });

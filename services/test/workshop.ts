@@ -2,6 +2,8 @@
 import { expect } from "vitest";
 import type { Frame, Reply, SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import type { Env, Outside } from "../src/env.ts";
+import { set as setTimer } from "../src/modules/clock/contract.ts";
+import { records } from "../src/records.ts";
 import { type Stand, stand } from "./stand.ts";
 
 /** Ключ приложения GitHub в PEM. */
@@ -77,3 +79,27 @@ export const wakes = (s: Stand) => {
 };
 /** Внешний мир для срока часов на стенде. */
 export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+
+/** Подпись события, как её ставит GitHub: HMAC-SHA256 тела секретом приложения. */
+export async function signed(raw: string, secret = WEBHOOK_SECRET): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/* Хранимое мастерской: её таблицы знает только это место. Тесты зовут его там, где запросом нужного не сделать */
+
+const db = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
+const numberOf = (id: string) => Number(id.split("-w")[1]);
+/** Сохранённое определение проекта — def: так лежит запись прежней формы. */
+export const storedDef = (s: Stand, def: unknown) => db(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
+/** Тикет не менялся с at. */
+export const aged = (s: Stand, id: string, at: number) => db(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
+/** Ещё count тикетов с той же доски у того же держателя, что у id, со ссылками links. Ответ — номера. */
+export async function heldMany(s: Stand, id: string, count: number, links: string[]): Promise<string[]> {
+  const cols = "board, title, gist, ready, machine, state, holder, urgent, by, since, moved, rev";
+  const rows = await db(s).all<{ n: number }>(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?)
+    INSERT INTO tickets (${cols}, links) SELECT ${cols}, ? FROM tickets, k WHERE n = ? RETURNING n`, count, JSON.stringify(links), numberOf(id));
+  return rows.map((r) => `site-w${r.n}`);
+}
+/** Отложенный стук, поставленный прежней сборкой: вид и номер правила часов — те, под которыми он лежит. */
+export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });
