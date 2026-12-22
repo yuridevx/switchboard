@@ -8,7 +8,7 @@ import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
 
@@ -43,7 +43,7 @@ async function pickModel(r: HTMLElement, offer: string) {
 }
 
 beforeEach(async () => void (mock = await fleetUp()));
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Усилие у каждого харнеса»", () => {
   it("настройки самого Claude Code — размышления, быстрый режим, стиль — стоят только у его сессий: форма и «Обзор»", async () => {
@@ -117,6 +117,8 @@ describe("эталоны страницы «Усилие у каждого ха�
       await waitFor(() => expect(within(r).getByRole("button", { name: "Усилие" }).getAttribute("title")).not.toBe("Усилие: как у модели"));
       await pickModel(r, offer);
       await waitFor(() => expect(patches(spy)).toHaveLength(1));
+      // мок записал правку: следующая сессия начинается не раньше
+      await waitFor(() => spy.mock.results[spy.mock.calls.findIndex((c) => (c[0] as unknown) === sessionUpdate)]!.value);
       return patches(spy)[0];
     };
     // Opus 4.6 — low, medium, high, max: xhigh снят тем же запросом
