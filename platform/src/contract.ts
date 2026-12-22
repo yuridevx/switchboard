@@ -1,8 +1,6 @@
 // Договор платформы для служб: вход привязки (WorkerEntrypoint "Platform"). Службы знают платформу, платформа служб не знает.
 import type { Frame, MachineRow, Project, Reply, SessionRow, Who } from "@sb/protocol";
 
-export const ENTRYPOINT = "Platform";
-
 /** Слушатель рассылки: Host машины, её Keeper или открытая страница флота. */
 export type Audience = "host" | "keeper" | "page";
 

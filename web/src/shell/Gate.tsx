@@ -79,7 +79,7 @@ function Paste({ onInvite }: { onInvite: (invite: string) => void }) {
 export function Gate({ children }: { children: ReactNode }) {
   const [view, setView] = useState<GateView>({ screen: "connecting" });
   const link = useLink();
-  const rev = useFleet((f) => f.rev);
+  const seen = useFleet((f) => f.you !== null);
 
   const enter = async (invite?: string) => {
     setView({ screen: "connecting" });
@@ -127,7 +127,7 @@ export function Gate({ children }: { children: ReactNode }) {
   // соединение остановлено уже после входа: пропуск отозван, приложение устарело, соединение вытеснено
   const shown: GateView = view.screen === "ready" && link.state === "stopped" ? stopOf(link.why, kid) : view;
 
-  if (shown.screen === "ready") return rev > 0 || isMock ? <>{children}</> : <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
+  if (shown.screen === "ready") return seen || isMock ? <>{children}</> : <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "install") return (
     <Frame title="Добавьте Switchboard на экран «Домой»">

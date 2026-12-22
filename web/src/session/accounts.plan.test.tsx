@@ -47,7 +47,7 @@ async function modelList(): Promise<string[]> {
 }
 const row = () => screen.getByRole("group", { name: "Документ сессии" });
 /** Строка сессии пришла с машины: картина страницы получает её целиком. patch — что машина в ней сменила. */
-const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", rev: Date.now(), sessions: [{ callsign, row: { ...mock.state.sessions[callsign]!, ...patch } }] } as never);
+const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...mock.state.sessions[callsign]!, ...patch } }] } as never);
 
 beforeEach(async () => {
   apiModule.connect();

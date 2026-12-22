@@ -2,10 +2,15 @@
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
 import { CALL_MS, contract, deliverTo, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
-import { type Card, cardOf, type Drop, type Env, fleetStub, health, helloLimit, log, machineStub, send, shut } from "./env.ts";
+import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, machineStub, type RowsChange, send, shut, spanned } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
-type Waiting = { resolve: (r: Reply) => void; role: "host" | "keeper"; timer: ReturnType<typeof setTimeout> };
+/** Части машины, которые держат соединение: по одному на часть. */
+type Part = "host" | "keeper";
+const PART_NAME = { host: "Host", keeper: "Keeper" } as const;
+/** Весть картине: соединения части нет. */
+const goneOf = (role: Part): RowsChange => (role === "host" ? { kind: "offline" } : { kind: "keeper", on: false });
+type Waiting = { resolve: (r: Reply) => void; role: Part; timer: ReturnType<typeof setTimeout> };
 
 /** Соединение Host или Keeper молчит дольше — машина ушла: два такта сигнала, за которые живая машина сама бы уже переподключилась. */
 const SILENT_MS = 2 * PING_MS;
@@ -34,14 +39,14 @@ export class MachineObject extends DurableObject<Env> {
   }
 
   /** Соединение роли, каким бы оно ни было. */
-  private socket(role: "host" | "keeper"): WebSocket | null {
+  private socket(role: Part): WebSocket | null {
     for (const ws of this.ctx.getWebSockets()) if (cardOf(ws).role === role) return ws;
     return null;
   }
 
   /** Живое соединение Host или Keeper. Молчащее дольше SILENT_MS уходит тем же путём, что закрытое: выключенная машина события
    *  закрытия не шлёт. Время сигнала помнит Cloudflare, время входа — карточка соединения. */
-  private find(role: "host" | "keeper"): WebSocket | null {
+  private find(role: Part): WebSocket | null {
     const ws = this.socket(role);
     if (!ws) return null;
     const c = cardOf(ws) as Live;
@@ -56,10 +61,10 @@ export class MachineObject extends DurableObject<Env> {
 
   /** Живое соединение роли для обращения. Его нет — картина узнаёт об уходе: молчащее уходит в find, а если соединения не было
    *  вовсе, запись картины могла его пережить (объект перезапущен без события закрытия) — её исправит та же весть, что при уходе. */
-  private reach(fleet: string, machine: string, role: "host" | "keeper"): WebSocket | null {
+  private reach(fleet: string, machine: string, role: Part): WebSocket | null {
     const had = !!this.socket(role);
     const ws = this.find(role);
-    if (!ws && !had) this.ctx.waitUntil(this.rows(fleetStub(this.env, fleet), machine, role === "host" ? { kind: "offline" } : { kind: "keeper", on: false }));
+    if (!ws && !had) this.ctx.waitUntil(this.rows(fleet, machine, goneOf(role)));
     return ws;
   }
 
@@ -70,7 +75,7 @@ export class MachineObject extends DurableObject<Env> {
     // без имени молчание сверяется как прежде, не исправляется только запись, у которой соединения уже нет
     if (!fleet || !machine) log.warn("будильник без имени объекта: запись без соединения не сверена");
     this.lost = null;
-    const live = (role: "host" | "keeper") => (fleet && machine ? this.reach(fleet, machine, role) : this.find(role));
+    const live = (role: Part) => (fleet && machine ? this.reach(fleet, machine, role) : this.find(role));
     const host = live("host"), keeper = live("keeper");
     if (host || keeper) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     await this.tail;
@@ -83,7 +88,7 @@ export class MachineObject extends DurableObject<Env> {
   }
 
   /** Отдать кадр-запрос и дождаться ответа по id; предел — CALL_MS. */
-  private ask(ws: WebSocket, role: "host" | "keeper", f: Frame): Promise<Reply> {
+  private ask(ws: WebSocket, role: Part, f: Frame): Promise<Reply> {
     const id = f.id!;
     return new Promise<Reply>((resolve) => {
       const timer = setTimeout(() => {
@@ -93,6 +98,11 @@ export class MachineObject extends DurableObject<Env> {
       this.pending.set(id, { resolve, role, timer });
       send(ws, f);
     });
+  }
+
+  /** Ответов этой части уже не будет: ждущие узнают сразу. */
+  private refuse(role: Part, why: string): void {
+    for (const [id, w] of this.pending) if (w.role === role) this.settle(fail(id, "offline", why));
   }
 
   private settle(r: Reply): void {
@@ -111,20 +121,19 @@ export class MachineObject extends DurableObject<Env> {
     const ws = this.reach(fleet, machine, role);
     if (!ws) {
       log.info("доставка: адресат не на связи", { fleet, machine, type: f.type, trace: f.trace, to, ok: false, word: "offline" });
-      return f.id ? { ...fail(f.id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + machine + " не на связи"), trace: f.trace, spans: [{ part: "platform", ms: Date.now() - t0 }] } : null;
+      return f.id ? spanned(fail(f.id, "offline", PART_NAME[role] + " машины " + machine + " не на связи"), f, t0) : null;
     }
     if (!f.id) {
       send(ws, f);
       return null;
     }
     const r = await this.ask(ws, role, f);
-    const ms = Date.now() - t0;
-    log.info("доставка", { fleet, machine, type: f.type, trace: f.trace, from: f.from, to, ms, ok: r.ok, ...(r.ok ? {} : { word: r.error }) });
-    return { ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms }] };
+    log.info("доставка", { fleet, machine, type: f.type, trace: f.trace, from: f.from, to, ms: Date.now() - t0, ok: r.ok, ...(r.ok ? {} : { word: r.error }) });
+    return spanned(r, f, t0);
   }
 
   /** Кадр без ответа Host или Keeper; false — не на связи. */
-  push(f: Frame, role: "host" | "keeper"): boolean {
+  push(f: Frame, role: Part): boolean {
     const ws = this.find(role);
     if (ws) send(ws, f);
     return !!ws;
@@ -146,14 +155,10 @@ export class MachineObject extends DurableObject<Env> {
   private left(ws: WebSocket, c: Live): void {
     ws.serializeAttachment({ role: "new" } satisfies Card);
     const machine = c.machine!;
-    const fleet = fleetStub(this.env, c.fleet);
-    if (c.role === "host") {
-      for (const [id, w] of this.pending) if (w.role === "host") this.settle(fail(id, "offline", "Host машины " + machine + " ушёл со связи"));
-      this.ctx.waitUntil(this.rows(fleet, machine, { kind: "offline" }));
-      log.info("Host ушёл со связи", { fleet: c.fleet, machine });
-    } else if (c.role === "keeper") {
-      for (const [id, w] of this.pending) if (w.role === "keeper") this.settle(fail(id, "offline", "Keeper машины " + machine + " ушёл со связи"));
-      this.ctx.waitUntil(this.rows(fleet, machine, { kind: "keeper", on: false }));
+    if (c.role === "host" || c.role === "keeper") {
+      this.refuse(c.role, PART_NAME[c.role] + " машины " + machine + " ушёл со связи");
+      this.ctx.waitUntil(this.rows(c.fleet, machine, goneOf(c.role)));
+      log.info(PART_NAME[c.role] + " ушёл со связи", { fleet: c.fleet, machine });
     } else if (c.role === "watch") {
       const still = this.ctx.getWebSockets().some((o) => {
         const oc = cardOf(o);
@@ -170,8 +175,8 @@ export class MachineObject extends DurableObject<Env> {
   private tail: Promise<unknown> = Promise.resolve();
   /** Изменение строк — объекту флота строго в порядке прихода: строка идёт целиком, и обогнавшее старое изменение затёрло бы новое
    *  (так на живом флоте пропадал вопрос сессии: «ждёт» и сам вопрос приходят с разницей в миллисекунды). */
-  private rows<F extends { rows(machine: string, change: never): unknown }>(fleet: F, machine: string, change: Parameters<F["rows"]>[1]): Promise<unknown> {
-    const send = () => Promise.resolve(fleet.rows(machine, change));
+  private rows(fleet: string, machine: string, change: RowsChange): Promise<unknown> {
+    const send = async () => fleetStub(this.env, fleet).rows(machine, change);
     const next = this.tail.then(send, send);
     this.tail = next.catch((e) => void (this.lost = e));
     return next;
@@ -211,16 +216,16 @@ export class MachineObject extends DurableObject<Env> {
       const was = this.socket(role);
       if (was) {
         // второй вытесняет первого: прежний не считается ушедшим; его ответы уже не придут — ждущие узнают сразу
-        for (const [id, w] of this.pending) if (w.role === role) this.settle(fail(id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + c.machine + " подключился заново"));
+        this.refuse(role, PART_NAME[role] + " машины " + c.machine + " подключился заново");
         was.serializeAttachment({ role: "new" } satisfies Card);
         shut(was, "replaced");
       }
     }
-    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
     // hello.ok — первым кадром принятого соединения: с карточкой роли сокет уже находят запросы и кадры, а Keeper до hello.ok их не ждёт
     send(ws, { type: "hello.ok", addr: who.addr });
     await this.arm();
-    if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true, ...(h.data.os ? { os: h.data.os } : {}) });
+    if (role === "keeper") await this.rows(c.fleet, c.machine, { kind: "keeper", on: true, ...(h.data.os ? { os: h.data.os } : {}) });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
   }
 
@@ -250,12 +255,11 @@ export class MachineObject extends DurableObject<Env> {
     if (!host) return send(ws, { ...fail(f.id, "offline", "Host машины " + c.machine + " не на связи"), trace: f.trace });
     const t0 = Date.now();
     const r = await this.ask(host, "host", { ...f, from: c.addr });
-    send(ws, { ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms: Date.now() - t0 }] });
+    send(ws, spanned(r, f, t0));
   }
 
   private async fromHost(ws: WebSocket, c: Live, f: Frame): Promise<void> {
     const machine = c.machine!;
-    const fleet = fleetStub(this.env, c.fleet);
     // Картина: кадр сверяется схемой договора; негодный — строка журнала, картина прежняя.
     if (f.type === "machine.hello" || f.type === "session.state") {
       const r = (f.type === "machine.hello" ? machineHello : sessionState).payload.safeParse(f);
@@ -266,8 +270,8 @@ export class MachineObject extends DurableObject<Env> {
       }
       if ("sessions" in r.data) {
         const { build, sdk, os, sessions } = r.data;
-        await this.rows(fleet, machine, { kind: "snapshot", build, sdk, os, sessions: sessions.filter((s) => machineOf(s.callsign) === machine) });
-      } else if (machineOf(r.data.callsign) === machine) await this.rows(fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
+        await this.rows(c.fleet, machine, { kind: "snapshot", build, sdk, os, sessions: sessions.filter((s) => machineOf(s.callsign) === machine) });
+      } else if (machineOf(r.data.callsign) === machine) await this.rows(c.fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
       return;
     }
     if (Array.isArray(f.to)) {
@@ -297,22 +301,18 @@ export class MachineObject extends DurableObject<Env> {
     const from = typeof f.from === "string" && machineOf(f.from) === machine ? f.from : c.addr;
     const t0 = Date.now();
     let r: Reply | null;
+    const fleet = fleetStub(this.env, c.fleet);
     // права — те же, что на входе служб: «достаёт» и право запроса по договору и записи машины
     const no = (await fleet.reaches(c.person, other)) ? await fleet.gate(c.person, f.type, other) : { word: "forbidden", why: "владелец машины " + machine + " не достаёт до " + other };
     if (no) r = f.id ? fail(f.id, no.word, no.why) : null;
     else if (other === machine) r = await this.deliver(c.fleet, machine, { ...f, to, from });
     else r = await machineStub(this.env, c.fleet, other).deliver(c.fleet, other, { ...f, to, from });
-    if (r) send(ws, { ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms: Date.now() - t0 }] });
+    if (r) send(ws, spanned(r, f, t0));
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    const c = cardOf(ws);
-    if (c.role !== "new" && c.role !== "page") this.left(ws, c);
-    try {
-      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
-    } catch {
-      // уже закрыто
-    }
+    await this.webSocketError(ws);
+    closeBack(ws, code, reason);
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {

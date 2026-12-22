@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Frame, type MachineRow, type PassRow, type PersonRow, READ_MS, type SessionRow } from "@sb/protocol";
 import { fleetStub, HELLO_MS, machineStub, s256, shut } from "../src/env.ts";
-import { clientDoc, platformApi } from "../src/index.ts";
-import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, row, socket, tick, trio, YURI } from "./kit.ts";
+import { clientDoc } from "../src/index.ts";
+import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, platform, row, socket, tick, trio, YURI } from "./kit.ts";
 
 afterEach(hangUp);
 
@@ -166,7 +166,7 @@ describe("вход внешнего клиента по OAuth", () => {
   async function consent(fleet: string, key: string, net: typeof fetch, extra: Frame | object = {}) {
     const who = await api.who(key);
     if ("error" in who) throw new Error(who.error);
-    return platformApi(E, net).fleetCall(fleet, who, { type: "consent", id: "c1", client: CLIENT, back: BACK, challenge: await s256("verifier-verifier-verifier"), ...extra });
+    return platform(E, net).fleetCall(fleet, who, { type: "consent", id: "c1", client: CLIENT, back: BACK, challenge: await s256("verifier-verifier-verifier"), ...extra });
   }
   const token = (code: string, o: { verifier?: string; client?: string; back?: string } = {}) =>
     api.fleetCall("", null, { type: "redeem", id: "t1", invite: code, verifier: o.verifier ?? "verifier-verifier-verifier", client: o.client ?? CLIENT, back: o.back ?? BACK });

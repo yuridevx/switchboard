@@ -22,7 +22,7 @@ func TestBuildFolderStaysWhenFleetFolderIsALink(t *testing.T) {
 	h, _ := sessionNaming(t, s.home, filepath.Join(actual, "host", "1", "node_modules", "claude"))
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(filepath.Join(actual, "host", "1", "node_modules", "claude")) || !alive(h.Pid) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 0, "held", 4) == 0 {
+	if !running(k, 2)() || !isFile(filepath.Join(actual, "host", "1", "node_modules", "claude")) || !alive(h.Pid) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 0, "held", 4) == 0 {
 		t.Fatal("папка сборки под живым процессом удалена: папка флота — ссылка, запись называет настоящий путь: " + journalText(s.home))
 	}
 }
@@ -43,12 +43,12 @@ func TestStartingHolderKeepsEverything(t *testing.T) {
 	}
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(buildDir(s.home, "1")) || !s.line("cleanup_held", "держатель стартует") {
+	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !s.line("cleanup_held", "держатель стартует") {
 		t.Fatal("при занятом замке без записи папка прежней сборки удалена: " + journalText(s.home))
 	}
 	lock.Close()
 	s.done()
-	if fileExists(buildDir(s.home, "1")) || !fileExists(lock.Name()) {
+	if isFile(buildDir(s.home, "1")) || !isFile(lock.Name()) {
 		t.Fatal("после отпущенного замка папка прежней сборки осталась — или убран файл замка без записи")
 	}
 }
