@@ -454,7 +454,7 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     // запись сессии — как её оставила прежняя сборка: ключ chatgpt при процессе Claude Code
     const d = new Disk(join(home, "store"));
     const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
     d.close();
     st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
     await st.kernel.start();
@@ -497,7 +497,7 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await st.kernel.shutdown("подмена");
     const d = new Disk(join(home, "store"));
     const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
     d.close();
     const seen = chat();
     st = answering(await stand({ home, holders, modules: [seen, model()], start: false }));
@@ -526,7 +526,7 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await st.kernel.shutdown("подмена");
     const d = new Disk(join(home, "store"));
     const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
     d.close();
     st = answering(await stand({ home, holders, modules: [chat(), model(), points()], start: false }));
     await st.kernel.start();
@@ -556,7 +556,7 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await st.kernel.shutdown("подмена");
     const d = new Disk(join(home, "store"));
     const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
     d.close();
     st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
     await st.kernel.start();
@@ -588,7 +588,7 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await st.kernel.shutdown("подмена");
     const d = new Disk(join(home, "store"));
     const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
     d.close();
     st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
     await st.kernel.start();
@@ -935,7 +935,7 @@ describe("движок Codex: действия над разговором", () 
     const cx = st!.codex(CS);
     const call = (method: string, args?: unknown) => st!.request("session.call", { to: CS, method, ...(args !== undefined ? { args } : {}) }, PULT);
     const lives: Array<Record<string, unknown>> = [];
-    st!.kernel.sessions.get(CS)!.tell = ((tell) => function (this: unknown, l: Record<string, unknown>) { if (l.t === "task") lives.push(l); return tell.call(this, l as never); })(s.tell) as typeof s.tell;
+    st!.kernel.sessions.get(CS)!.tell = ((tell) => function (this: unknown, l: Record<string, unknown>) { if (l.t === "task") lives.push(l); return tell.call(this, l as never); })(s.tell);
     await say("подними сервер", 1);
     cx.run("c1", "npm run dev");
     await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");

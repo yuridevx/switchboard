@@ -9,7 +9,7 @@ describe("вход служб", () => {
     for (const body of ["не json", '{"id":"1"}', '{"type":"prefs.get"}']) {
       const res = await s.http("/call", { method: "POST", body });
       expect(res.status).toBe(400);
-      expect(((await res.json()) as Reply).error).toBe("bad_frame");
+      expect((await res.json<Reply>()).error).toBe("bad_frame");
     }
   });
 
@@ -291,7 +291,7 @@ describe("вход OAuth: платформа не ответила", () => {
       body: new URLSearchParams({ grant_type: "authorization_code", code: `${s.fleet}:kinvite1:${"s".repeat(20)}`, code_verifier: "good", client_id: "https://c.example/c.json", redirect_uri: "https://c.example/cb" }).toString(),
     });
     expect(res.status).toBe(503);
-    const body = (await res.json()) as Record<string, unknown>;
+    const body = await res.json<Record<string, unknown>>();
     expect(body).toMatchObject({ error: "server_error", error_description: "платформа не ответила" });
     expect(body.access_token).toBeUndefined();
   });
@@ -313,7 +313,7 @@ describe("адрес установки приложения", () => {
     const s = stand(undefined, { env: { ASSETS } });
     const page = await (await s.http("/i?invite=" + encodeURIComponent(INVITE))).text();
     expect(page).toContain('href="/manifest.webmanifest?invite=' + encodeURIComponent(INVITE) + '"');
-    const manifest = (await (await s.http("/manifest.webmanifest?invite=" + encodeURIComponent(INVITE))).json()) as { name: string; start_url: string };
+    const manifest = await (await s.http("/manifest.webmanifest?invite=" + encodeURIComponent(INVITE))).json<{ name: string; start_url: string }>();
     expect(manifest).toEqual({ name: "Switchboard", start_url: "/i?invite=" + encodeURIComponent(INVITE) });
   });
 

@@ -473,7 +473,7 @@ describe("движок agy", () => {
   it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, не исполняется — причина в журнале, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
-    const lines = () => st!.agy(CS)!.prompts.length;
+    const lines = () => st!.agy(CS).prompts.length;
     const before = lines();
     expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
@@ -484,7 +484,7 @@ describe("движок agy", () => {
     expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
-    expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+    expect(st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).

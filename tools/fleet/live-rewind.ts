@@ -25,13 +25,13 @@ await check(async (t: any) => {
   };
 
   /* Откат и очистка одной сессии */
-  let s: any, u1 = "", u2 = "", u3 = "";
+  let s: any, u2 = "", u3 = "";
   /** Ход с записью файла; ответ — номер своего сообщения: к нему потом идёт откат. */
   const write = (content: string, word: string): Promise<string> => s.edit(tool("Write", { file_path: `${s.cwd}/note.txt`, content }), say("записано: " + word));
 
   await stepRewind("сессия на ключе флота: три хода правят один файл", async () => {
     s = await t.session({ name: "rw" });
-    u1 = await write("один\n", "одна строка");
+    await write("один\n", "одна строка");
     u2 = await write("один\nдва\n", "две строки");
     u3 = await write("один\nдва\nтри\n", "три строки");
     let text = "";
@@ -168,7 +168,7 @@ await check(async (t: any) => {
       return n.slice(before).some((x) => x.includes("очищен")) ? n : undefined;
     });
     const extra = got.slice(before).filter((x) => !x.includes("очищен"));
-    if (extra.length) throw new Failed("сжатие ведомого дало ведущей весть: " + extra[0]!.slice(0, 80));
+    if (extra.length) throw new Failed("сжатие ведомого дало ведущей весть: " + extra[0].slice(0, 80));
     await cleared(wing);
     return `вестей ${got.length - before}: ${got.at(-1)!.slice(0, 60)}`;
   });

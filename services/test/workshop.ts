@@ -99,7 +99,7 @@ export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def S
 export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });
 
 /** Внешний мир для срока часов на стенде. */
-export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } });
 
 /** Подпись события, как её ставит GitHub: HMAC-SHA256 тела секретом приложения. */
 export async function signed(raw: string, secret = WEBHOOK_SECRET): Promise<string> {

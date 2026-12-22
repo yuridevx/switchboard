@@ -9,7 +9,7 @@ import { Disk, StoreError, type CoreRecord } from "../src/core/store.ts";
 import { FakeHolders, stand, type Stand } from "../stand/index.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "sb2-store-"));
-const rec = (serial: string, callsign: string): CoreRecord => ({ serial, callsign, spec: { name: callsign.split("@")[0]!, cwd: "~" } as CoreRecord["spec"], cwd: "/", sessionId: `c-${serial}`, sdk: "1", stopped: false, by: "t", since: 1 });
+const rec = (serial: string, callsign: string): CoreRecord => ({ serial, callsign, spec: { name: callsign.split("@")[0]!, cwd: "~" }, cwd: "/", sessionId: `c-${serial}`, sdk: "1", stopped: false, by: "t", since: 1 });
 /** Другой процесс открывает ту же базу, как открыл бы её второй Host: одна строка — «opened» или «refused». */
 const other = (d: string) =>
   spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1]);try{db.exec("pragma busy_timeout=0;pragma locking_mode=exclusive;begin immediate;commit");db.prepare("select count(*) n from session").get();console.log("opened")}catch(e){console.log("refused")}`, join(d, "host.db")], { encoding: "utf8" }).stdout.trim();

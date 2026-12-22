@@ -74,7 +74,7 @@ await check(async (t: any) => {
     const now = await t.must("machine.metrics", { to: "@" + machine });
     // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время
     const mine = await t.wait("окно машины в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string }) => x.machine === machine));
-    return `сессий ${(Object.values(now.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${now.queue}; в сводке — окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
+    return `сессий ${(Object.values<number>(now.sessions)).reduce((a, b) => a + b, 0)}, очередь ${now.queue}; в сводке — окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
   });
 
   /* Кусочки: правка пришла с другой машины — работающая сессия перечитывает скилы */

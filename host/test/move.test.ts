@@ -401,7 +401,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(r.ok).toBe(true);
     expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }]);
     await toldAgy("Какое слово?", 1);
-    const text = historyOf(st!.agy(CS).prompts[0]!.prompt as any[]);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
     expect(text.startsWith(`${HISTORY_HEAD}\n\n[${PULT}] Начало: кодовое слово ГРАНАТ`)).toBe(true);
     expect(text.indexOf("[модель] Запомнил ГРАНАТ")).toBeGreaterThan(0);
     expect(text.indexOf("[модель] На машине: ответ")).toBeGreaterThan(text.indexOf("[модель] Запомнил ГРАНАТ"));
@@ -522,7 +522,13 @@ describe("перевод харнеса и очередь сессии (пото
     const gate = new Promise<void>((r) => (open = r));
     let seen: unknown;
     // вклад в запуск для документа нового харнеса задержан: это и есть проверка окна
-    const slow: Module = { name: "slow", compose: async (v) => (v.spec.key === "gemini" && ((seen = v.spec.key), await gate), {}) };
+    const slow: Module = { name: "slow", compose: async (v) => {
+      if (v.spec.key === "gemini") {
+        seen = v.spec.key;
+        await gate;
+      }
+      return {};
+    } };
     await fleet({ modules: [slow] });
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");

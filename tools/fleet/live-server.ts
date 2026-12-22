@@ -16,7 +16,7 @@ await check(async (t) => {
   await near("MCP: вызов инструмента fleet_list", async () => {
     const r = (await t.mcp("tools/call", { name: "fleet_list", arguments: {} })) as { content: { text: string }[]; isError?: boolean };
     if (r.isError) throw new Failed(JSON.stringify(r).slice(0, 200));
-    return `ответ ${r.content[0]!.text.length} знаков`;
+    return `ответ ${r.content[0].text.length} знаков`;
   });
   await near("адрес установки с приглашением: страница зовёт манифест с ним, манифест запускает приложение с ним", async () => {
     // приглашение не принимается: шаг читает только разметку и манифест

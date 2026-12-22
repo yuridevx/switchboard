@@ -48,7 +48,7 @@ describe("мастерская: доски и тикет", () => {
     expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("проект-wчисло") });
     const got = await Promise.all([act(s, "coder@laptop", { do: "take", ticket: id }), act(s, "coder-2@laptop", { do: "take", ticket: id })]);
     expect(got.filter((r) => r.ok)).toHaveLength(1);
-    const winner = got[0]!.ok ? "coder@laptop" : "coder-2@laptop", loser = got[0]!.ok ? "coder-2@laptop" : "coder@laptop";
+    const winner = got[0].ok ? "coder@laptop" : "coder-2@laptop", loser = got[0].ok ? "coder-2@laptop" : "coder@laptop";
     expect(got.find((r) => !r.ok)).toMatchObject({ error: "taken", why: expect.stringContaining(`держит ${winner}`) });
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: winner, lines: [{ by: "coder@laptop", text: "нашёл, 14 случаев" }, { by: winner, text: "взял", sys: true }] });
 

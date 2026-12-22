@@ -136,15 +136,15 @@ describe("канал к посреднику", () => {
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
     const started = st.kernel.start();
     await until(() => st!.journal().some((l) => l.msg === "proxy_down"), "первая попытка открыть канал не удалась");
-    const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });
+    const asked = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, key: "claude", model: FABLE } });
     await until(() => st!.clock.pending().includes(READ_MS), "открытие ждёт канал");
-    expect(st!.kernel.sessions.has(CS)).toBe(false);
+    expect(st.kernel.sessions.has(CS)).toBe(false);
     proxy.up = true;
-    await st!.clock.due(REDIAL_MS);
+    await st.clock.due(REDIAL_MS);
     await started;
     expect(await asked).toMatchObject({ ok: true });
-    expect(st!.kernel.sessions.has(CS)).toBe(true);
-    expect(st!.journal().some((l) => l.word === "no_proxy" && l.msg === "session.open")).toBe(false);
+    expect(st.kernel.sessions.has(CS)).toBe(true);
+    expect(st.journal().some((l) => l.word === "no_proxy" && l.msg === "session.open")).toBe(false);
   });
 
   // чьё: тот же тикет — канал оборвался и переоткрывается (посредник подменён): открытие ждёт новый канал

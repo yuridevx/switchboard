@@ -34,7 +34,7 @@ async function shop(def: unknown = DEF, files: Record<string, string> = { "numbe
   return { s, base, repo };
 }
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
-const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (m: string, f: unknown) => { throw new Error(`${m}: ${JSON.stringify(f)}`); }, with() { return this; } } as never });
+const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (m: string, f: unknown) => { throw new Error(`${m}: ${JSON.stringify(f)}`); }, with() { return this; } } });
 /** Ответ базы в форме JSONCompact: строки значений. */
 const rows = (...data: unknown[][]) => Response.json({ meta: [{ name: "value" }, { name: "deaths" }, { name: "hours" }], data, rows: data.length });
 const numbers = async (s: Stand) => ((await s.ask("book.get", { project: "site" })).result as { numbers: BookNumber[] }).numbers;

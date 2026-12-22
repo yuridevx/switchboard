@@ -114,7 +114,7 @@ export class Held2 implements HeldWire {
     const sock = this.p.sock;
     if (!sock || sock.destroyed) return;
     for (; this.next <= this.last; this.next++) {
-      sock.write(holdFrame(F.output, holdUnit(this.next, this.units[this.next - this.acked - 1]!)));
+      sock.write(holdFrame(F.output, holdUnit(this.next, this.units[this.next - this.acked - 1])));
       this.p.gave(this.next);
     }
     if (this.exitInfo && this.next === this.exitInfo.seq) {

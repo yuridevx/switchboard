@@ -72,14 +72,14 @@ describe("входы: адрес с секретом", () => {
     expect(await board(s)).toHaveLength(1);
     // битое тело — отказ словом
     const bad = await s.http(path, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
-    expect([bad.status, ((await bad.json()) as { error: string }).error]).toEqual([400, "bad_frame"]);
+    expect([bad.status, (await bad.json<{ error: string }>()).error]).toEqual([400, "bad_frame"]);
     expect(lines(s, "hook").map((l) => l.status)).toEqual([202, 202, 202, 400]);
     // адреса у роли в определении больше нет: выданный ещё есть, а события некуда — 404; новый не выдаётся
     repo.files[FILE] = JSON.stringify(DEF);
     repo.sha = "c2";
     expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
     const gone = await post(s, path, "потери");
-    expect([gone.status, ((await gone.json()) as { error: string }).error]).toEqual([404, "no_rule"]);
+    expect([gone.status, (await gone.json<{ error: string }>()).error]).toEqual([404, "no_rule"]);
     expect(await s.ask("hook.url", { project: "site", name: "losses" })).toMatchObject({ ok: false, error: "no_rule" });
   });
 

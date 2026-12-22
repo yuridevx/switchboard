@@ -6,7 +6,7 @@ import { viaProxy } from "./via-proxy.ts";
 
 const d = inject("doubles" as never) as { proxy: string; dead: string; provider: string; stats: string };
 /** Сколько соединений дошло до двойника провайдера и сколько из них — через двойник прокси. */
-const stats = async () => (await (await fetch(d.stats)).json()) as { provider: number; via: number };
+const stats = async () => await (await fetch(d.stats)).json<{ provider: number; via: number }>();
 
 describe("выход службы через прокси аккаунта", () => {
   it("запрос дошёл до провайдера через прокси: метод, путь, заголовки и тело — как посланы; ответ с длиной и ответ кусками прочитаны; мимо прокси — 0 соединений", async () => {

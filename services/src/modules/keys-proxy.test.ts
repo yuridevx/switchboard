@@ -8,7 +8,7 @@ import { stand, type Stand } from "../../test/stand.ts";
 
 const d = inject("doubles" as never) as { proxy: string; dead: string; provider: string; stats: string };
 type Stats = { provider: number; via: number; asked: Array<{ path: string; auth: string }> };
-const stats = async () => (await (await fetch(d.stats)).json()) as Stats;
+const stats = async () => await (await fetch(d.stats)).json<Stats>();
 /** Что дошло до провайдера с прошлого счёта: пути запросов и сколько соединений — всего и через прокси. */
 const since = async (was: Stats) => {
   const now = await stats();

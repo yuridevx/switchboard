@@ -8,7 +8,7 @@ import { lean, toolContent, toolName } from "./mcp/mcp.ts";
 type Rpc = { result?: any; error?: { code: number; message: string } };
 async function rpc(s: Stand, method: string, params: unknown, as = "kanya1", extra: Record<string, string> = {}) {
   const res = await s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key(as), ...extra }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-  return (await res.json()) as Rpc;
+  return await res.json<Rpc>();
 }
 const SESSION = { "x-sb-as": "site@laptop" };
 
@@ -63,7 +63,7 @@ describe("знание о флоте", () => {
   it("сессия на памяти проекта: в инструкциях и странице «Память» нет взятия и записи документов и кусочка профиля, страницы «Документы» нет; сессии без памяти — прежний текст", async () => {
     const s = stand();
     const row = (memory: boolean) => ({ callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~", project: "site", ...(memory ? { memory } : {}) }, by: "~yuri@example.com", since: 1 });
-    const read = async (uri: string) => (await rpc(s, "resources/read", { uri }, "klaptop", SESSION)) as Rpc;
+    const read = async (uri: string) => (await rpc(s, "resources/read", { uri }, "klaptop", SESSION));
     s.state.sessions = [row(true)];
     const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
     const page = (await read("fleet://guide/memory")).result.contents[0].text as string;

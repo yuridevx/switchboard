@@ -2,13 +2,14 @@
   // Линтер кода: npm run lint; в CI — работа «tools». Правила включены поимённо, у каждого — что оно ловит; находка — ошибка, предупреждений нет.
   // Правило, которое ничего не ловит или спорит с верным кодом, снимается. Форматирование линтер не трогает.
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn"],
+  "plugins": ["typescript", "unicorn", "vitest"],
   "categories": { "correctness": "off" },
   "ignorePatterns": [
     "docs/**",
-    // тесты, стенды, моки и обвязка живых проверок
-    "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "*/src/mock/**", "web/shots/**",
-    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**",
+    // тесты первой страницы: она уйдёт целиком
+    "web/**/*.test.*", "web/shots/**",
+    // мок флота страницы: данные прототипа
+    "*/src/mock/**",
     // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
     "services/src/via-proxy.ts"
   ],
@@ -17,8 +18,8 @@
     "typescript/no-unnecessary-type-assertion": "error",
     // имя без читателя; для .mjs это единственная такая проверка — компилятор их не видит. Поле, снятое разбором объекта, — не находка
     "eslint/no-unused-vars": ["error", { "args": "none", "ignoreRestSiblings": true }],
-    // обещание, чей отказ никто не ждёт: в Node он роняет процесс. quiet ловит отказ сам, переход страницы обещанием не ждут
-    "typescript/no-floating-promises": ["error", { "allowForKnownSafeCalls": [{ "from": "package", "package": "react-router", "name": "NavigateFunction" }, { "from": "file", "name": "quiet" }] }],
+    // обещание, чей отказ никто не ждёт: в Node он роняет процесс. quiet ловит отказ сам, переход страницы обещанием не ждут, тест node:test ждёт сам запускающий
+    "typescript/no-floating-promises": ["error", { "allowForKnownSafeCalls": [{ "from": "package", "package": "react-router", "name": "NavigateFunction" }, { "from": "file", "name": "quiet" }, { "from": "package", "package": "node:test", "name": ["test", "it", "describe"] }] }],
     // Promise.reject внутри обещания — то же, что throw
     "unicorn/no-useless-promise-resolve-reject": "error",
     // `...(x ?? {})`: развёртка undefined и так пустая
@@ -31,5 +32,24 @@
     "typescript/no-unnecessary-type-arguments": "error",
     // новый вид в union без своей ветки: default его молча проглотит
     "typescript/switch-exhaustiveness-check": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["**/*.test.*"],
+      "rules": {
+        // тест, который ничего не утверждает; остальные имена — помощники, которые падают сами
+        "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "until", "shipped", "replay"] }]
+      }
+    },
+    {
+      // env и SELF берутся из cloudflare:test — так их даёт сам стенд Worker'ов
+      "files": ["**/*.test.*", "*/test/**"],
+      "rules": { "typescript/no-deprecated": "off" }
+    },
+    {
+      // их типы собирает tsconfig.test.json, а линтер читает только tsconfig.json и видит нужное приведение лишним
+      "files": ["memory/core/src/**/*.test.ts"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "off" }
+    }
+  ]
 }

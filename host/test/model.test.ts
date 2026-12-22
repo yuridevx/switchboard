@@ -50,7 +50,7 @@ const serial = (cs = CS) => st!.kernel.sessions.get(cs)!.rec.serial;
 /** Запись сессии у модуля в хранилище. */
 const kept = (cs = CS) => (st!.stored(MODEL_MODULE).sessions[cs] ?? {}) as { seat?: { account: string; at: number }; wait?: number; broken?: true };
 /** Строка сессии в последнем снимке, который получил посредник. */
-const shot = (cs = CS) => st!.proxy.sessions?.find((x) => x.callsign === cs) as ProxySession | undefined;
+const shot = (cs = CS) => st!.proxy.sessions?.find((x) => x.callsign === cs);
 /** Сессия занята ходом: её вызов модели идёт. */
 const busy = async (cs = CS) => {
   st!.proc(cs).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });

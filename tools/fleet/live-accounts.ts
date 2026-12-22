@@ -202,7 +202,7 @@ await check(async (t: any) => {
   const movedTo = async (s: any, account: string) => String((await logged("account.moved", s, `переход на ${account}`, (l) => l.account === account)).find((l) => l.account === account)!.why ?? "");
   const channel = (name: string, set: Record<string, unknown>) => t.must("keys.set", { name, protocol: CLAUDE, channels: { other: set } });
   let firstAt = "", guest: any;
-  if (KIND === CLAUDE && real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплая сессия соседнего аккаунта остаётся на своём; новая сессия идёт на «первым»; в строке выбора — режим", async () => {
+  if (KIND === CLAUDE && real.length > 1 && tame(real[0], (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплая сессия соседнего аккаунта остаётся на своём; новая сессия идёт на «первым»; в строке выбора — режим", async () => {
     guest = await open("mode", { key: CLAUDE, model: cheap });
     const home = (await settled(guest, "аккаунт", (r) => r.account)).account;
     firstAt = real.find((n) => n !== home)!;
@@ -267,7 +267,7 @@ await check(async (t: any) => {
     return r;
   });
   // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity — пять часов (его называет запрос квоты)
-  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken(`лимит ${KIND === GEMINI ? "пяти часов" : "недели"} кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит`, async () => {
+  if (real.length > 1 && tame(real[0], (await t.must("keys.list", {})).keys)) await stepToken(`лимит ${KIND === GEMINI ? "пяти часов" : "недели"} кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит`, async () => {
     const s = await open("lim", { key: KIND, model: cheap });
     const full = (await settled(s, "аккаунт", (r) => r.account)).account;
     const keys = (await t.must("keys.list", {})).keys;
@@ -313,7 +313,7 @@ await check(async (t: any) => {
     const hold = await s.hold();
     for (const [i, name] of real.entries()) {
       await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-not-a-token`) });
-      restore(name, bases[name]!, i + 1);
+      restore(name, bases[name], i + 1);
     }
     const cut = await hold.release({ fails: true });
     if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Failed(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
