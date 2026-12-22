@@ -2,7 +2,9 @@
 // Проверка (вход check, harness.mjs) пишет свои строки в файл, который ей называет список (live.mjs); список ставит на них место и прогон
 // и дописывает в файл SB2_STEPS прогона, работа CI сохраняет его при прогоне;
 // по этим файлам разбор истории (tools/test/history.mjs) считает красные работы и плавающие шаги.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { fleetEnv } from "../dev.mjs";
 import { FLEET } from "./list.mjs";
 
 /** Слово причины красного, когда причину обвязка не назвала: в журнале машины свидетельства нет или проверка упала мимо шагов. */
@@ -31,16 +33,34 @@ export function missing(checks) {
 /** Слово причины красного шага — без подробностей в скобках. */
 const wordOf = (s) => String(s.cause ?? UNKNOWN).split(" (")[0];
 
-/** Текст для журнала прогона: журнал открыт всем, поэтому у пропуска и приглашения (`флот:номер:секрет`, в адресе — с %3A) секрет срезан. */
-export const sealed = (text) => String(text).replace(/\b([a-z0-9-]+(?::|%3A)[a-z0-9]{6,32}(?::|%3A))[^\s"'&<>·]{16,}/gi, "$1…");
+/** Почта: и в адресе страницы (@ записан как %40); у имени аккаунта — вместе с видом провайдера, даже когда проверка обрезала её посередине. */
+const MAIL = /(?:\b(?<kind>claude|chatgpt|gemini)(?:\/|%2F))?[a-z0-9._+-]+(?:@|%40)(?:[a-z0-9-]+\.)+[a-z]{2,}|\b(?<cut>claude|chatgpt|gemini)(?:\/|%2F)[a-z0-9._+-]+(?:@|%40)[a-z0-9.-]*/gi;
+/** Не почты людей: выдуманные домены тестов и коробки, адрес git у GitHub. */
+const PLAIN = /(?:@|%40)(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|test|example|invalid)$|^git@github\.com$/i;
+/** Почты людей в тексте, как они в нём стоят: у имени аккаунта — с видом провайдера. */
+export const mailsIn = (text) => (text.match(MAIL) ?? []).filter((m) => !PLAIN.test(m));
+/** Метка почты: у одной почты — одна на весь прогон, у разных — разная. Адрес флота в счёте — секрет: без него метку не подобрать по догадке. */
+const markOf = (mail) => createHash("sha256").update(`${fleetEnv.SB2_BASE ?? ""} ${mail.toLowerCase().replace("%40", "@")}`).digest("hex").slice(0, 4);
+
+/** Текст для журнала прогона и его следов: репозиторий открыт, и читают их все. У пропуска и приглашения (`флот:номер:секрет`, в адресе — с %3A)
+ *  секрет срезан; вместо почты — «claude/…3f2a» или «…3f2a». Сравнивать почты проверка обязана до этого: здесь только вывод. */
+export const sealed = (text) => String(text)
+  .replace(/\b([a-z0-9-]+(?::|%3A)[a-z0-9]{6,32}(?::|%3A))[^\s"'&<>·]{16,}/gi, "$1…")
+  .replace(MAIL, (all, ...rest) => {
+    if (PLAIN.test(all)) return all;
+    const { kind, cut } = rest.at(-1), of = kind ?? cut;
+    return `${of ? `${of.toLowerCase()}/` : ""}…${markOf(of ? all.slice(of.length).replace(/^(?:\/|%2F)/i, "") : all)}`;
+  });
+/** Строка журнала шагов — той же мерой: каждое её слово. */
+const sealedLine = (l) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, typeof v === "string" ? sealed(v) : v]));
 
 /** Строки шагов одной проверки — в журнал прогона: к каждой место, коммит и прогон.
  *  status — код выхода процесса проверки (null — снята по пределу); tail — последние слова её ошибки.
  *  ctx: t — время записи, мс; place — где шла («коробка linux», «флот test»); commit и run — коммит и прогон CI.
- *  Причина отказа идёт в строку на любом флоте (слово пользователя 4 дек.); секрет пропуска из неё срезан. */
+ *  Причина отказа идёт в строку на любом флоте (слово пользователя 4 дек.); секрет пропуска и почты из неё срезаны. */
 export function stamp(title, steps, status, tail, ctx) {
   const where = { place: ctx.place, ...(ctx.commit ? { commit: ctx.commit } : {}), ...(ctx.run ? { run: ctx.run } : {}) };
-  const lines = steps.map(({ why, ...l }) => ({ ...l, ...where, ...(why ? { why: sealed(why) } : {}) }));
+  const lines = steps.map((l) => ({ ...sealedLine(l), ...where }));
   // проверка упала мимо шагов — ошибка до первого шага, ошибка страницы, предел: красная строка о ней самой
   if (status !== 0 && lines.every((l) => l.ok)) {
     const why = status === null ? "предел проверки вышел" : (tail ?? "").slice(0, 300);

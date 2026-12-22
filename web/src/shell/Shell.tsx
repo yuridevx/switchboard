@@ -45,14 +45,14 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
 }
 
 function OfflineBar() {
-  const link = useLink();
+  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting");
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
   return (
-    <Bar text={offlineLine({ seen: link.seen, retryAt: link.retryAt, now, connecting: link.state === "connecting" })}>
+    <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );

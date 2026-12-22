@@ -92,6 +92,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node tools/deploy/settings.mjs $FLEET ci
+      # журнал читает любой: репозиторий открыт, а аккаунты флота названы почтами — дальше раннер закрывает их сам
+      - name: почты флота — под маску
+        run: node tools/deploy/mask.mjs $FLEET ci
       - name: выкладка изменившегося
         # сборка машин без новой выкладки сверяется с меткой fleet/test: прошла ли она пробу процессов
         env:
@@ -129,11 +132,15 @@ jobs:
           name: steps-fleet
           path: ${{ runner.temp }}/steps.jsonl
           if-no-files-found: ignore
-      # красный список на тестовом флоте: дела и следы красных шагов со снимками страниц; с прода разговоры сессий в артефакт не идут
+      # только от красного списка и только с тестового флота: дела и следы красных шагов текстом, почты в нём закрыты (tools/fleet/steps.mjs).
+      # Снимков страниц здесь нет: репозиторий открыт, след качает любой, а снимок почт не прячет — красный шаг смотрят у себя.
+      # С прода разговоры сессий в артефакт не идут
       - uses: actions/upload-artifact@v4
-        if: ${{ !success() && inputs.fleet != 'prod' }}
+        if: ${{ failure() && inputs.fleet != 'prod' }}
         with:
           name: trails-fleet
-          path: dist/live
+          path: |
+            dist/live/**/case-*.json
+            dist/live/**/trail-*.txt
           retention-days: 3
           if-no-files-found: ignore
