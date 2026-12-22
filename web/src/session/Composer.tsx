@@ -4,7 +4,7 @@
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { answer, memorySkills, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -21,7 +21,8 @@ export type ComposerHandle = { setText(text: string): void; /** вернуть �
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
 
 /** Команды «/» сессии: имя со слешем, подсказка аргументов, отбор по началу. */
-export function commandPicks(raw: CallReply<"commands"> = [], typed: string): Pick[] {
+export function commandPicks(raw: CallReply<"commands"> = [], typed: string, skills: CallReply<"commands"> = []): Pick[] {
+  raw = [...skills, ...raw.filter((c) => !skills.some((k) => k.name === c.name))];
   const all = [...raw.map((c) => ({ label: "/" + c.name.replace(/^\//, ""), about: [c.hint, c.about].filter(Boolean).join(" · ") || undefined })).map((c) => ({ ...c, insert: c.label + " " })), ...OWN];
   // своя команда страницы закрывает одноимённую команду Claude: «/model» ставит модель документом сессии
   const own = new Set(OWN.map((c) => c.label));
@@ -66,6 +67,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const dead = s.state === "stopped" || s.state === "failed" || s.state === "stopping";
   const slash = /^\/(\S*)$/.exec(text);
   const commands = useSessionCall(slash && !dead ? s.callsign : null, "commands");
+  const skills = useCall(memorySkills, slash && !dead ? { to: s.callsign } : null);
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
   const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
   const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1] } : null);
@@ -96,13 +98,13 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
 
   // «/» в начале — команды сессии; «@слово» в конце — файлы её папки
   useEffect(() => {
-    if (slash) setPicks(commandPicks(commands.data, slash[1]));
+    if (slash) setPicks(commandPicks(commands.data, slash[1], skills.data?.skills));
     else if (file && !dead) {
       // пока список для новых букв не пришёл, стоит прежний: подсказки не мигают при наборе
       if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1].length) + p + " " })));
     } else setPicks([]);
     setAt(0);
-  }, [text, s.callsign, commands.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, s.callsign, commands.data, skills.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (priority: Priority = "next") => {
     const body = text.trim();

@@ -268,6 +268,10 @@ export function createMock(o: MockOptions = {}) {
   emit("api@server", [say("Добавь предел запросов на входе. Сначала план.", T - 26 * MIN), reply([text("Составил план, жду решения.")], T - 22 * MIN)]);
   // фоновая задача сессии: видна в доке над вводом, у неё есть вывод и «Стоп»
   emit("ingest@server", [say("Разбери ночную выгрузку и скажи, сколько строк не прошло проверку.", T - 12 * MIN), started("bg1", "npm run dev", T - 9 * MIN, { bg: true })]);
+  emit("coders-3@server", [say("Возьми дело о двери арены: бот уходит раньше, чем она открылась.", T - 14 * MIN),
+    reply([text("Прочту скил «Вести дело» и начну с причины."), use("sk1", "exec_command", "read", { path: "/home/dev/memory/copies/s-1/fleet/skills/job-lead/SKILL.md" })], T - 14 * MIN, undefined, "gpt-6.2-astra"), got("sk1", "# Вести дело: от беды до числа\n\nДело — тикет беды и всё, что нужно, чтобы её не стало.", T - 14 * MIN),
+    reply([use("sk2", "exec_command", "command", { command: "rg -n doorWait src/arena" })], T - 13 * MIN, undefined, "gpt-6.2-astra"), got("sk2", "src/arena/door.ts:41: const doorWait = 2000;", T - 13 * MIN),
+    reply([text("Причина: дверь открывается 3–4 секунды, а бот ждёт 2. Основание — 14 из 14 остановок в журнале.")], T - 12 * MIN, undefined, "gpt-6.2-astra"), done(T - 12 * MIN, 96_000)]);
   emit("nightcheck@server", goneTurn(T - 7 * HOUR, "nightcheck@server", "Проверь флот: все ли машины на последней сборке.", "Три машины из четырёх на сборке 412. `base2` — на 410 и без связи с 02:10.\n\n"));
   emit("migrate@server", shortTurn(T - 2 * DAY, "Перенеси журналы старше 30 дней в архив.", "Перенесено 1 284 файла, 3,1 ГБ. Сессию можно останавливать."));
   emit("landing@anya-pc", [say("Собери первый экран по макету из design@anya-pc.", T - 20 * MIN)]);
@@ -857,6 +861,7 @@ export function createMock(o: MockOptions = {}) {
       if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop" || f.method === "tasks") return {};
       if (f.method === "mcpAuthenticate") return { url: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] } satisfies CallReply<"mcpAuthenticate">;
       if (f.method === "taskOutput") return (String(args[0]).startsWith("big") ? { text: "…\n  ➜  Local:   http://localhost:5173/\n", total: 48_000, truncated: true } : { text: "> dev\n> vite\n\n  VITE v8.3.7  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n", total: 96, truncated: false }) satisfies CallReply<"taskOutput">;
+      if (f.method === "commands" && sessions[c].spec.key === CHATGPT) return [];
       if (f.method === "commands") return [{ name: "compact", about: "Сжать контекст" }, { name: "clear", about: "Начать разговор заново" }, { name: "review", about: "Ревью текущих правок", hint: "[что смотреть]" }, { name: "deliver", about: "Довести принятое до конца" }, { name: "design", about: "Дизайн в персоне архитектора" }] satisfies CallReply<"commands">;
       if (f.method === "agents") return [{ name: "Explore", about: "Поиск по коду: только чтение" }, { name: "critic", about: "Критик прототипа по живой странице" }] satisfies CallReply<"agents">;
       if (f.method === "status") return { rows: [{ label: "Версия", value: "2.1.321" }, { label: "Номер", value: "7c1e0a52-9d3b" }] } satisfies CallReply<"status">;
@@ -951,6 +956,7 @@ export function createMock(o: MockOptions = {}) {
       if (!blob) throw new Refusal("no_file", `содержимого ${String(f.hash).slice(0, 12)}… в хранилище нет`);
       return { url: URL.createObjectURL(blob) };
     },
+    "memory.skills": () => ({ skills: [["acceptance", "Проверяет чужую работу и выносит приговор правке не автором"], ["job-lead", "Ведёт одно дело от причины до результата"], ["session-close", "Сдаёт работу сессии и закрывает её"], ["ticket-post", "Заводит тикет на доску: наблюдение с числом, условие готовности"], ["artifacts", "Артефакт на сайте флота: собрать, проверить, выложить"], ["design", "Дизайн: факты, одно решение, страница"]].map(([name, about]) => ({ name: name!, about: about! })) }),
     "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */

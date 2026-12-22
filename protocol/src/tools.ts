@@ -102,8 +102,13 @@ export function toolWord(name: string, kind: Action = "other"): string {
   return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
 }
 
+/** Имя скила, файл которого читает вызов: скил открывают чтением файла у любого харнеса. */
+const skillRead = (tool: Call | undefined): string | undefined => (tool?.kind === "read" ? /[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$/.exec(String(tool.input?.path ?? ""))?.[1] : undefined);
+
 /** Подпись, значок, суть и вид тела — всё, что нужно карточке инструмента. */
 export function toolLook(tool: Call | undefined) {
+  const skill = skillRead(tool);
+  if (skill) return { word: TOOL_KINDS.Skill!.word, icon: TOOL_KINDS.Skill!.icon, body: "output" as const, open: false, sum: skill };
   const name = tool?.name ?? "";
   const kind = tool?.kind ?? "other";
   const known = TOOL_KINDS[name];

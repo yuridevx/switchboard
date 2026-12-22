@@ -2,7 +2,6 @@
 import { CLAUDE, harnessOf, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, api, sayError } from "../api.ts";
@@ -100,8 +99,6 @@ function Context({ s }: { s: SessionRow }) {
   const live = s.state !== "stopped" && s.state !== "failed";
   const to = live ? s.callsign : null;
   const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
-  const qc = useQueryClient();
-  const again = () => qc.invalidateQueries({ queryKey: ["session.call"] });
   if (!live) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
   const u = ctx.data;
   const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
@@ -114,7 +111,6 @@ function Context({ s }: { s: SessionRow }) {
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
             <Button size="xs" variant="default" disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
-            <Button size="xs" variant="default" {...unableProps(s, "reload")} onClick={async () => (await act(sessionCall, { to: s.callsign, method: "reload" }, "Инструменты перечитаны")) !== undefined && again()}>Перечитать инструменты</Button>
           </Group>
         </div>
       )}
