@@ -10,6 +10,7 @@ import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
+import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
@@ -31,7 +32,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -59,7 +60,7 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", WORKSHOP_PROJECT, ...(o.farm ? ["farm"] : [])], at: T - 40 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", WORKSHOP_PROJECT, ...(o.farm ? ["farm"] : []), ...(o.stock ? [STOCK_PROJECT] : [])], at: T - 40 * DAY },
     { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
@@ -70,6 +71,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "bot", name: "Бот", members: [ME], repo: "acme/projects/bot" },
     { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
+    ...(o.stock ? [{ id: STOCK_PROJECT, name: "Склад", members: [ME], repo: "example/stock" }] : []),
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
@@ -143,7 +145,8 @@ export function createMock(o: MockOptions = {}) {
     ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", tool: "Bash", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "muse-spark-1.3", result: "Сверил: 260 адресов, расхождение одно — поправил." });
-  cipher.spec.key = "meta-down";
+  // сломанный провайдер — полоса отказа наверху; показу большого проекта она мешает
+  if (!o.stock) cipher.spec.key = "meta-down";
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
   add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN, pieces: ["base", "ops"],
@@ -181,6 +184,11 @@ export function createMock(o: MockOptions = {}) {
   ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));
   sessions["poe2-chat-chewbacca@server"]!.spec.parent = "poe2-cto-chat@server";
   sessions["poe2-judge-build-opus@server"]!.spec.parent = "poe2-cto-chat@server";
+  }
+
+  if (o.stock) for (const { name, under, ...r } of stockSeats(T, ME)) {
+    const s = add(row(`${name}@server`, r.state!, STOCK_PROJECT, { ...r, cwd: "~/stock", model: /judge/.test(name) ? "claude-sonnet-5-5" : /job|delo/.test(name) ? "claude-opus-5-5" : M }));
+    if (under) s.spec.parent = under;
   }
 
   /* ===== Разговоры ===== */
@@ -455,7 +463,7 @@ export function createMock(o: MockOptions = {}) {
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
-    { name: "meta-down", protocol: "meta", at: T - DAY, tail: "…0b1e" },
+    ...(o.stock ? [] : [{ name: "meta-down", protocol: "meta" as const, at: T - DAY, tail: "…0b1e" }]),
   ];
   /** История флота (ClickHouse): что система сделала с аккаунтами сама. */
   const moves: LogRow[] = ([
@@ -467,7 +475,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
-  const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
+  const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), ...(o.stock ? { projects: [STOCK_PROJECT] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],
@@ -1084,6 +1092,7 @@ export function createMock(o: MockOptions = {}) {
   // память проекта в git: записи, слово человека и страница записи — memory.ts
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
+  if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
   // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
     if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);

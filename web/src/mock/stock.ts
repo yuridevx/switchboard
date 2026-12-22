@@ -1,0 +1,67 @@
+// Мок большого проекта «Склад» (адрес страницы: ?stock): 88 сессий, работают 17, три доски мастерской; у двоих работа встала, двое держат
+// тикет, который ждёт. Имена и доли — по образцу живого проекта, содержание вымышлено.
+import { HUMAN, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+
+const MIN = 60_000, HOUR = 60 * MIN, AT = "@server";
+export const STOCK_PROJECT = "stock";
+type Seat = { name: string; title: string; under?: string } & Partial<SessionRow>;
+
+const BUSY: Array<[string, string, string, string?]> = [
+  ["own-dock", "Хозяин: приёмка", "сводит правку в общую ветку"], ["own-dock-tags", "Паллеты без метки", "ждёт конца прогона", "own-dock"], ["own-dock-scan", "Сканер читает дважды", "читает журнал смены", "own-dock"],
+  ["own-pick", "Хозяин: сборка заказа", "сверяет путь с картой зала"], ["own-pick-lap", "Лишний круг по залу", "пишет сторожа", "own-pick"], ["own-pack", "Хозяин: упаковка", "мерит коробки по 300 заказам"],
+  ["own-pack-size", "Коробка не по размеру", "второй прогон", "own-pack"], ["own-ship", "Хозяин: отгрузка", "ждёт расписания машин"], ["own-ship-late", "Опоздавшая машина", "правит окно приёма", "own-ship"],
+  ["judge-dock", "Судья: приёмка", "смотрит 40 случаев"], ["judge-pick", "Судья: сборка", "смотрит 25 случаев"], ["judge-pack", "Судья: упаковка", "пересчитывает число"],
+  ["test-night", "Испытатель: ночь", "прогон 3 из 5"], ["arch", "Архитектор", "делит модуль остатков"], ["arch-plan", "План деления остатков", "пишет куски", "arch"], ["data", "Остатки: сверка", "61 полка из 90"],
+];
+const FREE: Array<[string, string]> = [["critic", "Критик"], ["sage", "Совет: первый"], ["elder", "Совет: второй"], ["nightshift", "Оператор ночи"], ["design", "Дизайн процесса"], ["talk", "Разговор с владельцем"]];
+const CROWD: Array<[string, string, number]> = [["own-old", "Прежний круг", 22], ["job", "Кодер", 16], ["judge-old", "Судья прежних смен", 11], ["delo", "Дело", 11]];
+
+export function stockSeats(T: number, me: string): Seat[] {
+  const last = (i: number) => T - (20 + ((i * 37) % 900)) * MIN;
+  const seats: Seat[] = [
+    ...BUSY.map(([name, title, doing, under], i): Seat => ({ name, title, doing, state: "busy", last: T - (1 + i) * MIN, ...(under ? { under } : {}) })),
+    { name: "duty", title: "Дежурная", state: "idle", last: T - 11 * HOUR }, { name: "own-return", title: "Хозяин: возвраты", state: "idle", last: T - 26 * HOUR },
+    { name: "job", title: "Кодер", state: "idle", last: T - 3 * HOUR }, 
+    // ход кончен, а прогон идёт: признака фоновой работы у строки сессии ещё нет (w595) — мок держит её работающей
+    { name: "operator", title: "Оператор", state: "busy", doing: "ждёт свой прогон", last: T - 50 * MIN }, { name: "judge-ship", title: "Судья: отгрузка", state: "idle", last: T - 5 * HOUR },
+    { name: "lead", title: "Ведущая", state: "idle", last: T - 40 * MIN, unread: [me], result: "**Приёмка** быстрее на треть: 41 паллета в час против 31.\n\n- сканер `dock` больше не читает дважды" },
+    ...FREE.map(([name, title], i): Seat => ({ name, title, state: "idle", last: last(i + 7) })),
+    ...CROWD.flatMap(([name, title, n], k) => Array.from({ length: n }, (_, i): Seat => ({ name: `${name}-${i + 2}`, title: `${title} ${i + 2}`, state: "idle", last: last(k * 31 + i) }))),
+  ];
+  return seats.map((s) => ({ ...s, name: "stock-" + s.name, ...(s.under ? { under: `stock-${s.under}${AT}` } : {}) }));
+}
+
+function stockBoards(T: number): WsBoard[] {
+  let n = 40;
+  const t = (board: string, title: string, age: number, o: Partial<WsRow> & { by?: string } = {}): WsRow => {
+    const { by, ...rest } = o;
+    return { id: `${STOCK_PROJECT}-w${n++}`, board, title, state: by ? "taken" : "free", since: T - age * HOUR, moved: T - Math.min(age, 5) * HOUR, ...(by ? { holder: `stock-${by}${AT}` } : {}), ...rest };
+  };
+  const board = (name: string, title: string, owner: string, tickets: WsRow[]): WsBoard => ({ name, title, about: "", owner, tickets, closed: { done: 31, dropped: 4 } });
+  return [
+    board("human", "Ждёт вас", HUMAN, [t("human", "Закрыть старые ворота на время ремонта?", 9)]),
+    board("work", "Зал", "lead", [
+      t("work", "Возврат висит без места двое суток", 26, { by: "own-return" }), t("work", "Смена не видит срочный заказ", 11, { by: "duty" }), t("work", "Сканер ночной смены молчит", 7, { by: "duty" }),
+      t("work", "Лишний круг по залу", 4, { by: "own-pick-lap" }), t("work", "Метка печатается на пустой полке", 8, { by: "own-dock" }), t("work", "Полка 14 пропадает из карты", 16), t("work", "Весы не сходятся с накладной", 31),
+      t("work", "Окно отгрузки по средам", 12, { by: "judge-ship", waits: ["number:ship-late"] }),
+    ]),
+    board("sale", "Распродажа", "arch", [t("sale", "Довести сборку до одного круга", 20, { by: "job", waits: ["acme/stock#214"] }), t("sale", "Показать остаток в телефоне сборщика", 22), t("sale", "Проверить распродажу на копии склада", 5, { by: "operator" })]),
+  ];
+}
+
+type H = Record<string, (f: any) => unknown>;
+/** Мастерская «Склада»: запросы о нём отвечает этот файл, остальные — прежние. Чисел и панели у него нет. */
+export function stockHandlers(T: number, was: H): H {
+  const boards = stockBoards(T), tickets = boards.flatMap((b) => b.tickets);
+  const def: Partial<WorkshopDef> = { project: STOCK_PROJECT, roles: {}, boards: Object.fromEntries(boards.map((b) => [b.name, { title: b.title, about: b.about, owner: b.owner }])), numbers: {}, checks: {}, connections: {} };
+  const mine: H = {
+    "board.get": (f: { ticket?: string }) => {
+      const t = tickets.find((x) => x.id === f.ticket);
+      const full: WsTicket | undefined = t && { ...t, by: `stock-lead${AT}`, gist: t.title, ready: "владелец посмотрел", lines: [{ at: t.since, by: `stock-lead${AT}`, text: "Завела по итогам смены." }], machine: "", links: t.waits ?? [] };
+      return full ? { ticket: full } : { boards };
+    },
+    "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, paused: false, def }),
+    "panel.get": () => ({ project: STOCK_PROJECT, workers: [] }), "book.get": () => ({ now: T, numbers: [], connections: [] }),
+  };
+  return Object.fromEntries(Object.entries(mine).map(([name, h]) => [name, (f: { project?: string; ticket?: string }) => (f.project === STOCK_PROJECT || f.ticket?.startsWith(STOCK_PROJECT + "-w") ? h(f) : was[name](f))]));
+}

@@ -11,7 +11,8 @@ import { useModelWord } from "../../lib/ModelPicker.tsx";
 import { useRowDrag } from "../../lib/drag.ts";
 import { Moved, useDraft } from "../../lib/draft.tsx";
 import { day, hhmm } from "../../lib/time.ts";
-import { reorder, shift } from "../../lib/work.ts";
+import { nudge } from "../../lib/Sortable.tsx";
+import { reorder } from "../../lib/work.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 type Rule = ProxyRule;
@@ -150,7 +151,7 @@ export function ProxyRules() {
           return (
             <div key={i} style={{ borderTop: i ? "1px solid var(--line)" : 0, touchAction: "pan-y" }} className={drag.dragging === String(i) ? "dragging" : undefined} data-drag-id={String(i)} data-drag-group="rules" onPointerDown={open === i ? undefined : drag.onPointerDown(String(i))}>
               <div className="line" style={{ borderTop: 0 }}>
-                {admin && <span className="grip" role="button" tabIndex={0} aria-label={`Порядок: ${r.name}`} title="Перетащите; с клавиатуры — Alt и стрелки" onKeyDown={(e) => { if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; e.preventDefault(); const j = i + (e.key === "ArrowUp" ? -1 : 1); if (j >= 0 && j < list.length) (setRules(shift(list, r, e.key === "ArrowUp" ? -1 : 1)), setOpen(null)); }}><IconGripVertical size={14} /></span>}
+                {admin && <span className="grip" role="button" tabIndex={0} aria-label={`Порядок: ${r.name}`} title="Перетащите; с клавиатуры — Alt и стрелки" onKeyDown={(e) => { if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; e.preventDefault(); const j = i + (e.key === "ArrowUp" ? -1 : 1); if (j >= 0 && j < list.length) (setRules(nudge(list, r, e.key === "ArrowUp" ? -1 : 1)), setOpen(null)); }}><IconGripVertical size={14} /></span>}
                 <Switch aria-label={`Правило «${r.name}» включено`} checked={r.on !== false} disabled={!admin} onChange={(e) => set(i, { on: e.currentTarget.checked })} />
                 <div className="grow">
                   <Group gap={6}><Text size="sm" fw={500}>{r.name}</Text>{flaw && <Badge color="red" variant="light">{flaw}</Badge>}{tested && !flaw && r.on !== false && <Badge variant="default">сработало: {tested.hits[r.name] ?? 0}</Badge>}</Group>

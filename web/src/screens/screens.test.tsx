@@ -22,7 +22,7 @@ import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
-import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf, shift } from "../lib/work.ts";
+import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf } from "../lib/work.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { backUrl, consentOf } from "../shell/Consent.tsx";
 import { gateOf, stopOf } from "../shell/Gate.tsx";
@@ -377,11 +377,9 @@ describe("«Работа»", () => {
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"], callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"].spec, project: undefined } } } };
     expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
-  it("перестановка: перед строкой, в конец, на шаг", () => {
+  it("перестановка: перед строкой, в конец", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);
     expect(reorder(["a", "b", "c"], "a", null)).toEqual(["b", "c", "a"]);
-    expect(shift(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
-    expect(shift(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
   });
   it("куда упала строка: над строкой под указателем, в конец группы, в чужую группу", () => {
     const rows = [{ id: "a", group: "site", top: 40, bottom: 80 }, { id: "b", group: "site", top: 80, bottom: 120 }, { id: "c", group: "infra", top: 160, bottom: 200 }];
@@ -916,7 +914,7 @@ describe("экраны в отрисовке", () => {
     expect(getLocal<string[]>("work.closed", [])).toEqual(["site"]);
     expect(document.querySelectorAll(".grp .lamps .lamp").length).toBeGreaterThan(0);
     setLocal("work.filter", "all");
-    setLocal("work.closed", []);
+    setLocal("work.closed", ["+site/~free"]);
     await waitFor(() => expect(list().getByText("Новый первый экран")).toBeTruthy());
     // чужая сессия подписана владельцем
     expect(screen.getAllByText("anya@example.com").length).toBeGreaterThan(0);

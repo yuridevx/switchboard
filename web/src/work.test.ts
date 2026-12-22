@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { fold } from "./chat/fold.ts";
 import type { Live } from "@sb/protocol";
 import { got, reply, say, seated, use, type Ev } from "./mock/convo.ts";
-import { clampList, LIST_MIN, pickOpen, TALK_MIN } from "./screens/Work.tsx";
+import { clampSplit } from "./lib/Split.tsx";
+import { LIST_MIN, pickOpen, TALK_MIN } from "./screens/Work.tsx";
 import { runningOf } from "./session/Dock.tsx";
 
 const row = (callsign: string, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", by: "~me@x.y", since: 1, last: 1, spec: { name: callsign.split("@")[0], cwd: "~" }, ...o });
@@ -18,6 +19,7 @@ describe("«Работа»: что открыть самой", () => {
     expect(pickOpen(sessions, ["a@m", "b@m"], me, "")).toBe("b@m");
     expect(pickOpen({}, [], me, "a@m")).toBeUndefined();
   });
+  const clampList = (w: number, total: number) => clampSplit(w, total, LIST_MIN, TALK_MIN);
   it("ширина списка: не уже предела и не шире, чем оставляет разговору его предел", () => {
     expect(clampList(100, 1200)).toBe(LIST_MIN);
     expect(clampList(300, 1200)).toBe(300);
