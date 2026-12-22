@@ -36,13 +36,22 @@ const fileLine = (f: FileNote, has: (path: string) => boolean) => `[прилож
 
 /** Запись строками вида; пусто — в вид она не идёт. Рассуждения модели и работа субагентов в него не идут. */
 function lineOf(r: TalkRecord, has: (path: string) => boolean, who: string): string {
-  if (r.under) return "";
+  // просьба о сути — слова Host, а не разговора
+  if (r.under || (r.kind === "in" && r.tag?.kind === GIST)) return "";
   if (r.kind === "in") return [`[${r.from ?? "человек"}] ${r.text}`, ...(r.files ?? []).map((f) => fileLine(f, has))].join("\n");
   if (r.kind === "out") return r.parts.flatMap((p) => (p.t === "text" && p.text.trim() ? [`[${who}] ${p.text}`] : p.t === "call" ? [`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`] : [])).join("\n");
   if (r.kind !== "tool") return "";
   const how = r.denied ? ` · отклонено человеком${r.why ? `: ${r.why}` : ""}` : r.error ? " · ошибка" : "";
   const text = r.text.length > RESULT_MAX ? `${r.text.slice(0, RESULT_MAX)}… [обрезано, всего ${r.text.length} знаков; целиком — запись ${r.seq}]` : r.text;
   return [`[итог ${r.id}${how}] ${text}`, ...(r.pics?.length ? ["[в итоге была картинка]"] : [])].join("\n");
+}
+
+/** Суть разговора, которую записала прежняя модель: записи одного хода → её текст. Ход взял чужое сообщение, прерван или кончился сбоем —
+ *  сути в нём нет, и половина за неё не идёт. */
+export function gistOf(turn: TalkRecord[]): string | undefined {
+  const asks = turn.filter((r) => r.kind === "in"), end = turn.at(-1);
+  if (!asks.length || asks.some((r) => r.tag?.kind !== GIST) || end?.kind !== "end" || end.stop !== "done") return undefined;
+  return turn.flatMap((r) => (r.kind === "out" && !r.under ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : [])).join("\n").trim() || undefined;
 }
 
 type Turn = { from: number; to: number; gist: boolean; answered: boolean };
@@ -53,7 +62,7 @@ function turnsOf(records: TalkRecord[]): Turn[] {
     const r = records[i]!;
     if (r.kind !== "end" && !(r.kind === "mark" && (r.what === "open" || r.what === "clear")) && i < records.length - 1) continue;
     const own = records.slice(from, i + 1);
-    turns.push({ from, to: i + 1, gist: own.some((r) => r.kind === "in" && r.tag?.kind === GIST), answered: own.some((r) => r.kind === "out" && !r.under) });
+    turns.push({ from, to: i + 1, gist: own.some((r) => r.kind === "in") && own.every((r) => r.kind !== "in" || r.tag?.kind === GIST), answered: own.some((r) => r.kind === "out" && !r.under) });
     from = i + 1;
   }
   return turns;
@@ -65,10 +74,8 @@ function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: numb
   const mark = records[pressed];
   for (const t of turns.toReversed()) {
     if (!t.gist || t.to <= pressed) continue;
-    const own = records.slice(t.from, t.to), end = own.at(-1)!;
-    const text = own.flatMap((r) => (r.kind === "out" && !r.under ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : [])).join("\n").trim();
-    // ход о сути прерван или кончился сбоем: сути нет, и половина за неё не идёт
-    if (end.kind === "end" && end.stop === "done" && text) return { text, at: t.to, gist: true };
+    const text = gistOf(records.slice(t.from, t.to));
+    if (text) return { text, at: t.to, gist: true };
   }
   return mark?.kind === "mark" && mark.what === "compact" ? { text: mark.text!, at: pressed + 1, gist: false } : undefined;
 }

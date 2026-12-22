@@ -25,7 +25,7 @@ import { useLocal } from "../lib/local.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { useFleet } from "../store/fleet.ts";
+import { lampOf, useFleet } from "../store/fleet.ts";
 import { MdText, SourceToggle } from "./docs/md.tsx";
 import { Deck } from "./docs/deck.tsx";
 import { useBook, useFound, useLog, useText } from "./docs/book.ts";
@@ -439,7 +439,7 @@ function SessionPick({ value, project, onPick }: { value: string; project: strin
   const all = Object.values(sessions).filter((s) => isUp(s.state)).sort((a, b) => a.callsign.localeCompare(b.callsign));
   const mine = all.filter((s) => s.spec.project === project), rest = all.filter((s) => s.spec.project !== project);
   const item = (s: SessionRow) => (
-    <Menu.Item key={s.callsign} data-session={s.callsign} fw={s.callsign === value ? 700 : undefined} leftSection={<Lamp state={s.state} />} onClick={() => onPick(s.callsign)}>
+    <Menu.Item key={s.callsign} data-session={s.callsign} fw={s.callsign === value ? 700 : undefined} leftSection={<Lamp state={lampOf(s)} />} onClick={() => onPick(s.callsign)}>
       <span className="tsess-item"><span className="trunc">{nameOf(s)}</span><span className="mono muted trunc">{s.callsign}</span></span>
     </Menu.Item>
   );

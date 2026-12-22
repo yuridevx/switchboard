@@ -269,7 +269,7 @@ export function kit(o) {
     // папка проекта в git — поле записи проекта: состав не меняется, соединений страниц она не рвёт
     const shakes = type === "project.set" && Object.keys(fields ?? {}).every((k) => k === "project" || k === "repo") ? undefined : SHAKES[type];
     if (shakes === "fleet" && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
-    if (shakes === "machine" && lane === QUIET) throw new Error(`запрос ${type} трясёт машину: объявите проверке дорожку «${NOISY}» в списке`);
+    if (shakes === "machine" && lane !== NOISY && lane !== ALONE) throw new Error(`запрос ${type} трясёт машину: объявите проверке дорожку «${NOISY}» в списке`);
     // запрос записан до ответа: в деле виден и тот, что не ответил
     const c = { type, trace: newId("t"), at: clock.now() };
     calls.push(c);
