@@ -1,13 +1,13 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, deliverTo, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
+  CALL_MS, canReach, contract, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
 import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
+import { send } from "./machine.ts";
 import { note } from "./modules/obs/contract.ts";
-
 
 /** Обработчики по имени запроса: у имени один модуль. */
 export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> & { gone: { module: string; run: NonNullable<Module["gone"]> }[] } {
@@ -113,9 +113,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      // адрес части машины — по цели запроса: запрос Keeper идёт её Keeper, какой бы адрес машины ни назвал вызывающий
-      const r = await within(platform.deliver(fleet, { ...input, to: deliverTo(def.target, String(input.to)), type: def.name, id, trace, from: who!.addr }), CALL_MS, "машина не ответила");
-      reply = r ?? ok(id);
+      reply = (await send({ platform }, fleet, { ...input, to: String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);
