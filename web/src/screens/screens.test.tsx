@@ -269,7 +269,7 @@ describe("уведомления", () => {
     expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
     expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
     expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
-    w.setReply({ ok: false, error: "already_answered" });
+    w.setReply({ ok: false, error: "already_answered", why: "на вопрос уже ответили" });
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
     expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: на вопрос уже ответили");
   });

@@ -93,6 +93,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node tools/deploy/settings.mjs $FLEET ci
       - name: выкладка изменившегося
+        # сборка машин без новой выкладки сверяется с меткой fleet/test: прошла ли она пробу процессов
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node tools/deploy/fleet.mjs $FLEET ci
       - name: проверка прода
         if: inputs.fleet == 'prod'

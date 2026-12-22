@@ -1,5 +1,5 @@
 // Вопрос сессии человеку — чистая часть: какие вопросы внутри, как называются кнопки и что уходит ответом. Формы ответа — те, что читает Host.
-import type { Ask } from "@sb/protocol";
+import { ACTION_WORD, type Ask, ASK_ACTIONS, type AskAction } from "@sb/protocol";
 
 export type Q = { question: string; header?: string; multi: boolean; options: Array<{ label: string; about?: string }> };
 
@@ -21,14 +21,8 @@ export const questionSaid = (picked: string[][]): string => picked.map((p) => p.
 /** Отвечены ли все вопросы. */
 export const answeredAll = (qs: Q[], picked: string[][]): boolean => qs.every((_, i) => (picked[i] ?? []).some((x) => x.trim()));
 
-export type Action = "allow" | "allow_always" | "deny";
-/** Слова кнопок: у разрешения и у плана — свои. */
-export const ACTION_WORD: Record<"permission" | "plan", Record<Action, string>> = {
-  permission: { allow: "Разрешить", allow_always: "Разрешать всегда", deny: "Отклонить" },
-  plan: { allow: "Одобрить", allow_always: "Одобрить и разрешать правки", deny: "Доработать" },
-};
 /** Ответ на разрешение и план: действие и причина отказа. */
-export const actionAnswer = (action: Action, message?: string): { action: Action; message?: string } => ({ action, ...(action === "deny" && message?.trim() ? { message: message.trim() } : {}) });
+export const actionAnswer = (action: AskAction, message?: string): { action: AskAction; message?: string } => ({ action, ...(action === "deny" && message?.trim() ? { message: message.trim() } : {}) });
 
 export type Field = { key: string; title: string; type: "string" | "number" | "boolean" | "enum"; required: boolean; options?: Array<{ value: string; label: string }>; about?: string; initial: unknown };
 
@@ -80,7 +74,7 @@ export function askedOf(q: Ask, answer: unknown): Array<{ question: string; opti
     const act = typeof a === "object" ? a?.action : a;
     const said = act === "allow" || act === "allow_always" || act === "deny" ? words[act] : "";
     const why = typeof a === "object" && a?.message ? `${said}: ${a.message}` : said;
-    return [{ question: q.text, options: (["allow", "allow_always", "deny"] as const).map((x) => (words[x] === said ? why : words[x])), chosen: why ? [why] : [] }];
+    return [{ question: q.text, options: ASK_ACTIONS.map((x) => (words[x] === said ? why : words[x])), chosen: why ? [why] : [] }];
   }
   if (q.kind !== "question") return [];
   return questionsOf(q).map((x) => {
