@@ -362,7 +362,7 @@ export function make(): Module {
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
       "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_owner", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
+        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();

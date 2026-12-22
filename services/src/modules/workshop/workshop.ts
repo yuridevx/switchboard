@@ -21,7 +21,7 @@
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 import { LINE_MAX, SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, boardTurn, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, forHuman, HUMAN, kindOf, linkOf, machineOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, boardTurn, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, type Dictionary, errFields, fill, forHuman, HUMAN, kindOf, linkOf, machineOf, MEMORY_WRITERS, newId, type Note, openSpec, panelGet, type PanelRow, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTerm, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -113,7 +113,6 @@ export function check(text: string, project: string, open: Record<string, number
     if ([x.check, x.query, x.measure].filter((m) => m !== undefined).length !== 1) errors.push(`numbers.${name}: у числа одна мера — query (файл запроса), measure (готовая мера) или check (команда на машине)`);
     if (x.measure !== undefined && !MEASURES[x.measure]) errors.push(`numbers.${name}.measure: готовой меры ${x.measure} нет; есть: ${Object.keys(MEASURES).join(", ")}`);
     if (x.params && !asks) errors.push(`numbers.${name}.params: параметры — у меры-запроса (query или measure)`);
-    if (x.check && termMs(x.check.for) > COMMAND_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${COMMAND_MS / 1000}s`);
     if (x.check) reach(`numbers.${name}.check.at`, x.check.at);
     // запрос проекта идёт только по подключению проекта; готовую меру без подключения службы считают своим доступом к истории флота
     if (x.query !== undefined && x.from === undefined) errors.push(`numbers.${name}.from: запросу проекта (query) нужно подключение`);
@@ -122,7 +121,6 @@ export function check(text: string, project: string, open: Record<string, number
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }
   for (const [name, x] of Object.entries(def.checks)) {
-    if (termMs(x.for) > COMMAND_MS) errors.push(`checks.${name}.for: предел команды проверки — не больше ${COMMAND_MS / 1000}s`);
     reach(`checks.${name}.at`, x.at);
   }
   for (const to of def.call ?? []) if (!fleet.members.includes(to)) errors.push(`call: ${to} — не участник проекта ${project}; участники: ${fleet.members.join(", ") || "участников нет"}`);
@@ -760,6 +758,7 @@ export const workshop: Module = {
       if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
       const home = { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit };
       const persist = def.persist === undefined ? undefined : await named(ctx, home, "persist", def.persist);
+      if (persist?.trim() === "") throw new Refusal("bad_workshop", `persist: файл ${def.persist} пуст — режим остался бы без правил; свой текст не нужен — сними поле`);
       for (const run of APPLYING) await run(ctx, project, def, home);
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {

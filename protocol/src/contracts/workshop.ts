@@ -27,12 +27,12 @@ const UNIT: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_4
 /** Срок в миллисекундах. */
 export const termMs = (t: string): number => Number(t.slice(0, -1)) * UNIT[t.at(-1)!]!;
 
-/** Команда на машине без модели: bash (на Windows — Git Bash, как у инструмента Bash сессии), её машина at, предел for и папка cwd — без неё
- *  домашняя. Код выхода 0 — «да»; код CHECK_EARLY — «рано»: данных мало, судить нечего; иначе — «нет». */
-export const Command = z.strictObject({ at: MachineAddr, run: z.string().min(1), for: Term, cwd: z.string().min(1).optional() });
-export type Command = z.infer<typeof Command>;
 /** Предел команды: она идёт одним запросом к машине, остаток предела запроса — на доставку и запись. */
 export const COMMAND_MS = CALL_MS - 30_000;
+/** Команда на машине без модели: bash (на Windows — Git Bash, как у инструмента Bash сессии), её машина at, предел for и папка cwd — без неё
+ *  домашняя. Код выхода 0 — «да»; код CHECK_EARLY — «рано»: данных мало, судить нечего; иначе — «нет». */
+export const Command = z.strictObject({ at: MachineAddr, run: z.string().min(1), for: Term.refine((t) => termMs(t) <= COMMAND_MS, `предел команды — не больше ${COMMAND_MS / 1000}s`), cwd: z.string().min(1).optional() });
+export type Command = z.infer<typeof Command>;
 export const CHECK_EARLY = 75;
 /** Сколько знаков вывода команды идёт в работу: конец вывода. */
 const CHECK_OUT = 4000;
