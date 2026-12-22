@@ -1,0 +1,12 @@
+{
+  // Вторая страница флота: свой Worker без состояния. Файлы страницы отдаёт Cloudflare, запросы и сокеты Worker проводит к службам
+  // тестового флота. Выкладывает его только CI своей работой (.github/workflows/deploy-web2.yml); окружения прода у него нет.
+  "name": "sb2-web2",
+  "main": "worker.ts",
+  "compatibility_date": "2026-08-01",
+  "observability": { "enabled": true },
+  // Файл есть — отдан мимо Worker'а; нет — переход браузера получает главную страницу, а любой другой запрос идёт к Worker'у.
+  // Списка run_worker_first нет намеренно: с ним Cloudflare отдаёт главную страницу и на скрипт, которого нет (проверено 22 дек. 2026).
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "services": [{ "binding": "SERVICES", "service": "sb2-services" }]
+}
