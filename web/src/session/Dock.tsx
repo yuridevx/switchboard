@@ -125,7 +125,7 @@ export function Asides({ asides, drop }: { asides: Aside[]; drop(id: string): vo
   );
 }
 
-const WAITS = { turn: "после хода", ask: "после вашего ответа", tasks: "после фоновых работ" } as const;
+const WAITS: Partial<Record<SessionRow["state"], string>> = { busy: "после хода", waiting: "после вашего ответа", idle: "после фоновых работ" };
 /** Смена модели, которая ждёт тишины: на что, чего ждёт; «сейчас» снимает ход и фон, «отменить» оставляет прежнюю модель. */
 export function Switching({ s, view }: { s: SessionRow; view: View }) {
   const word = useModelWord();
@@ -137,7 +137,7 @@ export function Switching({ s, view }: { s: SessionRow; view: View }) {
   return (
     <div className="runs switching" role="group" aria-label="Ждёт смены модели">
       <div className="run-row">
-        <IconArrowsLeftRight size={14} /><span className="trunc">{word(s.next.model)}</span><span className="muted run-n">{WAITS[s.next.after]}</span><span style={{ flex: 1 }} />
+        <IconArrowsLeftRight size={14} /><span className="trunc">{word(s.next.model)}</span><span className="muted run-n">{WAITS[s.state]}</span><span style={{ flex: 1 }} />
         <button type="button" className="linkbtn" onClick={now}>сейчас</button>
         <button type="button" className="linkbtn" onClick={() => act(sessionUpdate, { to: s.callsign, patch: { key: s.spec.key!, model: s.spec.model! } })}>отменить</button>
       </div>
