@@ -19,7 +19,12 @@ await check(async (t) => {
   t.defer("заказы", async (go) => { for (const name of held) await go("hire.release", { name }); return { ok: true }; });
   /** Записи разговора сессии из истории флота: читаются и у спящего. */
   const records = async (to) => { const r = await t.call("session.history", { to, limit: 200 }); return r.ok ? r.result.records : []; };
-  const answered = (to, word) => t.wait(`${to}: ответ со словом ${word}`, async () => (await records(to)).some((r) => r.kind === "out" && JSON.stringify(r).includes(word)), () => "ответа в истории нет");
+  const answered = (to, word) => t.wait(`${to}: ответ со словом ${word}`, async () => {
+    // компьютер не встал — ждать нечего: причину назвал заказ
+    const o = await orderOf(to.split("@")[1]);
+    if (o?.why) throw new Failed(`${to}: ${o.why}`);
+    return (await records(to)).some((r) => r.kind === "out" && JSON.stringify(r).includes(word));
+  }, () => "ответа в истории нет");
 
   let messages = 0, slowest = 0;
   async function round() {
