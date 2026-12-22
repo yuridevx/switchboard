@@ -267,16 +267,16 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
         stop: (moving) => quiet(self.stop(moving)),
-        start: (memory) => {
+        start: (memory, moving) => {
           // память из точки полна до её места: вида к ней не нужно
           if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
-          return quiet(self.start(m.name));
+          return quiet(self.start(m.name, moving));
         },
         // те же три таблицы, что стирает dropSession
         rows: () => ({ session: self.rec, section: self.k.disk.sections(self.rec.serial), input: self.k.disk.inputs(self.rec.serial) }),
@@ -762,7 +762,7 @@ export class Session {
    *  токенов. */
   private show(past: TalkRecord[], room?: number): void {
     const { rec } = this;
-    const v = transcript(past, room, (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0);
+    const v = transcript(past, room, (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
     else rec.view = undefined;
     if (rec.open && !v.gist && v.of) rec.open = { ...rec.open, carried: { records: v.records, of: v.of } };
@@ -1344,8 +1344,8 @@ export class Session {
 
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
    *  или поднимается — запрос ничего не ждёт. */
-  async start(by?: string): Promise<void> {
-    this.moving = false;
+  async start(by?: string, moving = false): Promise<void> {
+    this.moving = moving;
     const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     await this.risen(was, failed);
@@ -1556,8 +1556,9 @@ export class Session {
     this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: this.harness, way: "own", by, text });
   }
 
-  /** Разговор флота, который сессия ведёт: номер выдаётся с первой записью. */
-  private talkId(): string {
+  /** Разговор флота, который сессия ведёт. Номер выдаётся при открытии, раньше первой точки архива: точка без него подняла бы сессию в другом
+   *  разговоре. У сессии прежней сборки, которая ещё ничего не сказала, — с первой записью. */
+  talkId(): string {
     if (!this.rec.talk) {
       this.rec.talk = `t-${randomUUID()}`;
       this.rec.seq = 0;

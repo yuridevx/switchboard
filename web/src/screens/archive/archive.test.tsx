@@ -8,7 +8,6 @@ import { createMock, type Mock } from "../../mock/fleet.ts";
 import { placed } from "../../session/talk.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { branches, cutByPoints, modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
-import { fireInput, fireList, fireRun } from "./Fire.tsx";
 import { nearFirst, raiseInput, stepsOf } from "./Raise.tsx";
 
 vi.hoisted(() => {
@@ -105,29 +104,6 @@ describe("точки, папка, подъём", () => {
     for (const gone of ["points.history", "points.calls", "points.call"]) await expect(api.call({ ...pointsList, name: gone }, { sid: arch.sid })).rejects.toMatchObject({ word: "unknown_request" });
     await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
     await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p6" })).resolves.toEqual({});
-  });
-  it("«пожар»: поднимаются сессии, стоявшие на машине; сбой одной не останавливает остальные", async () => {
-    const m = quiet(), api = ask(m);
-    const arch = (await api.call(pointsList, { machine: "base2" })).sessions;
-    const { serial } = arch.find((x) => x.callsign === "crawler@base2")!;
-    // чьё: тикет pmx6r0757-w519 — вторая запись той же сессии второй раз её не поднимает; запись чужой с тем же позывным — не её
-    const mine = { ...arch.find((x) => x.serial === serial)!, sid: "прежняя", last: 1 }, other = { ...mine, sid: "чужая", serial: "s-00000000-0000-4000-8000-0000000000ff", last: Date.now() + 1 };
-    const list = fireList([other, mine, ...arch], [{ serial }, { serial: "s-00000000-0000-4000-8000-0000000000fe" }, {}]);
-    expect(list.map((x) => [x.callsign, x.sid === mine.sid || x.sid === other.sid])).toEqual([["crawler@base2", false]]);
-    const two = [...list, { ...list[0], sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
-    const seen: string[][] = [];
-    // сессия ушедшей машины — перенос с последней точки архива: реестр точек называет её разговор флота — им её и называют
-    expect(fireInput(list[0], "server")).toEqual({ to: "@server", spec: {}, source: { talk: "talk-crawler@base2", move: true } });
-    const rows = await fireRun(two.reverse(), async (x) => (await api.call(sessionOpen, fireInput(x, "server"))).callsign ?? "", (r) => seen.push(r.map((x) => x.state)));
-    expect(rows.map((r) => [r.s.callsign, r.state])).toEqual([["ghost@base2", "failed"], ["crawler@base2", "done"]]);
-    expect(rows[1].word).toBe("crawler@server");
-    expect(m.state.sessions["crawler@server"]).toBeDefined();
-    // чьё: код — машина без связи сессию не отпускает: она остаётся на ней, а поднятая ведёт свой разговор от последней точки
-    expect(m.state.sessions["crawler@base2"]).toBeDefined();
-    const raised = await api.call(sessionHistory, { to: "crawler@server" });
-    expect(raised.talk).not.toBe((await api.call(sessionHistory, { to: "crawler@base2" })).talk);
-    expect(raised.records[0]).toMatchObject({ kind: "mark", what: "open", way: "memory", seq: 1, from: "talk-crawler@base2" });
-    expect(seen[0]).toEqual(["run", "wait"]);
   });
 });
 

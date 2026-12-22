@@ -181,6 +181,10 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
   ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
+  // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
+  ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
