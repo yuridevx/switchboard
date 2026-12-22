@@ -140,7 +140,7 @@ func TestServicePlacesUnit(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(log)
-	if want := "--user --quiet --collect --slice-inherit --unit=switchboard2-places-home.service -p Delegate=yes -p DelegateSubgroup=main -p KillMode=process sleep infinity\n"; string(b) != want {
+	if want := "--user --quiet --collect --slice-inherit --unit=switchboard2-places-home.service --service-type=exec -p Delegate=yes -p DelegateSubgroup=main -p KillMode=process sleep infinity\n"; string(b) != want {
 		t.Fatalf("заводили:\n%s\nждали:\n%s", b, want)
 	}
 }
