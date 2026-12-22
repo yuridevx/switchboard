@@ -245,12 +245,12 @@ export const analytics: Module = {
         GROUP BY k, m ORDER BY k`;
       const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(machines), from: i.since, to: i.until });
       const table = await prices(ctx.env, ctx.fleet);
-      const owners = i.by === "person" ? new Map((await ctx.platform.machines(ctx.fleet)).map((m) => [m.name, m.owner])) : null;
+      const owners = i.by === "person" ? await ctx.platform.owners(ctx.fleet) : null;
       const rows = new Map<string, { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number }>();
       for (const r of data) {
         const t = { input: Number(r.input), output: Number(r.output), cacheRead: Number(r.cacheRead), cacheWrite: Number(r.cacheWrite) };
         const cost = costOf(table, String(r.m ?? ""), t);
-        const key = owners ? (owners.get(String(r.k)) ?? "") : String(r.k);
+        const key = owners ? (owners[String(r.k)] ?? "") : String(r.k);
         const row = rows.get(key) ?? { key, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         row.calls += Number(r.calls);
         for (const k of ["input", "output", "cacheRead", "cacheWrite"] as const) row[k] += t[k];

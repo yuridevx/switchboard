@@ -128,6 +128,9 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   machines(fleet: string) {
     return fleetStub(this.env, fleet).machines();
   }
+  owners(fleet: string) {
+    return fleetStub(this.env, fleet).owners();
+  }
   sessions(fleet: string) {
     return fleetStub(this.env, fleet).sessions() as Promise<SessionRow[]>;
   }
