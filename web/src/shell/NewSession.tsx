@@ -2,7 +2,7 @@
 // Недавние места — пары «машина + папка»; папку можно создать.
 import { CLAUDE, effortCarry, effortPick, harnessOf, keysList, machineDirs, type Mode, modeCarry, modeOn, peopleList, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
 import { MODES, useCall, useMyPrefs, usePins } from "../common.tsx";
@@ -102,15 +102,17 @@ export function NewForm() {
   const own = harnessOf(model?.key) === CLAUDE;
   // теги — из словаря устава выбранного проекта: у другого проекта свои
   const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
+  // второй Enter приходит раньше, чем busy перерисует форму: пока на просьбу не ответили, новой нет
+  const asked = useRef(false);
   const start = async () => {
-    if (!machine || !cwd || !model) return;
-    setBusy(true);
+    if (asked.current || !machine || !cwd || !model) return;
+    setBusy(asked.current = true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
       spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ ...(number || !name ? { number: true } : {}),
     });
-    setBusy(false);
+    setBusy(asked.current = false);
     if (r?.callsign) {
       void prefs.save("places", pushPlace(places, { machine, cwd }));
       go(`/work/${r.callsign}`, { replace: true });

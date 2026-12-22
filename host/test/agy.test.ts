@@ -738,6 +738,16 @@ describe("движок agy", () => {
     expect(await second).toEqual({ action: "cancel" });
   });
 
+  // чьё: живая проверка поручений 22 дек. — у Antigravity отказ встроенному вопросу доходил голой отменой, и дочь не знала, как спросить
+  it("задачу дала сессия: на встроенный вопрос agy получает слова отказа своим ответом — кого и как спросить", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    expect((await st!.request("notice", { to: CS, kind: "task", ticket: "site-w7", text: "проверь трафик" }, "lead@laptop")).ok).toBe(true);
+    const answer = await st!.agy(CS).askUser("ask-1", [{ question: "Город?", options: ["Рига", "Вильнюс"] }, { question: "Что взять?", options: ["чай", "кофе"], multi: true }]);
+    const words = expect.stringMatching(/^спроси lead@laptop сам: верни поручение со словами вопроса/);
+    expect(answer).toEqual({ action: "accept", content: { q1_other: words, q2_other: words } });
+  });
+
   // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»
   it("модель agy сказала слово и спросила разрешение: запись ответа ушла — «ответила» уже в записи сессии", async () => {
     await fleet();
