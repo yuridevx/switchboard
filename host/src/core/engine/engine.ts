@@ -1,6 +1,6 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
-import { CALL_REPLY, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
+import { CALL_REPLY, Refusal, type EngineRecord, type Live, type Mode, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { MemoryFile, ModulePoints, PermissionResult, Placed } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
@@ -71,7 +71,7 @@ export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v =
 /** Что харнес умеет: по каждому действию над разговором и по каждой настройке — true либо причина словами, почему нет. Запись полная:
  *  движок, пропустивший действие или настройку, не собирается. Отказ «харнес не умеет» со словами причины говорит ядро (session.ts) —
  *  до движка такое действие не доходит. */
-export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string> };
+export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string>; /** режимы разрешений договора: документ с режимом, которого у харнеса нет, ядро не принимает */ modes: Record<Mode, true | string> };
 /** Харнес не умеет того, чего запись Able знать не может: метода по имени (Wire.call) или функции, пропавшей из его программы.
  *  Причина — словами; отказом её делает ядро, там же, где отказ по записи. */
 export class Unable extends Error {}
@@ -111,6 +111,8 @@ export type Wire = {
   call(name: string, args: unknown[]): Promise<unknown>;
   /** действие договора session.call: ответ приведён к форме метода и сверен с ней. Действие, которого харнес не умеет (Engine.able), сюда не приходит */
   act(method: Exclude<CallMethod, Order>, args: unknown[]): Promise<unknown>;
+  /** почему приказ сейчас не исполнить, хотя харнес его умеет (Engine.able): причина словами — просивший получает отказ, а не «принято» */
+  barred?(order: Order): string | undefined;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом. Настройка, которой у харнеса нет (Engine.able), сюда не приходит */
   tune(t: Tuning): Promise<boolean>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
@@ -121,11 +123,11 @@ export type Wire = {
  *  append — добавка к системному промпту; proxy — адрес двери посредника машины: туда харнес шлёт вызовы модели; secrets — секреты посредника
  *  для этого запуска по имени, чей секрет (договор SecretId): секрет самой сессии — под её номером, остальные — те, что назвал движок;
  *  model — имя модели для процесса; window — её окно, токены;
- *  free — «разрешено всё»;
+ *  mode — режим разрешений документа;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
  *  points — точки хода сессии, сведённые ядром из точек модулей в одну пятёрку: как дать точку харнесу, знает движок. */
 export type Launching = {
-  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; free: boolean;
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; mode: Mode;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
   points: ModulePoints;
