@@ -99,14 +99,14 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
       // подписка Claude кончилась — идущего окна нет: окна после платежа — прогноз
       const live = w.from <= now && w.to > now && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
-      const wait = live && used >= 1 && !b.row?.over;
+      const wait = live && !!b.row?.full;
       const what = `${who} · ${b.word}${w.tier ? ` · ${w.tier}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
       return (
         <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span={b.name}
           data-tier={w.tier} className={`gl-win${w.tier === "5x" ? " five" : ""}${live ? " live" : ""}${wait ? " wait" : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
           style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: b.word, tier: w.tier })}>
           <span className="gl-meter" style={{ left: `${((w.from - a) / wide) * 100}%`, width: `${(len / wide) * 100}%` }}>
-            <WindowMeter used={live ? used : 0} over={b.row?.over} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
+            <WindowMeter used={live ? used : 0} full={wait} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
           </span>
           {live && <em>{wait ? `ждёт ${leftWord(w.to, now)}` : `${Math.round(used * 100)}%`}</em>}
         </i>
@@ -204,7 +204,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           <span className="cal-legend">
             <span><i className="gl-win live"><WindowMeter used={0.55} channel="other" word="потрачено" /></i>потрачено</span>
             <span><i className="gl-win live"><WindowMeter used={0.35} lagTo={0.75} channel="other" word="недобор" /></i>недобор</span>
-            <span><i className="gl-win live"><WindowMeter used={1} channel="other" word="ждёт сброса" /></i>ждёт сброса</span>
+            <span><i className="gl-win live"><WindowMeter used={1} full channel="other" word="ждёт сброса" /></i>ждёт сброса</span>
             <span><i className="gl-win five" />окно 5x</span>
             <span><i className="gl-mark step t5x"><b>5x</b></i>{STEP["5x"]}</span><span><i className="gl-mark step t10x"><b>10x</b></i>{STEP["10x"]}</span><span><i className="gl-mark pay"><b>↻</b></i>продление</span><span><i className="gl-mark bill"><b>✓</b></i>платёж</span>
           </span>

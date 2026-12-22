@@ -339,15 +339,32 @@ describe("строка ресурса", () => {
     expect(res(E("work")).querySelector(".mt.shut")).toBeNull();
     cleanup();
     vi.restoreAllMocks();
-    one({ used: 1, pace: 0.5 });
+    one({ used: 1, pace: 0.5, full: true, opens: Date.now() + 3 * 3_600_000 });
     page();
     await drawn();
     await all();
     expect(meter(WEEK).classList.contains("shut")).toBe(true);
     expect(meter(WEEK).querySelector(".mt-now, .mt-lag")).toBeNull();
     expect(bar(res(E("work")), WEEK).classList.contains("shut")).toBe(true);
-    expect(bar(res(E("work")), WEEK).querySelector(".rs-when")!.textContent).toMatch(/^закрыт /);
+    expect(bar(res(E("work")), WEEK).querySelector(".rs-when")!.textContent).toMatch(/^закрыт \d+ч/);
     expect(meter(FABLE).classList.contains("shut")).toBe(false);
+  });
+
+  // чьё: слово хозяйки уборки 22 дек. — заливка честная, «закрыт» называет причину службы; своего правила у страницы нет
+  it("закрыт не окном — причина словом службы и час, если он есть; полоса и процент не красные: окно не выбрано", async () => {
+    for (const [got, word, why] of [[{ shut: "не оплачен" }, /^закрыт$/, "не оплачен"], [{ shut: "запас Fable", opens: Date.now() + 5 * 3_600_000 }, /^закрыт \d+ч\s\d+м$/, "запас Fable"]] as const) {
+      one({ used: 0.62, pace: 0.5, ...got });
+      page();
+      await drawn();
+      await all();
+      const week = bar(res(E("work")), WEEK);
+      const when = week.querySelector(".rs-when")!, said = when.querySelector("i")!;
+      expect(said.textContent).toBe(why);
+      expect(when.textContent.replace(why, "")).toMatch(word);
+      expect([week.classList.contains("shut"), meter(WEEK).classList.contains("shut")]).toEqual([false, false]);
+      cleanup();
+      vi.restoreAllMocks();
+    }
   });
 
   it("13 · запас Fable — зона у правого края недели шириной в число службы; служба числа не назвала — зоны нет, хотя метка стоит: страница запас не считает", async () => {
