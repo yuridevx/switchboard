@@ -1,4 +1,4 @@
-// Эталоны третьей итерации Host: срок входа у аккаунта, предел повторов точки и точка остановленной сессии, снятие архива,
+// Эталоны третьей итерации Host: срок входа у аккаунта, повтор неудавшейся точки и точка остановленной сессии,
 // порт сервера инцидентов в журнале, ответ «из уведомления», числа Host для наблюдения.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HostMetrics } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as points } from "../src/modules/points/points.ts";
+import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -33,10 +33,10 @@ async function store(): Promise<string> {
   return `http://127.0.0.1:${(s.address() as { port: number }).port}`;
 }
 /** Сессия с архивом и файлом разговора; puts — принятые запросы точки; fail — архив отказывает. */
-async function withConversation(o: { retryMs?: number; waitMs?: number } = {}) {
+async function withConversation() {
   const url = await store();
-  st = await stand({ modules: [points(o)] });
-  const { s } = await st.open("site", { backup: true });
+  st = await stand({ modules: [points()] });
+  const { s } = await st.open("site");
   const dir = memoryDir(s.rec.cwd);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${s.rec.sessionId}.jsonl`);
@@ -53,35 +53,32 @@ async function withConversation(o: { retryMs?: number; waitMs?: number } = {}) {
   return { s, more, state };
 }
 
-describe("точки: предел повторов, остановленная сессия, снятие архива", () => {
+describe("точки: повтор, остановленная сессия", () => {
   /** Повтор точки по часам ядра: таймер повтора взведён — его срок настаёт. */
-  const retry = () => st!.clock.due(40);
+  const retry = () => st!.clock.due(SAVE_MS);
 
-  it("сбой точки повторяется сам до предела от первого сбоя; срок повтора виден в строке; после предела повторов нет, причина остаётся", async () => {
-    const { state } = await withConversation({ retryMs: 40, waitMs: 150 });
+  // чьё: договор «Машины и места», раздел 1 — «сбой — следующий через те же 2 минуты, причина в строке; снимок повторяется, пока сессия есть»
+  it("сбой точки повторяется, пока сессия есть: и через сутки сбоев причина в строке, а повтор взведён; сессию убрали — повторов нет", async () => {
+    const { state } = await withConversation();
     state.fail = true;
-    const t0 = st!.clock.now();
     expect(await st!.request("points.save", { to: "site@laptop" })).toMatchObject({ ok: false, error: "store_failed" });
-    const first = lastRow("site@laptop");
-    expect(first.archiveError).toContain("архив не отвечает");
-    expect(first.archiveRetryAt).toBeGreaterThanOrEqual(t0 + 40);
-    // повтор за повтором: каждый кончается новым таймером повтора или, после предела, строкой без срока повтора
-    while (lastRow("site@laptop").archiveRetryAt) {
-      await retry();
-      await until(() => st!.clock.pending().includes(40) || !lastRow("site@laptop").archiveRetryAt, "повтор кончился");
-    }
-    const tries = state.tries;
-    expect(tries).toBeGreaterThanOrEqual(2); // сам запрос и хотя бы один повтор
-    expect(tries).toBeLessThanOrEqual(1 + Math.ceil(150 / 40));
-    // после предела повторов нет: таймера повтора на часах нет
-    expect(st!.clock.pending()).not.toContain(40);
-    st!.clock.advance(120);
-    expect(state.tries).toBe(tries);
     expect(lastRow("site@laptop").archiveError).toContain("архив не отвечает");
+    const failed = () => st!.journal().filter((l) => l.msg === "point" && l.level === "warn").length;
+    for (let n = 0; n < 5; n++) {
+      const was = failed();
+      await retry();
+      await until(() => failed() > was, "повтор кончился");
+    }
+    st!.clock.advance(24 * 3600_000);
+    const was = failed();
+    await until(() => failed() > was - 1 && st!.clock.pending().includes(SAVE_MS), "повтор взведён снова");
+    expect(lastRow("site@laptop").archiveError).toContain("архив не отвечает");
+    expect((await st!.request("session.remove", { to: "site@laptop" })).ok).toBe(true);
+    await until(() => !st!.clock.pending().includes(SAVE_MS), "повтор снят");
   });
 
-  it("остановленная сессия с несохранённой точкой повторяет сохранение; удача снимает причину и срок", async () => {
-    const { more, state } = await withConversation({ retryMs: 40, waitMs: 60_000 });
+  it("остановленная сессия с несохранённой точкой повторяет сохранение; удача снимает причину", async () => {
+    const { more, state } = await withConversation();
     more();
     state.fail = true;
     expect((await st!.request("session.stop", { to: "site@laptop" })).ok).toBe(true);
@@ -95,26 +92,16 @@ describe("точки: предел повторов, остановленная 
     expect(lastRow("site@laptop").serial).toMatch(/^s-/);
     expect(state.puts.at(-1).serial).toBe(lastRow("site@laptop").serial);
     await until(() => !lastRow("site@laptop").archiveError, "причина снята");
-    expect(lastRow("site@laptop").archiveRetryAt).toBeUndefined();
   });
 
-  it("снятие архива у сессии: новых точек нет, прежние остаются в архиве — служба об удалении не слышит", async () => {
+  // чьё: договор «Машины и места», раздел 1 — точки остаются в архиве и у убранной сессии; её строк в базе уже нет
+  it("сессию убрали сразу после хода: последняя точка снята со строками сессии", async () => {
     const { more, state } = await withConversation();
-    expect((await st!.request("points.save", { to: "site@laptop" })).ok).toBe(true);
-    const saved = state.puts.length;
-    expect(saved).toBeGreaterThan(0);
-    expect((await st!.request("session.update", { to: "site@laptop", patch: { backup: false } })).ok).toBe(true);
     more();
-    expect((await st!.request("session.stop", { to: "site@laptop" })).ok).toBe(true);
-    // барьер — та же очередь точек сессии: точка по запросу записана — точка от остановки, будь она, записана раньше неё
-    expect((await st!.request("points.save", { to: "site@laptop" })).ok).toBe(true);
-    expect(st!.journal().filter((l) => l.msg === "point")).toHaveLength(2);
-    expect(st!.services.of("points.delete")).toHaveLength(0);
-    // архив вернули — остановленная сессия сохраняется снова
-    more();
-    const kept = state.puts.length;
-    expect((await st!.request("session.update", { to: "site@laptop", patch: { backup: true } })).ok).toBe(true);
-    await until(() => state.puts.length > kept, "точка после возврата архива");
+    await st!.turn("site@laptop");
+    expect((await st!.request("session.remove", { to: "site@laptop" })).ok).toBe(true);
+    await until(() => st!.journal().filter((l) => l.msg === "point" && l.level === "info").length >= 1, "точка убранной");
+    expect(state.puts.at(-1).files.map((f: { path: string }) => f.path.replace(/^.*(\..*)$/, "$1"))).toEqual([".jsonl", ".json"]);
   });
 });
 

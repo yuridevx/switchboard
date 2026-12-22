@@ -1,7 +1,7 @@
 // Эталоны правила выбора аккаунта: лестница, давление, горячий аккаунт, запас Fable и час «закрыт до» — на настоящем правиле договора,
 // тем же путём, что на флоте: служба ключей считает лестницу из окон (ladderOf), посредник машины берёт её строки под канал
 // и проект сессии (ladderRungs), снимает прошедшие часы и выбирает аккаунт (chooseAccount). Часы — часы теста.
-// Источник свойства — над каждым эталоном. Замер правила на модели флота — docs/designs/resources-plan/model.mjs.
+// Источник свойства — над каждым эталоном.
 import { describe, expect, it } from "vitest";
 import { accountLimits, channelOpen as open, channelPace as pace, channelRemainder, channelFact as fact, channelReserve as reserve, chooseAccount, ladderOf, ladderRungs, type AccountSeen as Account, type Channel } from "./index.ts";
 
