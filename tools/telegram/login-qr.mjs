@@ -7,19 +7,13 @@ import http from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { dev } from "../dev.mjs";
+import { app, connected, sessionFile } from "./tg.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const tg = createRequire(path.join(dev, "tg", "package.json"));
-const { TelegramClient } = tg("telegram");
-const { StringSession } = tg("telegram/sessions");
 const qrcode = createRequire(path.join(root, "package.json"))("qrcode-generator");
-
-const env = Object.fromEntries(fs.readFileSync(path.join(dev, "telegram.env"), "utf8").split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
-const apiId = Number(env.TELEGRAM_API_ID), apiHash = env.TELEGRAM_API_HASH;
 const port = Number(process.argv[2] ?? 4850);
 
-const accounts = [1, 2].map((n) => ({ n, file: path.join(dev, `v2-tg-${n}.session`), state: "starting", url: "", who: "", error: "", give: null }));
+const accounts = [1, 2].map((n) => ({ n, state: "starting", url: "", who: "", error: "", give: null }));
 
 function svg(text) {
   const q = qrcode(0, "M");
@@ -29,26 +23,16 @@ function svg(text) {
 }
 
 async function login(a) {
-  if (fs.existsSync(a.file)) {
-    const c = new TelegramClient(new StringSession(fs.readFileSync(a.file, "utf8").trim()), apiId, apiHash, { connectionRetries: 3 });
-    c.setLogLevel("none");
-    try {
-      await c.connect();
-      if (await c.checkAuthorization()) {
-        const me = await c.getMe();
-        a.state = "done";
-        a.who = me.firstName ?? "вошёл";
-        await c.disconnect();
-        return;
-      }
-    } catch {}
-    await c.disconnect().catch(() => {});
+  // сохранённый вход ещё принят — новый не нужен
+  if (fs.existsSync(sessionFile(a.n))) {
+    const was = await connected(fs.readFileSync(sessionFile(a.n), "utf8").trim());
+    const me = (await was.checkAuthorization()) && (await was.getMe());
+    await was.disconnect();
+    if (me) return void (a.who = me.firstName ?? "вошёл", a.state = "done");
   }
-  const c = new TelegramClient(new StringSession(""), apiId, apiHash, { connectionRetries: 3 });
-  c.setLogLevel("none");
-  await c.connect();
+  const c = await connected();
   try {
-    await c.signInUserWithQrCode({ apiId, apiHash }, {
+    await c.signInUserWithQrCode(app, {
       qrCode: async ({ token }) => {
         a.url = "tg://login?token=" + Buffer.from(token).toString("base64url");
         a.state = "qr";
@@ -62,7 +46,7 @@ async function login(a) {
         return true;
       },
     });
-    fs.writeFileSync(a.file, c.session.save() + "\n", { mode: 0o600 });
+    fs.writeFileSync(sessionFile(a.n), c.session.save() + "\n", { mode: 0o600 });
     const me = await c.getMe();
     a.who = me.firstName ?? "вошёл";
     a.state = "done";
