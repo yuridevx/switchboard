@@ -66,6 +66,14 @@ test("место — в записи истории: открытая с ним 
   expect([again.left(), history.state]).toEqual([0, null]);
 });
 
+test("адрес уже сменился, а страница о переходе ещё не знает — чужое место в истории не затирается", () => {
+  const f = open(ten), theirs = { place: { key: "z", dy: 7 } };
+  history.replaceState(theirs, "", "#/session/other");
+  f.hand(250);
+  expect(history.state).toEqual(theirs);
+  history.replaceState(null, "", "#");
+});
+
 test("картинки ещё не выросли, и до места не хватает высоты — лента встаёт на него, когда они догрузятся", () => {
   history.replaceState({ place: { key: "k8", dy: 0 } }, "");
   sizes.k9 = 50;

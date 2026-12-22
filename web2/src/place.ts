@@ -9,6 +9,13 @@ export function usePlace(loading: boolean) {
   const box = useRef<HTMLDivElement>(null), place = useRef<Place | null>((history.state as { place?: Place } | null)?.place ?? null);
   /** куда ленту поставила сама страница и сколько её тогда было: такую прокрутку рука не делала */
   const put = useRef(-1), room = useRef(0), hand = useRef(false);
+  /** адрес, под которым лента открыта. «Назад» меняет адрес раньше, чем страница об этом узнаёт: в этот промежуток запись истории уже чужая */
+  const own = useRef(location.hash);
+  useEffect(() => {
+    const on = () => void (own.current = location.hash);
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
   const byHand = () => void (hand.current = true);
   const roomOf = (el: HTMLElement) => el.scrollHeight - el.clientHeight;
   // обёртка записи своей рамки не имеет — меряется её содержимое
@@ -49,7 +56,7 @@ export function usePlace(loading: boolean) {
       },
       onScrollEnd() {
         hand.current = false;
-        history.replaceState(place.current && { place: place.current }, "");
+        if (location.hash === own.current) history.replaceState(place.current && { place: place.current }, "");
       },
     },
   };
