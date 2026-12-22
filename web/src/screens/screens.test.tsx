@@ -77,7 +77,7 @@ describe("слова отказов", () => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"/g)) found.add(m[1] ?? m[2] ?? m[3]!);
+        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"|return \{ word: "([a-z_]+)", why/g)) found.add(m[1] ?? m[2] ?? m[3] ?? m[4]!);
       }
     };
     for (const part of ["host/src", "services/src", "platform/src", "protocol/src"]) walk(path.join(root, part));

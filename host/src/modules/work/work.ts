@@ -34,11 +34,11 @@ export function make(): Module {
   }
 
   /** Позывные живых дочерних сессий: свои называет ядро, остальные — картина флота. Своих из картины не берём: дочь, убранная этим же ходом,
-   *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. Ведомый пары уходит вместе с ведущим. */
+   *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. */
   async function kidsOf(s: SessionApi): Promise<string[]> {
     const here = host.sessions().filter((x) => x.spec.parent === s.callsign).map((x) => x.callsign);
     const away = (await host.call(fleetList, {})).sessions.filter((x) => (x as SessionBrief).parent === s.callsign && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
-    return [...here, ...away].filter((x) => x !== s.spec.wing);
+    return [...here, ...away];
   }
 
   /** Что числится за сессией вне ролей, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние сессии на любой машине

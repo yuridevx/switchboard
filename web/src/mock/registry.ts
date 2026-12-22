@@ -365,7 +365,7 @@ const SB_DESIGNS: Array<[string, string, EntityState]> = [
   ["Мастерская", "services/workshop", "ok"], ["Доски и тикеты", "services/workshop", "ok"], ["Побудки ролей", "services/workshop", "ok"], ["Панель работы", "services/workshop", "ok"], ["Сайты флота", "services/sites", "ok"],
   ["Экран «Мастерская»", "web/screens", "ok"], ["Низ разговора", "web/screens", "ok"], ["Вложенные сессии сворачиваются", "web/screens", "ok"], ["Ошибки на виду", "web", "ok"], ["Документы и закреплённое", "web", "ask"],
   ["Аккаунты и модели", "host/accounts", "ok"], ["Два запаса недели", "host/accounts", "ok"], ["Свободная смена модели", "host/proxy", "ok"], ["Рычаг аккаунта", "host/accounts", "ok"], ["Файлы сессии", "host/files", "ok"], ["Память флота", "host", "ok"],
-  ["Сжатие при простое", "host/chat", "ask"], ["Откат и ведомый", "host/chat", "ask"], ["Совет одной сессией", "host", "ask"], ["Голос в сессиях", "services", "ask"],
+  ["Сжатие при простое", "host/chat", "ask"], ["Откат разговора", "host/chat", "ask"], ["Совет одной сессией", "host", "ask"], ["Голос в сессиях", "services", "ask"],
   ["Связь сессий и знание о флоте", "protocol", "ok"], ["ChatGPT в сессиях флота", "host/proxy", "ok"],
   ["Быстрый путь в прод", "tools/deploy", "ok"], ["Флот в коробке", "tools/box", "ok"], ["Проверка всех систем", "tools/box", "ok"], ["Тесты без случайности", "tools/live", "ok"], ["Идентификация", "platform/fleet", "none"],
 ];
@@ -433,7 +433,7 @@ export function sbParts(T: number, rows: Entity[]): Seed[] {
     s("docs-two", design("Документы и закреплённое"), null, "ask", "У документа два вида: страница и суть текстом", go("ждёт реализации")),
     s("idle-compact", design("Сжатие при простое"), "etalon", "ask", "Простаивающую сессию Host сжимает сам на 54-й минуте", go("эталона ещё нет")),
     s("idle-quiet", design("Сжатие при простое"), "etalon", "ask", "Ход без ответа не зовёт человека", go("эталона ещё нет")),
-    s("rewind-same", design("Откат и ведомый"), "etalon", "ask", "Откат разговора идёт в том же окне", go("эталона ещё нет")),
+    s("rewind-same", design("Откат разговора"), "etalon", "ask", "Откат разговора идёт в том же окне", go("эталона ещё нет")),
     s("council-one", design("Совет одной сессией"), null, "ask", "Совет трёх моделей — одна сессия с несколькими ведомыми", go("ждёт реализации")),
     s("voice-worker", design("Голос в сессиях"), "etalon", "ask", "Голос распознаёт служба, сессия получает текст", go("эталона ещё нет")),
   ], SB_WORDS);

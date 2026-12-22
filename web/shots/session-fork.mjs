@@ -1,6 +1,6 @@
 // «Форк отсюда» в ленте сессии — на настоящем коде и моке флота: 8 снимков (1280 и 390, светлая и тёмная; лента с кнопками и новая
 // сессия после нажатия) и жесты: мышью на 1280 и пальцем на 390 нажать «Форк отсюда» у сообщения — открыта новая сессия, текст сообщения
-// стоит в её поле ввода. У ответа кнопка проявляется по наведению, на телефоне видна всегда. node shots/session-fork.mjs
+// стоит в её поле ввода. У сообщения и у ответа кнопка проявляется по наведению, на телефоне видна всегда. node shots/session-fork.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +42,11 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       const seen = async () => Number(await atReply.evaluate((el) => getComputedStyle(el).opacity));
       if (size === "wide") { check((await seen()) === 0, `${tag}: кнопка у ответа видна без наведения`); await reply.hover(); await page.waitForTimeout(150); }
       check((await seen()) === 1, `${tag}: кнопка у ответа не видна`);
+      // у сообщения — по тому же правилу
+      const atMine = async () => Number(await button.evaluate((el) => getComputedStyle(el).opacity));
       await button.scrollIntoViewIfNeeded();
+      if (size === "wide") { await page.mouse.move(0, 0); check((await atMine()) === 0, `${tag}: кнопка у сообщения видна без наведения`); await mine.hover(); }
+      check((await atMine()) === 1, `${tag}: кнопка у сообщения не видна`);
       await page.waitForTimeout(300);
       await page.screenshot({ path: path.join(out, `session-fork.${w}.${scheme}.png`) }); shots++;
       // одно нажатие: открыта новая сессия, текст сообщения стоит в её поле ввода неотправленным

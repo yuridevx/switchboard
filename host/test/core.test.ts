@@ -176,7 +176,7 @@ describe("ядро Host", () => {
   });
 
   // чьё: слово пользователя 23 нояб. — «возможность у сессии удалять парента и просто держать в руте проекта из мсп»
-  it("дочь сняла с себя родителя: в строке картины его нет, итог её хода родителю не уходит; ведомому — отказ словом", async () => {
+  it("дочь сняла с себя родителя: в строке картины его нет, итог её хода родителю не уходит", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("lead");
     await st.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st.dir }, prompt: "проверь тесты" }, "lead@laptop");
@@ -187,11 +187,9 @@ describe("ядро Host", () => {
     await st.turn("kid@laptop", [], "тесты зелёные");
     await st.settle("lead@laptop");
     expect(st.proc("lead@laptop").inputs).toHaveLength(0);
-    await st.request("session.update", { to: "lead@laptop", patch: {}, pair: true });
-    expect(await st.request("session.update", { to: "lead-wing@laptop", patch: { parent: null } })).toMatchObject({ ok: false, error: "pair_inside" });
   });
 
-  // чьё: карточка web-Work-10 — «договор принимает null для этих полей, как для ведомого и родителя»
+  // чьё: карточка web-Work-10: договор принимает null и для этих полей
   it("patch с null снимает проект, стиль и заголовок: ключей в документе и в строке картины нет", async () => {
     st = await stand({ modules: [chat()] });
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
@@ -203,32 +201,6 @@ describe("ядро Host", () => {
       expect(st.link.rows("site@laptop").at(-1)!.row).not.toHaveProperty(`spec.${key}`);
     }
     expect(s.rec.spec.cwd).toBe(st.dir);
-  });
-
-  it("пара: стоп и удаление ведущего уносят ведомого", async () => {
-    st = await stand();
-    await st.open("wing");
-    const { s } = await st.open("lead", { wing: "wing@laptop" });
-    expect((await st.request("session.stop", { to: "lead@laptop" })).ok).toBe(true);
-    expect(st.kernel.sessions.get("wing@laptop")!.state).toBe("stopped");
-    expect(s.state).toBe("stopped");
-    expect((await st.request("session.remove", { to: "lead@laptop" })).ok).toBe(true);
-    expect([...st.kernel.sessions.keys()]).toEqual([]);
-    expect(st.link.rows("wing@laptop").at(-1)!.row).toBeNull();
-  });
-
-  // чьё: тикет hostcore-sessions-11 (совет «ядро Host», третий круг): круг ведомых — запросы остановки без конца
-  it("пара: ведомый «сама себе» и круг из двух сессий — отказ; документ прежний, остановка идёт", async () => {
-    st = await stand();
-    await st.open("a");
-    await st.open("b");
-    expect(await st.request("session.update", { to: "a@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
-    expect(await st.request("session.open", { to: "@laptop", spec: { name: "c", cwd: st.dir, wing: "c@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
-    expect((await st.request("session.update", { to: "a@laptop", patch: { wing: "b@laptop" } })).ok).toBe(true);
-    expect(await st.request("session.update", { to: "b@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
-    expect(st.kernel.sessions.get("b@laptop")!.rec.spec).not.toHaveProperty("wing");
-    expect((await st.request("session.stop", { to: "a@laptop" })).ok).toBe(true);
-    expect(st.kernel.sessions.get("b@laptop")!.state).toBe("stopped");
   });
 
   it("session.call: метод договора идёт в SDK; у остановленной — отказ stopped", async () => {
