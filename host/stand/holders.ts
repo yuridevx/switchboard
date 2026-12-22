@@ -6,7 +6,7 @@ import net from "node:net";
 import { seen, type HoldFile, type HoldSeen, type HolderApi } from "../src/core/holders.ts";
 import { AGY_BIN, FakeAgy } from "./agy.ts";
 import { CODEX_BIN, FakeCodex } from "./codex.ts";
-import { FakeHeld } from "./held.ts";
+import { FakeHeld, type HeldBy } from "./held.ts";
 import { unknownKind } from "./pinned.ts";
 import { shape, type Scenario } from "./recorded.ts";
 import { marks, signal, until } from "./signal.ts";
@@ -185,6 +185,10 @@ export class FakeHolders implements HolderApi {
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
   spawns: Array<{ id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  /** процессы записи по позывным: настоящая программа или её запись (programs.ts) */
+  programs = new Map<string, FakeHeld>();
+  /** рычаг: процесс программы вместо поддельного */
+  program?: (k: HeldBy, id: string, pid: number, o: { command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined>; serial: string; program: { name: string; version: string } }) => FakeHeld;
   /** следующий процесс agy молчит на session/new: ответ — по его releaseNew() */
   agyHoldNew = false;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
@@ -215,16 +219,21 @@ export class FakeHolders implements HolderApi {
     };
   }
 
+  /** Все процессы у держателей, чьи бы они ни были. */
+  private all(): FakeHeld[] {
+    return [...this.procs.values(), ...this.agys.values(), ...this.codexes.values(), ...this.programs.values()];
+  }
+
   /** Рычаг «обрыв Host» с этого момента: все держатели перестают слышать нынешних хозяев. */
   cut(): void {
-    for (const p of [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()]) p.cut();
+    for (const p of this.all()) p.cut();
   }
 
   /** Рычаг «перезагрузка»: процессов и держателей больше нет — без выхода и прощания; их записи остались: у держателя по договору —
    *  с меткой прежней загрузки, у прежнего — как есть. Метка загрузки новая. На порту первой записи слушает чужой слушатель стенда:
    *  кто придёт к нему по старой записи, найдёт не держатель. */
   async reboot(): Promise<void> {
-    const gone = [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()];
+    const gone = this.all();
     for (const p of gone) {
       this.dead.set(String(p.file.id), p.file);
       p.alive = false;
@@ -233,6 +242,7 @@ export class FakeHolders implements HolderApi {
     this.procs.clear();
     this.agys.clear();
     this.codexes.clear();
+    this.programs.clear();
     this.boot = `boot-${++this.boots}`;
     const port = gone[0]?.port;
     if (port !== undefined) {
@@ -263,6 +273,12 @@ export class FakeHolders implements HolderApi {
     const id = this.who(s.id) ?? s.id;
     this.spawns.push({ ...s, id });
     this.ops.push({ op: "spawn", id });
+    if (this.program) {
+      const p = await this.program(this, id, ++this.pids, { ...s, serial: s.id }).listen();
+      this.programs.set(id, p);
+      signal();
+      return p.file as HoldFile;
+    }
     if (s.command === AGY_BIN) {
       const a = await new FakeAgy(this, id, ++this.pids, { ...s, serial: s.id }).listen();
       a.holdNew = this.agyHoldNew;
@@ -289,7 +305,7 @@ export class FakeHolders implements HolderApi {
 
   /** Записи procs/, как они лежат на диске: живых держателей и тех, кого сняла перезагрузка. */
   files(): Array<Record<string, unknown>> {
-    return [...[...this.procs.values(), ...this.agys.values(), ...this.codexes.values()].map((p) => p.file), ...this.dead.values()];
+    return [...this.all().map((p) => p.file), ...this.dead.values()];
   }
 
   /** Записи procs/ глазами Host: сверены с договором и нынешней загрузкой тем же правилом, что у настоящих. */
@@ -302,18 +318,19 @@ export class FakeHolders implements HolderApi {
     // под тем же позывным уже мог встать новый процесс: уходит только сам вышедший
     if (this.agys.get(p.id) === p) this.agys.delete(p.id);
     else if (this.codexes.get(p.id) === p) this.codexes.delete(p.id);
+    else if (this.programs.get(p.id) === p) this.programs.delete(p.id);
     else if (this.procs.get(p.id) === p) this.procs.delete(p.id);
   }
 
   /** Процесс, оставшийся от прежнего Host: запись — под номером сессии стенда с этим позывным; old — у держателя прежнего протокола. */
-  async addProcess(id: string, o: { old?: boolean } = {}): Promise<FakeProc> {
-    const p = await new FakeProc(this, id, ++this.pids, { ...o, serial: serialOf(id) }).listen();
+  async addProcess(id: string): Promise<FakeProc> {
+    const p = await new FakeProc(this, id, ++this.pids, { serial: serialOf(id) }).listen();
     this.procs.set(id, p);
     return p;
   }
 
   async close(): Promise<void> {
-    for (const p of [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()]) await p.close();
+    for (const p of this.all()) await p.close();
     const x = this.stranger;
     this.stranger = null;
     if (x) {

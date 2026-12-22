@@ -34,6 +34,7 @@ const workerBundle = (root, part) => ({
   logLevel: "warning",
 });
 
+const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const esbuild = (root) => createRequire(path.join(root, "package.json"))("esbuild");
 
 /** Собранный код части и исходные файлы, которые в него вошли. */
@@ -47,14 +48,13 @@ export const inputs = async (root, part) => (await bundle(root, part)).inputs;
 
 /** Отпечатки частей машины: host — собранный Host (без номера сборки, с JS-частью SDK), proxy — собранный посредник, keeper — исходники Keeper. */
 export async function prints(root) {
-  const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
   return { host: sha((await bundle(root, "machines")).text), proxy: sha((await bundle(root, "proxy")).text), keeper: keeperPrint(root) };
 }
 
 /** Отпечаток машин: отпечатки частей и закрепление программ — смена версии программы тоже повод для выкладки. */
 export async function digest(root) {
   const p = await prints(root);
-  return crypto.createHash("sha256").update(JSON.stringify([p.host, p.proxy, p.keeper, pins(root).map((x) => [x.name, x.version, x.platform, x.hash])])).digest("hex");
+  return sha(JSON.stringify([p.host, p.proxy, p.keeper, pins(root).map((x) => [x.name, x.version, x.platform, x.hash])]));
 }
 
 function keeperPrint(root) {

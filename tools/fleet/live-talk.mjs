@@ -72,9 +72,11 @@ await check(async (t) => {
     await s.after(last(turn(answer("очередь"))));
   });
 
-  await stepTurn("ход со страницы: сессия записала файл", async () => {
+  await stepTurn("ход со страницы записал файл, следующий ход его переписал", async () => {
     await enter(turn(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "первый\n" }), answer("записан первый")));
-    await enter(turn(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "второй\n" }), answer("записан второй")));
+    // правку второго хода следующий шаг откатывает: она идёт после снимка файлов
+    await s.edit(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "второй\n" }), answer("записан второй"));
+    await t.wait("второе сообщение в ленте", () => page.locator(".feed-in .me").getByText("записан второй").first().isVisible());
     let text = "";
     await t.wait("второй ход записал файл на диск машины", async () => /второй/.test((text = (await s.file("page.txt")).trim())), () => "файл: " + JSON.stringify(text));
     return "файл: " + text;

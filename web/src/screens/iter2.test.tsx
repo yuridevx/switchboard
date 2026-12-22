@@ -240,6 +240,6 @@ describe("экраны второй итерации в отрисовке", () 
     expect(screen.getAllByRole("button", { name: "Перезапустить Host" }).length).toBe(Object.values(useFleet.getState().machines).filter((m) => m.online && m.kind !== "scripts").length);
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Закрепить машину" }).length).toBeGreaterThan(0));
-    expect(JSON.parse(localStorage.getItem("sb2.releases.view") ?? localStorage.getItem("releases.view") ?? "null") ?? "builds").toBe("builds");
+    expect(localStorage.getItem("sb2.ui.releases.view")).toBe('"builds"');
   });
 });
