@@ -4,6 +4,7 @@
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Env, type Outside } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import type { Errand } from "./errands.ts";
@@ -44,8 +45,9 @@ const SCHEMA = [
   // ящик: строка, которой нет в тикете, ждёт побудки. role — чей: имя роли, номер сессии; строка, которую сейчас везут машине, — в своём
   // ящике с меткой отправки (wake.ts). key — event:номер у события, имя у числа роли вне цели: новая строка числа заменяет прежнюю
   "CREATE TABLE IF NOT EXISTS pending (role TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (role, key))",
-  // о стоящем тикете держателю уже сказано: moved — каким тикет был тогда; тикет с тех пор менялся — напоминание можно повторить
-  "CREATE TABLE IF NOT EXISTS reminded (n INTEGER PRIMARY KEY, moved INTEGER NOT NULL)",
+  // кому о стоящем тикете уже сказано и когда: step — ступень очереди (stand.ts); тикет двигался позже at — счёт заново. n = 0 — последнее
+  // уведомление человеку о стоящем
+  "CREATE TABLE IF NOT EXISTS said (n INTEGER PRIMARY KEY, step INTEGER NOT NULL, at INTEGER NOT NULL)",
   // последний ответ проверки с расписанием о тикете: yes — «да» (тикет ещё держит другое ожидание), early — «рано», no — «нет»,
   // failed — команда не запустилась; lost — тоже, а последний её ответ — «рано»; rounds — сколько раз «нет» пришло за «рано»: круги правки
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, rounds INTEGER NOT NULL, PRIMARY KEY (n, name))",
@@ -107,16 +109,14 @@ export async function saved(env: Env, fleet: string, project: string): Promise<{
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Применённое определение проекта — и соседу по службам; не применено — отказ. */
-export async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
-  const got = await saved(env, fleet, project);
-  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
-  return got;
-}
-/** Применённое определение проекта; не применено — null. */
-export const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
+/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
+ *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
+const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
+/** Действующее определение проекта — и соседу по службам: применённое либо встроенное (row нет). Что применено и откуда, говорит только saved:
+ *  её спрашивают чтение определения и применение. */
+export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => (await saved(env, fleet, project)) ?? { def: builtIn(project) };
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
-export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => saved(env, fleet, project).catch((e: unknown) => {
+export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => applied(env, fleet, project).catch((e: unknown) => {
   if (!(e instanceof Refusal)) throw e;
   w.log.warn(lost, { module: NAME, fleet, project, ...data, ...errFields(e) });
   return null;
@@ -182,6 +182,15 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
     data: { ticket: idOf(p.project, t.n), board: is.board, state: is.state, by: e.by, ...(is.holder ? { holder: is.holder } : {}), ...(is.outcome ? { outcome: is.outcome } : {}), ...(is.fact ? { fact: is.fact } : {}), ...hot(is), ...e.data },
   })));
   return true;
+}
+
+/** Люди мастерской — кого зовут и кому говорят: список call определения, а не назван — все участники проекта. Участников называет запись
+ *  проекта в момент зова: кто из call проект покинул — того не зовут. */
+export async function peopleOf({ w, fleet, project, def }: Shop): Promise<string[]> {
+  const members = (await projects(w, fleet)).find((p) => p.id === project)?.members ?? [];
+  const gone = (def.call ?? []).filter((to) => !members.includes(to));
+  if (gone.length) w.log.warn("человек не позван", { module: NAME, fleet, project, to: gone.join(", "), why: "не участник проекта" });
+  return def.call ? def.call.filter((to) => members.includes(to)) : members;
 }
 
 /** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */

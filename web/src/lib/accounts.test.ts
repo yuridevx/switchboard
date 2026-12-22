@@ -1,5 +1,5 @@
 // Аккаунты и провайдеры: столбец из ключа и чисел машины, форма провайдера.
-import { CLAUDE, type Account, type KeyRow } from "@sb/protocol";
+import { CLAUDE, type KeyRow } from "@sb/protocol";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keyInput, pairsText, parsePairs } from "../screens/fleet/Accounts.tsx";
@@ -12,10 +12,9 @@ vi.hoisted(() => {
 });
 
 describe("аккаунты и провайдеры", () => {
-  const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
   const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: 1, tail: "…", ...o });
   it("аккаунт — один столбец с числами флота; негодный токен виден", () => {
-    const cols = columns([key("a@x.io"), key("b@x.io")], [acc("a@x.io", { limits: [{ name: "seven_day", used: 0.6, resets: 5 }] }), acc("b@x.io", { ok: false, why: "токен отозван" })]);
+    const cols = columns([key("a@x.io", { limits: [{ name: "seven_day", used: 0.6, resets: 5 }] }), key("b@x.io", { ok: false, why: "токен отозван" })]);
     expect(cols.map((c) => c.name)).toEqual(["a@x.io", "b@x.io"]);
     expect(cols[0].limits).toEqual([{ name: "seven_day", used: 0.6, resets: 5 }]);
     expect(cols[1]).toMatchObject({ ok: false, why: "токен отозван" });
@@ -53,32 +52,30 @@ describe("аккаунты и провайдеры", () => {
 
 describe("порядок и ключи", () => {
   const T = 1_800_000_000_000;
-  const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
   const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: T, tail: "…", ...o });
-  it("строки стоят в порядке ответа машины, а не ключей; ключ без ответа — за ними; негодный токен — в конце", () => {
-    // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина
+  it("строки стоят в порядке службы; негодный токен — в конце", () => {
+    // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает служба
     const week = (resets: number) => [{ name: "seven_day", used: 0.3, resets }];
-    const cols = columns([key("a@b.c"), key("b@b.c"), key("c@b.c"), key("d@b.c")], [acc("c@b.c", { ok: false, why: "Claude не принял токен", limits: week(T + 10) }), acc("b@b.c", { limits: week(T + 5000) }), acc("a@b.c", { limits: week(T + 1000) })]);
+    const cols = columns([key("c@b.c", { ok: false, why: "Claude не принял токен", limits: week(T + 10) }), key("b@b.c", { limits: week(T + 5000) }), key("a@b.c", { limits: week(T + 1000) }), key("d@b.c")]);
     expect(cols.map((c) => c.name)).toEqual(["b@b.c", "a@b.c", "d@b.c", "c@b.c"]);
   });
-  it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; срок, темп и «полон» — от машины", () => {
-    // чьё: код — строки экрана собирает columns из ключей и ответа машины
-    // срок и темп машина называет у окна недели аккаунта
+  it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; срок и темп — от службы", () => {
+    // чьё: код — строки экрана собирает columns из ключей флота
+    // срок и темп служба называет у окна недели аккаунта
     const limits = [{ name: "five_hour", used: 0.1 }, { name: "seven_day", used: 0.3, due: T + 5000, pace: 0.4 }];
-    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { limits }), acc("gone@b.c")]);
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } }, limits }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }]);
     expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, keep: false, limits }]);
     // метка «беречь Fable» и тариф — из записи ключа
-    expect(columns([key("p@b.c", { keep: true, tier: "5x" })], [acc("p@b.c")])[0]).toMatchObject({ keep: true, tier: "5x" });
+    expect(columns([key("p@b.c", { keep: true, tier: "5x" })])[0]).toMatchObject({ keep: true, tier: "5x" });
   });
 });
 
 describe("аккаунты: время замера и срок токена", () => {
   afterEach(cleanup);
   const T = 1_800_000_000_000;
-  const acc = (limits: Account["limits"]): Account => ({ name: "a@b.c", ok: true, limits });
-  it("числа аккаунта — от машины, которую спросил экран; срок токена — от ключа флота", () => {
-    const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 } as const;
-    const [c] = columns([key], [acc([{ name: "seven_day", used: 0.2, at: T }])]);
+  it("числа аккаунта и срок токена — из строки ключа флота", () => {
+    const key: KeyRow = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1, limits: [{ name: "seven_day", used: 0.2, at: T }] };
+    const [c] = columns([key]);
     expect(c.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
     expect(c.expires).toBe(T + 1);
   });

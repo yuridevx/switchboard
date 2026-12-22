@@ -47,11 +47,6 @@ export const CASES = [
     ev(40 * MIN, "give", "t2", "free"), ev(15 * MIN, "take", "t2", "taken"), ev(50 * MIN, "post", "t3", "free"), ev(10 * MIN, "take", "t3", "taken"),
   ], 25],
   ["take-time", { ...B, ...DAY }, [ev(HOUR, "post", "t1", "free")], null],
-  // стоит один: второй ждёт, третий взят недавно, у четвёртого свежая строка
-  ["stale-taken", { ...B, minutes: "60" }, [
-    ev(90 * MIN, "take", "t1", "taken"), ev(90 * MIN, "take", "t2", "taken", { waits: 1 }), ev(10 * MIN, "take", "t3", "taken"), ev(90 * MIN, "take", "t4", "taken"), ev(5 * MIN, "add", "t4", "taken"),
-  ], 1],
-  ["stale-taken", { ...B, minutes: "60" }, [], 0],
   // ждут двое, взятый и свободный: третий дождался, четвёртый закрыт, пятый на другой доске, шестой не ждал
   ["waiting", B, [
     ev(9 * MIN, "take", "t1", "taken", { waits: 2 }), ev(9 * MIN, "post", "t2", "free", { waits: 1 }), ev(9 * MIN, "take", "t3", "taken", { waits: 1 }), ev(8 * MIN, "fact", "t3", "taken"),
@@ -82,12 +77,6 @@ export const CASES = [
   ["self-closed", DAY, [], null],
   ["given", DAY, [ev(MIN, "give", "t1", "free"), ev(2 * MIN, "give", "t2", "free"), ev(30 * HOUR, "give", "t3", "free")], 2],
   ["given", DAY, [], 0],
-  // старший, который можно взять, — пять часов: девятичасовой ждёт, второй взят, третий отдан два часа назад
-  ["free-age", B, [
-    ev(5 * HOUR, "post", "t1", "free"), ev(9 * HOUR, "post", "t2", "free", { waits: 1 }), ev(8 * HOUR, "post", "t3", "free"), ev(7 * HOUR, "take", "t3", "taken"),
-    ev(8 * HOUR, "post", "t4", "free"), ev(7 * HOUR, "take", "t4", "taken"), ev(2 * HOUR, "give", "t4", "free"),
-  ], 5],
-  ["free-age", B, [], 0],
 ];
 
 /** Чего не сошлось: строки случаев кладутся в базу base под своими именами флота, каждая мера спрашивается своим текстом. measures — тексты по имени.

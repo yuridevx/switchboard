@@ -257,12 +257,38 @@ describe("поручение: конец хода", () => {
     expect(refused(await s.ask("board.turn", { project: "site", serial: serial(1) }, "klaptop", "@server"))).toBe("forbidden");
   });
 
-  it("поручение на доске человека — дело держателя: держит ссылающихся, человека не зовут, вопросом не закрывается", async () => {
+  // чьё: эталон 16 договора — дизайн, принятый по умолчанию: у владельца вето
+  it("эталон 16 · проект без своего определения: поручение проходит весь путь; поручившей нет — оно на доске «Задачи» без срока", async () => {
+    const { s } = await shop(undefined, [...WORKERS, session(SIDE, 4)]);
+    const give = async () => ((await act(s, SIDE, { do: "post", title: "Проверь счёт", ready: "сумма сходится", to: KID })).result as { id: string }).id;
+    const id = await give();
+    expect(notices(s)).toMatchObject([{ to: KID, kind: "task", ticket: id }]);
+    expect(await turn(s, 1)).toContain(id);
+    expect(refused(await act(s, KID, { do: "give", ticket: id, line: "сходится" }))).toBe("ok");
+    expect(notices(s)).toMatchObject([{ to: SIDE, kind: "result", ticket: id }]);
+    expect(refused(await act(s, SIDE, { do: "close", ticket: id, outcome: "done", line: "принято" }))).toBe("ok");
+    const left = await give();
+    // за уходящей — остаток: его читает панель
+    expect((await s.ask("panel.get", { project: "site" })).result).toMatchObject({ workers: [{ callsign: KID, tickets: [{ id: left }] }] });
+    set(s, SIDE, { state: "stopped" });
+    expect(refused(await act(s, KID, { do: "give", ticket: left, line: "не сходится на 3 $" }))).toBe("ok");
+    const t = await ticket(s, left);
+    expect([t.state, t.board, t.holder, t.asker]).toEqual(["free", "human", undefined, undefined]);
+  });
+
+  it("машина поручает от имени сессии; такой сессии нет — отказ называет её, тикета нет", async () => {
+    const s = await errands(), by = (asker: string) => s.ask("board.do", { project: "site", do: "post", board: "problems", title: "Проверь правку двери", ready: "готово", to: KID, asker }, "klaptop", "@laptop");
+    expect(await by("ghost@laptop")).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("сессии ghost@laptop в картине нет") });
+    expect(notices(s)).toEqual([]);
+    expect(await by(LEAD)).toMatchObject({ ok: true, result: { state: "taken" } });
+    expect(notices(s)).toMatchObject([{ to: KID, kind: "task", from: LEAD }]);
+  });
+
+  it("поручение на доске человека — дело держателя: держит ссылающихся, вопросом не закрывается", async () => {
     const s = await errands();
     busy(s, KID2);
     const id = await give(s, LEAD, KID, "Собрать варианты для владельца", { board: "human" }), next = await post(s, LEAD, "Выбрать цель", { links: [id] });
     expect((await ticket(s, next)).waits).toEqual([id]);
-    expect(s.seen.delivered.filter((f) => f.type === "reach.send")).toEqual([]);
     await s.ask("board.do", { do: "add", ticket: id, line: "посмотри и третий вариант" });
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: KID, asker: LEAD });
   });

@@ -38,11 +38,12 @@ const ids = (board: string) => [...document.querySelectorAll(`[data-board="${boa
 const controls = (el: Element) => el.querySelectorAll("button, input, textarea, select, [role=button], [role=switch], [role=checkbox]").length;
 
 beforeEach(async () => {
-  // часы теста стоят на полудне: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 12, 0, 0) });
+  // тест идёт в полдень: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска. Часы остаются часами теста: с настоящими
+  // таймерами ожидание длилось бы настоящую секунду, и на занятой машине её не хватало
+  vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
   await fleetUp();
 });
-afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.useRealTimers()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("«Мастерская»", () => {
   it("раздел показывает «Мастерскую» проекта", async () => {
@@ -61,7 +62,7 @@ describe("«Мастерская»", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>("switch", { name: "Пауза" }).checked).toBe(true));
     expect(document.querySelector(".fhead.paused")).toBeTruthy();
-    expect((await apiModule.api.call(workshopGet, { project: "arena" })).paused).toBe(true);
+    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toBe(true);
     fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
     await waitFor(() => expect(document.querySelector(".fhead.paused")).toBeNull());
   });
@@ -292,7 +293,7 @@ describe("«Мастерская»", () => {
     open("/workshop/arena/panel");
     await worker("coder-2@server");
     name = "door-coder";
-    await reads.invalidateQueries();
+    void reads.invalidateQueries();
     const row = await worker("door-coder@server");
     expect(row.querySelector("a[data-holder]")!.textContent).toBe("door-coder");
     expect(document.querySelector('.wlist [data-worker="coder-2@server"]')).toBeNull();
@@ -394,7 +395,7 @@ describe("«Мастерская»", () => {
     open("/workshop/arena/setup");
     await waitFor(() => expect(document.querySelectorAll(".wsetup [data-base]")).toHaveLength(3));
     gone = true;
-    await reads.invalidateQueries();
+    void reads.invalidateQueries();
     await waitFor(() => expect([...document.querySelectorAll(".wsetup [data-base]")].map((x) => x.getAttribute("data-base"))).toEqual(["game", "fleet"]));
   });
 

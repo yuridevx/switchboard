@@ -1,5 +1,5 @@
-// Перебор всех состояний поручения на правилах мастерской (errands.ts): тест берёт малые размеры, большие считают руками —
-// node --experimental-strip-types services/test/errands-model.ts 3 2
+// Перебор всех состояний поручения на правилах мастерской (errands.ts). Тест берёт малые размеры; 3 сессии и 2 поручения — 577 884
+// состояния — считают руками, вписав размер в workshop-errands.test.ts.
 import type { SessionRow } from "@sb/protocol";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, left, type Mine, pass, type Passed, returned, turnEnd, unfit } from "../src/modules/workshop/errands.ts";
 
@@ -89,9 +89,4 @@ export function explore(sessions: number, tickets: number, blind = false): { sta
     }
   }
   return { states: seen.size, dead };
-}
-
-if (process.argv[1]?.endsWith("errands-model.ts")) {
-  const [s = 3, t = 2] = process.argv.slice(2).map(Number), r = explore(s, t);
-  console.log(`${s} сессий, ${t} тикетов: состояний ${r.states}, тупиков ${r.dead.length}`, r.dead[0] ?? "");
 }

@@ -2,7 +2,7 @@
 // Тесты экрана «Флот → Ресурсы» на моке флота: виды «По пулам» и «Все ресурсы», что дано проектам, пулы и их общий остаток, строка ресурса
 // с полосами вида, индикатор окна, метка «беречь Fable», рычаги каналов, действия строки кнопками; рядом — «История» и «Провайдеры».
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { accountList, barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Account, type Channel } from "@sb/protocol";
+import { barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Channel, type KeyRow, type Limit } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -74,7 +74,6 @@ beforeEach(async () => {
   const extra = new Set(keys.filter((k) => isAccount(k.protocol) && !FEW.includes(k.name)).map((k) => k.name));
   apiModule.api.call = (async (def: any, input: any) => {
     const r: any = await real(def, input), few = (list: { name: string }[]) => list.filter((x) => !extra.has(x.name));
-    if (def === accountList) return { ...r, accounts: few(r.accounts) };
     if (def !== keysList) return r;
     return { ...r, keys: few(r.keys), pools: r.pools.map((p: { accounts: string[] }) => ({ ...p, accounts: p.accounts.filter((n) => !extra.has(n)) })) };
   }) as typeof apiModule.api.call;
@@ -238,9 +237,9 @@ describe("общий остаток пула", () => {
   it("8 · в заголовке пула — остаток по каждой полосе его ресурсов числом от тех же строк; ресурс без тарифа помечен", async () => {
     page();
     await drawn();
-    const [{ keys, pools }, { accounts }] = await waitFor(() => Promise.all([apiModule.api.call(keysList, {}), apiModule.api.call(accountList, {})]));
+    const { keys, pools } = await waitFor(() => apiModule.api.call(keysList, {}));
     for (const p of pools!) {
-      const want = poolLeft(columns(keys, accounts).filter((c) => p.accounts.includes(c.name)));
+      const want = poolLeft(columns(keys).filter((c) => p.accounts.includes(c.name)));
       const got = [...pool(p.name).querySelectorAll<HTMLElement>('[data-card="pool-left"] .rs-sum-one')].map((x) => [x.dataset.bar, x.querySelector("b")!.textContent]);
       expect(got).toEqual(want.map((x) => [x.name, `${Math.round(x.left! * 100)}%`]));
     }
@@ -287,8 +286,8 @@ describe("строка ресурса", () => {
     page();
     await drawn();
     await all();
-    const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
-    const week = (name: string) => accounts.find((a) => a.name === name)!.limits.find((l) => l.name === WEEK)!;
+    const { keys } = await waitFor(() => apiModule.api.call(keysList, {}));
+    const week = (name: string) => keys.find((k) => k.name === name)!.limits!.find((l) => l.name === WEEK)!;
     for (const n of ["yuri", "night", "work"]) expect(bar(res(E(n)), WEEK).querySelector(".rs-pct")!.textContent).toBe(`${Math.round(week(E(n)).used * 100)}%`);
     expect(bar(res(E("work")), WEEK).querySelector(".rs-when")!.textContent).toMatch(/^\d+д \d+ч$/);
     const five = (name: string, window = WEEK) => bar(res(name), window).querySelector<HTMLElement>(".rs-five")!;
@@ -304,9 +303,9 @@ describe("строка ресурса", () => {
   });
 
   /** Ответ службы с одним аккаунтом Claude, у которого названы числа недели. */
-  const one = (week: Partial<Account["limits"][number]>, more: Account["limits"] = []) => {
+  const one = (week: Partial<Limit>, more: Limit[] = []) => {
     const NOW = Date.now(), H = 3_600_000;
-    return remap("account.list", (r: { accounts: Account[] }) => ({ accounts: r.accounts.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used: 0.3, resets: NOW + 84 * H, due: NOW + 84 * H, pace: 0.5, ...week }, { name: FABLE, used: 0.4, resets: NOW + 84 * H }, ...more] })) }));
+    return remap("keys.list", (r: { keys: KeyRow[] }) => ({ ...r, keys: r.keys.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used: 0.3, resets: NOW + 84 * H, due: NOW + 84 * H, pace: 0.5, ...week }, { name: FABLE, used: 0.4, resets: NOW + 84 * H }, ...more] })) }));
   };
   const meter = (window: string) => bar(res(E("work")), window).querySelector<HTMLElement>(".mt")!;
   const style = (el: Element | null, prop: "left" | "width") => (el as HTMLElement | null)?.style[prop];
@@ -503,8 +502,8 @@ describe("строка ресурса", () => {
     await drawn();
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(screen.getByRole("button", { name: "Обновить лимиты" }));
-    await waitFor(() => expect(called(spy, accountList)).toHaveLength(2));
-    expect(called(spy, accountList)).toEqual([{ fresh: true }, {}]);
+    await waitFor(() => expect(called(spy, keysList)).toHaveLength(1));
+    expect(called(spy, keysFresh)).toEqual([{}]);
   });
 
   it("21 · не админу отметки проектов, пулы, «беречь», рычаги и «все сюда» недоступны; действий строки, нового пула и добавления аккаунта нет", async () => {

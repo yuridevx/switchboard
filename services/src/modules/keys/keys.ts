@@ -3,7 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { machineOf, newId, proxyFetch, proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
+import { claimsOf, machineOf, newId, proxyFetch, proxyWord, accountLimits, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysFresh, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
 import { relay, standing } from "../../machine.ts";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
@@ -282,14 +282,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
   }
 }
 /** Срок токена доступа — из него самого, мс. */
-function expiryOf(access: string): number | undefined {
-  try {
-    const exp = (JSON.parse(atob(access.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: unknown }).exp;
-    return typeof exp === "number" ? exp * 1000 : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const expiryOf = (access: string): number | undefined => { const { exp } = claimsOf(access); return typeof exp === "number" ? exp * 1000 : undefined; };
 
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }> };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
@@ -324,10 +317,10 @@ const keyOf = (d: Db, name: string, provider?: Protocol): Promise<Stored | null>
 /** Записать дополнения ключа целиком. */
 const putOpts = (name: string, opts: Opts): Op => ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify(opts)];
 const optsOf = (s: Stored): Opts => (s.opts ? (JSON.parse(s.opts) as Opts) : {});
-/** Свойства ключа наружу — и в список, и машине с токеном: адрес, настройки и окружение сессии. */
+/** Свойства ключа в списке: адрес, настройки и окружение сессии. */
 function extras(s: Stored) {
-  const o = optsOf(s);
-  return { ...(s.base ? { base: s.base } : {}), ...(o.settings ? { settings: o.settings } : {}), ...(o.env ? { env: o.env } : {}), ...(o.cache ? { cache: o.cache } : {}), ...(o.project ? { project: o.project } : {}) };
+  const { settings, env, cache, project } = optsOf(s);
+  return { ...(s.base ? { base: s.base } : {}), ...(settings ? { settings } : {}), ...(env ? { env } : {}), ...(cache ? { cache } : {}), ...(project ? { project } : {}) };
 }
 /** Вид аккаунта ключа; у ключа провайдера вида нет. */
 const kindOf = (provider: string): AccountKind | undefined => (isAccount(provider) ? provider : undefined);
@@ -346,6 +339,8 @@ function proxyOf(name: string, value: string): string {
 }
 /** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
 const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
+/** Куда и как машина ходит этим значением: адрес провайдера и прокси. */
+const away = (s: Stored) => ({ ...(s.base ? { base: s.base } : {}), ...egress(s) });
 /** Настройки аккаунта — только в список ключей; прокси — без имени и пароля. */
 const accountOf = (s: Stored) => {
   const o = optsOf(s);
@@ -363,10 +358,10 @@ async function ladder(d: Db): Promise<Ladder> {
   return (await seenAll(d)).ladder;
 }
 
-/** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
-async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
+/** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей. */
+async function seenAll(d: Db): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
-    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(WINDOWS_OF),
+    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
     d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
     d.all<Zero>("SELECT name, win, at FROM zeros"),
@@ -384,7 +379,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
       })),
     };
   }
-  return { accounts, ladder: ladderOf(accounts, routes.map(routeOf), pools.map(poolOf), Date.now()) };
+  return { rows, accounts, ladder: ladderOf(accounts, routes.map(routeOf), pools.map(poolOf), Date.now()) };
 }
 /** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));
@@ -601,25 +596,24 @@ catalogBy(async (env, w, fleet, name) => {
 export const keys: Module = {
   name: NAME,
   handlers: [
+    /** Аккаунты — в порядке траты: так их возьмёт новая сессия обычной модели проекта, которому даны все ресурсы, — то же сравнение, что у посредника
+     *  машины (orderAccounts над строками лестницы без отбора по проекту), без тёплых сессий: их знает только машина. Аккаунты без этого канала —
+     *  следом, по имени; за ними — ключи провайдеров. */
     handle(keysList, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const [rows, on, seen, routes, pools] = await Promise.all([
-        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
-        d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
-        d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
-      ]);
-      const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true as const } : {}) }));
+      const [{ rows, accounts, ladder: l }, on, credits] = await Promise.all([seenAll(d), sessionsOn(ctx), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
+      const turn = [...new Set([...orderAccounts(channelRungs(l, "other")), ...l.accounts.map((a) => a.name), ...rows.map((s) => s.name)])];
       return {
-        keys: rows.map((s) => {
-          const since = optsOf(s).since;
+        keys: rows.sort((x, y) => turn.indexOf(x.name) - turn.indexOf(y.name)).map((s) => {
+          const since = optsOf(s).since, a = accounts[s.name], left = credits.find((c) => c.name === s.name)?.balance;
           return {
             name: s.name, protocol: s.provider, at: s.at, tail: tailOf(s), ...extras(s), ...accountOf(s),
             ...(s.provider === CLAUDE && since ? { expires: since + TOKEN_MS } : {}), sessions: on.get(s.name)?.length ?? 0,
-            ...(kindOf(s.provider) && limitsOf(s.name).length ? { limits: limitsOf(s.name) } : {}),
+            ...(a ? { ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at) } : {}), ...(left === undefined ? {} : { credits: left }),
           };
         }),
-        ...(routes.length ? { routes: routes.map(routeOf) } : {}),
-        ...(pools.length ? { pools: pools.map(poolOf) } : {}),
+        ...(l.routes.length ? { routes: l.routes } : {}),
+        ...(l.pools?.length ? { pools: l.pools } : {}),
       };
     }),
 
@@ -763,38 +757,31 @@ export const keys: Module = {
       return {};
     }),
 
-    /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели проекта, которому даны все ресурсы, — то же сравнение, что у посредника
-     *  машины (orderAccounts над строками лестницы без отбора по проекту), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
-     *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново;
-     *  у аккаунта вида без пробы (PROBED) записи выбранных окон сняты — он снова в выборе, а выбывшему служба меняет вход обменом. */
-    handle(accountList, async (i, ctx) => {
+    /** Лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново; у аккаунта вида без пробы
+     *  (PROBED) записи выбранных окон сняты — он снова в выборе, а выбывшему служба меняет вход обменом. */
+    handle(keysFresh, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      if (i.fresh) {
-        // вид без пробы: запись «окно выбрано» отказом 429 машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
-        // следующий вызов сессии измерит окно сам, отказ 429 закроет аккаунт снова
-        const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
-        const freed = await d.all<{ name: string; win: string }>(`DELETE FROM windows WHERE used >= 1 AND over = 0 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
-        for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
-        // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
-        // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
-        // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
-        // отметка новой версии остаётся
-        const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
-        for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
-          try {
-            const tail = tailOf(s);
-            await renewed(ctx, s);
-            if ((await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", s.name, tail)).length) ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
-          } catch (e) {
-            ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
-          }
+      // вид без пробы: запись «окно выбрано» отказом 429 машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
+      // следующий вызов сессии измерит окно сам, отказ 429 закроет аккаунт снова
+      const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
+      const freed = await d.all<{ name: string; win: string }>(`DELETE FROM windows WHERE used >= 1 AND over = 0 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
+      for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
+      // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
+      // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
+      // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
+      // отметка новой версии остаётся
+      const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
+      for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
+        try {
+          const tail = tailOf(s);
+          await renewed(ctx, s);
+          if ((await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", s.name, tail)).length) ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
+        } catch (e) {
+          ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
         }
-        await changed(ctx, NAME, changedWhat("limits"), t);
       }
-      const [{ accounts, ladder: l }, credits] = await Promise.all([seenAll(d), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
-      const left = new Map(credits.map((c) => [c.name, c.balance]));
-      const first = orderAccounts(channelRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];
-      return { accounts: names.map((name) => { const a = accounts[name]!; return { name, kind: a.kind ?? CLAUDE, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at), ...(left.has(name) ? { credits: left.get(name)! } : {}) }; }) };
+      await changed(ctx, NAME, changedWhat("limits"), t);
+      return {};
     }),
 
     /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
@@ -865,9 +852,9 @@ export const keys: Module = {
       if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели`);
       if (hasLogin(s.provider)) {
         const login = await current(ctx, s, (work) => inTime(ctx, work, (sec) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${sec} с`)));
-        return { value: login.access, protocol: s.provider, until: askAgain(s, login), ...extras(s), ...egress(s) };
+        return { value: login.access, until: askAgain(s, login), ...away(s) };
       }
-      return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
+      return { value: s.value, ...away(s) };
     }),
 
     handle(keysModels, (i, ctx) => inTime(ctx, catalogOf(ctx, i.name), (s) => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${s} с`))),

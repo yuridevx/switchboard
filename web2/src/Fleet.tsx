@@ -1,5 +1,5 @@
 // Флот: чем он платит и на чём стоит — ресурсы с их окнами и машины. Только показывает: настройку меняет сессия по слову человека.
-import { type Account, accountList, barsOf, inTurn, isAccount, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
+import { barsOf, inTurn, isAccount, type KeyRow, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
 import { useState } from "react";
 import { useRead } from "./api.ts";
 import { machineOf, useFleet } from "./fleet.ts";
@@ -8,13 +8,13 @@ import { Ago, day, LampDot, span, useNow } from "./ui.tsx";
 const WEEK = 7 * 86_400_000;
 export function FleetPage() {
   const now = useNow(), [from] = useState(() => now - 86_400_000), f = useFleet();
-  const accounts = useRead(accountList, {}).data?.accounts ?? [], plan = useRead(strategyGet, { from, to: from + WEEK }).data?.accounts ?? [], keys = useRead(keysList, {}).data;
+  const keys = useRead(keysList, {}).data?.keys ?? [], plan = useRead(strategyGet, { from, to: from + WEEK }).data?.accounts ?? [];
   const machines = Object.values(f.machines).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   return (
     <div className="fleet">
       {KINDS.map((kind) => {
-        const mine = accounts.filter((a) => a.kind === kind);
-        return mine.length > 0 && <section key={kind}><h2>{KIND_WORD[kind]}</h2>{mine.map((a) => <Resource key={a.name} a={a} now={now} step={plan.find((p) => p.account === a.name)?.steps?.find((s) => s.at > now)} sessions={keys?.keys.find((k) => k.name === a.name)?.sessions} />)}</section>;
+        const mine = keys.filter((k) => k.protocol === kind);
+        return mine.length > 0 && <section key={kind}><h2>{KIND_WORD[kind]}</h2>{mine.map((a) => <Resource key={a.name} a={a} now={now} step={plan.find((p) => p.account === a.name)?.steps?.find((s) => s.at > now)} />)}</section>;
       })}
       <section>
         <h2>Машины</h2>
@@ -29,13 +29,13 @@ export function FleetPage() {
 
 /** Ресурс: полоса на каждое окно. Длина полосы — неделя окна; заливка — потрачено, отметка — сколько должно быть потрачено к этому часу:
  *  её называет служба, и только у недели; у окна без темпа отметки и недобора нет. */
-function Resource({ a, now, step, sessions }: { a: Account; now: number; step?: { at: number; tier: string }; sessions?: number }) {
+function Resource({ a, now, step }: { a: KeyRow; now: number; step?: { at: number; tier: string } }) {
   return (
-    <article className="resource" data-shut={!a.ok || undefined}>
+    <article className="resource" data-shut={a.ok === false || undefined}>
       <b>{resourceLabel(a.name)}</b>
-      <span className="meta">{[sessions && `сессий ${sessions}`, step && `${step.tier === "10x" ? "повысить до" : "купить"} ${step.tier} ${day(step.at)}`, a.why].filter(Boolean).join(" · ")}</span>
-      <div className="bars">{(isAccount(a.kind) ? barsOf(a.kind) : []).map((b) => {
-        const w = a.limits.find((l) => l.name === b.name), five = a.limits.find((l) => l.name === b.five), used = Math.min(1, w?.used ?? 0);
+      <span className="meta">{[a.sessions && `сессий ${a.sessions}`, step && `${step.tier === "10x" ? "повысить до" : "купить"} ${step.tier} ${day(step.at)}`, a.why].filter(Boolean).join(" · ")}</span>
+      <div className="bars">{(isAccount(a.protocol) ? barsOf(a.protocol) : []).map((b) => {
+        const w = a.limits?.find((l) => l.name === b.name), five = a.limits?.find((l) => l.name === b.five), used = Math.min(1, w?.used ?? 0);
         return (
           <div key={b.name} className="bar" data-full={used >= 1 || undefined} data-under={(w?.pace !== undefined && used < w.pace) || undefined} style={{ "--used": used, "--pace": w?.pace } as React.CSSProperties}>
             <span>{b.word}</span><i role="meter" aria-label={b.word} aria-valuenow={Math.round(used * 100)} aria-valuemin={0} aria-valuemax={100} /><b>{Math.round(used * 100)} %</b>

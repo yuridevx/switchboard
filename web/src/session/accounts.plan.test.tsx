@@ -50,7 +50,6 @@ describe("эталоны страницы «Аккаунты и модели»",
     setRow("site@laptop", { account: "work@example.com" });
     const s = useFleet.getState().sessions["site@laptop"];
     expect(s.spec.key).toBe(CLAUDE);
-    const spy = vi.spyOn(apiModule.api, "call");
     const { container } = page(<><Conversation callsign="site@laptop" /><aside aria-label="Панель сессии"><Inspector s={s} /></aside></>, "/work/site@laptop");
     await waitFor(() => expect(within(row()).getByLabelText("Модель").textContent).toContain("Fable 5.2"));
     const account = s.account!, short = account.slice(0, account.indexOf("@"));
@@ -60,8 +59,6 @@ describe("эталоны страницы «Аккаунты и модели»",
     }
     expect(container.querySelector("[data-limit], .meter, .vbar")).toBeNull();
     expect(screen.queryByRole("button", { name: /Очередь|Аккаунт|Сменить аккаунт/ })).toBeNull();
-    // аккаунты машины разговору не нужны: запроса account.list нет
-    expect(spy.mock.calls.some((c) => (c[0] as { name: string }).name === "account.list")).toBe(false);
   });
 
   it("2 · новая сессия, ряд под полем ввода, остановленная сессия — список моделей один и тот же", async () => {
