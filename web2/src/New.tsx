@@ -5,7 +5,8 @@ import { act } from "./api.ts";
 import { machineOf, type Room, useFleet } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { EffortSelect, ModelSelect } from "./Talk.tsx";
-import { Field, toast } from "./ui.tsx";
+import { toast } from "./toast.ts";
+import { Field } from "./ui.tsx";
 
 export function NewSession({ rooms }: { rooms: Room[] }) {
   const f = useFleet(), r = useRoute();

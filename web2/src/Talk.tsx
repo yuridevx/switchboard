@@ -5,7 +5,8 @@ import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { isBusy, lampOf, machineOf, nameOf, titleOf, useFleet, useSession } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { type Item, type Step, useMarkRead, useTalk } from "./talk.ts";
-import { Ago, Field, LampDot, modelWord, Prose, span, toast, useNow } from "./ui.tsx";
+import { toast } from "./toast.ts";
+import { Ago, Field, LampDot, modelWord, Prose, span, useNow } from "./ui.tsx";
 
 const draftKey = (c: string) => `sb2.draft.${c}`;
 const setDraft = (c: string, text: string) => (text ? localStorage.setItem(draftKey(c), text) : localStorage.removeItem(draftKey(c)));

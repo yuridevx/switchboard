@@ -1,7 +1,7 @@
 // Провод страницы: настоящий адрес флота или мок. Экраны разницы не знают.
 import { type Api, CallError, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type Transport } from "@sb/protocol";
 import { useEffect, useState } from "react";
-import { toast } from "./ui.tsx";
+import { toast } from "./toast.ts";
 
 const KEY = "sb2.key";
 /** Сборка для флота (VITE_FLEET=origin) ходит на адрес самой страницы; без него страница живёт на моке. */
