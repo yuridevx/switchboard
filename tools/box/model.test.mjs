@@ -172,6 +172,33 @@ test("язык Responses: субагента модель зовёт в его �
   }
 });
 
+// чьё: факт — коробка на Windows красная 22 дек. 2026 (прогон 51131634585): ввод посреди хода отпустил команду, двойник её не ждал, и ход кончился
+// раньше её начала. Настоящая модель отпущенную команду ждёт инструментом wait
+test("язык Responses: команду, отпущенную в фон, двойник ждёт, пока она не кончит, — это не шаг сценария; новый сценарий человека ожидание снимает", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const user = (text) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const tools = { type: "additional_tools", tools: [{ type: "namespace", name: "functions", tools: [{ type: "custom", name: "exec" }, { type: "function", name: "wait" }] }] };
+    const input = [tools, user(turn(tool("exec_command", { cmd: "echo 1" }), say("итог: {итог 1}")))];
+    const next = () => responses(port, { model: "gpt-6.3-astra", input });
+    const exec = await next();
+    assert.equal(exec.name, "exec");
+    input.push(exec, { type: "custom_tool_call_output", call_id: exec.call_id, output: [{ type: "input_text", text: "Script running with cell ID 3\nWall time 0.0 seconds\nOutput:\n" }] }, user("ещё слово"));
+    const wait = await next();
+    assert.deepEqual([wait.type, wait.namespace, wait.name, JSON.parse(wait.arguments)], ["function_call", "functions", "wait", { cell_id: "3" }]);
+    const waited = (text, w) => [w, { type: "function_call_output", call_id: w.call_id, output: text }];
+    input.push(...waited("Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n", wait));
+    const again = await next();
+    assert.equal(again.name, "wait");
+    assert.equal((await responses(port, { model: "gpt-6.3-astra", input: [...input, user(turn(say("новое")))] })).content[0].text, "новое");
+    input.push(...waited("Script completed\nOutput:\n1", again));
+    assert.equal((await next()).content[0].text, "итог: Script completed\nOutput:\n1");
+  } finally {
+    server.close();
+  }
+});
+
 // чьё: дизайн «Размышление в истории» — число называют все три провайдера, текст Claude и OpenAI отдают только по просьбе
 test("размышление на задаче проверки: число токенов — всегда, текст у Claude и OpenAI — по просьбе, у Antigravity — сам; на прочих ходах размышления нет", async () => {
   const server = await serve(0);

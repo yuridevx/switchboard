@@ -18,6 +18,9 @@ const NAMED = {
   codex: { key: "chatgpt", model: "gpt-5.5", account: { name: "chatgpt/c1@example.com", protocol: "chatgpt" } },
 } as const;
 
+/** модель Codex с режимом кода: инструменты она зовёт через exec */
+const CODED = "gpt-6.3-astra";
+
 let st: Stand | undefined, prog: Awaited<ReturnType<typeof program>> | undefined;
 afterEach(async () => {
   await st?.stop();
@@ -34,16 +37,16 @@ const called = () => until(() => records("out").some((r) => r.parts.some((p: any
 async function host(h: Harness, home: string, o: { holders: FakeHolders; proxy: FakeProxy }): Promise<void> {
   st = await stand({ home, ...o, modules: [chat(), model()], start: false });
   st.services.handlers["keys.list"] = () => ({ keys: [{ ...NAMED[h].account, at: 1, tail: "tail" }] });
-  st.services.handlers["keys.models"] = () => ({ models: [{ id: NAMED[h].model, window: 272_000 }] });
+  st.services.handlers["keys.models"] = () => ({ models: [NAMED[h].model, CODED].map((id) => ({ id, window: 272_000 })) });
   await st.kernel.start();
   prog!.started();
 }
-async function open(h: Harness, name: string, mode?: string): Promise<void> {
+async function open(h: Harness, name: string, mode?: string, model: string = NAMED[h].model): Promise<void> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), holders = new FakeHolders(), proxy = new FakeProxy();
   prog = await program(h, name, home, holders, RECORD);
   if (prog.door) proxy.door = prog.door;
   await host(h, home, { holders, proxy });
-  await st!.open("site", { key: NAMED[h].key, model: NAMED[h].model, ...(mode ? { mode } : {}) });
+  await st!.open("site", { key: NAMED[h].key, model, ...(mode ? { mode } : {}) });
 }
 async function swap(h: Harness): Promise<void> {
   const { home, holders, proxy, kernel } = st!;
@@ -154,6 +157,19 @@ describe.each(["agy", "codex"] as const)("настоящая программа 
     expect(lives.slice(cut).filter((l) => l.t === "delta" && l.part === "text").map((l) => l.text).join("")).toBe(last.replace(" ‖ ", ""));
     // счёт — по разу на вызов: Codex повторяет прежний за оборванным, agy называет один на ход
     expect(records("out").filter((r) => r.usage)).toHaveLength(h === "codex" ? 2 : 1);
+  }, LIMIT);
+
+  // ввод посреди хода отпускает команду Codex в фон, и модель ждёт её сама (wait): этого вызова клиенту не называют — команда остаётся командой хода
+  if (h === "codex") it("ввод посреди команды: ход её дожидается, вызов и итог — до ответа", async () => {
+    await open(h, "steer", undefined, CODED);
+    const lives: any[] = [], tell = s().tell;
+    s().tell = function (this: unknown, l: any) { return l.t === "task" && lives.push(l), tell.call(this as never, l); } as typeof tell;
+    await ask("sleep 4; echo 1", "готово {итог 1}");
+    await called();
+    expect((await st!.request("message", { to: CS, text: "и поскорее" }, PULT)).ok).toBe(true);
+    await over();
+    expect((await same(h)).text).toContain("1\n");
+    expect(lives.map((l) => [l.bg, l.end])).toEqual([[false, undefined], [undefined, "done"]]);
   }, LIMIT);
 
   it("подмена Host посреди команды", async () => {

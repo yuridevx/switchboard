@@ -157,10 +157,31 @@ function reply(res, body, account) {
   res.end();
 }
 
+/** Ячейка exec, которую Codex отпустил раньше её конца: вывод назовёт инструмент wait. Отпускает её время или ввод посреди хода — и тогда ход
+ *  кончается, хоть команда ещё не началась (проба 22 дек. 2026, 0.179.0-2). Настоящая модель такую ячейку ждёт — двойник тоже. */
+const cellOf = (it) => /^Script running with cell ID (\S+)/.exec(said(it.output))?.[1];
+const said = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("\n"));
+/** Ожидание ячейки — часть её вызова, а не шаг сценария: итог wait встаёт итогом exec. */
+function settled(input) {
+  const cells = new Map(), waits = new Map();
+  return input.flatMap((it) => {
+    if (it.type === "function_call" && it.name === "wait") return waits.set(it.call_id, cells.get(String(JSON.parse(it.arguments).cell_id))), [];
+    const head = waits.get(it.call_id);
+    if (head) return (head.output = it.output), [];
+    if (it.type !== "custom_tool_call_output") return [it];
+    const own = { ...it };
+    return cells.set(cellOf(it), own), [own];
+  });
+}
+/** Ячейка, которую ход ещё ждёт: новый сценарий человека ожидание снимает. */
+function pending(input) {
+  const at = input.findLastIndex((it) => it.type === "custom_tool_call_output");
+  return at < 0 || input.slice(at).some((it) => it.type === "message" && parse(said(it.content))) ? undefined : cellOf(input[at]);
+}
+
 /** Запрос OpenAI Responses → вид Anthropic: сообщения, вызовы инструментов и их итоги — по одному на элемент input. */
 function fromResponses(body) {
-  const said = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("\n"));
-  const messages = (body.input ?? []).flatMap((it) =>
+  const messages = settled(body.input ?? []).flatMap((it) =>
     // части сообщения — отдельными блоками: вложение, которое Codex несёт в одном сообщении со словами человека, — свой блок контекста
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: typeof it.content === "string" ? [{ type: "text", text: it.content }] : (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? "" })) }]
     // задание субагенту и слова агентов друг другу: Codex несёт их своим элементом, сам текст — в поле encrypted_content (проба 22 дек. 2026, 0.179.0-2)
@@ -197,7 +218,8 @@ function replyResponses(res, body) {
   // повтор оборванного вызова: готовое сообщение ответа стоит в конце ввода — отвечает двойник на то же, что и до обрыва
   const again = body.input?.at(-1)?.role === "assistant";
   const asked = fromResponses(again ? { ...body, input: body.input.slice(0, -1) } : body), thought = thinks(asked);
-  let b = answer(asked).content[0];
+  const cell = pending(settled(body.input ?? []));
+  let b = cell ? { type: "tool_use", id: `toolu_box_${Date.now().toString(36)}`, name: "wait", input: { cell_id: cell } } : answer(asked).content[0];
   const [first, second] = b.type === "text" ? b.text.split(PAIR) : [];
   if (again && second !== undefined) b = { ...b, text: second };
   const id = "resp_box_" + Date.now().toString(36);

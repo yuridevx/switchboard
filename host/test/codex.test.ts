@@ -1175,6 +1175,31 @@ describe("движок Codex: действия над разговором", () 
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
   });
 
+  // чьё: договор живого куска — фоновую работу страница показывает строкой; порядок строк — проба 22 дек. 2026, 0.179.0-2: ввод посреди хода
+  // отпускает команду, которая ещё не началась, модель её не ждёт — item/started приходит за turn/completed
+  it("команда Codex началась за концом хода: она в фоне сразу, вызов и итог — по записи, следующий ход кончается своими словами", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), lives: Array<Record<string, unknown>> = [];
+    s.tell = ((tell) => function (this: unknown, l: Record<string, unknown>) { if (l.t === "task") lives.push(l); return tell.call(this, l as never); })(s.tell);
+    await say("прогони тесты", 1);
+    cx.say("запустил");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    cx.run("c1", "npm test");
+    await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");
+    expect(lives).toMatchObject([{ t: "task", id: "c1", title: "npm test", bg: true }]);
+    cx.ran("c1", "npm test", "ok\n");
+    await until(() => !s.rec.tasks, "работа кончена");
+    await say("что вышло?", 2);
+    cx.say("зелёные");
+    cx.end();
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 2, "второй ход кончился");
+    expect(st!.talk().map((r) => [r.kind, r.kind === "out" ? r.parts[0]?.t : r.kind === "tool" ? r.id : (r as { text?: string }).text])).toEqual([
+      ["in", "прогони тесты"], ["out", "text"], ["end", "запустил"], ["out", "call"], ["tool", "c1"], ["in", "что вышло?"], ["out", "text"], ["end", "зелёные"],
+    ]);
+  });
+
   // чьё: закреплено «Одно действие — три харнеса» — прерывание; факт — проба 22 дек. 2026, 0.179.0-2: turn/interrupt команду хода не снимает
   it.each([["тот же Host", false], ["после подмены Host", true]])("«прервать» у Codex снимает команды, которых ждал ход, и опрошенную тоже; уведённая в фон идёт дальше: %s", async (_name, swapped) => {
     await fleet();
