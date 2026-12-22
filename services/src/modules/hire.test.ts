@@ -238,6 +238,28 @@ describe("сон и подъём", () => {
     expect(w.got).toMatchObject([{ type: "notice", to: "boss@laptop", kind: "news", text: expect.stringContaining("задача не доставлена: доска закрыта") }]);
   });
 
+  // чьё: просьба code-front — страница видит, что сессию открывают, и почему не открыли
+  it("место на одну работу: позывной в opens до ответа Host; отказал — компьютер убран, у заказа причина; у машины с именем — как была", async () => {
+    const w = await world(), answer = w.s.state.answer, open = (to: string) => w.s.ask("session.open", { to: "@" + to, spec: { name: "site", cwd: "~", key: "k", model: "нет такой" } }, "klaptop", "boss@laptop");
+    w.row("boss@laptop");
+    const { name } = (await w.s.ask("hire.order", { driver: "cloud" }, "klaptop", "boss@laptop")).result as { name: string };
+    await w.order({ name: "box" });
+    let during: unknown;
+    w.s.state.answer = (f) => (f.type === "session.open" && w.machine(String(f.to).slice(1))!.online ? fail(f.id!, "no_model", "модели нет") : answer(f));
+    const { platform } = w.s, deliver = platform.deliver.bind(platform);
+    platform.deliver = async (fleet, f) => { if (f.type === "session.open" && f.to === "@" + name) during = (await w.get()).orders.find((o) => o.name === name); return deliver(fleet, f); };
+    for (const to of [name, "box"]) { await open(to); w.join(to); }
+    await w.tick();
+    expect(during).toMatchObject({ opens: [`site@${name}`] });
+    const orders = (await w.get()).orders, of = (n: string) => orders.find((o) => o.name === n)!;
+    expect(of(name)).toMatchObject({ state: "asleep", why: expect.stringContaining("сессия не открылась: no_model — модели нет") });
+    expect(of(name)).not.toHaveProperty("opens");
+    expect(of("box").state).toBe("up");
+    expect(w.did()).toEqual([`create ${name}`, "create box", `destroy ${name}`]);
+    // открывшая и заказавшая — одна: о месте одно слово, об имени — своё
+    expect(w.got.filter((f) => f.type === "notice")).toHaveLength(2);
+  });
+
   // чьё: эталон 14; занятость сессии считает Host — его слово решает
   it("14 · идёт скрипт или сессия занята — компьютер не засыпает и спрашивается через час; не сохранился — не уничтожен", async () => {
     const w = await world();
