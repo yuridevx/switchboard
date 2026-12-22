@@ -329,6 +329,44 @@ describe("перевод разговора между харнесами", () =
     expect(s.rec.spec).toMatchObject(GEMINI);
     expect(st!.agy(CS).of("session/new")).toHaveLength(1);
   });
+
+  // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины» («ждёт конца хода и фоновых работ»); факт дев-флота 22 дек. — смена
+  // у свободной сессии сняла фоновую команду, 4 из 4
+  it("ход кончен, фоновая команда идёт: перевод ждёт её конца, процесс до тех пор тот же; кончилась — перевод случается сам", async () => {
+    await fleet();
+    const { s, proc } = await st!.open("site", CLAUDE);
+    await told("Запусти сборку");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "сборка", task_type: "local_bash", is_backgrounded: true });
+    await st!.turn(CS, [answer("a1", [{ type: "text", text: "Запустила" }])]);
+    await until(() => s.state === "idle" && s.rec.tasks?.length === 1, "ход кончен, команда идёт");
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: [] } });
+    expect([...(r.result as { later: string[] }).later].sort()).toEqual(["key", "model"]);
+    await proc.settle();
+    expect([proc.alive, shut(), st!.holders.agys.has(CS), s.rec.spec.key]).toEqual([true, 0, false, CLAUDE.key]);
+    proc.send({ type: "system", subtype: "task_notification", task_id: "c1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец команды принят");
+    // модель на итог команды не ответила за ступень — перевод идёт
+    st!.clock.advance(30_000);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод после фоновой команды");
+    expect(s.rec.spec).toMatchObject(GEMINI);
+  });
+
+  // чьё: факт прода 13 и 20 дек. — сессию убрали и открыли заново, пока перевод ждал конца хода: строка сбоя harness_move, три раза
+  it("сессию убрали, пока перевод ждал конца хода: перевод снят, ошибки в журнале нет, сессия с тем же именем его не получает", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await told("Долгая задача");
+    st!.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+    expect((await st!.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    const { s: next } = await st!.open("site", CLAUDE);
+    await st!.settle(CS);
+    expect([next.rec.spec.key, next.rec.after, st!.holders.agys.has(CS)]).toEqual([CLAUDE.key, undefined, false]);
+    expect(st!.journal().filter((l) => l.level === "error")).toEqual([]);
+  });
 });
 
 describe("эталон 27 «Открытие досылает очередь»: прошлое — с машины и из истории флота", () => {

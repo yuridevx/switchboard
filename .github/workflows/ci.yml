@@ -8,13 +8,15 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # train/** — поезд: свежий main и готовые запросы одной веткой. Проверка та же, что у main, вместе с коробкой Windows;
+    # зелёная вершина становится main без слияния
+    branches: [main, "train/**"]
   pull_request:
 
 # раннеров на всех не хватает: прогон устаревшего коммита запроса занимал бы их зря. На main идёт один прогон и ждёт один, самый свежий:
 # идущий доходит до конца, а ждавшего прежде GitHub снимает — его слияния проверит свежий: части там не выбираются
 concurrency:
-  group: ci-${{ github.event.pull_request.number || 'main' }}
+  group: ci-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

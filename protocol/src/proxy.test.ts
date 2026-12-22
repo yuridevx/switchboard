@@ -10,11 +10,11 @@ const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude", win
 const session = { serial: S, callsign: "site@laptop", project: "site", harness: "claude", pair, seat: { account: A, at: 5 } };
 const takes = (schema: { safeParse(v: unknown): { success: boolean } }, v: unknown) => schema.safeParse(v).success;
 
-describe("канал Host ↔ посредник: семь сообщений", () => {
-  it("имена договора: четыре запроса посреднику и три его кадра, хозяин — proxy; лестница — запрос службы ключей только машине", () => {
+describe("канал Host ↔ посредник: восемь сообщений", () => {
+  it("имена договора: пять запросов посреднику и три его кадра, хозяин — proxy; лестница — запрос службы ключей только машине", () => {
     const own = contract.all().filter((d) => d.owner === "proxy");
     expect(own.map((d) => [d.name, d.kind]).sort()).toEqual([
-      ["proxy.called", "frame"], ["proxy.changed", "request"], ["proxy.probe", "frame"], ["proxy.run", "request"], ["proxy.seat", "frame"], ["proxy.secret", "request"], ["proxy.sessions", "request"],
+      ["proxy.called", "frame"], ["proxy.changed", "request"], ["proxy.fetch", "request"], ["proxy.probe", "frame"], ["proxy.run", "request"], ["proxy.seat", "frame"], ["proxy.secret", "request"], ["proxy.sessions", "request"],
     ]);
     for (const d of own) if (d.kind === "request") expect([d.name, d.target, d.tool]).toEqual([d.name, "proxy", undefined]);
     expect(keysLadder).toMatchObject({ owner: "keys", target: "service", machineOnly: true });

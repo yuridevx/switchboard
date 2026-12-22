@@ -136,8 +136,8 @@ await check(async (t: any) => {
   });
 
   // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: обмен токена и каталог
-  // служба ключей ведёт через прокси аккаунта сама. Шаг идёт только у двойников коробки: настоящему аккаунту прокси не меняем
-  if (KIND === GEMINI && twin && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("служба ключей через прокси аккаунта: обмен токена и каталог Antigravity идут через SOCKS5-прокси аккаунта — в журнале прокси два соединения службы", async () => {
+  // служба ключей ведёт через прокси аккаунта — просьбой машине. Шаг идёт только у двойников коробки: настоящему аккаунту прокси не меняем
+  if (KIND === GEMINI && twin && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("служба ключей через прокси аккаунта: обмен токена и каталог Antigravity идут через SOCKS5-прокси аккаунта, исполняет машина — в журнале прокси два запроса службы", async () => {
     /** запросы службы ключей в журнале двойника прокси: обмен входа и каталог; запросы машины — другие (вызовы модели, квота) */
     const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).ask as string | undefined) : []).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
     for (const name of real) {
@@ -154,7 +154,7 @@ await check(async (t: any) => {
     if (!models.length) throw new Failed("каталог Antigravity через прокси пуст");
     const got = asks().slice(was);
     if (got.length !== 2 || got[0] !== "POST /token" || got[1] !== "POST /v1internal:fetchAvailableModels") throw new Failed("запросы службы ключей в журнале прокси: " + JSON.stringify(got));
-    return `обмен принят, каталог — моделей ${models.length}; соединений службы через прокси ${got.length}: ${got.join(", ")}`;
+    return `обмен принят, каталог — моделей ${models.length}; запросов службы через прокси ${got.length}: ${got.join(", ")}`;
   });
 
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {

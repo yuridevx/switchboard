@@ -1,6 +1,6 @@
 // Экран сессии со знаком «с новым процессом» — на настоящем коде и моке флота: 4 снимка (1280 и 390, светлая и тёмная)
 // и сценарий жестов мышью и пальцем на обоих размерах: открыть инспектор, сменить папку сессии — знак встаёт у поля
-// «Папка» из строки сессии, сессия остаётся свободной: перезапуска нет. node shots/session-waits.mjs
+// «Папка» из строки сессии, в «Обзоре» и у кнопки перезапуска, сессия остаётся свободной: перезапуска нет. node shots/session-waits.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,11 +44,18 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       await dir.press("Enter");
       await page.getByText(SIGN, { exact: true }).first().waitFor({ timeout: 4000 });
       check((await page.getByText(SIGN, { exact: true }).count()) === 1, `${tag}: знак не один`);
+      // «Обзор» называет, что встанет с новым процессом
+      check((await page.locator("dt", { hasText: "С новым процессом" }).locator("+ dd").textContent()) === "папка", `${tag}: в «Обзоре» не названо, что встанет`);
       check((await page.getByRole("textbox", { name: /^Папка/ }).inputValue()) === "~/projects/docs-next", `${tag}: папка в поле не новая`);
       // сессия не перезапущена: в шапке она по-прежнему свободна
       check((await page.getByText("docs@laptop · свободна").count()) > 0, `${tag}: сессия не «свободна» после правки`);
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(out, `session-waits.${w}.${scheme}.png`) }); shots++;
+      // на телефоне «Обзор» закрывает разговор: кнопка — под ним
+      if (size === "narrow") { await page.getByRole("button", { name: "Назад" }).last().tap(); gestures.touch++; }
+      const again = page.getByRole("button", { name: "Перезапустить сессию" });
+      await again.waitFor();
+      check((await again.locator(".after-turn").count()) === 1, `${tag}: у кнопки перезапуска знака нет`);
     } catch (e) {
       problems.push(`${tag}: ${e.message.split("\n")[0]}`);
     }

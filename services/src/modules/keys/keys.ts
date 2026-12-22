@@ -3,8 +3,8 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
+import { machineOf, newId, proxyFetch, proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
+import { relay, standing } from "../../machine.ts";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -53,11 +53,11 @@ const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at,
 /** Токен `claude setup-token` действует год. */
 const TOKEN_MS = 365 * 24 * 3_600_000;
 const ANTHROPIC = "https://api.anthropic.com";
-/** Срок ответа провайдера о каталоге. */
-const CATALOG_MS = 15_000;
-/** Через сколько служба отвечает о каталоге отказом, если провайдер молчит: раньше, чем машина перестаёт ждать службы (READ_MS), — иначе
- *  человек видит «службы не ответили», а не того, кто молчит (дев-флот 22 дек. 2026, GitHub и Google). Сам запрос идёт до своего срока. */
-const CATALOG_SAY_MS = READ_MS - 2_000;
+/** Срок выхода к провайдеру — на всё вместе с телом ответа, а у аккаунта с прокси — и с просьбой машине. */
+const OUT_MS = 15_000;
+/** Через сколько служба отвечает отказом, если провайдер молчит: раньше, чем машина перестаёт ждать службы (READ_MS), — иначе человек видит
+ *  «службы не ответили», а не того, кто молчит (дев-флот 22 дек. 2026, GitHub и Google). Сам запрос идёт до своего срока. */
+const SAY_MS = READ_MS - 2_000;
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
 const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google" };
 
@@ -69,8 +69,6 @@ const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
 /** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
 const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
-/** Срок обмена токена: короче, чем машина ждёт ответ служб. */
-const EXCHANGE_MS = 8_000;
 /** Токен доступа меняется за сутки до своего срока: вызов, начатый на прежнем, успевает кончиться. */
 const AHEAD_MS = 24 * 3_600_000;
 
@@ -98,13 +96,29 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
   throw new Refusal("bad_input", `${name}: значение аккаунта Antigravity — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
 }
 
-/** Что нужно выходу к провайдеру: записи ключей, сеть, журнал и «после ответа» — строка истории о выходе. Есть и у запроса, и у работы вне запроса. */
-type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "log" | "after">;
+/** Что нужно выходу к провайдеру: записи ключей, сеть, платформа, журнал и «после ответа» — строка истории о выходе. Есть и у запроса, и у работы
+ *  вне запроса: спросившего и следа у неё нет. */
+type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "log" | "after"> & Partial<Pick<Ctx, "who" | "trace">>;
+type Ask = { method?: string; headers?: Record<string, string>; body?: string };
+
+/** Запрос через прокси аккаунта исполняет машина (proxy.fetch): спросившая, иначе та, что дольше всех на связи. Сама служба через прокси не ходит:
+ *  среда Cloudflare не даёт назвать провайдеру его имя. */
+async function viaMachine(ctx: Out, proxy: string, url: string, { method = "GET", headers = {}, body }: Ask): Promise<Response> {
+  const mine = ctx.who && machineOf(ctx.who.addr);
+  const to = await standing(ctx, ctx.fleet, (m) => m === mine, `через прокси ${proxyWord(proxy)}: нет машины на связи, а через прокси ходит она`);
+  const r = proxyFetch.output.parse(await relay(ctx, ctx.fleet, ctx.trace ?? newId("t"), `.${NAME}`, { url, method, headers, ...(body === undefined ? {} : { body }), proxy, type: proxyFetch.name, to }));
+  return new Response(r.body || null, { status: r.status });
+}
+/** Ответ спросившему не позже SAY_MS, даже когда провайдер молчит. Работа доживает и после отказа: опоздавший обмен всё равно запишет новый вход. */
+function inTime<T>(ctx: Ctx, work: Promise<T>, no: (s: number) => Refusal): Promise<T> {
+  ctx.after(work.then(() => {}, () => {}));
+  return within(work, SAY_MS, () => no(SAY_MS / 1000));
+}
 
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
- *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё
- *  вместе с телом: ответ отдаётся прочитанным, замолчавший посреди него — та же ошибка, что не ответивший. */
-async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
+ *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую.
+ *  Ответ отдаётся прочитанным: замолчавший посреди него — та же ошибка, что не ответивший. */
+async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: Ask): Promise<Response> {
   // строка истории флота о выходе аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
   // Удачный каталог напрямую строки не пишет: каталог спрашивают на каждый запрос моделей, и такая строка ничего не сообщает.
   // Пишется после ответа: ответ провайдера записи не ждёт — задержка базы истории обмен токена не срывает (новый токен уже выдан)
@@ -115,12 +129,14 @@ async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalo
       .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) })));
   };
   try {
-    const res = proxy ? await viaProxy(proxy, { url, ...ask }, ms).then((r) => new Response(r.body || null, { status: r.status })) : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) }).then(async (r) => new Response((await r.text()) || null, { status: r.status }));
+    const res = proxy ? await within(viaMachine(ctx, proxy, url, ask), OUT_MS, `через прокси ${proxyWord(proxy)}: машина не ответила за ${OUT_MS / 1000} с`)
+      : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(OUT_MS) }).then(async (r) => new Response((await r.text()) || null, { status: r.status }));
     told({ status: res.status });
     return res;
   } catch (e) {
-    told({ why: e instanceof Error ? e.message : String(e) });
-    throw e;
+    const why = (e instanceof Refusal && e.why) || errFields(e).why;
+    told({ why });
+    throw new Error(why);
   }
 }
 
@@ -131,7 +147,7 @@ async function exchangeGoogle(ctx: Out, name: string, login: { refresh: string; 
     res = await out(ctx, { account: name, what: "exchange" }, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: login.client ?? "", client_secret: login.secret ?? "", grant_type: "refresh_token", refresh_token: login.refresh }).toString(),
-    }, EXCHANGE_MS);
+    });
   } catch (e) {
     throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -187,7 +203,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
   try {
     res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
       method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
-    }, CATALOG_MS);
+    });
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
@@ -236,7 +252,7 @@ async function exchange(ctx: Out, name: string, refresh: string, base: string | 
     res = await out(ctx, { account: name, what: "exchange" }, proxy, own ? `${own}/oauth/token` : OPENAI_TOKEN, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }),
-    }, EXCHANGE_MS);
+    });
   } catch (e) {
     throw new Refusal("upstream", `вход ChatGPT ${name}: сервер входа OpenAI не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -261,7 +277,7 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   let res: Response, text: string;
   const own = ownGpt(base);
   try {
-    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CATALOG_MS) });
+    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(OUT_MS) });
     // срок — на файл целиком: оборванный на середине — то же молчание, а не файл без списка
     text = await res.text();
   } catch (e) {
@@ -509,7 +525,7 @@ async function catalog(ctx: Out, base: string, headers: Record<string, string>, 
   const root = base.replace(/\/+$/, "");
   let res: Response;
   try {
-    res = await out(ctx, { ...(account ? { account: account.name } : {}), what: "catalog" }, account?.proxy, `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } }, CATALOG_MS);
+    res = await out(ctx, { ...(account ? { account: account.name } : {}), what: "catalog" }, account?.proxy, `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } });
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
@@ -562,7 +578,7 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
 catalogBy(async (env, w, fleet, name) => {
   const later: Promise<unknown>[] = [];
   try {
-    return (await catalogOf({ env, fleet, fetch: w.fetch, log: w.log, after: (work) => void later.push(work) }, name)).models;
+    return (await catalogOf({ env, fleet, fetch: w.fetch, platform: w.platform, log: w.log, after: (work) => void later.push(work) }, name)).models;
   } finally {
     await Promise.all(later);
   }
@@ -833,6 +849,7 @@ export const keys: Module = {
 
     handle(keysValue, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
+      const late = (s: number) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${s} с`);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
       // пароль базы читают только службы: машине он не нужен
@@ -841,22 +858,17 @@ export const keys: Module = {
         let login = loginOf(s);
         // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
         if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
-          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh, s.base, egress(s).proxy));
+          login = await inTime(ctx, exchange(ctx, s.name, login.refresh, s.base, egress(s).proxy).then((next) => saveLogin(d, s, next)), late);
         }
         return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s), ...egress(s) };
       }
       if (s.provider === GEMINI) {
-        const login = await googleToken(ctx, s);
+        const login = await inTime(ctx, googleToken(ctx, s), late);
         return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s), ...egress(s) };
       }
       return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),
 
-    handle(keysModels, (i, ctx) => {
-      const got = catalogOf(ctx, i.name);
-      // запрос доживает и после отказа: его исход — в истории флота
-      ctx.after(got.then(() => {}, () => {}));
-      return within(got, CATALOG_SAY_MS, () => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${CATALOG_SAY_MS / 1000} с`));
-    }),
+    handle(keysModels, (i, ctx) => inTime(ctx, catalogOf(ctx, i.name), (s) => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${s} с`))),
   ],
 };
