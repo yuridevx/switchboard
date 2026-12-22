@@ -1,8 +1,8 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
-import { contract, sha256hex, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
-import { apply, as, refused, serial, ticket, WORKERS } from "../../test/coders.ts";
+import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
+import { ANYA, apply, as, notes, phones, refused, serial, ticket, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
 
@@ -333,27 +333,14 @@ describe("мастерская: доски и тикет", () => {
 
   // чьё: дизайн мастерской — «вопрос человеку — тикет на его доске»: о новом вопросе зовут людей из call определения
   describe("новый тикет доски человека зовёт людей из call", () => {
-    const TOKEN = "123:token", YURI = 500, ANYA = 600;
     /** Мастерская со списком call из двух человек; у каждого устройство — чат Telegram. */
     async function called(more: object = { call: ["~yuri@example.com", "~anya@example.com"] }) {
       const { s } = await shop({ ...DEF, ...more });
-      const net = s.state.net;
-      s.state.net = (url, init) => {
-        if (!url.includes("api.telegram.org")) return net(url, init);
-        const method = url.split("/").pop();
-        return Response.json({ ok: true, result: method === "getMe" ? { username: "sb_bot" } : method === "sendMessage" ? { message_id: 1 } : {} });
-      };
-      expect(refused(await s.ask("reach.bot", { token: TOKEN }))).toBe("ok");
-      for (const [as, chat] of [["kyura1", YURI], ["kanya1", ANYA]] as const) {
-        const { code } = (await s.ask("reach.telegram", {}, as)).result as { code: string };
-        await s.http("/telegram/" + s.fleet, { method: "POST", headers: { "x-telegram-bot-api-secret-token": await sha256hex("webhook|" + TOKEN) }, body: JSON.stringify({ message: { message_id: 1, chat: { id: chat }, from: { id: chat }, text: `/start ${code}` } }) });
-      }
+      await phones(s);
       expect(refused(await apply(s))).toBe("ok");
       s.seen.net.length = 0;
       return s;
     }
-    /** Уведомления людям: чат и текст. */
-    const notes = (s: Stand) => s.seen.net.filter((n) => n.url.endsWith("/sendMessage")).map((n) => JSON.parse(String(n.init!.body)) as { chat_id: number; text: string }).map((b) => [b.chat_id, b.text]);
 
     it("сессия кладёт тикет на доску человека — каждому из call одно уведомление с заголовком, первой строкой сути и номером; строка и повтор по ключу новых не дают", async () => {
       const s = await called();

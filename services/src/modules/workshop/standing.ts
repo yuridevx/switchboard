@@ -1,6 +1,6 @@
 // На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
 // который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
-import { CALL_MS, HUMAN, kindOf, type MachineRow, machineOf, roleSessions, type SessionRow, within, works, type WorkshopDef } from "@sb/protocol";
+import { CALL_MS, HUMAN, kindOf, lost, type MachineRow, machineOf, roleSessions, type SessionRow, within, works, type WorkshopDef } from "@sb/protocol";
 import { bySerial, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -10,8 +10,8 @@ export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & 
 /** На ком стоящий: держатель, за ним роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
 export type Step = { to: "holder" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
- *  стоит: с какого часа он не двигался; steps — кому о нём говорить, по порядку. */
-export type Stand = { root?: number; behind: number[]; stands?: number; steps?: Step[] };
+ *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
+export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
 export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online">[]; now: number };
 
 /** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
@@ -42,11 +42,10 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
     return on.length ? on.flatMap((x) => roots(x, [...path, n], seen)) : [n];
   }
 
-  // строки сессий ушедшей машины остаются в картине с прежним состоянием: работать на ней некому
-  const online = new Set(machines.filter((m) => m.online).map((m) => m.name));
+  const rowOf = new Map(machines.map((m) => [m.name, m])), online = (name: string) => !lost(rowOf.get(name));
   /** Почему сессии проекта говорить без толку; ничего — она на месте. */
   const away = (s: SessionRow): string | undefined =>
-    !ours(project, s) ? "сессия другого проекта" : !online.has(machineOf(s.callsign)!) ? `машина ${machineOf(s.callsign)} не на связи` : s.state === "failed" ? "сессия упала" : s.state === "stopped" || s.state === "stopping" ? "сессия остановлена" : undefined;
+    !ours(project, s) ? "сессия другого проекта" : !online(machineOf(s.callsign)!) ? `машина ${machineOf(s.callsign)} не на связи` : s.state === "failed" ? "сессия упала" : s.state === "stopped" || s.state === "stopping" ? "сессия остановлена" : undefined;
   const here = (s: SessionRow | undefined): s is SessionRow => !!s && !away(s);
   const silent = !sessions.some((s) => here(s) && (works(s) || now - (s.last ?? 0) < HOUR));
   /** Держатель в деле: идёт его ход или фоновая работа. Ждёт ответа на вопрос или сброса аккаунта — тоже, пока ожидание в пределе. */
@@ -55,9 +54,9 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
     if (!here(s)) return false;
     return s.ask ? now - s.ask.at <= limit : s.wait ? Math.abs(s.wait - now) <= limit : works(s);
   };
-  const stands = (n: number, after: number): number | undefined => {
+  const stands = (n: number, after: number): { at: number; limit: number } | undefined => {
     const t = of.get(n)!, limit = (t.state === "taken" && !t.waits.length) || after || silent ? HOUR : DAY;
-    return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : moved(n);
+    return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
   };
 
   const holder = (t: Open): Step[] => {
@@ -70,7 +69,7 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
     const role = def.boards[t.board]?.owner, r = role && role !== HUMAN ? def.roles[role] : undefined;
     if (!r) return [];
     const crew = roleSessions(role!, r).flatMap((c) => sessions.find((s) => s.callsign === c) ?? []), whys = crew.map((s) => away(s) ?? (s.spec.human ? "с сессией работает человек" : undefined));
-    const why = crew.length ? (whys.includes(undefined) ? undefined : whys[0]) : online.has(machineOf(r.at)!) ? undefined : `машина ${machineOf(r.at)} не на связи`;
+    const why = crew.length ? (whys.includes(undefined) ? undefined : whys[0]) : online(machineOf(r.at)!) ? undefined : `машина ${machineOf(r.at)} не на связи`;
     return [{ to: "owner", ...(why ? { why } : {}) }];
   };
 
@@ -80,12 +79,12 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   return new Map(open.map((t) => {
     const mine = rooted.get(t.n)!, still = mine.filter((n) => since.get(n) !== undefined), root = oldest(still.length ? still : mine);
     const at = root === t.n ? since.get(t.n) : undefined;
-    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at, steps: [...holder(t), ...owner(t)] }) }];
+    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...holder(t), ...owner(t)] }) }];
   }));
 }
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
-export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[]): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
+export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
   const [[open, early], machines] = await Promise.all([
     d.batch([
       [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
@@ -94,6 +93,6 @@ export async function standings({ d, project, w, fleet }: Place, def: WorkshopDe
     within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),
   ]);
   const waits = await waiting(d, project, def, open), answered = new Map(early.map((a) => [a.n, a.at]));
-  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n) })), { project, def, sessions, machines, now: Date.now() });
+  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n) })), { project, def, sessions, machines, now });
   return { open, waits, stand };
 }

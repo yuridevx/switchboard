@@ -166,7 +166,8 @@ describe("память проекта: запросы экрана — маши�
     answers(s, book(8));
     // ждущая секция в сигнале заводит срок проекта
     await pushed(s, { asked: [MARK("s1", "Секция 1")] });
-    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(1);
+    // сработали срок очереди и проход мастерской
+    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(2);
     expect(await board(s)).toEqual([]);
     answers(s, book(9));
     expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(1);
@@ -184,7 +185,7 @@ describe("память проекта: запросы экрана — маши�
     const parts = Array.from({ length: 10 }, (_, k) => ({ id: `plan#s${k}`, name: `s${k}`, doc: "plan", place: "", title: `Секция ${k}`, text: `Секция ${k}`, state: "ask", src: { who: AUTHOR, at: now - 2 * DAY - k, session: AUTHOR } }));
     answers(s, { ...BOOK, parts, agreed: 12 });
     await pushed(s, { asked: [MARK("s1", "Секция 1")] });
-    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(1);
+    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(2);
     expect(await board(s)).toEqual([]);
     const { agreed: _, ...old } = BOOK;
     answers(s, { ...old, parts });
@@ -204,7 +205,7 @@ describe("память проекта: запросы экрана — маши�
     const { src: _, ...undated } = part(50);
     answers(s, { ...BOOK, parts: [undated, ...Array.from({ length: 9 }, (_, k) => part(k + 1))] });
     await pushed(s, { asked: [MARK("s1", "Секция 1")] });
-    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(1);
+    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(2);
     const open = await board(s);
     expect(open).toMatchObject([{ key: "memory/queue", count: 1 }]);
     const text = (await ticket(s, open[0]!.id)).machine;

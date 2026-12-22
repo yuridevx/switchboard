@@ -121,6 +121,8 @@ export const MachineRow = z.object({
   kind: MachineKind.optional(),
 });
 export type MachineRow = z.infer<typeof MachineRow>;
+/** Машина потеряна: до её сессий не достать — её нет в картине или она не на связи. Строки сессий ушедшей машины остаются с прежним состоянием. */
+export const lost = (m: Pick<MachineRow, "online"> | undefined): boolean => !m?.online;
 
 /** Короткая строка сессии в ответе fleet.list: то, что нужно модели, чтобы найти сессию и написать ей. Полная строка — с full: true. */
 export const SessionBrief = z.object({

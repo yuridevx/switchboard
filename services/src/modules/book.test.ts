@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type BookConnection, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { FILE, type Repo, repoFleet, storedDef } from "../../test/workshop.ts";
+import { FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
 import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
@@ -62,8 +62,9 @@ describe("книга метрик", () => {
     expect(await apply(s)).toMatchObject({ ok: true });
     // срок числа — по его расписанию от применения
     const t0 = Date.now() + STEP + 1000;
-    expect(await fire(s.env, s.fleet, outside(s), t0 - 60_000)).toBe(0);
-    expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0 - 60_000);
+    expect(asked).toHaveLength(0);
+    await fire(s.env, s.fleet, outside(s), t0);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.query).toBe(SQL);
     expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", param_fleet: s.fleet, param_project: "site" });
@@ -71,8 +72,9 @@ describe("книга метрик", () => {
     expect(await number(s)).toEqual({ name: "deaths", title: "Смертей в час", owner: "fight", goal: "≤ 7.7 в час", every: "15m", board: "perf", value: 7.5, at: t0 });
     // в цели — тикета нет; следующий срок — через расписание числа
     expect((await board(s)).tickets).toEqual([]);
-    expect(await fire(s.env, s.fleet, outside(s), t0 + 14 * 60_000)).toBe(0);
-    expect(await fire(s.env, s.fleet, outside(s), t0 + 15 * 60_000)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0 + 14 * 60_000);
+    expect(asked).toHaveLength(1);
+    await fire(s.env, s.fleet, outside(s), t0 + 15 * 60_000);
     expect((await number(s)).at).toBe(t0 + 15 * 60_000);
     // пароль базы — не провайдер модели: машине и каталогу моделей он не отдаётся
     expect(refused(await s.ask("keys.value", { name: "falcon-db" }, "klaptop"))).toBe("no_key");
@@ -130,12 +132,12 @@ describe("книга метрик", () => {
     await apply(s);
     const t0 = Date.now() + STEP + 1000;
     expect((await s.ask("workshop.pause", { project: "site", on: true })).ok).toBe(true);
-    expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0);
     expect(asked).toBe(0);
     expect((await number(s)).at).toBeUndefined();
     expect((await board(s)).tickets).toHaveLength(0);
     expect((await s.ask("workshop.pause", { project: "site", on: false })).ok).toBe(true);
-    expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
     expect(asked).toBe(1);
     expect((await number(s)).value).toBe(8.6);
   });
@@ -307,7 +309,8 @@ describe("книга метрик", () => {
     expect(await bad(DEF)).toBe("ok");
     expect(await bad({ ...DEF, numbers: {}, connections: {} })).toBe("ok");
     expect(await numbers(s)).toEqual([]);
-    expect(await fire(s.env, s.fleet, outside(s), Date.now() + 2 * HOUR)).toBe(0);
+    // сработал один проход мастерской: правил чисел нет
+    expect(await fire(s.env, s.fleet, outside(s), Date.now() + 2 * HOUR)).toBe(1);
   });
 
   it("каждый проход — строка истории флота: имя модуля, проект и имя числа в data", async () => {
@@ -333,9 +336,9 @@ describe("книга метрик", () => {
     expect(await s.ask("book.get", { project: "site" })).toMatchObject({ ok: false, error: "old_workshop", why: expect.stringContaining("workshop_apply") });
     // срок не падает сбоем модуля: журнал стенда на error роняет тест
     const t0 = Date.now() + STEP + 1000;
-    expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0);
     expect(await apply(s)).toMatchObject({ ok: true });
-    expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
     expect(await number(s)).toMatchObject({ value: 7.5, at: t0 + STEP });
   });
 });
@@ -347,9 +350,9 @@ describe("книга метрик: числа — условия побудки 
   /** Роль назвала число «смертей в час» условием побудки. */
   const WAKING = { ...DEF, roles: { fight: { ...ROLE, wake: { numbers: ["deaths"] } } } };
   const worker: SessionRow = { callsign: "fight@laptop", serial: "s-00000000-0000-4000-8000-000000000001", state: "idle", spec: { name: "fight", cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 };
-  /** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
+  /** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. Строк о стоящих тикетах здесь нет: у них свои эталоны. */
   const wakes = (s: Stand) => {
-    const got = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { to: string; name: string; text: string })[]).map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text.split("\n") }));
+    const got = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { to: string; name: string; text: string })[]).map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text.split("\n").filter((l) => !STOOD.test(l)) })).filter((w) => w.lines.length);
     s.seen.delivered.length = 0;
     return got;
   };
@@ -530,7 +533,7 @@ describe("книга метрик: числа — условия побудки 
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, waiting, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, waiting, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);

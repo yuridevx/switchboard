@@ -33,9 +33,10 @@ import { drop, ensure, on, set, sync } from "../clock/contract.ts";
 import { file, fleetRepos, prOutcome, type PrEvent } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import {
-  applied, asking, checksOf, crew, cut, db, defOf, type Edit, edit, type Gone, history, holderName, holding, hot, idOf, type Line, LINE, NAME, numberOf, OUTCOME, ours, ownOf, parse, paused, type Place, placeOf, quietly, release, roleIn, ROW, type Row, running, said, saved, sessionsOf, type Shop, shopOf, type Stored, taken, waiting, type Waits,
+  applied, asking, checksOf, crew, cut, db, defOf, type Edit, edit, type Gone, history, holderName, holding, hot, idOf, type Line, LINE, NAME, numberOf, OUTCOME, ours, ownOf, parse, paused, peopleOf, type Place, placeOf, quietly, release, roleIn, ROW, type Row, running, said, saved, sessionsOf, type Shop, shopOf, type Stored, taken, waiting, type Waits,
 } from "./base.ts";
 import { MEASURES } from "./measures.ts";
+import { nudge } from "./stand.ts";
 import { type Stand, standings } from "./standing.ts";
 import { boxesFor, exact, type Knock, knocked, put, resumed, rouse, tick, toHolder, workersOf } from "./wake.ts";
 
@@ -218,14 +219,6 @@ async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string, f: Fr
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
 }
 
-/** Люди мастерской — кого зовут и кому говорят: список call определения, а не назван — все участники проекта. Участников называет запись
- *  проекта в момент зова: кто из call проект покинул — того не зовут. */
-async function peopleOf({ w, fleet, project, def }: Shop): Promise<string[]> {
-  const members = (await projects(w, fleet)).find((p) => p.id === project)?.members ?? [];
-  const gone = (def.call ?? []).filter((to) => !members.includes(to));
-  if (gone.length) w.log.warn("человек не позван", { module: NAME, fleet, project, to: gone.join(", "), why: "не участник проекта" });
-  return def.call ? def.call.filter((to) => members.includes(to)) : members;
-}
 /** Тикет лёг на доску человека: людей зовут на их устройства, каждого один раз. Зовут только здесь — когда тикет заведён на такой доске или
  *  перенесён на неё: строки, повторы по ключу и правки никого не зовут. Тому, кто положил тикет сам, не шлют. У вопроса зов несёт час и
  *  то, что сессия делает без ответа. Не ушло — строка журнала. */
@@ -245,6 +238,7 @@ async function spread(sh: Shop, p: Keyed, by: string, text: string): Promise<voi
   for (const path of p.rings) sh.w.log.warn("ссылка поста по ключу не легла: замкнула бы кольцо ожиданий", { module: NAME, fleet: sh.fleet, ticket: path[0], key: p.key, link: path[1], ring: path.join(" → "), by });
   // первым: зов людей и история могут отказать, а запись на доске уже есть
   await said(sh);
+  await watched(sh);
   if (!p.again) await asked(sh, p.t);
   await history(sh, { msg: "ticket", kind: p.again ? "repeat" : "post", who: by, text, data: { ticket: idOf(sh.project, p.t.n), board: p.t.board, state: p.t.state, by, key: p.key, count: p.t.count, ...(p.t.holder ? { holder: p.t.holder } : {}), ...hot(p.t) } });
 }
@@ -501,31 +495,31 @@ on(TICK, async (env, fleet, input, w) => {
 
 /** Строка хронологии о сроке. */
 const termLine = (t: WsTerm) => `срок ${utcWord(t.at)}: ${t.or}`;
-/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший проход: они идут раз в десять минут с первого срока проекта. */
-async function onTime(p: Place, n: number, at: number): Promise<void> {
-  const rule = { kind: STAND, input: { project: p.project } };
-  await ensure(p.env, p.fleet, { ...rule, id: standTimer(p.project), every: STAND_MS });
-  await set(p.env, p.fleet, { ...rule, id: standTimer(p.project, n), at });
-}
-// срок пришёл: строка в тикет и побудка держателю; у свободного — роли-хозяину доски; вопрос человеку закрыт. Мастерская на паузе — тишина: накопленное скажет первый
-// проход после неё
+/** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
+const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
+/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. */
+const onTime = (p: Place, n: number, at: number) => set(p.env, p.fleet, { id: standTimer(p.project, n), kind: STAND, at, input: { project: p.project } });
+// проход мастерской: сроки, чей час пришёл, потом — о стоящих. Мастерская на паузе — тишина: накопленное скажет первый проход после неё
 on(STAND, async (env, fleet, input, w) => {
-  const { project } = input as { project: string }, def = (await running(env, w, fleet, project, "проход сроков не прошёл"))?.def;
+  const { project } = input as { project: string }, def = (await running(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
   if (!def) return;
   const p = placeOf(env, w, fleet, project), due = await p.d.all<Stored & { due: string; till: number }>("SELECT t.*, x.text AS due, x.at AS till FROM terms x JOIN tickets t ON t.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now);
-  if (!due.length) return;
+  if (!due.length && !(await p.d.first("SELECT n FROM tickets WHERE state <> 'closed' LIMIT 1"))) return;
   // держатель ушёл — тикет свободен, срок снят вместе с ним: прочитанный до этого он не пройдёт
-  const sh = shopOf(p, def, await crew(p));
+  const sessions = await crew(p), sh = shopOf(p, def, sessions);
   for (const t of due) {
     // час вопроса вышел: человек не возразил — так и сделано
     if (asking(def, t, true)) {
       await change(sh, t, { ...closing("dropped", `возражений нет до ${utcWord(t.till)} — так и сделано: ${t.due}`), by: WORKSHOP, source: "term" });
       continue;
     }
+    // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
     const text = `срок пришёл: ${t.due}`, owner = def.boards[t.board]?.owner;
     if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: LINE.service }], term: null }))) continue;
     if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `— у свободного ${idOf(project, t.n)} «${t.title}» ${text}`);
   }
+  const { open, waits, stand } = await standings(p, def, sessions, w.now);
+  await nudge(sh, open.flatMap((t) => { const { stands, limit, behind, steps } = stand.get(t.n)!; return stands === undefined ? [] : [{ t, stands, limit: limit!, waits: waits.get(t.n)!.waits, chain: behind, steps: steps! }]; }), w.now);
 });
 
 // проход проверки с расписанием: без модели. Каждый открытый тикет со ссылкой на проверку спрашивается её командой. «Рано» — запись ответа,
@@ -548,8 +542,8 @@ on(CHECK, async (env, fleet, input, w) => {
     const early = was?.word === "early" || was?.word === "lost";
     const word = "why" in r ? (early ? "lost" : "failed") : r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no";
     const text = cut("why" in r ? r.why : r.out[0] ?? (r.got.state === "timeout" ? `не уложилась в ${c.for}` : ""));
-    const round = word === "no" && early, rounds = (was?.rounds ?? 0) + (round ? 1 : 0), now = Date.now();
-    const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET word = ?3, text = ?4, at = ?5, rounds = ?6", t.n, check, word, text, now, rounds];
+    const round = word === "no" && early, rounds = (was?.rounds ?? 0) + (round ? 1 : 0), { now } = w;
+    const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET at = CASE WHEN word = ?3 AND text = ?4 THEN at ELSE ?5 END, word = ?3, text = ?4, rounds = ?6", t.n, check, word, text, now, rounds];
     if ("why" in r) w.log.warn("проверка тикета не запущена", { module: NAME, fleet, project, check, ticket: id, why: r.why });
     if (word === "yes") {
       // «да» закрывает, когда тикет больше ничего не ждёт; другая проверка из ссылок — названное условие: без её «да» тикет открыт
@@ -794,6 +788,7 @@ export const workshop: Module = {
       const terms = <T extends { every?: string }>(of: [string, T | undefined][], input: (name: string) => object) => new Map(of.flatMap(([name, x]) => (x?.every ? [[name, { every: termMs(x.every), input: { project, ...input(name) } }] as const] : [])));
       await sync(ctx.env, ctx.fleet, TICK, tickTimers(project), terms(Object.entries(def.roles).map(([role, r]) => [role, r.wake]), (role) => ({ role })), now);
       await sync(ctx.env, ctx.fleet, CHECK, checkTimers(project), terms(Object.entries(def.checks), (check) => ({ check })), now);
+      await watched(p);
       // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
       // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
       // Позывной занят сессией другого проекта — её не трогаем и работника не открываем: причина в ответе, остальные роли применяются
@@ -939,6 +934,7 @@ export const workshop: Module = {
           ...facts.map((x): Op => factOf(x, now, ["n = (SELECT max(n) FROM tickets)"])),
         ]);
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
+        await watched(sh);
         if (term) await onTime(sh, n, term.at);
         ctx.after(said(sh));
         ctx.after(history(sh, { msg: "ticket", kind: "post", who: me.addr, text: title, data: { ticket: idOf(project, n), board: to, state: "free", by: me.addr, ...hot(f) } }));
