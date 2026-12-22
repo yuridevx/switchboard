@@ -19,6 +19,7 @@ export * from "./contracts/fleet.ts";
 export * from "./contracts/services.ts";
 export * from "./contracts/proxy.ts";
 export * from "./contracts/workshop.ts";
+export * from "./contracts/persist.ts";
 export * from "./contracts/book.ts";
 export * from "./contracts/work.ts";
 export * from "./contracts/docs.ts";
