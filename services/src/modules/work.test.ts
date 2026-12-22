@@ -96,7 +96,7 @@ describe("мастерская: комментарии к сайту", () => {
     expect(await submit(s, url)).toEqual({ ticket: "m-1", comments: 1 });
     deaf(s);
     await comment(s, url, "Нет эталона.");
-    expect(await submit(s, url)).toMatchObject({ error: "no_author", why: expect.stringContaining("определение мастерской не применено") });
+    expect(await submit(s, url)).toMatchObject({ error: "no_author", why: expect.stringContaining("доска событий служб в определении мастерской проекта") });
   });
 });
 

@@ -107,16 +107,14 @@ export async function saved(env: Env, fleet: string, project: string): Promise<{
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Применённое определение проекта — и соседу по службам; не применено — отказ. */
-export async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
-  const got = await saved(env, fleet, project);
-  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
-  return got;
-}
-/** Применённое определение проекта; не применено — null. */
-export const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
+/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
+ *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
+const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
+/** Действующее определение проекта — и соседу по службам: применённое либо встроенное (row нет). Что применено и откуда, говорит только saved:
+ *  её спрашивают чтение определения и применение. */
+export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => (await saved(env, fleet, project)) ?? { def: builtIn(project) };
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
-export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => saved(env, fleet, project).catch((e: unknown) => {
+export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => applied(env, fleet, project).catch((e: unknown) => {
   if (!(e instanceof Refusal)) throw e;
   w.log.warn(lost, { module: NAME, fleet, project, ...data, ...errFields(e) });
   return null;

@@ -7,7 +7,7 @@
 // Правка тикета — одна пачка записей, всё или ничего: она проходит, только если тикет не менялся с чтения, поэтому из двух
 // одновременных «взять» проходит одно. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет служба.
 // «Сделано» принимается только с фактом: слитый запрос на слияние, слово человека, а у тикета со ссылкой на число книги метрик — число
-// в цели: его закрывает книга. Мастерская у проекта одна — применённое определение; не применено — отказ no_workshop. Соседям по службам — contract.ts; о книге метрик модуль не знает: она зовёт его, он её — нет.
+// в цели: его закрывает книга. Мастерская у проекта одна — применённое определение; не применено — встроенное: доска «Задачи» человека (base.ts). Соседям по службам — contract.ts; о книге метрик модуль не знает: она зовёт его, он её — нет.
 // Дубль ловится на входе: ответ на пост называет похожие открытые тикеты; пост с ключом (служба, сторож) при открытом тикете этого ключа —
 // строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
 // Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
@@ -21,7 +21,7 @@
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 import { LINE_MAX, SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, boardTurn, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, type Dictionary, errFields, fill, forHuman, HUMAN, kindOf, linkOf, machineOf, MEMORY_WRITERS, newId, type Note, openSpec, panelGet, type PanelRow, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, boardTurn, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, type Dictionary, errFields, fill, forHuman, HUMAN, kindOf, linkOf, machineOf, newId, type Note, openSpec, panelGet, type PanelRow, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTerm, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -33,7 +33,7 @@ import { drop, ensure, on, set, sync } from "../clock/contract.ts";
 import { file, fleetRepos, prOutcome, type PrEvent } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import {
-  applied, asking, checksOf, cut, db, defOf, type Edit, edit, history, holderName, holding, hot, idOf, type Line, LINE, NAME, numberOf, OUTCOME, ours, ownOf, parse, paused, type Place, placeOf, quietly, roleIn, ROW, type Row, running, said, saved, sessionsOf, type Shop, shopOf, type Stored, taken, waiting, type Waits,
+  applied, asking, checksOf, cut, db, type Edit, edit, history, holderName, holding, hot, idOf, type Line, LINE, NAME, numberOf, OUTCOME, ours, ownOf, parse, paused, type Place, placeOf, quietly, roleIn, ROW, type Row, running, said, saved, sessionsOf, type Shop, shopOf, type Stored, taken, waiting, type Waits,
 } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Passed, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, release, turn, wasOf } from "./hands.ts";
@@ -632,8 +632,7 @@ export async function hookable(ctx: Ctx, named: string | undefined, name: string
  *  держателей: так приходит исход проверок запроса из CI. Иначе событие будит роль; с ключом оно ещё и тикет по ключу на первой доске роли:
  *  повтор — строка со счётчиком в нём. Ответ — номер тикета, если событие легло в тикет. */
 export async function hooked(env: Env, w: Outside, fleet: string, e: { project: string; name: string; key?: string; text: string; links?: string[]; by: string; trace: string }): Promise<{ id?: string }> {
-  const def = await defOf(env, fleet, e.project);
-  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} мастерская не применена`);
+  const { def } = await applied(env, fleet, e.project);
   const role = hookRole(def, e.project, e.name), sh = shopOf(placeOf(env, w, fleet, e.project, e.trace), def);
   const first = cut(e.text.split("\n")[0]!.trim() || `событие ${e.name}`, WS_TITLE_MAX - 1);
   if (!e.key && e.links?.length) {
@@ -650,12 +649,11 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
 
 /** Событие работы автора — положена запись памяти, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
- *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. Событие идёт после записи работы: сбой
+ *  сообщение ему. Роль автора своей работой не будят. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
 export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
   try {
-    const def = await defOf(env, fleet, e.project);
-    if (!def) return;
+    const { def } = await applied(env, fleet, e.project);
     const roles = Object.entries(def.roles).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(def.roles, e.author) !== name);
     const sh = shopOf(placeOf(env, w, fleet, e.project, e.trace), def);
     for (const [role] of roles) await rouse(sh, role, e.when, `— ${e.text} Автор: ${e.author}.`);
@@ -690,20 +688,19 @@ async function landed(sh: Shop, o: { board: string; role?: string; key: string; 
 
 /** Событие службы — соседу по службам: тикет по ключу на доске событий (events определения); to — роль, которой
  *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
- *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение не применено, прежней формы или events
- *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять»; у применённой мастерской о таком событии говорит и строка журнала. */
+ *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение прежней формы или events
+ *  в нём не названа — отказ no_rule и строка журнала: сосед читает его как «события некому принять». */
 export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; people?: People; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
   const lost = (why?: string) => {
     w.log.warn("событие службы не легло на доску мастерской", { module: NAME, fleet, project: e.project, key: e.key, by: e.by, word: "no_rule", why });
     return new Refusal("no_rule", why);
   };
-  const def = await defOf(env, fleet, e.project).catch((x: unknown) => {
+  const { def } = await applied(env, fleet, e.project).catch((x: unknown) => {
     throw x instanceof Refusal ? lost(x.why) : x;
   });
-  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project}`);
   const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
   const board = named ? def.roles[named]!.boards[0]! : def.events;
-  if (!board) throw lost(`доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
+  if (!board) throw lost(`доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}, затем workshop_apply {project}`);
   const owner = def.boards[board]!.owner;
   const { id, again } = await landed(shopOf(placeOf(env, w, fleet, e.project, e.trace), def), { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, people: e.people, by: e.by, source: "event" });
   return { id, note: again };
@@ -728,10 +725,10 @@ export async function raise(env: Env, w: Outside, fleet: string, i: { project: s
   }
 }
 
-/** Словарь документов проекта из применённого определения; не применено — словарь пуст. Копии нет: читается в момент вопроса. */
+/** Словарь документов проекта из его определения. Копии нет: читается в момент вопроса. */
 export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
-  const def = await defOf(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
-  return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(own ? { persist: own.text } : {}) };
+  const { def } = await applied(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
+  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}) };
 }
 
 export const workshop: Module = {
@@ -817,7 +814,9 @@ export const workshop: Module = {
 
     handle(workshopGet, async (i, ctx) => {
       const project = await shop(ctx, i.project);
-      const { def, row } = await applied(ctx.env, ctx.fleet, project);
+      const got = await saved(ctx.env, ctx.fleet, project);
+      if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено, действует встроенное — доска «Задачи»: применить своё — workshop_apply {project}`);
+      const { def, row } = got;
       return { project, repo: row.repo, commit: row.sha, at: row.at, paused: await paused(db(ctx.env, ctx.fleet, project)), def };
     }),
 
@@ -1165,8 +1164,7 @@ export const workshop: Module = {
 
     handle(roleKnock, async (i, ctx) => {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
-      const def = await defOf(ctx.env, ctx.fleet, project);
-      if (!def) throw new Refusal("no_workshop", `у проекта ${project} мастерской нет: ни ролей, ни отложенного стука — таймера у его сессий тоже нет. Сессии пиши message; завести мастерскую — workshop_apply {project}`);
+      const { def } = await applied(ctx.env, ctx.fleet, project);
       const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh;
       // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
       const role = i.role ?? roleOf(def.roles, me);
