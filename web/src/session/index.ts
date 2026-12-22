@@ -4,3 +4,4 @@ export { AddrOpen, docsPath, type FromFeed } from "./addr.ts";
 export { Chat, Conversation } from "./Conversation.tsx";
 export { type FeedEnv, FeedEnvProvider, Markdown, Rows } from "./Feed.tsx";
 export { placed } from "./talk.ts";
+export { spoken } from "./voice.ts";
