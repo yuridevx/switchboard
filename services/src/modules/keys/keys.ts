@@ -96,7 +96,7 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
   } catch {
     // не JSON — отказ ниже
   }
-  throw new Refusal("bad_input", `${name}: значение аккаунта Antigravity — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
+  throw new Refusal("bad_input", `${name}: значение аккаунта ${KIND_WORD[GEMINI]} — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
 }
 
 /** Что нужно выходу к провайдеру: записи ключей, сеть, платформа, журнал и «после ответа» — строка истории о выходе. Есть и у запроса, и у работы
@@ -147,7 +147,7 @@ async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalo
 type Exchange = { who: string; server: string; url: string; ask: Ask; read(j: Record<string, any>): { token?: Login; said: unknown[] } };
 /** Google: срок токена называет ответ, клиент входа остаётся в значении ключа. */
 const googleExchange = ({ refresh, client = "", secret }: Omit<Login, "access">, base?: string | null): Exchange => ({
-  who: "Antigravity", server: "Google", url: base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN,
+  who: KIND_WORD[GEMINI], server: "Google", url: base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN,
   ask: { headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client, client_secret: secret ?? "", grant_type: "refresh_token", refresh_token: refresh }).toString() },
   read: (j) => ({
     said: [j.error, j.error_description],
@@ -255,11 +255,11 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
   const text = await res.text();
-  if (!res.ok) return { status: res.status, why: `Antigravity ответил ${res.status}: ${text.slice(0, 200)}` };
+  if (!res.ok) return { status: res.status, why: `${KIND_WORD[GEMINI]} ответил ${res.status}: ${text.slice(0, 200)}` };
   try {
     const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
-    if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
+    if (!ids?.length || !j.models) return { status: res.status, why: `в ответе ${KIND_WORD[GEMINI]} нет списка моделей агента` };
     // модели линии — подряд в порядке уровней линии (supportedThinkingLevels), на месте её первой модели в списке агента: так их показывает «Усилие»
     const listed = new Set(ids.filter((id) => j.models![id]));
     const levelsOf = (id: string) => Object.entries(j.groupedModels ?? {}).map(([key, l]) => (l.supportedThinkingLevels ?? []).map((t) => `${key}-${t.thinkingSuffix}`)).find((line) => line.includes(id));
@@ -273,12 +273,12 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     for (const [key, l] of Object.entries(j.groupedModels ?? {})) {
       for (const t of l.supportedThinkingLevels ?? []) {
         const id = `${key}-${t.thinkingSuffix}`;
-        if (!models.some((m) => m.id === id)) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `уровень ${t.thinkingSuffix} линии ${l.displayName ?? key}: модели ${id} в списке Antigravity нет` });
+        if (!models.some((m) => m.id === id)) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `уровень ${t.thinkingSuffix} линии ${l.displayName ?? key}: модели ${id} в списке ${KIND_WORD[GEMINI]} нет` });
       }
     }
     return { models };
   } catch {
-    return { status: res.status, why: "ответ Antigravity — не JSON" };
+    return { status: res.status, why: `ответ ${KIND_WORD[GEMINI]} — не JSON` };
   }
 }
 /** Срок токена доступа — из него самого, мс. */
@@ -640,7 +640,7 @@ export const keys: Module = {
       if (i.protocol === CHATGPT && i.value === undefined && was!.provider !== CHATGPT) throw new Refusal("bad_input", `${i.name}: аккаунту ChatGPT нужен refresh-токен входа`);
       // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан
       // аккаунт Antigravity без входа не становится тоже; его вход меняется у Google так же сразу
-      if (i.protocol === GEMINI && i.value === undefined && was!.provider !== GEMINI) throw new Refusal("bad_input", `${i.name}: аккаунту Antigravity нужен вход agy`);
+      if (i.protocol === GEMINI && i.value === undefined && was!.provider !== GEMINI) throw new Refusal("bad_input", `${i.name}: аккаунту ${KIND_WORD[GEMINI]} нужен вход agy`);
       // пароль базы принадлежит одному проекту: без проекта его мог бы назвать подключением любой
       const owner = i.protocol === DATABASE ? i.project ?? (was?.provider === DATABASE ? optsOf(was).project : undefined) : undefined;
       if (i.protocol === DATABASE && !owner) throw new Refusal("bad_input", `${i.name}: паролю базы нужен проект, которому он принадлежит: project`);
