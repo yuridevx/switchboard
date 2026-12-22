@@ -36,23 +36,6 @@ func TestBuildFolderStaysWhileLiveRecordNamesFileInside(t *testing.T) {
 	}
 }
 
-// Запись о живом процессе сессии называет одного держателя: её писал запуск Host, который программу сессии ещё не называл, — чью папку
-// держит процесс, неизвестно, не удаляется ничего; причина — строкой журнала.
-//
-// Прежняя форма: запись сессии без её программы. Уйдёт вместе с кодом перехода.
-func TestSessionRecordNamingOnlyHolderKeepsEverything(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
-	k := s.start()
-	s.until("Host сборки 1 работает", running(k, 1))
-	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
-	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
-	s.done()
-	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !alive(h.Pid) || !s.line("cleanup_held", "не называет программу сессии") {
-		t.Fatal("при записи сессии без программы сессии папка прежней сборки удалена: " + journalText(s.home))
-	}
-}
-
 // «Готов» после предела: процесс тот же, часть готова, причины сбоя больше нет; ревизия плана названа исполненной в тот же момент, нового исполнения плана для этого не нужно.
 func TestLateReadyNamesRevision(t *testing.T) {
 	s := newStand(t)

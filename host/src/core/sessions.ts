@@ -406,6 +406,12 @@ export function coreModule(k: Kernel): CoreModule {
     project,
   };
 
+  /** Режим — из тех, что держит харнес сессии: молча он стал бы другим режимом. Смена провайдера меняет и харнес. */
+  self.doc = (spec, keys) => {
+    const can = keys.includes("mode") || keys.includes("key") ? k.engine(spec).able.modes[spec.mode ?? "all"] : true;
+    if (can !== true) throw new Refusal("not_supported", can);
+  };
+
   /** Проект не назван — дочь встаёт в проект сессии, которая её открыла. */
   self.fill = { project: (_doc, parent) => parent?.project };
 

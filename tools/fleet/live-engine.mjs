@@ -134,14 +134,20 @@ await check(async (t) => {
     return now;
   });
 
+  /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
+  const works = async (s) => ((await t.must("session.watch", { to: s.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
+
   /* ===== ввод посреди хода ===== */
   let q;
-  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван»; следующий ход принят и отвечен", async () => {
+  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван», команда снята с ним; следующий ход принят и отвечен", async () => {
     q = await t.session({ name: "eng-in" });
     const hold = await q.hold();
     await t.must("session.call", { to: q.callsign, method: "interrupt" });
     const { end } = await q.ended(hold.uuid);
     if (end.stop !== "interrupted") throw new Failed(`конец прерванного хода: ${short(end)}`);
+    // ворота закрыты: кончить команду может только прерывание
+    await t.wait("команды прерванного хода среди работ нет", async () => !(await works(q)).length);
+    await t.must("session.unwatch", { to: q.callsign });
     const next = await q.turn(script(say("дальше-" + tag)));
     if (next.end.stop !== "done" || !next.has()) throw new Failed(`следующий ход: ${short(next.end)}`);
     return `прерван → следующий ход кончен на месте ${next.end.seq}`;
@@ -228,6 +234,42 @@ await check(async (t) => {
     const marks = (await free.records()).filter((r) => r.kind === "mark" && r.what === "answer").length;
     if (marks || (await free.row())?.ask) throw new Failed(`вопросов человеку ${marks}`);
     return "вопросов 0";
+  });
+
+  await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
+    const got = [];
+    for (const mode of ["plan", "edits", "auto", "ask"]) {
+      const r = await t.call("session.update", { to: a.callsign, patch: { mode } }), now = (await a.row()).spec.mode;
+      if (r.ok && now !== mode) throw new Failed(`режим ${mode} принят, а в документе ${now}`);
+      if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
+      if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
+      got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);
+    }
+    return got.join(" · ");
+  });
+
+  // у Codex инструмент вопроса есть только в его режиме плана, которого app-server не отдаёт
+  if (H.question && t.lacks("mind")) await partAsk("вопрос модели человеку: встаёт вопросом с вариантами, ответ доходит до модели словами", async () => {
+    const sent = await a.send(script(H.question("Город?", ["riga-" + tag, "vilnius-" + tag]), say("выбрано: {итог 1}")));
+    const ask = await t.wait("вопрос в строке сессии", async () => (await a.row())?.ask);
+    if (ask.kind !== "question" || ask.options?.length !== 2) throw new Failed(`вопрос: ${short(ask, 200)}`);
+    await t.must("answer", { to: a.callsign, ask: ask.id, answer: { answers: { "Город?": "vilnius-" + tag } } });
+    const reply = await a.ended(sent);
+    if (!reply.has("vilnius-" + tag)) throw new Failed(`ответ до модели не дошёл · ${reply.quote}`);
+    return `вопрос «${ask.text}» · ответ у модели`;
+  });
+
+  // agy хода субагентов клиенту не шлёт (движок, «чего agy не несёт»): показать нечего
+  if (H.helper && t.lacks("mind")) await partAsk("субагент: его команда и слова — записями под вызовом, которым он запущен; итог вызова — его последнее слово", async () => {
+    const s = await t.session({ name: "eng-sub" }), word = "sub-" + tag;
+    const uuid = await s.send(script(H.helper("probe", script(H.command("echo " + word), say("final-" + tag))), say("главный кончил")));
+    await s.ended(uuid);
+    const call = await t.wait("вызов субагента", async () => (await s.records()).flatMap((r) => (r.kind === "out" && !r.under ? r.parts : [])).find((p) => p.t === "call" && p.kind === "agent"));
+    const all = await t.wait("итог субагента", async () => { const rs = await s.records(); return rs.some((r) => r.kind === "tool" && r.id === call.id && String(r.text).includes("final-" + tag)) && rs; });
+    const his = all.filter((r) => r.under === call.id);
+    if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
+    if (!his.some((r) => r.kind === "out" && r.usage)) throw new Failed("счёта вызовов субагента нет");
+    return `записей субагента ${his.length} · вызовов со счётом ${his.filter((r) => r.kind === "out" && r.usage).length}`;
   });
 
   /* ===== точки хода модулей ===== */
@@ -491,8 +533,6 @@ await check(async (t) => {
   });
 
   await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
-    /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
-    const works = async () => ((await t.must("session.watch", { to: act.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
     if (!H.background) {
       const no = unable(await t.call("session.call", { to: act.callsign, method: "taskStop", args: ["нет"] }));
       if (!no) throw new Failed("харнес без фоновых команд на «остановить задачу» не отказал словами причины");
@@ -504,10 +544,10 @@ await check(async (t) => {
     const call = callsOf(records).find((c) => c.kind === "command" && String(c.input.command).includes(g.id));
     if (!call) throw new Failed(`вызова фоновой команды нет: ${short(callsOf(records).map((c) => `${c.tool} → ${c.kind}`))}`);
     await act.idle();
-    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works()).find((l) => l.call === call.id));
+    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works(act)).find((l) => l.call === call.id));
     const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
     if (!r.ok) throw new Failed(`остановка работы ${work.id}: ${r.error} ${short(r.why ?? "")}`);
-    await t.wait("работы у сессии больше нет", async () => !(await works()).some((l) => l.id === work.id));
+    await t.wait("работы у сессии больше нет", async () => !(await works(act)).some((l) => l.id === work.id));
     await t.must("session.unwatch", { to: act.callsign });
     return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
   });

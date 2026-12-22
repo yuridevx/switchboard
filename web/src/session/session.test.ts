@@ -229,10 +229,11 @@ describe("ввод и документ", () => {
     // своя команда закрывает одноимённую команду Claude: в подсказках она одна
     expect(commandPicks([{ name: "model", about: "Claude" }, { name: "compact" }], "mo").map((p) => [p.label, p.about])).toEqual([["/model", "выбрать модель: слова поиска"]]);
   });
-  it("имя модели для человека: название из каталога; каталог не прочитан — имя из документа как есть", () => {
+  it("имя модели для человека: название из каталога; в каталоге её нет — подпись по правилу имён договора; незнакомое имя — как есть", () => {
     const offers = offersOf([{ key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", window: 1_000_000 }] }]);
     expect(offerWord(offers, "claude-fable-5-2")).toBe("Fable 5.2");
-    expect(offerWord([], "claude-unknown-9")).toBe("claude-unknown-9");
+    expect(offerWord([], "claude-fable-5-2")).toBe("Fable 5.2");
+    expect(offerWord([], "gpt-6.3-astra")).toBe("gpt-6.3-astra");
     expect(offerWord([], undefined)).toBe("модель не выбрана");
   });
 });

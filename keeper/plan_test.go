@@ -1,6 +1,6 @@
 package main
 
-// Эталоны плана: сборка, которая не встала, не запирает машину; plan.json — без ссылок; план без хэша не исполняется; вопрос о плане —
+// Эталоны плана: сборка, которая не встала, не запирает машину; план без хэша и план без частей не исполняются; вопрос о плане —
 // один за раз. Источник свойств — карточки качества группы Keeper (совет группы 3 дек.); тест ждёт события стенда.
 import (
 	"encoding/json"
@@ -12,7 +12,7 @@ import (
 )
 
 // Установка не состоялась, Host нет (ссылка ответила 403): тот же план с рабочей ссылкой ставит и запускает сборку — машина не заперта до
-// плана с другим номером. В plan.json — номер и хэши, ссылок нет.
+// плана с другим номером. План на диске — тот, что исполняется.
 func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
@@ -30,8 +30,8 @@ func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
 	var saved wire.WirePlan
-	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || saved.Host.Url != "" || saved.Keeper.Url != "" {
-		t.Fatalf("plan.json — номер и хэши без ссылок: %s", b)
+	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || len(saved.Parts) != 2 || saved.Parts[1].Sha256 == "" {
+		t.Fatalf("plan.json — план с частями сборки 2: %s", b)
 	}
 }
 
@@ -60,55 +60,30 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	}
 }
 
-// План без частей — сборка прежнего вида: её исполняет её же Keeper. Этот Keeper подменяет себя файлом Keeper такого плана и выходит;
-// Host не ставит. Файл Keeper в плане тот же, что стоит, — это переход с прежнего Keeper, не отказ; другой файл не встал — причина названа.
-//
-// Прежняя форма: план без частей — последний на флоте 13 дек. 2026. Уйдёт вместе с кодом перехода.
-func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
+// План без поля parts — не договора: отказ словом, части машины не тронуты. Принятый за план без частей, он снял бы Host: так ответили бы
+// службы, которые о частях ещё спрашивают признаком в вопросе. Тот же план на диске — плана нет: Keeper ждёт план флота.
+func TestPlanWithoutPartsIsRefused(t *testing.T) {
 	s := newStand(t)
-	was := []byte("прежний файл")
-	target, tn := keeperFile(t, was)
-	next, _ := os.ReadFile(self())
-	old := func(keeper []byte) map[string]any {
-		s.f.locked(func() {
-			s.f.files["keeper-old"], s.f.files["host-old"] = keeper, tgz(map[string]string{"src/main.ts": "ok\n"})
-		})
-		return map[string]any{"build": 5, "host": map[string]any{"url": s.f.srv.URL + "/files/host-old", "sha256": sha(s.f.files["host-old"])},
-			"keeper": map[string]any{"url": s.f.srv.URL + "/files/keeper-old", "sha256": sha(keeper)}}
-	}
-	// файл Keeper плана тот же, что стоит: этим планом прежний Keeper поставил этот — переход исполнен, сбоя в журнале флота нет
-	s.f.setPlan(old(was))
-	k := s.startWith(tn)
-	s.until("переход назван", func() bool { return s.line("plan_bridge", "жду план с частями") })
-	// файл Keeper плана другой и не встал (отпечаток не сошёлся) — план не исполнен, причина названа
-	bad := old([]byte("файл не того отпечатка"))
-	bad["keeper"].(map[string]any)["sha256"] = sha([]byte("другой"))
-	s.f.setPlan(bad)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	h, _ := heldOf(s.home, "host")
+	bare := map[string]any{"build": 2, "host": map[string]any{"url": "https://files.example/host.tgz", "sha256": sha([]byte("h"))}, "keeper": map[string]any{"url": "https://files.example/keeper", "sha256": sha([]byte("k"))}}
+	s.f.setPlan(bare)
 	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("план без частей назван", func() bool { return s.line("plan_old", "только планы с частями") })
-	s.until("отказ в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "план без частей") })
-	if s.n("plan_old") != 1 {
-		t.Fatal("переход записан сбоем: " + journalText(s.home))
+	s.until("план без частей отвергнут", func() bool { return s.line("plan_refused", "не называет частей") })
+	s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
+	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) || !running(k, 1)() || s.n("part_removed")+s.n("host_failed") != 0 {
+		t.Fatal("план без частей тронул Host: " + journalText(s.home))
 	}
-	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
-		t.Fatal("план без частей исполнен: " + journalText(s.home))
-	}
-	// подмена не состоялась: плана без частей на диске нет — перезапуск Keeper поднял бы прежний, рабочий; чистки по такому плану нет
-	s.planned()
-	if _, err := os.Stat(filepath.Join(s.home, "plan.json")); !os.IsNotExist(err) || s.n("cleanup") != 0 {
-		t.Fatalf("неисполненный план без частей лёг на диск или по нему шла чистка (plan.json: %v): %s", err, journalText(s.home))
-	}
-	s.f.setPlan(old(next))
-	t.Setenv("KEEPER_TEST_VERSION", "5")
-	s.f.push(map[string]any{"type": "plan.changed"})
-	waitChan(t, "Keeper вышел после подмены", k.Done())
-	if shaFile(target) != sha(next) || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
-		t.Fatal("план без частей: свой файл не подменён или Host тронут: " + journalText(s.home))
-	}
-	// Keeper той сборки стартует со своим планом: он лёг на диск вместе с подменой, без ссылок
-	var saved wire.WirePlan
-	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.Url != "" {
-		t.Fatalf("план без частей не передан новому Keeper: %+v", saved)
+	k.Stop()
+	b, _ := json.Marshal(bare)
+	os.WriteFile(filepath.Join(s.home, "plan.json"), b, 0o600)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k = s.start()
+	s.until("Host принят, план флота исполнен", func() bool { return running(k, 1)() && s.line("plan", "plan.json не прочитан") })
+	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || s.n("host_start") != 1 || s.n("part_removed") != 0 {
+		t.Fatal("план без частей с диска тронул Host: " + journalText(s.home))
 	}
 }
 

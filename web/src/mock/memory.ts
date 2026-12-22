@@ -4,8 +4,10 @@
 // «изменилось» — экран перечитывает реестр. Страницу записи (web/public/mock-site/record.html) мок рисует из той же записи:
 // части она несёт в своей разметке, поэтому после слова свежей её делает перезагрузка. Файл записи текстом — text().
 // Папка в git есть у проекта, чья запись называет repo; у остальных — отказ no_memory_dir.
+// Записи двух больших проектов стоят на полке docs.ts: она отдаёт их в той же форме, здесь они встают за своими.
 import { type LogEntry, type LogWhat, type MemoryDoc, type MemoryPart, Refusal, type Say, under } from "@sb/protocol";
 import { done, reply, say as told, text } from "./convo.ts";
+import type { Shelf } from "./docs.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -26,7 +28,7 @@ const chain = (nodes: Array<[label: string, tip: string]>) => {
   return `<svg viewBox="0 0 ${W} ${8 + nodes.length * (BH + GAP) - GAP + 8}" role="img"><defs><marker id="mem-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${body}</svg>`;
 };
 
-export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: H; text: (url: string) => string; setDown: (v: boolean) => void } {
+export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи больших проектов */ shelf: (project: string) => Shelf | null }): { handlers: H; text: (url: string) => string; setDown: (v: boolean) => void } {
   // машина проекта не на связи: реестр памяти отказывает — рычаг снимков и тестов (адрес страницы: ?nomemory)
   let down = !!o.down;
   let seq = 0;
@@ -93,6 +95,12 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
     }
   }
 
+  const EMPTY: Shelf = { docs: [], parts: [], refs: [], log: [], md: () => undefined, say: () => {} };
+  /** Полка проекта без имён, занятых его записями здесь: по имени отвечает одна запись. */
+  const rest = (project: unknown): Shelf => {
+    const g = repo(project), s = o.shelf(String(project)) ?? EMPTY, busy = new Set(g.records.map((r) => r.name)), free = (x: string) => !busy.has(x);
+    return { ...s, docs: s.docs.filter((d) => free(d.id)), parts: s.parts.filter((p) => free(p.doc)), refs: s.refs.filter((r) => free(r.from)), log: s.log.filter((e) => free(e.doc)) };
+  };
   const find = (g: Repo, name: string, shared?: boolean) => g.records.find((r) => r.name === name && !!r.shared === !!shared);
   /** Файл записи текстом — то, что читает сессия. */
   const md = (r: Record_) => [
@@ -135,46 +143,55 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
     /** Текст файла записи по адресу её страницы с .md: имя записи — в адресе. */
     text: (url) => {
       const q = new URL(url, "http://mock/").searchParams, g = repos[q.get("site") ?? ""], r = g?.records.find((x) => x.name === q.get("page") && !x.shared) ?? g?.records.find((x) => x.name === q.get("page"));
-      if (!r) throw new Error("сайт ответил 404");
-      return md(r);
+      const text = r ? md(r) : o.shelf(q.get("site") ?? "")?.md(q.get("page") ?? "");
+      if (!text) throw new Error("сайт ответил 404");
+      return text;
     },
     handlers: {
       "memory.project.book": (f) => {
-        const g = repo(f.project);
+        const g = repo(f.project), more = rest(f.project);
         return {
-          commit: g.commit, docs: g.records.map(docOf), parts: g.records.flatMap(partsOf),
-          refs: g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))),
+          commit: g.commit, docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
+          refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },
       "memory.project.log": (f) => {
-        const g = repo(f.project), place = f.place as string | undefined;
+        const g = repo(f.project), place = f.place as string | undefined, more = rest(f.project);
         const one = f.record !== undefined || place !== undefined || f.shared !== undefined;
         const log = g.log.filter((e) => (!one || !!e.shared === !!f.shared) && (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, g.records.find((r) => r.name === e.doc && !!r.shared === !!e.shared)?.place ?? "")));
-        return { log: [...log].reverse().sort((a, b) => b.at - a.at), commit: g.commit };
+        const others = f.shared ? [] : more.log.filter((e) => (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, more.docs.find((d) => d.id === e.doc)?.place ?? "")));
+        return { log: [...log, ...others].reverse().sort((a, b) => b.at - a.at), commit: g.commit };
       },
       "memory.project.grep": (f) => {
-        const g = repo(f.project);
+        const g = repo(f.project), more = rest(f.project);
         let re: RegExp;
         try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
         return {
-          found: g.records.flatMap((r) => {
-            const hit = md(r).split("\n").flatMap((l, n): Array<[number, string]> => (re.test(l) ? [[n + 1, l]] : []));
-            return hit.length ? [{ doc: r.name, place: r.place, title: r.name, hits: hit.length, ...(f.mode === "docs" ? {} : { lines: hit }), ...(r.shared ? { shared: true } : {}) }] : [];
+          found: [...g.records.map((r) => ({ id: r.name, place: r.place, title: r.name, shared: r.shared, text: md(r) })), ...more.docs.map((d) => ({ id: d.id, place: d.place, title: d.title, shared: undefined, text: more.md(d.id)! }))].flatMap((r) => {
+            const hit = r.text.split("\n").flatMap((l, n): Array<[number, string]> => (re.test(l) ? [[n + 1, l]] : []));
+            return hit.length ? [{ doc: r.id, place: r.place, title: r.title, hits: hit.length, ...(f.mode === "docs" ? {} : { lines: hit }), ...(r.shared ? { shared: true } : {}) }] : [];
           }),
         };
       },
       "memory.project.text": (f) => {
-        const g = repo(f.project), tags = Array.isArray(f.tags) ? (f.tags as string[]) : [];
+        const g = repo(f.project), tags = Array.isArray(f.tags) ? (f.tags as string[]) : [], more = rest(f.project);
         // закреплённое — дословно: общей папки флота и корня проекта — всем, остальных записей — по тегам сессии; дальше индекс
         const held = g.records.filter((r) => r.shared || r.place === "" || !tags.length || r.tags.some((t) => tags.includes(t)));
         const fixed = held.flatMap((r) => r.sections.filter((s) => s.state === "fixed").map((s) => `### ${s.title} (запись ${r.name})\n${s.lines.map((l) => `- ${l}`).join("\n")}`));
+        // записи полки: без тегов — корня проекта, с тегами — и своих
+        const shelf = new Set(more.docs.filter((d) => d.place === "" || d.tags?.some((t) => tags.includes(t))).map((d) => d.id));
+        fixed.push(...more.parts.filter((p) => p.state !== "ask" && !p.whole && shelf.has(p.doc)).map((p) => `### ${p.title} (запись ${p.doc})${p.text !== p.title ? `\n${p.text}` : ""}`));
         return {
           commit: g.commit,
-          text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Закреплено\n\n${fixed.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).join("\n")}`].join("\n\n"),
+          text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Закреплено\n\n${fixed.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).concat(more.docs.map((d) => `- [${d.title}](page/${d.id}) — ${d.about ?? ""}`)).join("\n")}`].join("\n\n"),
         };
       },
       "memory.project.say": (f) => {
-        const g = repo(f.project), says = f.says as Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }>;
+        const g = repo(f.project), all = f.says as Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }>, more = rest(f.project);
+        const onShelf = (x: { record: string; shared?: boolean }) => !x.shared && more.docs.some((d) => d.id === x.record);
+        const far = all.filter(onShelf), says = all.filter((x) => !onShelf(x));
+        if (far.length) more.say(far.map((x) => ({ ...(x.section === undefined ? { doc: x.record } : { part: x.section }), word: x.word })));
+        if (!says.length) return { commit: (g.commit = sha()) };
         // сначала сверка всех слов, потом запись: один вызов — один коммит или ни одного
         const todo = says.map((one) => {
           const r = find(g, one.record, one.shared);
