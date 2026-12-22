@@ -145,9 +145,9 @@ export class FleetObject extends DurableObject<Env> {
   private async handle(fleet: string, who: Who | null, type: string, i: any): Promise<{ result?: unknown; drop?: Drop }> {
     switch (type) {
       case "redeem":
-        return { result: await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined) };
+        return await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined);
       case "invite":
-        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh, i.kind) };
+        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh, i.kind, i.again) };
       case "consent":
         return { result: await this.consent(fleet, who!, i) };
       case "passes": {
@@ -235,10 +235,11 @@ export class FleetObject extends DurableObject<Env> {
     return this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
   }
 
-  private async issue(fleet: string, addr: string, person: string, by: string, oauth?: { challenge: string; client: string; back: string }): Promise<{ kid: string; invite: string }> {
+  /** again — пропуск у адреса уже есть и действует, пока новый не принят: его закроет приём (redeem). */
+  private async issue(fleet: string, addr: string, person: string, by: string, { oauth, again }: { oauth?: { challenge: string; client: string; back: string }; again?: boolean } = {}): Promise<{ kid: string; invite: string }> {
     const now = Date.now();
     const taken = this.q<PassRec>("SELECT * FROM passes WHERE addr = ?", addr);
-    if (taken.some((r) => !r.wait)) throw new Refusal("name_taken", "у адреса " + addr + " уже есть пропуск");
+    if (!again && taken.some((r) => !r.wait)) throw new Refusal("name_taken", "у адреса " + addr + " уже есть пропуск");
     // непринятые приглашения на тот же адрес заменяются новым
     this.q("DELETE FROM invites WHERE kid IN (SELECT kid FROM passes WHERE addr = ? AND wait = 1)", addr);
     this.q("DELETE FROM passes WHERE addr = ? AND wait = 1", addr);
@@ -252,17 +253,17 @@ export class FleetObject extends DurableObject<Env> {
   private async consent(fleet: string, who: Who, i: { client: string; back: string; challenge: string; label?: string; doc?: { name?: string; uri?: string } }): Promise<{ code: string; kid: string; addr: string; client: { name?: string; uri?: string } }> {
     if (kindOf(who.addr) !== "device") throw new Refusal("forbidden", "согласие даёт человек со своего устройства");
     const addr = (i.label ?? "claude").toLowerCase() + "-" + randomText(4) + who.person;
-    const { kid, invite } = await this.issue(fleet, addr, who.person, who.addr, { challenge: i.challenge, client: i.client, back: i.back });
+    const { kid, invite } = await this.issue(fleet, addr, who.person, who.addr, { oauth: { challenge: i.challenge, client: i.client, back: i.back } });
     return { code: invite, kid, addr, client: i.doc ?? {} };
   }
 
-  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean, machineKind?: MachineKind): Promise<{ kid: string; invite: string }> {
+  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean, machineKind?: MachineKind, again?: boolean): Promise<{ kid: string; invite: string }> {
     const kind = kindOf(addr);
     let person: string;
     if (kind === "device") {
-      if (owner || machineKind) throw new Refusal("bad_input", "владелец и вид бывают только у машины");
+      if (owner || machineKind || again) throw new Refusal("bad_input", "владелец, вид и новый компьютер под прежним именем бывают только у машины");
       person = personOf(addr)!;
-    } else if (kind === "machine") person = owner ?? who.person;
+    } else if (kind === "machine") person = owner ?? (again ? this.machine(machineOf(addr)!)?.owner : undefined) ?? who.person;
     else throw new Refusal("bad_input", "приглашают устройство вида pult~a@b.c или машину вида @laptop");
     const known = this.q("SELECT 1 FROM people WHERE person = ?", person).length > 0;
     if (fresh && known) throw new Refusal("exists", person + " уже во флоте");
@@ -272,17 +273,21 @@ export class FleetObject extends DurableObject<Env> {
     const past = kind === "machine" ? this.q<{ owner: string }>("SELECT owner FROM gone WHERE name = ?", machineOf(addr)!)[0] : undefined;
     if (past && past.owner !== person && !who.admin) throw new Refusal("name_taken", "имя " + addr + " носила машина другого человека: под ним переписка её сессий. Возьмите другое имя");
     if (!known) this.q("INSERT INTO people(person, admin, at) VALUES(?, 0, ?)", person, Date.now());
-    const out = await this.issue(fleet, addr, person, who.addr);
+    const had = again ? this.machine(machineOf(addr)!) : null;
+    if (had && had.owner !== who.person && !who.admin) throw new Refusal("not_owner", "новый компьютер под именем " + addr + " ставит её владелец или админ");
+    const out = await this.issue(fleet, addr, person, who.addr, { again });
     // вид называет приглашение: запись вида ждёт машину под её именем; новое приглашение на то же имя её заменяет
     if (kind === "machine") {
       const name = machineOf(addr)!;
-      this.q("DELETE FROM kinds WHERE name = ?", name);
+      // вид прежний, если его не назвали; строка машины стоит до приёма: без неё до нового имени никто не достаёт
+      if (!again || machineKind) this.q("DELETE FROM kinds WHERE name = ?", name);
       if (machineKind) this.q("INSERT INTO kinds(name, kind) VALUES(?, ?)", name, machineKind);
+      if (again) this.seat(name, person);
     }
     return out;
   }
 
-  private async redeem(invite: string, oauth?: { verifier: string; client: string; back: string }): Promise<{ key: string; addr: string }> {
+  private async redeem(invite: string, oauth?: { verifier: string; client: string; back: string }): Promise<{ result: { key: string; addr: string }; drop?: Drop }> {
     const p = parsePass(invite);
     if (!p) throw new Refusal("bad_invite", "приглашение не того вида");
     const rec = this.q<PassRec>("SELECT * FROM passes WHERE kid = ?", p.kid)[0];
@@ -297,14 +302,20 @@ export class FleetObject extends DurableObject<Env> {
     } else if (oauth) throw new Refusal("bad_invite", "это приглашение — не код входа");
     const secret = randomText(40);
     this.q("UPDATE passes SET hash = ?, wait = 0, at = ?, seen = ? WHERE kid = ?", await sha256hex(secret), now, now, rec.kid);
-    if (kindOf(rec.addr) === "machine") {
-      const name = machineOf(rec.addr)!;
-      this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, rec.person, now);
-      this.q("DELETE FROM gone WHERE name = ?", name);
-      this.reachCache.clear();
-      this.emit(name, { machines: [machineRow(this.machine(name)!)] });
-    }
-    return { key: formatPass({ fleet: p.fleet, kid: rec.kid, secret }), addr: rec.addr };
+    const result = { key: formatPass({ fleet: p.fleet, kid: rec.kid, secret }), addr: rec.addr };
+    if (kindOf(rec.addr) !== "machine") return { result };
+    this.seat(machineOf(rec.addr)!, rec.person);
+    // под одним именем — один компьютер: пропуск прежнего закрыт, вернётся он — пущен не будет
+    const kids = this.q<{ kid: string }>("DELETE FROM passes WHERE addr = ? AND kid <> ? RETURNING kid", rec.addr, rec.kid).map((r) => r.kid);
+    return { result, ...(kids.length ? { drop: { kids } } : {}) };
+  }
+
+  /** Строка машины во флоте: новая встаёт «без связи», у прежней меняется только владелец — её сессии остаются. */
+  private seat(name: string, owner: string): void {
+    this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, owner, Date.now());
+    this.q("DELETE FROM gone WHERE name = ?", name);
+    this.reachCache.clear();
+    this.emit(name, { machines: [machineRow(this.machine(name)!)] });
   }
 
   private revoke(who: Who, kid: string): { drop: Drop } {

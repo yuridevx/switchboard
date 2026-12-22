@@ -32,8 +32,8 @@ export type MachineKind = z.infer<typeof MachineKind>;
  *  fresh — ждём нового человека: человек уже во флоте — отказ `exists`. kind — вид машины: приём приглашения заводит машину с ним. */
 export const invite = request("invite", {
   owner: "fleet", target: "fleet",
-  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы); kind: scripts — машина для скриптов: на ней один Keeper, сессий она не держит.", example: {"addr":"@laptop"},
-  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional(), kind: MachineKind.optional() }),
+  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы); kind: scripts — машина для скриптов: на ней один Keeper, сессий она не держит. again: true — новый компьютер под именем машины, которая уже есть во флоте: её сессии поднимутся на нём сами, пропуск прежнего компьютера закроется, когда новый примет приглашение.", example: {"addr":"@laptop"},
+  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional(), kind: MachineKind.optional(), again: z.boolean().optional() }),
   output: z.object({ kid: z.string(), invite: z.string() }),
 });
 /** Принять приглашение: без пропуска; ответ — пропуск. У приглашения согласия OAuth — ещё verifier, client и back: без них оно не принимается. */
