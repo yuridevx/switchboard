@@ -6,6 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -16,13 +17,9 @@ import { CallError, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { setLocal } from "../lib/local.ts";
 import { FailedBar } from "../shell/FailedBar.tsx";
 import { Workshop, WorkshopTicket } from "./Workshop.tsx";
-
-let mock: Mock;
 function open(at: string) {
   reads.clear();
   return render(
@@ -43,12 +40,9 @@ const controls = (el: Element) => el.querySelectorAll("button, input, textarea, 
 beforeEach(async () => {
   // часы теста стоят на полудне: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 12, 0, 0) });
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
+  await fleetUp("sample");
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.useRealTimers(), pageDown(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.useRealTimers()));
 
 describe("«Мастерская»", () => {
   it("раздел показывает «Мастерскую» проекта", async () => {

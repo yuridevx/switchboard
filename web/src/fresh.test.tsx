@@ -5,10 +5,11 @@
 import { MantineProvider } from "@mantine/core";
 import { obsSeries, obsStats, pricesGet, pricesSet, projectBook, projectSay, rewriteGet, rewriteSet } from "@sb/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "./test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -21,15 +22,11 @@ vi.mock("@mantine/charts", () => {
 });
 
 import * as apiModule from "./api.ts";
-import type { Mock } from "./mock/fleet.ts";
 import { reads } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { Observe } from "./screens/Observe.tsx";
 import { Fleetwide } from "./screens/settings/Fleetwide.tsx";
 import { ProxyRules } from "./screens/settings/Proxy.tsx";
-import { pageDown, pageUp } from "./test-page.ts";
-
-let mock: Mock;
 const show = (ui: ReactNode, to = "/") => render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
 /** Запрос не от экрана — вторая форма того же флота на другом устройстве: мок отвечает по часам теста. */
 const elsewhere = async <T,>(asked: Promise<T>): Promise<T> => (await vi.advanceTimersByTimeAsync(200), asked);
@@ -40,13 +37,8 @@ const spyCalls = () => {
 };
 const button = (word: string) => screen.getByText(word).closest("button") as HTMLButtonElement;
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(() => fleetUp("sample"));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("форма настроек не копирует ответ", () => {
   const input = (model: string) => screen.getByLabelText<HTMLInputElement>(`Ввод: ${model}`);

@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act as flush, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 const dragged = vi.hoisted(() => ({ drop: null as null | ((d: { id: string; before: string | null; group: string }) => void) }));
 vi.mock("../lib/drag.ts", () => ({
@@ -22,13 +23,8 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Work } from "./Work.tsx";
-
-let mock: Mock;
-// соединение страницы остаётся открытым: изменения флота доходят до картины, как на настоящей странице
-let link: { close(): void } | null = null;
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 function work(at = "/work") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,16 +33,10 @@ function work(at = "/work") {
 const groupOf = (callsign: string) => document.querySelector(`[aria-label="Работа"] [data-call="${callsign}"]`)?.closest("[data-drop-group]")?.getAttribute("data-drop-group");
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
-  }));
-  localStorage.clear();
+  await fleetUp("sample");
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("«Работа»", () => {
   it("1 · вид «Доска» — сессия сама не открывается; вид «Список» на широком экране открывает", async () => {

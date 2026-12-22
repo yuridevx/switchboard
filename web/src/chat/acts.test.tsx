@@ -1,37 +1,30 @@
 // Действия человека в разговоре, которые должны дойти до флота: прервать ход, отправить снова то, что не ушло, разрешить; и та же
 // «Работа» на узком экране. чьё: основные ветки страницы — разметка тестов pmx6r0757-w588: до неё нажатий этих кнопок не проверял никто.
 import { answer, type Ask, message, sessionCall } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { usePending } from "../common.tsx";
 import { setLocal } from "../lib/local.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { Work } from "../screens/Work.tsx";
 import { AskCard } from "../session/Ask.tsx";
 import { Conversation } from "../session/Conversation.tsx";
-import { useFleet } from "../store/fleet.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
+/** Адрес страницы: куда увело нажатие. */
+const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 const BUSY = "site@laptop", FREE = "docs@laptop";
-let mock: Mock, link: { close(): void };
 /** запросы страницы флоту по порядку; refuse — запрос, которому мок отказывает словом */
 let calls: Array<{ def: unknown; input: any }>, refuse: unknown;
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await waitFor(() => new Promise<void>((done) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) }); }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
+  await fleetUp("sample");
   calls = [];
   refuse = undefined;
   const real = apiModule.api.call.bind(apiModule.api);
@@ -40,13 +33,7 @@ beforeEach(async () => {
     return def === refuse ? Promise.reject(new Error("Машина не на связи")) : real(def as never, input as never, o);
   }) as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link.close(), mock.stop()));
-
-const At = () => <output data-testid="at">{useLocation().pathname}</output>;
-function page(ui: ReactNode, at = "/", path = "*") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 const sent = (def: unknown) => calls.filter((c) => c.def === def).map((c) => c.input);
 /** Своё сообщение ленты с этим текстом. */
 const mine = (text: string) => [...document.querySelectorAll<HTMLElement>(".me")].filter((x) => x.textContent?.includes(text));
@@ -108,7 +95,7 @@ it("узкий экран: «Работа» сама разговор не от�
   const real = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((q) => real(q.includes("min-width") ? "(min-width: 100000px)" : q));
   setLocal("work.filter", "all");
-  page(<Work />, "/work", "/work/:callsign?");
+  page(<><At /><Work /></>, "/work", "/work/:callsign?");
   const at = () => screen.getByTestId("at").textContent;
   const row = () => document.querySelector<HTMLElement>(`[data-call="${FREE}"]`);
   await waitFor(() => expect(row()).toBeTruthy());

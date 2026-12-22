@@ -2,21 +2,15 @@
 // Эталоны страницы шага «открыть разговор» дизайна «Gemini во флоте: один разговор, любые харнесы»: подъём, перенос, копия и откат к точке —
 // один вход session.open с source; проверка папки — он же с dry; у копии свой разговор, и начинается он отметкой открытия.
 import { message, pointsList, sessionHistory, sessionOpen, type ArchSession, type Frame } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act as flush, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Fire } from "./archive/Fire.tsx";
 import { Raise, type RaiseKind } from "./archive/Raise.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -24,12 +18,6 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-let link: { close(): void };
-// Mantine в режиме тестов (его штатный способ): без переходов
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 /** Сессия архива, как её отдаёт архив вместе с точками: с разговором флота, если архив его знает. */
 const archived = async (callsign: string): Promise<ArchSession> => {
   const { sessions } = await waitFor(() => apiModule.api.call(pointsList, {}));
@@ -48,16 +36,8 @@ async function raise(kind: RaiseKind, s: ArchSession, button: string, point?: st
   return got;
 }
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // картина страницы следует за моком, как на странице: новая сессия встаёт в неё кадром машины
-  link = mock.transport.open("page", { onFrame: (f) => flush(() => useFleet.getState().apply(f)) });
-  await waitFor(() => expect(useFleet.getState().sessions["site@laptop"]).toBeTruthy());
-  localStorage.clear();
-  useUi.setState({ inspector: false });
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link.close(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp("sample")));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("окно подъёма — один вход", () => {
   // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма сессии из точки архива
