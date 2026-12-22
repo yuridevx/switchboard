@@ -199,6 +199,11 @@ function ended(w: Work, r: Rec<"end">) {
   w.said = undefined;
 }
 
+/** Перевод на другой харнес: откуда, куда и сколько разговора дошло до новой модели. */
+const WHO: Record<string, string> = { claude: "Claude", codex: "ChatGPT", agy: "Antigravity" };
+const N = new Intl.NumberFormat("ru-RU");
+const carriedText = (r: { was?: string; harness?: string; carried?: { records: number; of: number } }) => `${WHO[r.was!] ?? r.was} → ${WHO[r.harness!] ?? r.harness} · ${!r.carried ? "" : r.carried.records >= r.carried.of ? "разговор перенесён целиком" : `перенесено ${N.format(r.carried.records)} из ${N.format(r.carried.of)} записей`}`;
+
 function mark(w: Work, r: Rec<"mark">) {
   const { v } = w;
   if (r.what === "compact") {
@@ -213,7 +218,7 @@ function mark(w: Work, r: Rec<"mark">) {
     // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
     if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
-    else if (r.harness && r.was) push(w, { k: "sys", icon: "arrow-left-right", text: `Сессия переведена: ${r.was} → ${r.harness}` });
+    else if (r.harness && r.was) push(w, { k: "sys", icon: "arrow-left-right", text: carriedText(r) });
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Parameters<typeof askedOf>[0] | undefined;

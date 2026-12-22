@@ -1,5 +1,5 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
-import {
+import { harnessOf,
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply,
@@ -513,6 +513,12 @@ export function createMock(o: MockOptions = {}) {
     if (!told.size) void Promise.resolve().then(() => { for (const m of told) for (const p of pages) p({ type: "changed", from: "." + m }); told.clear(); });
     told.add(module);
   };
+  /** прототип: перевод на другой харнес — новая модель, отметка «сколько перенесено» */
+  const swap = (c: string, spec: SessionRow["spec"]) => {
+    const was = harnessOf(sessions[c]!.spec.key), of = c === "site@laptop" ? 2740 : 214;
+    setRow(c, { spec, next: undefined, answers: undefined, account: pickAccount(machineOf(c) ?? "", { key: spec.key!, model: spec.model! }), cache: filled(0.09, 0, windowOf(spec)) });
+    emit(c, [{ kind: "mark", what: "open", way: "history", was, harness: harnessOf(spec.key), by: MY_ADDR, carried: { records: Math.min(of, 412), of }, at: now() }]);
+  };
   const setRow = (c: string, patch: Partial<SessionRow> | null) => {
     if (patch === null) delete sessions[c];
     else sessions[c] = { ...sessions[c], ...patch };
@@ -759,6 +765,14 @@ export function createMock(o: MockOptions = {}) {
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
         setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
+      // прототип: другой харнес у занятой сессии — смена ждёт тишины; выбрали прежнюю модель — ждущая снята
+      if (s.next && patch.key === (s.spec.key ?? CLAUDE)) setRow(c, { next: undefined });
+      if (patch.key !== undefined && harnessOf(String(patch.key)) !== harnessOf(s.spec.key)) {
+        const spec = { ...s.spec, key: String(patch.key), model: String(patch.model) };
+        delete spec.effort;
+        if (s.state === "busy" || s.state === "waiting") return setRow(c, { next: { key: spec.key, model: spec.model, after: s.state === "waiting" ? "ask" : "turn" } }), { now: [], later: ["key", "model"] };
+        return swap(c, spec), { now: ["key", "model"], later: [] };
+      }
       // как Host: усилие — уровень из каталога модели, параметром; у модели без уровней-параметров (линия Antigravity, ключ без уровней) — отказ
       if (patch.effort != null || "model" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
@@ -838,7 +852,9 @@ export function createMock(o: MockOptions = {}) {
       if (f.method === "interrupt") {
         live.delete(c);
         emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
-        setRow(c, { state: "idle", doing: undefined });
+        setRow(c, { state: "idle", doing: undefined, ask: null });
+        const go = sessions[c]!.next;
+        if (go) { const spec = { ...sessions[c]!.spec, key: go.key, model: go.model }; delete spec.effort; setTimeout(() => swap(c, spec), 700); }
         return {};
       }
       // ответы — в форме договора (CALL_REPLY): как их отдаёт движок на машине

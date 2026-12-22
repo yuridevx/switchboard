@@ -1,7 +1,8 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
-import { callSession, sessionCall, type CallReply } from "@sb/protocol";
+import { callSession, sessionCall, sessionUpdate, type CallReply, type SessionRow } from "@sb/protocol";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
-import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
+import { useModelWord } from "../lib/ModelPicker.tsx";
+import { IconArrowsLeftRight, IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
 import { unableProps } from "../common.tsx";
@@ -121,5 +122,25 @@ export function Asides({ asides, drop }: { asides: Aside[]; drop(id: string): vo
         </div>
       ))}
     </>
+  );
+}
+
+const WAITS = { turn: "после хода", ask: "после вашего ответа", tasks: "после фоновых работ" } as const;
+/** Смена модели, которая ждёт тишины: на что, чего ждёт; «сейчас» снимает ход и фон, «отменить» оставляет прежнюю модель. */
+export function Switching({ s, view }: { s: SessionRow; view: View }) {
+  const word = useModelWord();
+  if (!s.next) return null;
+  const now = async () => {
+    for (const r of runningOf(view)) if (r.task) await act(sessionCall, { to: s.callsign, method: "taskStop", args: [r.task.id] });
+    await act(sessionCall, { to: s.callsign, method: "interrupt" });
+  };
+  return (
+    <div className="runs switching" role="group" aria-label="Ждёт смены модели">
+      <div className="run-row">
+        <IconArrowsLeftRight size={14} /><span className="trunc">{word(s.next.model)}</span><span className="muted run-n">{WAITS[s.next.after]}</span><span style={{ flex: 1 }} />
+        <button type="button" className="linkbtn" onClick={now}>сейчас</button>
+        <button type="button" className="linkbtn" onClick={() => act(sessionUpdate, { to: s.callsign, patch: { key: s.spec.key!, model: s.spec.model! } })}>отменить</button>
+      </div>
+    </div>
   );
 }
