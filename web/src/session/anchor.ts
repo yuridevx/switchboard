@@ -15,10 +15,10 @@ export function mark(box: HTMLElement, rows: Element): Anchor | null {
   let lo = 0, hi = all.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (all[mid]!.getBoundingClientRect().bottom > top) hi = mid;
+    if (all[mid].getBoundingClientRect().bottom > top) hi = mid;
     else lo = mid + 1;
   }
-  while (lo < all.length && edge(all[lo]!)) lo++;
+  while (lo < all.length && edge(all[lo])) lo++;
   const el = all[lo];
   return el ? { el, off: el.getBoundingClientRect().top - top, scroll: box.scrollTop, height: box.scrollHeight } : null;
 }

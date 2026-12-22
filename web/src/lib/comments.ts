@@ -54,7 +54,7 @@ export function selectorOf(el: Element): string {
     else if (e.classList.length) s += `.${[...e.classList].slice(0, 2).map((c) => CSS.escape(c)).join(".")}`;
     const p = e.parentElement;
     if (p && !data) {
-      const same = [...p.children].filter((c) => c.tagName === e!.tagName);
+      const same = [...p.children].filter((c) => c.tagName === e.tagName);
       if (same.length > 1) s += `:nth-of-type(${same.indexOf(e) + 1})`;
     }
     parts.unshift(s);
@@ -212,7 +212,7 @@ export function startComments(send: Send): void {
       if (!on || own(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (type === "click") ask(e.target as Element, (e as MouseEvent).clientX, (e as MouseEvent).clientY);
+      if (type === "click") ask(e.target as Element, e.clientX, e.clientY);
     }, true);
   }
   addEventListener("hashchange", () => setTimeout(draw, 300));

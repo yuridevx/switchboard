@@ -295,7 +295,7 @@ export function toMetaRequest(req: Json, dialect: Dialect = PLAIN): { body: Json
     ...(req.tool_choice?.disable_parallel_tool_use ? { parallel_tool_calls: false } : {}),
     ...(tools.length ? { tools } : {}),
     reasoning: { effort, ...(showThinking ? { summary: "auto" } : {}) },
-    ...(textFormat(req) ?? {}),
+    ...textFormat(req),
     include: ["reasoning.encrypted_content"],
     ...(key ? { prompt_cache_key: key } : {}),
     stream: true,

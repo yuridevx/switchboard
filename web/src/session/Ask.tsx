@@ -19,7 +19,7 @@ function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: stri
   const [picked, setPicked] = useState<string[][]>(() => qs.map(() => []));
   const [own, setOwn] = useState<string[]>(() => qs.map(() => ""));
   const one = qs.length === 1;
-  const all = picked.map((p, i) => [...p, ...(own[i]!.trim() ? [own[i]!.trim()] : [])]);
+  const all = picked.map((p, i) => [...p, ...(own[i].trim() ? [own[i].trim()] : [])]);
   const answered = all.filter((a) => a.length).length;
   const finish = (a: string[][] = all) => send(questionAnswer(qs, a), questionSaid(a));
   const put = (i: number, list: string[]) => setPicked(picked.map((p, j) => (j === i ? list : p)));
@@ -27,7 +27,7 @@ function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: stri
     <>
       {qs.map((q, i) => {
         const mine = picked[i] ?? [];
-        const done = all[i]!.length > 0;
+        const done = all[i].length > 0;
         return (
           <div key={i} className="askcard" data-ask={ask.id} data-open={done ? undefined : ""} role="group" aria-label={one ? head : `Вопрос ${i + 1} из ${qs.length}`}>
             <Text size="xs" fw={600}>{one ? head : `Вопрос ${i + 1} из ${qs.length}${q.header ? ` · ${q.header}` : ""}`}</Text>
@@ -45,8 +45,8 @@ function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: stri
             <Group gap={6} wrap="nowrap">
               <TextInput size="xs" placeholder="Свой ответ" aria-label={one ? "Свой ответ" : `Свой ответ на вопрос ${i + 1}`} value={own[i]} style={{ flex: 1 }}
                 onChange={(e) => (setOwn(own.map((x, j) => (j === i ? e.currentTarget.value : x))), !q.multi && e.currentTarget.value && put(i, []))}
-                onKeyDown={(e) => e.key === "Enter" && one && all[0]!.length > 0 && finish()} />
-              {one && (q.multi || own[0]!.trim()) && <Button size="xs" disabled={!all[0]!.length} onClick={() => finish()}>Ответить</Button>}
+                onKeyDown={(e) => e.key === "Enter" && one && all[0].length > 0 && finish()} />
+              {one && (q.multi || own[0].trim()) && <Button size="xs" disabled={!all[0].length} onClick={() => finish()}>Ответить</Button>}
             </Group>
             {one && seen && <div className="ask-seen">{seen}</div>}
           </div>

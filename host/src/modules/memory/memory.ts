@@ -456,7 +456,7 @@ export function make(o: { /** адрес репозитория для git; те
     for (let from = 1, n = 1, open = records.filter((x) => x.parts.size); open.length; from += n, n *= 2) {
       const asked = open.flatMap((x) => x.past.slice(from, from + n).map((c) => `${c.commit}:${x.full}`));
       const old = await textsAt(r, asked, host.signal);
-      asked.forEach((a, i) => then.set(a, old[i] === undefined ? null : signed(old[i]!)));
+      asked.forEach((a, i) => then.set(a, old[i] === undefined ? null : signed(old[i])));
       const read = from + n;
       open = open.filter((x) => x.past.length > read && [...x.parts].some(([k, { sig }]) => x.past.slice(1, read).every((c) => same(x, c, k, sig))));
     }

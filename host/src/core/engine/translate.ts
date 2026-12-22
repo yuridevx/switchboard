@@ -47,7 +47,7 @@ const usageOf = (u: Record<string, any> | undefined): Usage | undefined => {
   const made = u.cache_creation;
   // срок кэша называет провайдер: часовая запись или пятиминутная
   const ttl = made?.ephemeral_1h_input_tokens > 0 ? 3600 : made?.ephemeral_5m_input_tokens > 0 ? 300 : undefined;
-  return { in: u.input_tokens, out: u.output_tokens ?? 0, ...given({ cached: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, ttl }) } as Usage;
+  return { in: u.input_tokens, out: u.output_tokens ?? 0, ...given({ cached: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, ttl }) };
 };
 
 /** Номера строк, которыми Claude Code размечает прочитанный файл: в записи результата чтения — текст файла без них. */
@@ -234,7 +234,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (m.is_backgrounded) background.add(m.task_id);
       live.push({ t: "task", id: m.task_id, ...(m.tool_use_id ? { call: m.tool_use_id } : {}), title: String(m.description ?? ""), ...(m.task_type === "local_agent" ? { agent: true } : {}), bg: !!m.is_backgrounded, at: now() });
     }
-    if (sub === "task_progress" && m.task_id) live.push({ t: "task", id: m.task_id, ...given({ text: m.summary, last: m.last_tool_name, steps: m.usage?.tool_uses }) } as Live);
+    if (sub === "task_progress" && m.task_id) live.push({ t: "task", id: m.task_id, ...given({ text: m.summary, last: m.last_tool_name, steps: m.usage?.tool_uses }) });
     if (sub === "task_updated" && m.task_id) {
       const p = (m.patch ?? {}) as { is_backgrounded?: boolean; status?: string };
       if (typeof p.is_backgrounded === "boolean") {

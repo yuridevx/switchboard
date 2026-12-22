@@ -671,7 +671,7 @@ const CAPS: Record<string, { share: number; week: string }> = Object.fromEntries
 export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
   const w = a.limits[name], fresh = (x?: LimitWindow) => (x && (x.resets === 0 || x.resets > now) ? x : undefined);
   const cap = CAPS[name], week = cap && fresh(a.limits[cap.week]);
-  return week && w && w.at < week.at && cap!.share * w.used > week.used + EPS ? undefined : fresh(w);
+  return week && w && w.at < week.at && cap.share * w.used > week.used + EPS ? undefined : fresh(w);
 };
 /** Два чтения одного окна. Потрачено — для счёта лестницы: число как названо, и у окна over тоже: подписки в нём не осталось, остаток и давление — 0,
  *  аккаунт на кредитах идёт после аккаунтов с живой подпиской (решение дизайна «Ресурсы и план» 7 дек.: кредиты к сбросу недели не сгорают). */

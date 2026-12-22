@@ -27,7 +27,7 @@ const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSess
 /** Сообщение памяти Claude: что из него нужно месту отката. */
 type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
 /** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
-const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
+const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
 const textOf = (m: Said): string => {
   const c = m.message?.content;
   return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";

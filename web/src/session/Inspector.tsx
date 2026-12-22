@@ -180,7 +180,7 @@ function Points({ s }: { s: SessionRow }) {
   const mine = list.data?.sessions.find((a) => a.callsign === s.callsign);
   const points = useCall(pointsList, mine ? { sid: mine.sid } : null);
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
-  const head = pointsHead(points.data?.points ?? [], s as { archiveError?: string; archiveRetryAt?: number });
+  const head = pointsHead(points.data?.points ?? [], s);
   return (
     <Stack gap="xs" p="md">
       <Text size="sm">{head.word}</Text>
