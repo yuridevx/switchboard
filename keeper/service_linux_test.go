@@ -9,7 +9,7 @@ import (
 )
 
 // Служба Linux глазами ОС: юнит на диске и команды systemctl и loginctl. Restart=always поднимает keeper, KillMode=process оставляет
-// держателей жить при остановке службы, Delegate=yes отдаёт службе её группу ОС; строка запуска — файл в кавычках и run --name <флот>.
+// держателей жить при остановке службы, Delegate=yes отдаёт службе её группу ОС, DelegateSubgroup=main оставляет её корень пустым; строка запуска — файл в кавычках и run --name <флот>.
 // Служба не стартовала — от неё в ОС ничего не остаётся, причина — словами команды; снятие убирает юнит и даёт systemd его забыть.
 func TestLinuxServiceUnitAndCommands(t *testing.T) {
 	bin, conf := t.TempDir(), t.TempDir()
@@ -37,7 +37,7 @@ func TestLinuxServiceUnitAndCommands(t *testing.T) {
 		t.Fatalf("регистрация: %v", err)
 	}
 	b, _ := os.ReadFile(unit)
-	for _, line := range []string{"Restart=always", "KillMode=process", "Delegate=yes", `ExecStart="` + file + `" run --name home`, "WantedBy=default.target"} {
+	for _, line := range []string{"Restart=always", "KillMode=process", "Delegate=yes", "DelegateSubgroup=main", `ExecStart="` + file + `" run --name home`, "WantedBy=default.target"} {
 		if !strings.Contains("\n"+string(b), "\n"+line+"\n") {
 			t.Fatalf("в юните нет строки %q:\n%s", line, b)
 		}

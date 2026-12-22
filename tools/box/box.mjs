@@ -78,10 +78,21 @@ function start(name, file, args, env, stdin = "ignore") {
   parts.push({ name, child });
   return child;
 }
+/** Группа ОС службы машины, Linux: как у службы systemd — своя, Keeper в её подгруппе main: у программ машины идёт счёт памяти, ядра делятся
+ *  поровну. Коробку для этого запускают из подгруппы main её собственной группы (ci.yml): раздать контроллеры может только группа с пустым
+ *  корнем. Запущена иначе — службы машин живут в группе коробки, счёта у них нет. */
+function groupOf(name) {
+  const own = process.platform === "linux" ? /^0::(.*)\/main$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))?.[1] : undefined;
+  if (own === undefined) return undefined;
+  const main = path.join("/sys/fs/cgroup", own, `${path.basename(state)}-${name}`, "main");
+  fs.mkdirSync(main, { recursive: true });
+  return main;
+}
 /** Служба машины на переднем плане. После обновления себя она выходит с кодом 3: в системе её поднимает ОС, здесь — коробка. */
 function keep(name, bin, home, gitconfig) {
+  const own = groupOf(name);
   // общий файл настроек git машины — коробки: в нём подмена адреса GitHub на репозиторий с диска
-  const child = start("keeper-" + name, bin, ["run"], { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig });
+  const child = start("keeper-" + name, ...(own ? ["/bin/sh", ["-c", 'echo $$ > "$0/cgroup.procs" && exec "$@"', own, bin, "run"]] : [bin, ["run"]]), { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig });
   child.on("exit", (code) => { if (code === 3 && !down) keep(name, bin, home, gitconfig); });
 }
 const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name) => fs.existsSync(path.join(state, name + ".log"))).map((name) => `── ${name}\n${fs.readFileSync(path.join(state, name + ".log"), "utf8").split("\n").slice(-12).join("\n")}`).join("\n");

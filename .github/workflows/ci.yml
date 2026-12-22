@@ -84,11 +84,14 @@ jobs:
           TEMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
           TMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
       # Keeper на Linux: держатель ведёт группы ОС программ под группой службы — тестам нужна своя группа, записываемая пользователю раннера.
-      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
+      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Она — в подгруппе main, как Keeper у службы: раздать
+      # счёт памяти и ядра своим группам может только группа, чей корень пуст.
       - run: |
-          sudo mkdir /sys/fs/cgroup/sb-test
+          sudo mkdir -p /sys/fs/cgroup/sb-test/main
+          echo "+memory +cpu" | sudo tee /sys/fs/cgroup/cgroup.subtree_control
           sudo chown -R "$USER" /sys/fs/cgroup/sb-test
-          echo $$ | sudo tee /sys/fs/cgroup/sb-test/cgroup.procs
+          echo $$ | sudo tee /sys/fs/cgroup/sb-test/main/cgroup.procs
+          echo "+memory +cpu" > /sys/fs/cgroup/sb-test/cgroup.subtree_control
           node tools/test/run.mjs keeper
         if: matrix.part == 'keeper' && runner.os == 'Linux'
 
@@ -169,11 +172,14 @@ jobs:
           # файлы ключа меняются чаще версий программ: берётся последний кэш, сборщик качает только версию, которой в нём нет
           restore-keys: programs-${{ runner.os }}-
       # группа ОС коробки — записываемая пользователю раннера: в ней живут коробка и её Keeper, под ней держатель ведёт группы программ.
-      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
+      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Она — в подгруппе main: корень группы коробки пуст, и
+      # у службы каждой машины — своя группа под ним, как у настоящей службы ОС (tools/box/box.mjs, groupOf).
       - run: |
-          sudo mkdir /sys/fs/cgroup/sb-box
+          sudo mkdir -p /sys/fs/cgroup/sb-box/main
+          echo "+memory +cpu" | sudo tee /sys/fs/cgroup/cgroup.subtree_control
           sudo chown -R "$USER" /sys/fs/cgroup/sb-box
-          echo $$ | sudo tee /sys/fs/cgroup/sb-box/cgroup.procs
+          echo $$ | sudo tee /sys/fs/cgroup/sb-box/main/cgroup.procs
+          echo "+memory +cpu" > /sys/fs/cgroup/sb-box/cgroup.subtree_control
           cat /proc/self/cgroup
           node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:

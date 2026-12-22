@@ -1,14 +1,18 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
-// Host получает группу ОС Keeper: SB_CGROUP в его окружении — папка группы процесса Keeper из /proc/self/cgroup.
+// Host получает группу ОС службы: SB_CGROUP в его окружении — папка группы процесса Keeper из /proc/self/cgroup, у Keeper в подгруппе main — над ней.
 func TestHostGetsKeeperGroup(t *testing.T) {
 	b, _ := os.ReadFile("/proc/self/cgroup")
 	rel, found := "", false
@@ -26,7 +30,7 @@ func TestHostGetsKeeperGroup(t *testing.T) {
 	tn.group = "" // не названа — своя
 	k := s.startWith(tn)
 	s.until("Host сборки 1 работает", running(k, 1))
-	if got, want := hostEnv(s.home)["SB_CGROUP"], filepath.Join("/sys/fs/cgroup", rel); got != want {
+	if got, want := hostEnv(s.home)["SB_CGROUP"], filepath.Join("/sys/fs/cgroup", strings.TrimSuffix(rel, "/main")); got != want {
 		t.Fatalf("SB_CGROUP у Host %q, группа процесса Keeper %q", got, want)
 	}
 }
@@ -50,8 +54,78 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	if s.n("group_kept", "group", "live.2") != 1 || s.n("group_kept") != 1 {
 		t.Fatalf("строк group_kept %d, о live.2 — %d", s.n("group_kept"), s.n("group_kept", "group", "live.2"))
 	}
+	if s.n("group_bare") != 1 || !s.line("group_bare", "DelegateSubgroup=main") {
+		t.Fatalf("строк group_bare %d: %v", s.n("group_bare"), s.lines)
+	}
 	if got := hostEnv(s.home)["SB_CGROUP"]; got != group {
 		t.Fatalf("SB_CGROUP у Host %q, группа Keeper %q", got, group)
+	}
+}
+
+// Служба с подгруппой main: корень освобождён — брошенный скрипт прежнего Keeper ушёл к скриптам, — у группы Host считается память и есть доля
+// ядер, скрипт машины рождается в общей группе скриптов. Keeper сменился в той же подгруппе — Host и его процесс те же, строк group_bare нет.
+// чьё: договор «Машины и места», раздел 3, эталон 13; опыт 22 дек. 2026: без подгруппы новый Keeper не встаёт — «Device or resource busy».
+func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
+	group := subGroup(t, "counted")
+	s := newStand(t)
+	for _, c := range []string{"+memory", "+cpu"} {
+		// счёт раздают сверху вниз: группа стенда получает его от группы, в которой идут тесты, — её корень обязан быть пуст
+		if err := errors.Join(groupWrite(keeperGroup(), "cgroup.subtree_control", c), groupWrite(filepath.Dir(group), "cgroup.subtree_control", c)); err != nil {
+			if os.Getenv("CI") == "" {
+				t.Skipf("контроллеры группе тестов не даны: %v — запуск из подгруппы main, как в ci.yml", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	main := filepath.Join(group, "main")
+	os.Mkdir(main, 0o755)
+	fd, err := os.Open(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fd.Close()
+	inMain := func(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{}; bornIn(cmd.SysProcAttr, fd) }
+	left := exec.Command("sleep", "600")
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { left.Process.Kill(); left.Wait() })
+	if err := groupWrite(group, "cgroup.procs", strconv.Itoa(left.Process.Pid)); err != nil {
+		t.Fatal(err)
+	}
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.run(inMain)
+	h, _ := heldOf(s.home, "host")
+	of := func(pid int64) string {
+		b, _ := os.ReadFile("/proc/" + strconv.FormatInt(pid, 10) + "/cgroup")
+		_, rel, _ := strings.Cut(strings.TrimSpace(string(b)), "0::")
+		return filepath.Join("/sys/fs/cgroup", rel)
+	}
+	scripts := filepath.Join(group, "p", "scripts")
+	if got := of(int64(left.Process.Pid)); got != scripts {
+		t.Fatalf("брошенный скрипт корня в группе %s, ждали %s", got, scripts)
+	}
+	host := of(h.Pid)
+	if filepath.Dir(host) != filepath.Join(group, "p") {
+		t.Fatalf("Host в группе %s", host)
+	}
+	for _, f := range []string{"memory.peak", "cpu.weight"} {
+		if b, err := os.ReadFile(filepath.Join(host, f)); err != nil || strings.TrimSpace(string(b)) == "0" {
+			t.Fatalf("%s у группы Host: %q, %v", f, b, err)
+		}
+	}
+	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "cat /proc/self/cgroup", "wait": 600}))
+	if _, rel, _ := strings.Cut(strings.TrimSpace(fmt.Sprint(r["out"])), "0::"); filepath.Join("/sys/fs/cgroup", rel) != scripts {
+		t.Fatalf("скрипт машины в группе %v", r["out"])
+	}
+	k.cmd.Process.Kill()
+	<-k.exited
+	s.run(inMain)
+	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) {
+		t.Fatalf("после смены Keeper: Host был pid %d, стал %d", h.Pid, now.Pid)
+	}
+	if text := journalText(s.home); strings.Contains(text, `"group_bare"`) {
+		t.Fatalf("в журнале есть group_bare: %s", text)
 	}
 }
 
