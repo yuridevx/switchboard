@@ -25,21 +25,21 @@ const show = async (id: string, sessions: Room["sessions"], tickets: WsRow[] = [
 };
 const rows = () => [...document.querySelectorAll(".list > .row b")].map((x) => x.textContent);
 
-test("стоит — тикет взят, ничего не ждёт, а держатель не работает; такая сессия идёт строкой раньше работающих", async () => {
-  await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle"), ticket("идущее", "busy"), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
+test("стоит — тикет, который назвала стоящим служба, пока держатель не взялся; такая сессия идёт строкой раньше работающих, а просто держащая — под складкой", async () => {
+  await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle", { stands: 5 }), ticket("идущее", "busy", { stands: 5 }), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
   expect(rows()).toEqual(["idle", "busy"]);
-  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toContain("ждёт: запрос 1");
+  expect(screen.getByText("Держат тикет").closest("details")!.textContent).toContain("ждёт: запрос 1");
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
 test("тикет ждёт только срока — сессия среди ждущих: до какого часа и что будет сделано", async () => {
   await show("term", [seat("busy", "busy"), seat("waits", "idle")], [ticket("замер", "waits", { term: { at: new Date(2026, 11, 22, 14, 30).getTime(), or: "снять замер суток" } })]);
-  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
+  expect(screen.getByText("Держат тикет").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
 });
 
 test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {
   const runs = seat("runs", "idle");
-  await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs"), ticket("стоящее", "idle")]);
+  await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs", { stands: 5 }), ticket("стоящее", "idle", { stands: 5 })]);
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 

@@ -100,6 +100,12 @@ export const SCREENS = [
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  // цепочка ожиданий: чем держится; вопрос человеку — «идём так» и час
+  ["workshop-chain", "/workshop/arena/t/arena-w64"],
+  ["workshop-question", "/workshop/arena/t/arena-w41"],
+  // поручение: кто кому, у кого оно сейчас
+  ["workshop-panel", "/workshop/arena/panel"],
+  ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
   ["observe", "/observe/refused"],
   ["observe-failed", "/observe/refused", async (p) => { await p.locator("tbody tr").first().click({ force: true }); }],

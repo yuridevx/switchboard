@@ -49,7 +49,7 @@ describe("«Мастерская»", () => {
   it("раздел показывает «Мастерскую» проекта", async () => {
     open("/workshop/arena/boards");
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
-    await waitFor(() => expect(ids("problems").length).toBe(4));
+    await waitFor(() => expect(ids("problems").length).toBe(8));
     expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Обзор", "false"], ["Доски", "true"], ["Панель", "false"], ["Книга", "false"], ["Устройство", "false"]]);
   });
 
@@ -72,7 +72,7 @@ describe("«Мастерская»", () => {
     const names: string[] = [], call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (names.push(def.name), call(def, input, o))) as never);
     open("/workshop/arena");
-    await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "main", "walls", "piles"]));
+    await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "stands", "main", "walls", "piles"]));
     expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected"), x.getAttribute("href")]).slice(0, 2)).toEqual([["Обзор", "true", "/workshop/arena"], ["Доски", "false", "/workshop/arena/boards"]]);
     expect([...new Set(names)].filter((n) => /^(board|panel|book|ticket)\./.test(n)).sort()).toEqual(["board.get", "book.get", "panel.get"]);
     expect(controls(document.querySelector(".wover")!)).toBe(0);
@@ -93,7 +93,9 @@ describe("«Мастерская»", () => {
     await waitFor(() => expect(deaths.querySelector("[data-pile]")!.textContent).toMatch(/^ждёт меру «смертей в час после правки» — рано: 12 минут из 30 · /));
     expect(deaths.querySelector("[data-says]")!.textContent).toMatch(/^crowd-owner: сверяю стаи Деревни Огама/);
     const free = await wall("windows-play");
-    expect(free.querySelector("[data-pile]")!.textContent).toMatch(/^можно брать · никто не взял /);
+    // возраст тикета, а не время последней правки: w61 заведён 74 минуты назад, его последняя строка — 44
+    expect(free.querySelector("[data-pile]")!.textContent).toBe(`можно брать · никто не взял ${ago(Date.now() - 74 * 60_000)}`);
+    expect(ago(Date.now() - 74 * 60_000)).not.toBe(ago(Date.now() - 44 * 60_000));
     expect(free.querySelector("[data-says]")).toBeNull();
     expect(free.querySelector("[data-round]")).toBeNull();
     // число в цели и число без тикета стеной не становятся
@@ -104,13 +106,13 @@ describe("«Мастерская»", () => {
     open("/workshop/arena");
     await waitFor(() => expect(document.querySelector('[data-over="piles"]')).toBeTruthy());
     const piles = document.querySelector('[data-over="piles"]')!;
-    expect([...piles.querySelectorAll("a[data-pile]")].map((x) => [x.getAttribute("data-pile"), x.textContent, x.getAttribute("href")])).toEqual([["ready", "2можно брать", "/workshop/arena/boards"], ["work", "1в работе", "/workshop/arena/boards"], ["wait", "3ждёт", "/workshop/arena/boards"]]);
+    expect([...piles.querySelectorAll("a[data-pile]")].map((x) => [x.getAttribute("data-pile"), x.textContent, x.getAttribute("href")])).toEqual([["ready", "3можно брать", "/workshop/arena/boards"], ["work", "4в работе", "/workshop/arena/boards"], ["wait", "5ждёт", "/workshop/arena/boards"]]);
     // числа книги приходят своим запросом позже досок: ждём сигнал — строку числа, а не время
     await waitFor(() => expect(piles.querySelector("[data-held]")?.textContent).toBe("67 %правок держат"));
     expect(piles.querySelector("[data-kept]")!.textContent).toBe("4держат");
     expect(piles.querySelector("[data-failed]")!.textContent).toBe("2не держат");
     expect(piles.querySelector("[data-asking]")!.textContent).toBe("1ждут меру");
-    expect(piles.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · меру 1");
+    expect(piles.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 3 · меру 1");
     expect(piles.querySelector("[data-closed]")!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
   });
 
@@ -126,7 +128,7 @@ describe("«Мастерская»", () => {
     const words = "ждёт до 14:30: снять замер суток";
     open("/workshop/arena");
     await waitFor(() => expect(document.querySelector('[data-wall="windows-play"] [data-pile="wait"]')!.textContent).toContain(words));
-    expect(document.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · срок 2 · меру 1");
+    expect(document.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 3 · срок 2 · меру 1");
     cleanup();
     open("/workshop/arena/boards");
     await waitFor(() => expect(document.querySelector('[data-ticket="arena-w61"] [data-waits]')!.textContent).toContain(words));
@@ -136,6 +138,60 @@ describe("«Мастерская»", () => {
     cleanup();
     open("/workshop/arena/t/arena-w57");
     await waitFor(() => expect(document.querySelector("[data-term]")!.textContent).toBe("до 14:30: снять замер суток"));
+  });
+
+  // чьё: дизайн ожиданий, принят 22 дек.: у ждущего назван корень, вопрос человеку никого не держит — видно, что уже делают и до какого часа можно возразить
+  it("цепочка называет корень, корень — с какого часа стоит и сколько за ним; вопрос человеку говорит «идём так» и час — на досках и странице тикета", async () => {
+    open("/workshop/arena/boards");
+    const tile = async (id: string) => waitFor(() => { const el = document.querySelector(`[data-ticket="arena-${id}"]`); expect(el).toBeTruthy(); return el!; });
+    // w64 ждёт w63, а тот — w62: оба называют конец цепочки
+    for (const id of ["w63", "w64"]) expect((await tile(id)).querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: Таблицы опасностей собраны на прошлой версии игры · /);
+    const root = await tile("w62");
+    expect([root.querySelector("[data-since]")!.textContent, root.querySelector("[data-behind]")!.textContent]).toEqual(["стоит с 9 дек. 18:20", "за ним 2"]);
+    expect((await tile("w57")).querySelector("[data-since]")).toBeNull();
+    expect((await tile("w41")).querySelector("[data-or]")!.textContent).toBe("идём так: добор оставлен: акт длиннее, но бой живее · до пт 14:00");
+    cleanup();
+    open("/workshop/arena/t/arena-w64");
+    await waitFor(() => expect(document.querySelector("[data-root]")!.textContent).toBe("ждёт arena-w62"));
+    expect(document.querySelector("[data-root] a")!.getAttribute("href")).toBe("/workshop/arena/t/arena-w62");
+    cleanup();
+    open("/workshop/arena/t/arena-w41");
+    await waitFor(() => expect(document.querySelector("[data-term]")!.textContent).toBe("добор оставлен: акт длиннее, но бой живее · возразить до пт 14:00"));
+  });
+
+  // чьё: дизайн поручения, слово владельца 22 дек.; стык дизайнов того же дня — поручение на доске человека остаётся делом держателя
+  it("поручение: доска, тикет и панель говорят, кто поручил и у кого оно; вернулось — «принимает»; число передач — когда их больше двух", async () => {
+    open("/workshop/arena/boards");
+    const tile = async (id: string) => waitFor(() => { const el = document.querySelector(`[data-ticket="arena-${id}"]`); expect(el).toBeTruthy(); return el!; });
+    const says = (el: Element) => [el.querySelector("[data-holder]")!.textContent, el.querySelector("[data-passes]")?.textContent];
+    expect(says(await tile("w65"))).toEqual(["move-owner → coder-2", "передач 3"]);
+    expect(says(await tile("w66"))).toEqual(["принимает crowd-owner", undefined]);
+    // обычный тикет — как был
+    expect(says(await tile("w57"))).toEqual(["coder-2", undefined]);
+    cleanup();
+    open("/workshop/arena/t/arena-w65");
+    await waitFor(() => expect(document.querySelector(".wstate")!.textContent).toMatch(/^поручил move-owner → coder-2 · /));
+    expect([...document.querySelectorAll(".wstate a[data-holder]")].map((a) => a.getAttribute("href"))).toEqual(["/work/move-owner@server", "/work/coder-2@server"]);
+    expect(document.querySelector(".wstate [data-passes]")!.textContent).toBe("передач 3");
+    cleanup();
+    open("/workshop/arena/t/arena-w66");
+    await waitFor(() => expect(document.querySelector(".wstate")!.textContent).toMatch(/^принимает crowd-owner · /));
+    cleanup();
+    open("/workshop/arena/panel");
+    const asked = async (who: string) => waitFor(() => { const el = document.querySelector(`[data-worker="${who}@server"]`); expect(el).toBeTruthy(); return [...el!.querySelectorAll("[data-asker]")].map((x) => x.textContent); });
+    expect([await asked("coder-2"), await asked("crowd-owner")]).toEqual([["от move-owner"], ["принимает"]]);
+  });
+
+  it("поручение на доске человека — дело держателя: в «Ждёт вас» его нет, на доске оно «в работе»", async () => {
+    open("/workshop/arena");
+    await waitFor(() => expect([...document.querySelectorAll('[data-over="human"] [data-ticket]')].map((x) => x.getAttribute("data-ticket"))).toEqual(["arena-w41"]));
+    cleanup();
+    open("/workshop/arena/boards");
+    const tile = await waitFor(() => { const el = document.querySelector('[data-board="human"] [data-ticket="arena-w67"]'); expect(el).toBeTruthy(); return el!; });
+    expect([tile.getAttribute("data-pile"), tile.classList.contains("human")]).toEqual(["work", false]);
+    // вопрос человеку — первым, хотя его стопка («ждёт») ниже «в работе»
+    expect(ids("human")).toEqual(["arena-w41", "arena-w67"]);
+    expect(document.querySelector('[data-ticket="arena-w41"]')!.classList.contains("human")).toBe(true);
   });
 
   it("обзор: блок главного числа есть только у проекта с отмеченным числом; в цели оно стеной не идёт", async () => {
@@ -153,54 +209,37 @@ describe("«Мастерская»", () => {
     expect(document.querySelector('[data-over="main"]')).toBeNull();
   });
 
-  // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git; проекты без папки в выборе не стоят
+  // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git
   it("раздел без проекта в адресе открывает последний открытый проект, без него — первый, у которого названа папка в git", async () => {
     // последний открытый проект помнит устройство: соседние проверки его уже назвали
     setLocal("workshop.project", "");
     open("/workshop");
     expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Бот");
-    expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
     setLocal("workshop.project", "arena");
     open("/workshop");
     expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Арена");
   });
 
-  // чьё: приёмка дизайна 10 дек. — проект-мастерская без применённого определения — обычное состояние, а не сбой загрузки
-  it("определение ещё не применено — строка состояния под шапкой: блока сбоя и строки полосы отказов нет; другой отказ — блок с «Повторить»", async () => {
-    const call = apiModule.api.call.bind(apiModule.api);
-    let word = "no_workshop";
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
-      def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" || def.name === "book.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project}")) : call(def, input, o)) as never);
-    const page = open("/workshop/arena/boards");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
-    expect(document.querySelector(".hole")).toBeNull();
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    expect(document.body.textContent).not.toMatch(/workshop|board\./);
+  // чьё: приёмка дизайна 10 дек. — проект без своего определения — обычное состояние, а не сбой загрузки; доска «Задачи» — договор поручения, правило 12
+  it("своего определения нет — доска «Задачи», панель и книга пусты, «Устройство» говорит это строкой: ни блока сбоя, ни полосы отказов", async () => {
+    const calm = async () => { await waitFor(() => expect(reads.isFetching()).toBe(0)); expect([document.querySelector(".hole"), ...screen.queryAllByRole("alert")]).toEqual([null]); };
+    const page = open("/workshop/sb/boards");
+    await waitFor(() => expect(document.querySelector('[data-board="human"]')?.textContent).toContain("Задачи"));
+    await calm();
+    expect(document.querySelector("[data-no-def]")).toBeNull();
     page.unmount();
-    // панель такого проекта отвечает тем же отказом — и показывает ту же строку
-    const panel = open("/workshop/arena/panel");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    expect(document.querySelector(".hole")).toBeNull();
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    panel.unmount();
-    // «Обзор» складывается из трёх чтений: отказ у всех один, полосы нет ни у одного
-    const all = open("/workshop/arena");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    await waitFor(() => expect(reads.getQueryCache().findAll({ predicate: (q) => q.state.status === "error" }).map((q) => q.queryKey[0]).sort()).toEqual(expect.arrayContaining(["board.get", "book.get", "panel.get"])));
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    all.unmount();
-    // книга и устройство такого проекта — та же строка: число и роль без определения показать нечем
-    for (const tab of ["book", "setup"]) {
-      const page = open(`/workshop/arena/${tab}`);
-      await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-      expect(document.querySelector(".hole")).toBeNull();
-      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    for (const [tab, said] of [["", null], ["panel", null], ["book", null], ["setup", "Определение мастерской ещё не применено"]] as const) {
+      const page = open(`/workshop/sb/${tab}`);
+      expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
+      await calm();
+      expect(document.querySelector("[data-no-def]")?.textContent ?? null).toBe(said);
       page.unmount();
     }
-    // отказ другого рода остаётся сбоем: блок с причиной и «Повторить»
-    word = "records_failed";
+  });
+  it("чтение досок отказало — блок с причиной и «Повторить»", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" ? Promise.reject(new CallError("records_failed", "записи не ответили")) : call(def, input, o))) as never);
     open("/workshop/arena/boards");
     await waitFor(() => expect(document.querySelector(".hole")).toBeTruthy());
     expect(document.querySelector("[data-no-def]")).toBeNull();
@@ -210,16 +249,16 @@ describe("«Мастерская»", () => {
   it("на доске три стопки: можно брать, в работе, ждёт — ждущий лежит в «ждёт», взят он или нет, и называет, чего ждёт и сколько; доска человека — первой", async () => {
     open("/workshop/arena/boards");
     // срочный w58 — можно брать; w57 — в работе; ждут свободный w59 и взятый w52: старший — выше
-    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w57", "arena-w52", "arena-w59"]));
+    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w62", "arena-w57", "arena-w65", "arena-w52", "arena-w63", "arena-w64", "arena-w59"]));
     const piles = (board: string) => [...document.querySelectorAll(`[data-board="${board}"] .wtiles`)].map((g) => [g.getAttribute("aria-label"), [...g.querySelectorAll("[data-ticket]")].map((t) => t.getAttribute("data-ticket"))]);
-    expect(piles("problems")).toEqual([["можно брать", ["arena-w58"]], ["в работе", ["arena-w57"]], ["ждёт", ["arena-w52", "arena-w59"]]]);
-    expect(document.querySelector('[data-board="problems"] [data-piles]')!.textContent).toBe("можно брать 1 · в работе 1 · ждёт 2");
+    expect(piles("problems")).toEqual([["можно брать", ["arena-w58", "arena-w62"]], ["в работе", ["arena-w57", "arena-w65"]], ["ждёт", ["arena-w52", "arena-w63", "arena-w64", "arena-w59"]]]);
+    expect(document.querySelector('[data-board="problems"] [data-piles]')!.textContent).toBe("можно брать 2 · в работе 2 · ждёт 4");
     // пустой стопки на доске нет
-    expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["ждёт", ["arena-w60"]]]);
+    expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["в работе", ["arena-w66"]], ["ждёт", ["arena-w60"]]]);
     expect([...document.querySelectorAll("[data-board]")].map((b) => b.getAttribute("data-board"))).toEqual(["human", "problems", "perf"]);
     const free = document.querySelector('[data-ticket="arena-w59"]')!, held = document.querySelector('[data-ticket="arena-w52"]')!;
     expect([free.getAttribute("data-state"), free.getAttribute("data-pile"), free.querySelector("[data-holder]")]).toEqual(["free", "wait", null]);
-    expect(free.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: arena-w57 и ещё 1 · \S/);
+    expect(free.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: Выстрелы в стену на Валах поместья и ещё 1 · \S/);
     expect([held.getAttribute("data-state"), held.getAttribute("data-pile"), held.querySelector("[data-holder]")!.textContent]).toEqual(["taken", "wait", "move-owner"]);
     expect(held.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: example\/arena#612 · /);
     expect(free.querySelector(".lamp")!.getAttribute("aria-label")).toBe("ждёт");
@@ -233,7 +272,7 @@ describe("«Мастерская»", () => {
   // чьё: закреплённые секции «Три стопки» и «Тикет лежит на доске: работники берут сами» — в строке видно, сколько тикет ждёт (слово владельца 12 дек.)
   it("на плашке — возраст тикета, а не время последней правки", async () => {
     open("/workshop/arena/boards");
-    await waitFor(() => expect(ids("problems").length).toBe(4));
+    await waitFor(() => expect(ids("problems").length).toBe(8));
     const when = (id: string) => document.querySelector(`[data-ticket="${id}"] :is(.fwhen, [data-waits])`)!.textContent.split(" · ").at(-1);
     // w57 заведён 70 минут назад и взят 22 минуты назад; w52 заведён больше суток назад, последняя строка — 48 минут
     expect([when("arena-w57"), when("arena-w52")]).toEqual([ago(Date.now() - 70 * 60_000), ago(Date.now() - (24 * 60 + 124) * 60_000)]);
@@ -242,7 +281,7 @@ describe("«Мастерская»", () => {
 
   it("на досках и странице тикета кнопок действия нет", async () => {
     const boards = open("/workshop/arena/boards");
-    await waitFor(() => expect(ids("problems").length).toBe(4));
+    await waitFor(() => expect(ids("problems").length).toBe(8));
     expect(controls(document.querySelector(".wboards")!)).toBe(0);
     boards.unmount();
     for (const [id, state] of [["arena-w59", "свободен"], ["arena-w52", "взял move-owner"], ["arena-w49", "закрыт: сделано — число: попаданий при кувырке 38 → 9 из 44"]] as const) {

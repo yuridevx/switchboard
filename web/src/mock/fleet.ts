@@ -246,6 +246,7 @@ export function createMock(o: MockOptions = {}) {
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
+    peer("coder-2@server", "arena-w66 «Снять запись боя с псом для разбора» — вернулось тебе: запись снята, 4 минуты.", T - 5.15 * MIN, "result", { ticket: "arena-w66" }),
     peer(".workshop", "— новый на доске «События»: site-w12 «Место на диске» · срочный", T - 5.1 * MIN, "wake"),
     peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
   ]);

@@ -7,7 +7,7 @@ import { Serial } from "../wire.ts";
 import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
-import { SessionNow, SessionState, Spec } from "./session.ts";
+import { atWork, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./services.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
@@ -176,13 +176,9 @@ export type WsRow = z.infer<typeof WsRow>;
  *  «в работе» (work); иначе — «можно брать» (ready). */
 export type WsPile = "ready" | "work" | "wait";
 export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t.waits?.length || t.term ? "wait" : t.state === "taken" ? "work" : "ready");
-/** Как идёт открытый тикет: стопка «в работе» делится на «движется» (moves) — держатель сейчас работает — и «стоит» (stuck).
- *  Работает ли держатель, говорит тот, у кого строка его сессии: идёт ход или фоновая работа. */
-export type WsPace = Exclude<WsPile, "work"> | "moves" | "stuck";
-export function paceOf(t: Pick<WsRow, "state" | "waits" | "term" | "holder">, works: (holder: string) => boolean): WsPace {
-  const pile = pileOf(t);
-  return pile !== "work" ? pile : works(t.holder!) ? "moves" : "stuck";
-}
+/** С какого часа тикет стоит, если стоит и сейчас. Доска прочитана раньше, а row, строка сессии держателя, живая: он взялся за дело — тикет уже не
+ *  стоит. Держатель ждёт ответа или лимита либо его в картине нет — верно то, что сказала служба. */
+export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">): number | undefined => (row && atWork(row) ? undefined : t.stands);
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({

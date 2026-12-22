@@ -16,15 +16,15 @@ const board = (tickets: WsRow[], owner = "lead"): WsBoard => ({ name: "work", ti
 const byCall = (rows: SessionRow[]) => Object.fromEntries(rows.map((s) => [s.callsign, s]));
 
 describe("чем сессия стоит в списке", () => {
-  it("вставшее — тикет взят, ничего не ждёт, а держатель не движется; ход, вопрос и фоновая работа — движение; доска человека не в счёт", () => {
-    const rows = [row("idle"), row("busy", { state: "busy" }), row("asks", { state: "waiting", ask }), row("runs", { background: true }), row("waits")];
-    const hands = handsOf([board([ticket("a", "idle"), ticket("b", "busy"), ticket("c", "asks"), ticket("d", "runs"), ticket("e", "waits", { waits: ["x#1"] }), ticket("f"), ticket("g", "gone")]), board([ticket("h", "idle")], HUMAN)], byCall(rows));
-    expect([...hands].map(([c, h]) => [c, h.stuck.map((t) => t.id), h.waits.map((t) => t.id)])).toEqual([["idle@m", ["a"], []], ["waits@m", [], ["e"]], ["gone@m", ["g"], []]]);
+  it("стоит тот тикет, который назвала стоящим служба, пока держатель не взялся; остальные взятые — просто в руках; доска человека не в счёт", () => {
+    const old = { stands: 5 }, rows = [row("idle"), row("busy", { state: "busy" }), row("asks", { state: "waiting", ask }), row("limit", { state: "busy", wait: 9 }), row("runs", { background: true }), row("calm")];
+    const hands = handsOf([board([ticket("a", "idle", old), ticket("b", "busy", old), ticket("c", "asks", old), ticket("d", "limit", old), ticket("e", "runs", old), ticket("f", "calm"), ticket("g", undefined, old), ticket("h", "gone", old), ticket("i", "calm", { waits: ["x#1"] })]), board([ticket("j", "idle", old)], HUMAN)], byCall(rows));
+    expect([...hands].map(([c, h]) => [c.slice(0, -2), h.stuck.map((t) => t.id).join(), h.holds.map((t) => t.id).join()])).toEqual([["idle", "a", ""], ["busy", "", "b"], ["asks", "c", ""], ["limit", "d", ""], ["runs", "", "e"], ["calm", "", "f,i"], ["gone", "h", ""]]);
   });
-  it("порядок внимания: вопрос и сбой, ход, непрочитанное, вставшее, ждущее, свободна", () => {
-    const stuck: Hands = { stuck: [ticket("a", "s")], waits: [] }, waits: Hands = { stuck: [], waits: [ticket("a", "s", { waits: ["x"] })] };
-    const cells: Array<[SessionRow, Hands | undefined, Cell]> = [[row("s", { state: "waiting", ask }), undefined, "ask"], [row("s", { state: "failed" }), stuck, "ask"], [row("s", { state: "busy", unread: [ME] }), stuck, "run"], [row("s", { background: true }), undefined, "run"],
-      [row("s", { unread: [ME] }), stuck, "new"], [row("s"), stuck, "stuck"], [row("s"), waits, "waits"], [row("s"), undefined, "free"], [row("s", { unread: ["~other@x.y"] }), undefined, "free"]];
+  it("порядок внимания: вопрос и сбой, ход, непрочитанное, вставшее, держит тикет, свободна; ждёт лимита дольше предела — стоит, хотя ход открыт", () => {
+    const stuck: Hands = { stuck: [ticket("a", "s")], holds: [] }, holds: Hands = { stuck: [], holds: [ticket("a", "s")] };
+    const cells: Array<[SessionRow, Hands | undefined, Cell]> = [[row("s", { state: "waiting", ask }), undefined, "ask"], [row("s", { state: "failed" }), stuck, "ask"], [row("s", { state: "busy", unread: [ME] }), holds, "run"], [row("s", { state: "busy", wait: 9 }), stuck, "stuck"], [row("s", { background: true }), undefined, "run"],
+      [row("s", { unread: [ME] }), stuck, "new"], [row("s"), stuck, "stuck"], [row("s"), holds, "holds"], [row("s"), undefined, "free"], [row("s", { unread: ["~other@x.y"] }), undefined, "free"]];
     for (const [s, h, want] of cells) expect(cellOf(s, ME, h)).toBe(want);
   });
 });
@@ -40,7 +40,9 @@ describe("строку двигает то, что случилось с сес�
   it("прочитанная стоит и после ухода с неё; новый ход, его конец, вопрос или другой тикет — встаёт по новому состоянию", () => {
     expect(holds(pose(fresh), pose(row("s")), "other@m")).toBe(true);
     for (const now of [row("s", { state: "busy" }), row("s", { last: 9 }), row("s", { state: "waiting", ask }), row("s", { background: true })]) expect(holds(pose(fresh), pose(now), "other@m")).toBe(false);
-    expect(holds(pose(row("s"), { stuck: [ticket("a", "s")], waits: [] }), pose(row("s")), "other@m")).toBe(false);
+    expect(holds(pose(row("s"), { stuck: [ticket("a", "s")], holds: [] }), pose(row("s")), "other@m")).toBe(false);
+    // тот же тикет встал
+    expect(holds(pose(fresh, { stuck: [], holds: [ticket("a", "s")] }), pose(row("s"), { stuck: [ticket("a", "s")], holds: [] }), "other@m")).toBe(false);
   });
   it("отдых кончился или снят — тоже случилось: отдыхающая места не держит", () => {
     const rests = row("s", { rest: { until: 9, text: "x" } });
@@ -60,13 +62,13 @@ describe("строку двигает то, что случилось с сес�
 
 describe("раскладка проекта", () => {
   const rows = [row("p-ask", { state: "waiting", ask }), row("p-old", { state: "busy" }), row("p-kid", { state: "busy", parent: "p-head" }), row("p-read", { unread: [ME] }), row("p-head"), row("p-pin"), row("p-job-1"), row("p-job-2"), row("p-solo"), row("p-wait")];
-  const hands = new Map<string, Hands>([["p-wait@m", { stuck: [], waits: [ticket("a", "p-wait", { waits: ["x"] })] }]]);
+  const hands = new Map<string, Hands>([["p-wait@m", { stuck: [], holds: [ticket("a", "p-wait", { waits: ["x"] })] }]]);
   const lay = (o: { closed?: string[]; open?: string; nested?: boolean; spaced?: boolean; rows?: SessionRow[] } = {}) =>
     layoutOf(o.rows ?? rows, { id: "p", picture: { ...emptyPicture, sessions: byCall(rows) }, cell: (s) => cellOf(s, ME, hands.get(s.callsign)), pins: ["p-pin@m"], closed: o.closed ?? [], open: o.open, nested: o.nested ?? true, spaced: o.spaced ?? true });
   /** Список строками: заголовки в скобках, дочерняя — со стрелкой. */
   const text = (l: ReturnType<typeof lay>) => l.secs.flatMap((x) => [...(x.head ? [`[${x.head.word} ${x.head.held.length}${x.head.shut ? " ›" : ""}]`] : []), ...x.rows.map((r) => ">".repeat(r.depth) + r.s.spec.name.slice(2))]);
   it("закреплённая — сверху; на виду — по порядку внимания, занятая дочерняя держит на виду свою голову; ждущее и свободное — под складками", () => {
-    expect(text(lay())).toEqual(["pin", "ask", "read", "old", "head", ">kid", "[Держат тикет и ждут 1 ›]", "[Свободны 3 ›]"]);
+    expect(text(lay())).toEqual(["pin", "ask", "read", "old", "head", ">kid", "[Держат тикет 1 ›]", "[Свободны 3 ›]"]);
     expect(lay().start).toBe("p-");
   });
   it("«Свободны» раскрыты — папками по словам позывного, папки закрыты; раскрытая папка показывает своих", () => {
@@ -93,7 +95,7 @@ describe("раскладка проекта", () => {
     expect(text(lay({ rows: some, closed: ["+p/~free", "+p/p-job"] })).slice(-3)).toEqual(["[job 2]", "job-1", "job-2"]);
   });
   it("без «дочерних под родителем» голова ветки не поднимается", () => {
-    expect(text(lay({ nested: false }))).toEqual(["pin", "ask", "read", "old", "kid", "[Держат тикет и ждут 1 ›]", "[Свободны 4 ›]"]);
+    expect(text(lay({ nested: false }))).toEqual(["pin", "ask", "read", "old", "kid", "[Держат тикет 1 ›]", "[Свободны 4 ›]"]);
   });
   it("никто не занят и не зовёт — складок нет, папки раскрыты: список стоит как есть", () => {
     const quiet = lay({ rows: rows.filter((s) => /job|solo/.test(s.callsign)) });
