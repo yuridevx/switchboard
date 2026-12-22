@@ -289,15 +289,15 @@ describe("инструменты: одна таблица для страниц�
     for (const method of TOOL_METHODS) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(true);
   });
   // чьё: тикет «session.call: форма ответа по методу»
-  it("session.call: у каждого метода входа — форма ответа; методов 18, сведений о разговоре и заголовка среди них нет", () => {
+  it("session.call: у каждого метода входа — форма ответа; методов 17, сведений о разговоре и заголовка среди них нет", () => {
     const methods = Object.keys(CALL_REPLY) as SdkMethod[];
     const input = contract.request("session.call")!.input;
-    expect(methods).toHaveLength(18);
+    expect(methods).toHaveLength(17);
     for (const method of methods) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(true);
     for (const method of TOOL_METHODS) expect(methods).toContain(method);
     for (const method of ["renameSession", "getSessionInfo"]) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(false);
     // семь действий без данных — одна пустая форма; у действия с данными пустой ответ форму не проходит
-    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "restart", "sideQuestion", "taskStop", "tasks"]);
+    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "restart", "sideQuestion", "taskStop", "tasks"]);
   });
   // слово пользователя 16 нояб.: ping раз в 10 с у всех компонентов — молчаливый обрыв (сеть не подтверждает, закрытия нет) виден за 20 с
   it("молчаливый обрыв: ping каждые 10 с, pong держит соединение; без единого сообщения до следующего ping — «нет связи» и новое соединение", () => {
@@ -618,5 +618,19 @@ describe("ход тикета", () => {
     const at = (row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">) => standsNow({ stands: 5 }, row);
     expect([at(), at({ state: "idle" }), at({ state: "waiting", ask: { id: "q", kind: "question", text: "?", at: 1 } }), at({ state: "busy", wait: 9 }), at({ state: "idle", background: true, wait: 9 })]).toEqual([5, 5, 5, 5, 5]);
     expect([at({ state: "busy" }), at({ state: "starting" }), at({ state: "idle", background: true }), standsNow({}, { state: "idle" })]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+import { splitFolder } from "./index.ts";
+describe("адрес папки репозитория", () => {
+  it("репозиторий и папка в нём; вложенная папка — целиком", () => {
+    expect(splitFolder("team/profiles/ops")).toEqual({ repo: "team/profiles", folder: "ops" });
+    expect(splitFolder("team/profiles/ops/night")).toEqual({ repo: "team/profiles", folder: "ops/night" });
+  });
+  it("короткий адрес — не папка", () => {
+    for (const id of ["", "team", "team/profiles", "team/profiles/", "team//ops"]) expect(splitFolder(id)).toBeNull();
+  });
+  it("выход из папки — не адрес", () => {
+    for (const id of ["team/profiles/..", "team/profiles/../other", "team/profiles/ops/../..", "../profiles/ops", "team/profiles/."]) expect(splitFolder(id)).toBeNull();
   });
 });

@@ -314,7 +314,7 @@ export function make(): Module {
       return { callsign: here.callsign };
     }
     // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
-    // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
+    // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт; родитель остаётся на прежнем месте.
     const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };

@@ -13,7 +13,6 @@ import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, type Stand } from "../stand/index.ts";
 import { at, type Step, world } from "./memory-world.ts";
 
@@ -50,7 +49,7 @@ const [start, word, offer, broken, gone] = commits as [string, string, string, s
 
 /** Машина флота без сессий: стенд Host на удалённом репозитории. */
 async function machine(): Promise<Stand> {
-  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false });
+  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), memory({ url: () => remote })], start: false });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });
@@ -207,12 +206,13 @@ describe("машина читает память проекта из клона"
     await expect(ask(st, "memory.grep", { pattern: "(" })).rejects.toMatchObject({ word: "bad_pattern" });
   });
 
-  it("«что получит сессия»: память целиком для названных тегов — закреплённое дословно и индекс; запись чужого тега не идёт", async () => {
+  it("«что получит сессия»: память целиком для названных тегов — закреплённое дословно, скилы и индекс; запись чужого тега не идёт", async () => {
     const st = await machine();
-    commit(["a@laptop", "a@laptop: bills", { "site/memory/bills.md": record("bills", ["money"], "Счета приходят письмом.") }]);
+    commit(["a@laptop", "a@laptop: bills", { "site/memory/bills.md": record("bills", ["money"], "Счета приходят письмом."), "site/skills/pay/SKILL.md": "---\nname: pay\ndescription: Когда пришёл счёт\n---\nСверить сумму.\n" }]);
     const ui = await ask(st, "memory.text", { tags: ["ui"] });
     expect(ui.commit).toBe(tip());
     expect(ui.text).toContain("# Память проекта «site»");
+    expect(ui.text).toContain("## Скилы\n- pay — Когда пришёл счёт (файл site/skills/pay/SKILL.md)");
     expect(ui.text).toContain("### Порт стенда (запись site/memory/ports.md)\nнарушена: в коде порт 8801\nпорт 8800");
     expect(ui.text).toContain("- site/memory/ui/plan.md — Запись plan: о чём plan");
     expect(ui.text).toContain("- fleet/memory/queue.md — Запись queue: о чём queue");

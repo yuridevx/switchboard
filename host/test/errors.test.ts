@@ -118,7 +118,6 @@ describe("беды Claude — одна таблица на машине", () => 
       expect(said({ type: "system", subtype: "plugin_install", status: "failed", error: text }, text)).toBe(want);
       expect(said({ type: "system", subtype: "permission_denied", tool_name: "Bash", decision_reason: text }, text)).toBe(want);
       expect(said({ type: "system", subtype: "mirror_error", error: text }, text)).toBe(want);
-      expect(said({ type: "system", subtype: "init", plugin_errors: [{ plugin: "p", type: "load", message: text }] }, text)).toBe(want);
       expect(said({ type: "system", subtype: "files_persisted", failed: [{ filename: "a.txt", error: text }] }, text)).toBe(want);
       expect(said({ type: "system", subtype: "informational", level: "warning", content: text }, text)).toBe(want);
     }
@@ -131,7 +130,7 @@ describe("беды Claude — одна таблица на машине", () => 
   it("беду называет один: сообщения Claude, которые таблица называет бедой, переводчик словами не переводит — заметок 0; повтор запроса — заметка хода", () => {
     const stepOf = (event: object) => claudeTranslator().step(event);
     const loud = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
-    expect(loud.length).toBeGreaterThanOrEqual(14);
+    expect(loud.length).toBeGreaterThanOrEqual(13);
     for (const s of loud) {
       const { records, live } = stepOf(s.event);
       expect([s.name, records.filter((r) => r.kind !== "end"), live.filter((l) => l.t !== "status")]).toEqual([s.name, [], []]);
