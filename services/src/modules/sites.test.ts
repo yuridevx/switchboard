@@ -19,7 +19,7 @@ const FILES = [{ path: "index.html", hash: A, size: 14 }, { path: "site.css", ha
 async function fleet(): Promise<Stand> {
   const s = stand();
   s.state.sessions = [session(CS, "site"), session("loner@laptop")];
-  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "workshop" }];
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"] }];
   await stored(s, A, "<h1>Отчёт</h1>");
   await stored(s, B, "h1 { color: teal }");
   await stored(s, C, "console.log(1)");

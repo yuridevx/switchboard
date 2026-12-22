@@ -15,8 +15,10 @@
 // Идущая команда — работа флота (проба 16 дек. 2026, Codex 0.177.4): элемент команды начат и не кончен, пока жив её процесс, — и после конца
 // хода, если модель увела её в фон сроком ожидания вызова. Ухода в фон Codex событием не называет: в фоне команда, которая идёт, когда ход
 // пошёл дальше. Конец — элементом команды с выводом целиком; вывод идущей — только кусками потока; остановка — thread/backgroundTerminals.
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { promisify } from "node:util";
 import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
@@ -687,8 +689,7 @@ export function codexEngine(a: CodexOpts): Engine {
             return added(texts);
           }
           if (name === "Stop") {
-            const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : last;
-            const words = await p.end?.({ again: !!event.stop_hook_active, ...(text ? { last: text } : {}), pending: running.size > 0 });
+            const words = await p.end?.();
             return words ? { decision: "block", reason: words } : {};
           }
           return {};
@@ -712,7 +713,17 @@ export function codexEngine(a: CodexOpts): Engine {
 
     has: async (id) => rollouts(id).length > 0,
     // память разговора Codex — файл его хода (rollout) в папке данных: рабочая папка в раскладку не входит
-    memory: { files: (id) => ({ root: a.dir, files: rollouts(id) }), place: () => a.dir },
+    memory: {
+      files: (id) => ({ root: a.dir, files: rollouts(id) }),
+      place: () => a.dir,
+      // своей командой Codex: с разговором уходят его субагенты и строки баз; пока на разговор ссылается копия, команда отказывает
+      async drop(id) {
+        const bin = a.bin();
+        if (!rollouts(id).length) return;
+        if (!bin) throw new Error("программы codex на машине нет");
+        await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: RPC_MS, windowsHide: true });
+      },
+    },
     ask: () => undefined,
   };
 }

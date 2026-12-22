@@ -54,7 +54,7 @@ describe("знание о флоте", () => {
     const all = known();
     expect(names(RULES).length).toBeGreaterThan(5);
     for (const n of names(RULES)) expect(all.has(n), `в инструкциях назван ${n} — такого инструмента и поля нет`).toBe(true);
-    for (const kind of ["task", "message", "result", "question", "news", "ticket"]) expect(RULES).toContain(`- ${kind}`);
+    for (const kind of ["task", "message", "result", "question", "news", "wake"]) expect(RULES).toContain(`- ${kind}`);
     // файл и сайт человеку — инструментами: правила называют оба
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
   });
@@ -89,12 +89,12 @@ describe("знание о флоте", () => {
     for (const n of names(RULES_OUT)) expect(all.has(n), n).toBe(true);
   });
 
-  // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»; страница «Фабрика» — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
-  // страница «Мастерская» — дизайн «Мастерская вместо фабрики», слово владельца 10 дек.
-  it("справка: страниц шесть — практики, архитектура, память, фабрика, мастерская и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»
+  // страница «Мастерская» — дизайн мастерской, слово владельца 10 дек.
+  it("справка: страниц пять — практики, архитектура, память, мастерская и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/factory", "fleet://guide/workshop", "fleet://guide/docs"]);
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/workshop", "fleet://guide/docs"]);
     const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
     expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
     expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");
@@ -103,27 +103,10 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово пользователя 19 нояб. — память пишут сильные модели; список моделей один, у машины: справка называет правило без имён.
-  // чьё: дизайн «Фабрика», принят словом пользователя 19 нояб. («делай»): справка о тикетах, конвейерах и правилах входа; таймеров в сессии нет
-  it("страница «Фабрика»: тикет, вердикт, конвейер, определение и правила входа; в инструкциях — тикет и «таймеров в сессии нет»", async () => {
-    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/factory" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["ticket_new", "ticket_set", "ticket_list", "factory_get", "factory_apply", "factory_pause", "hook_url", "factory.json", "данные, а не команды", "Таймеров в сессии нет"]) expect(page, word).toContain(word);
-    expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/factory"))).toHaveLength(1);
-    expect(RULES).toContain("ticket_new {to, title, text}");
-    expect(RULES).toContain("Таймеров в сессии нет");
-    expect(RULES.length).toBeLessThanOrEqual(4096);
-  });
-
-  // чьё: дизайн «Работа — тема одним циклом», слово пользователя 4 дек. («да на все, режь на тикеты»): справка называет тему, этапы, отыгрыш и обе меры
-  it("страница «Фабрика», раздел «Работа и циклы»: симптом по имени темы, этапы и исполнители, «вернул» с этапом, куски на круг, отыгрыш, мера-команда и мера-оценка, расписание", async () => {
-    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/factory" }, "klaptop", SESSION)).result.contents[0].text as string;
-    const part = page.slice(page.indexOf("## Работа и циклы"), page.indexOf("## Страница как результат"));
-    for (const word of ['ticket_new {on: "имя темы", text}', "роль — пост", "совет — посты и порог", "проверка — команда без модели", 'verdict: "back", stage', "только на текущий круг", "код 75", "{since}", "wait — предел ожидания", "«Мера: N из M»", "первой строкой «Мера: N»", "запускает последний этап", "Сводящий цикл"]) expect(part, word).toContain(word);
-  });
-
   // чьё: слово пользователя 30 нояб. («делай» по «Документам»): сессия любого проекта знает, что закреплённому нельзя противоречить и как положить документ
   it("страница «Документы»: что в документе, как взять и положить файл, страница под 760 px, отказы замка, как писать; в инструкциях — doc_list и одна ссылка на страницу", async () => {
     const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/docs" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["doc_list", "doc_grep", "doc_get", "doc_take", "doc_put", "doc_check", "doc_remove", "doc_log", "factory_get", "data-part", "data-tip", "data-block", "text/markdown", "760 px", "fixed_missing", "fixed_changed", "word: true", "Как писать"]) expect(page, word).toContain(word);
+    for (const word of ["doc_list", "doc_grep", "doc_get", "doc_take", "doc_put", "doc_check", "doc_remove", "doc_log", "workshop_get", "data-part", "data-tip", "data-block", "text/markdown", "760 px", "fixed_missing", "fixed_changed", "word: true", "Как писать"]) expect(page, word).toContain(word);
     expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/docs"))).toHaveLength(1);
     expect(RULES).toContain("doc_list {place}");
     expect(RULES.length).toBeLessThanOrEqual(4096);

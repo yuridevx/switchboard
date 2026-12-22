@@ -12,7 +12,7 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { fleetTool } from "@sb/protocol";
+import { asks, fleetTool } from "@sb/protocol";
 import { answer, Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -120,7 +120,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   if (look.body === "command") body = <><Hint text={input.description} /><pre>$ {String(input.command ?? "")}</pre>{out && <pre>{out}</pre>}</>;
   else if (look.body === "diff") {
     const edits = editsOf(input);
-    const text = edits.length === 1 ? edits[0]!.after : "";
+    const text = edits.length === 1 ? edits[0].after : "";
     const path = String(input.path ?? "");
     // файл, записанный целиком, показывается тем же правилом, что отправленный: страница — в песочнице, SVG — картинкой
     const kind = typeof input.content === "string" ? textKind(extOf(path), text) : null;
@@ -239,12 +239,12 @@ const openedBy = (call: Tool): string | undefined => answer<{ callsign?: string 
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
-  const s = useFleet((f) => f.sessions[callsign]);
+  const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
   const body = (
     <>
       {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${s.ask ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
@@ -290,9 +290,9 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
     if (p.k === "tool") {
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
       const sent = fleetTool(view.tools[p.id]?.name);
-      if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
-      else if (sent === "session_open" && openedBy(view.tools[p.id]!)) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]!} callsign={openedBy(view.tools[p.id]!)!} />));
-      else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
+      if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]} md={(t) => <Md text={t} />} />));
+      else if (sent === "session_open" && openedBy(view.tools[p.id])) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]} callsign={openedBy(view.tools[p.id])!} />));
+      else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]} />));
       else stack.push(p.id);
       continue;
     }
@@ -346,7 +346,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
       )}
       {note && (
         <div className="me-note">
-          {mark}{ME_NOTE[state!]}{state === "lost" && r.why ? `: ${r.why}` : ""}
+          {mark}{ME_NOTE[state]}{state === "lost" && r.why ? `: ${r.why}` : ""}
           {state === "queued" && r.uuid && env.cancel && <button type="button" className="linkbtn" onClick={() => env.cancel!(r.uuid!)}>Отменить</button>}
           {state === "lost" && r.uuid && env.resend && <button type="button" className="linkbtn" onClick={() => env.resend!(r.uuid!)}>Отправить ещё раз</button>}
           {state === "lost" && r.uuid && env.drop && <button type="button" className="linkbtn" onClick={() => env.drop!(r.uuid!)}>Убрать</button>}
@@ -388,16 +388,15 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   result: { word: "Итог", icon: "circle-check" },
   question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
-  ticket: { word: "Тикет", icon: "list-checks" },
   wake: { word: "Побудка", icon: "bell" },
 };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
- *  У тикета — номер, шаг и правило входа, которым он заведён; у вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
+ *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
 function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
-  const look = PEER[r.kind ?? "message"] ?? PEER.message!;
+  const look = PEER[r.kind ?? "message"] ?? PEER.message;
   const name = r.from;
   const long = r.text.length > LONG;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
@@ -408,7 +407,6 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
-        {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
         {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}

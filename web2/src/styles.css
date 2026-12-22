@@ -141,13 +141,16 @@ h2 em, .folder em, .chips em { font: 400 13px/1 var(--tight); color: var(--soft)
 .fields { display: flex; gap: 6px; }
 .fields select:first-child { flex: 1; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.feed { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* место ленты держит страница (place.ts): второй держатель — браузерный — сдвигал бы её как рука */
+.feed { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .page { max-width: 780px; margin: 0 auto; padding: 24px 28px 36px; display: flex; flex-direction: column; gap: 20px; }
 .word { position: relative; padding: 11px 15px; border-radius: 10px; background: var(--well); display: grid; gap: 4px; justify-items: start; }
 .word[data-mine] { background: var(--press); align-self: flex-start; max-width: 100%; }
 .word[data-wait=on] { opacity: .65; }
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .word footer:empty { display: none; }
+.page > [data-key] { display: contents; }
+.rewind { display: grid; gap: 8px; padding-top: 6px; }
 .hover { display: flex; gap: 14px; align-items: baseline; white-space: nowrap; }
 @media (hover: hover) { .word .hover { position: absolute; top: calc(100% + 1px); left: 15px; } .hover { opacity: 0; } section:hover > .hover, section:hover .hover, .hover:focus-within { opacity: 1; } }
 .turn { display: grid; gap: 10px; min-width: 0; }
@@ -312,7 +315,7 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .bar i { position: relative; height: 14px; border-radius: 3px; background: linear-gradient(to right, var(--soft) calc(var(--used) * 100%), transparent 0), repeating-linear-gradient(to right, var(--press) 0 calc(100% / 7 - 1px), var(--sheet) 0 calc(100% / 7)); }
 .bar[data-under] i { background: linear-gradient(to right, var(--soft) calc(var(--used) * 100%), color-mix(in srgb, var(--ask) 55%, transparent) 0 calc(var(--pace) * 100%), transparent 0), repeating-linear-gradient(to right, var(--press) 0 calc(100% / 7 - 1px), var(--sheet) 0 calc(100% / 7)); }
 .bar[data-full] i { background: var(--fail); }
-.bar i::after { content: ""; position: absolute; inset: -3px auto -3px calc(var(--pace) * 100%); width: 2px; background: var(--ink); }
+.bar[style*="--pace"] i::after { content: ""; position: absolute; inset: -3px auto -3px calc(var(--pace) * 100%); width: 2px; background: var(--ink); }
 .machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
 
 /* ===== Формы ===== */

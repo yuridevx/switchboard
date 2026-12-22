@@ -1,6 +1,6 @@
 // Окружение Worker'а платформы и общие мелочи двух объектов.
 import { env as bound, waitUntil } from "cloudflare:workers";
-import { type CloseWord, consoleSink, type Frame, logger, type LogLine, type SessionRow } from "@sb/protocol";
+import { b64url, type CloseWord, consoleSink, type Frame, logger, type LogLine, type Reply, type SessionRow, sha256 } from "@sb/protocol";
 import type { FleetObject } from "./fleet.ts";
 import type { MachineObject } from "./machine.ts";
 
@@ -40,10 +40,7 @@ export function helloLimit(ws: WebSocket, env: Env): void {
 }
 
 /** Проверочное слово PKCE: base64url от SHA-256. */
-export async function s256(text: string): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return btoa(String.fromCharCode(...d)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
+export const s256 = async (text: string): Promise<string> => b64url(await sha256(text));
 
 /** Журнал платформы. Каждая строка идёт в консоль Cloudflare; warn и error с именем флота — ещё и в очередь журнала флота, откуда службы
  *  кладут их в историю: там их находит запрос журнала. Строка без флота остаётся в консоли: в истории у строки без флота нет читателя.
@@ -71,7 +68,7 @@ export type Drop = { kids?: string[]; persons?: string[] };
 /** Карточка соединения: переживает усыпление объекта. */
 export type Card =
   | { role: "new"; fleet?: string; machine?: string }
-  | { role: "page" | "host" | "keeper" | "watch"; kid: string; addr: string; person: string; admin: boolean; fleet: string; machine?: string; /** когда вошло: точка отсчёта молчания до первого сигнала */ at?: number };
+  | { role: "page" | "host" | "keeper" | "watch"; kid: string; addr: string; person: string; fleet: string; machine?: string; /** когда вошло: точка отсчёта молчания до первого сигнала */ at?: number };
 
 export const cardOf = (ws: WebSocket): Card => (ws.deserializeAttachment() as Card | null) ?? { role: "new" };
 
@@ -83,10 +80,22 @@ export function send(ws: WebSocket, f: Frame): void {
   }
 }
 
+/** Ответ с отрезком пути платформы: сколько он шёл с t0. */
+export const spanned = (r: Reply, f: Frame, t0: number): Reply => ({ ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms: Date.now() - t0 }] });
+
 /** Закрыть соединение словом; слово читает клиент и решает, переподключаться ли. */
 export function shut(ws: WebSocket, word: CloseWord): void {
   try {
     ws.close(word === "replaced" || word === "bye" ? 1000 : 1008, word);
+  } catch {
+    // уже закрыто
+  }
+}
+
+/** Ответить на закрытие тем же кодом: у спящего соединения объекта ответ шлёт не среда, а код — без него другая сторона конца не дождётся. */
+export function closeBack(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
   } catch {
     // уже закрыто
   }

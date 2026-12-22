@@ -208,6 +208,7 @@ await check(async (t) => {
   await partAsk("Ф11 разрешение: вопрос с номером вызова; «да» — действие выполнено; «нет» — не выполнено, модель получила отказ", async () => {
     a = await t.session({ name: "eng-ask", mode: "ask" });
     const yes = await asked(a, `yes-${tag}.txt`, "allow");
+    if (!yes.ask.to) throw new Failed("вопрос не назвал, кому он задан (ask.to)");
     await t.wait("после «да» файл на диске машины", async () => (await a.file(`yes-${tag}.txt`)) === "ок " + tag);
     const no = await asked(a, `no-${tag}.txt`, "deny");
     const refused = resultOf(no.turn.records, no.call.id);
@@ -217,7 +218,7 @@ await check(async (t) => {
     // итоги вопросов в разговоре: сначала «да», потом «нет»; сколько раз модель спросила — не предмет шага
     const marks = (await a.records()).filter((r) => r.kind === "mark" && r.what === "answer").map((r) => r.asked.answer);
     if (!/^allow( allow)*( deny)+$/.test(marks.join(" "))) throw new Failed(`итоги вопросов в разговоре: ${marks.join(" ")}`);
-    return `вопросы ${yes.ask.kind}: да — файл записан; нет — ${short(refused.text, 50)}`;
+    return `вопросы ${yes.ask.kind}, адресат ${yes.ask.to}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
   await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
@@ -333,15 +334,15 @@ await check(async (t) => {
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
     const m = await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).find((x) => x.kind === "mark" && x.what === "compact"));
-    // сводку Claude Code в потоке не отдаёт: движок берёт её из памяти разговора — у отметки должен быть текст
-    if ((process.env.SB2_HARNESS ?? "claude") === "claude" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
+    // сводку Claude Code и agy в потоке не отдают: движок берёт её из памяти разговора — у отметки должен быть текст. У Codex она зашифрована
+    if (process.env.SB2_HARNESS !== "codex" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
     const line = await memoryAgain("compact");
     return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
   });
 
   // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
   if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
-    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const compacts = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact"), marks = async () => (await compacts()).length;
     const before = await marks();
     // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
     await act.turn(script(say("занято 900000")));
@@ -352,7 +353,8 @@ await check(async (t) => {
     if (!reply.has(MEMORY.stand)) throw new Failed(`после сжатия по порогу строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
     const got = (await marks()) - before;
     if (got !== 1) throw new Failed(`отметок сжатия ${got}, ожидалась одна`);
-    return "отметка одна · память видна модели следующего хода";
+    if (!(await compacts()).at(-1).text) throw new Failed("у отметки сжатия по порогу нет текста сводки");
+    return "отметка одна, со сводкой · память видна модели следующего хода";
   });
 
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.
@@ -382,14 +384,16 @@ await check(async (t) => {
     return `разговор ${size} токенов, окно ${small.id} — ${small.window} · сжат и переведён · команда хода: ${out.text.trim()}`;
   });
 
-  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
+  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка.
+  // Claude Code умеет их все, и часть зовётся вне публичных типов SDK: отказ «не умеет» у него — метод пропал при обновлении SDK, это красный
+  const all = (process.env.SB2_HARNESS ?? "claude") === "claude";
   const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
   await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {
     const fate = [], lost = [];
     for (const method of ASKS) {
       const r = await t.call("session.call", { to: act.callsign, method });
       const no = unable(r);
-      if (no) fate.push(`${method} — отказ`);
+      if (no && !all) fate.push(`${method} — отказ`);
       else if (r.ok && CALL_REPLY[method].safeParse(r.result).success) fate.push(`${method} — ответ`);
       else lost.push(`${method}: ${short(r.ok ? r.result : `${r.error} ${r.why ?? ""}`, 120)}`);
     }
@@ -407,6 +411,9 @@ await check(async (t) => {
     await act.turn(script(say("второе-" + tag)));
     const before = await remembered(act.callsign);
     const second = (await incoming(act)).at(-1);
+    // показ с файлами — запрос страницы: файлы харнес возвращает либо называет, почему нет; отката разговора это не касается
+    const shown = await t.must("session.rewind", { to: act.callsign, upto: second.id, files: true, dry: true });
+    if (!shown.files && !shown.nofiles) throw new Failed(`показ отката о файлах молчит: ${short(shown)}`);
     const r = await t.call("session.rewind", { to: act.callsign, upto: second.id });
     const no = unable(r);
     if (no) return `отказ с причиной: ${short(no, 160)}`;
@@ -416,7 +423,7 @@ await check(async (t) => {
     if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ходов ${before}, откат назвал ${r.result.gone}, осталось ${after}`);
     const reply = await act.turn(script(say("дальше-" + tag)));
     if (reply.end.stop !== "done") throw new Failed(`ход после отката: ${short(reply.end)}`);
-    return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
+    return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен; файлы: ${shown.nofiles ? `отказ — ${short(shown.nofiles, 100)}` : "возвращаются"}`;
   });
 
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {

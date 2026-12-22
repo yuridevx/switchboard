@@ -10,7 +10,7 @@ export function phrases(text: string): [string[], string] {
   for (;;) {
     const m = /^([\s\S]*?(?:[.!?…:;](?=\s)|\n))\s*/.exec(rest);
     if (!m) break;
-    if (m[1]!.trim()) done.push(m[1]!.trim());
+    if (m[1].trim()) done.push(m[1].trim());
     rest = rest.slice(m[0].length);
   }
   return [done, rest];

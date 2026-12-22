@@ -1,5 +1,5 @@
 // «Флот → Профили»: кусочки на машине, репозитории и их клоны, сведение, просмотр набора по вкладкам.
-import { profileFile, profileList, profileSync, profileView, reposGet, reposSet, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
+import { isReady, profileFile, profileList, profileSync, profileView, reposGet, reposSet, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Checkbox, Chip, Group, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -75,7 +75,7 @@ export function promptLayers(v: Layered): Array<{ layer: string; name: string; b
 
 /** Тип записи памяти — названный, по первому слову описания или по имени файла; неизвестный — «прочее». */
 export const memoryType = (i: { about?: string; path?: string; type?: string }): string =>
-  i.type ?? /^(user|feedback|project|reference)\b/.exec(i.about ?? "")?.[1] ?? /(^|\/)(user|feedback|project|reference)[_\/-]/.exec(i.path ?? "")?.[2] ?? "прочее";
+  i.type ?? /^(user|feedback|project|reference)\b/.exec(i.about ?? "")?.[1] ?? /(^|\/)(user|feedback|project|reference)[_/-]/.exec(i.path ?? "")?.[2] ?? "прочее";
 export const MEMORY_PAGE = 20;
 
 /** Подходит ли строка набора под поиск: по имени и описанию. */
@@ -197,7 +197,7 @@ function Viewer({ machine, picked, v, q }: { machine: string; picked: string[]; 
         const shown = all.filter((i) => !memType || memoryType(i) === memType);
         return (
           <Stack gap="xs" mt="xs">
-            {types.length > 1 && <Chip.Group value={memType} onChange={(t) => (setMemType(t as string), setMemMore(MEMORY_PAGE))}><Group gap={6}><Chip size="xs" value="">все</Chip>{types.map((t) => <Chip key={t} size="xs" value={t}>{t}</Chip>)}</Group></Chip.Group>}
+            {types.length > 1 && <Chip.Group value={memType} onChange={(t) => (setMemType(t), setMemMore(MEMORY_PAGE))}><Group gap={6}><Chip size="xs" value="">все</Chip>{types.map((t) => <Chip key={t} size="xs" value={t}>{t}</Chip>)}</Group></Chip.Group>}
             <Items items={shown.slice(0, memMore)} open={open} />
             {shown.length > memMore && <Button size="compact-xs" variant="default" w="fit-content" onClick={() => setMemMore(memMore + MEMORY_PAGE)}>ещё {Math.min(MEMORY_PAGE, shown.length - memMore)}</Button>}
           </Stack>
@@ -257,7 +257,7 @@ export function Profiles() {
   const [repos, setRepos] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const list = useCall(profileList, machine ? { to: "@" + machine } : null);
-  useEffect(() => { if (list.data) setPickedRaw((was) => firstPick(list.data!.pieces, was ?? kept)); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (list.data) setPickedRaw((was) => firstPick(list.data.pieces, was ?? kept)); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = picked ?? [];
   const view = useCall(profileView, machine && chosen.length ? { to: "@" + machine, pieces: chosen } : null);
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
@@ -285,7 +285,7 @@ export function Profiles() {
   /** Свести клоны везде и перечитать инструменты у живых сессий: новые скилы и агенты доходят без перезапуска. */
   const reread = async () => {
     await sync(online);
-    const live = Object.values(sessions).filter((s) => (s.state === "idle" || s.state === "busy" || s.state === "waiting") && machines[s.callsign.slice(s.callsign.indexOf("@") + 1)]?.online);
+    const live = Object.values(sessions).filter((s) => isReady(s.state) && machines[s.callsign.slice(s.callsign.indexOf("@") + 1)]?.online);
     const done = await Promise.allSettled(live.map((s) => api.call(sessionCall, { to: s.callsign, method: "reload" })));
     const ok = done.filter((r) => r.status === "fulfilled").length;
     notifications.show({ message: `Перечитано сессий: ${ok} из ${live.length}`, color: ok === live.length ? "teal" : "orange" });

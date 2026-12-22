@@ -36,8 +36,8 @@ export function chromeSpeech(): Speech {
       r.continuous = true;
       r.interimResults = true;
       r.onresult = (e) => {
-        const res = e.results[e.resultIndex]!;
-        const text = res[0]!.transcript.trim();
+        const res = e.results[e.resultIndex];
+        const text = res[0].transcript.trim();
         const heard = words(text);
         // всё услышанное — слова самого рта: это эхо, а не человек
         if (!heard.length || (speaking && heard.every((x) => own.includes(x)))) return;

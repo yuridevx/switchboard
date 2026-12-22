@@ -387,11 +387,9 @@ describe("инструменты: одна таблица для страниц�
     expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
-  // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
-  // идут тикетом по правилу входа — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
-  // побудка работника роли (wake) — от службы «Мастерская»: дизайн «Мастерская вместо фабрики», слово владельца 10 дек.
-  it("вид входящего: семь видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
-    expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "ticket", "wake"]);
+  // побудка работника роли (wake) — от службы «Мастерская»: дизайн мастерской, слово владельца 10 дек.
+  it("вид входящего: шесть видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
+    expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "wake"]);
     expect(notice.tool).toBeUndefined();
     expect(notice.machineOnly).toBe(true);
     expect(notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success).toBe(false);
@@ -403,21 +401,21 @@ describe("инструменты: одна таблица для страниц�
     const you = { addr: "pult~a@b.c", person: "~a@b.c", admin: true };
     const machine = { name: "laptop", owner: "~a@b.c", online: true, since: 1 };
     const session = { callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~/site" }, by: "~a@b.c", since: 1 };
-    const snap = { type: "roster", rev: 3, you, machines: [machine], sessions: [session] };
+    const snap = { type: "roster", you, machines: [machine], sessions: [session] };
     const full = applyFrame(emptyPicture, snap);
     it("годный roster и roster.delta дают картину из строк кадра", () => {
-      expect(full).toEqual({ picture: { rev: 3, you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
-      const next = applyFrame(full.picture, { type: "roster.delta", rev: 4, machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
-      expect(next).toEqual({ picture: { rev: 4, you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
+      expect(full).toEqual({ picture: { you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
+      const next = applyFrame(full.picture, { type: "roster.delta", machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
+      expect(next).toEqual({ picture: { you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
       // пустой список — годный кадр: картина без строк
-      expect(applyFrame(full.picture, { ...snap, rev: 5, machines: [], sessions: [] }).picture).toEqual({ rev: 5, you, machines: {}, sessions: {} });
+      expect(applyFrame(full.picture, { ...snap, machines: [], sessions: [] }).picture).toEqual({ you, machines: {}, sessions: {} });
       // чужой кадр картину не трогает и отказом не считается
       expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
     });
     it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
       const { machines: _m, ...noMachines } = snap;
       const { sessions: _s, ...noSessions } = snap;
-      const bad = [noMachines, noSessions, { ...snap, rev: "3" }, { type: "roster.delta" }, { type: "roster.delta", rev: 4, sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
+      const bad = [noMachines, noSessions, { ...snap, you: "~a@b.c" }, { type: "roster.delta", gone: "laptop" }, { type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
       for (const f of bad) {
         const r = applyFrame(full.picture, f);
         expect(r.picture).toBe(full.picture);
@@ -557,5 +555,22 @@ describe("ключи флота: у кого есть каталог модел�
   it("провайдер модели — не аккаунт и не пароль базы", () => {
     // чьё: тикет «книга метрик» — пароль базы хранится ключом флота, а моделей у него нет: страница и Host каталог у него не спрашивают
     expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai", "meta"]);
+  });
+});
+
+import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
+describe("вопросы к состоянию сессии", () => {
+  // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
+  it("идёт ход, процесс готов, стоит, примет сообщение — по каждому состоянию", () => {
+    const of = (f: (s: SessionState) => boolean) => SessionState.options.filter(f);
+    expect(of(inTurn)).toEqual(["starting", "busy", "waiting"]);
+    expect(of(isReady)).toEqual(["idle", "busy", "waiting"]);
+    expect(of(isUp)).toEqual(["starting", "idle", "busy", "waiting", "stopping"]);
+    expect(of(takesMessages)).toEqual(["starting", "idle", "busy", "waiting"]);
+  });
+  it("вопрос ждёт того, кому адресован: человеку или его устройству; родителю, другому человеку и без адресата — нет", () => {
+    const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });
+    expect(["~a@b.c", "pult~a@b.c", "~x@b.c", "lead@laptop", undefined].map((to) => asks(ask(to), "~a@b.c"))).toEqual([true, true, false, false, false]);
+    expect([asks({ ask: null }, "~a@b.c"), asks(ask("~a@b.c"), "")]).toEqual([false, false]);
   });
 });

@@ -26,6 +26,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     const r = await mcp(to, "tools/call", { name: tool, arguments: JSON.parse(json) });
     for (const c of r.content ?? []) console.log(c.type === "text" ? c.text : `[${c.type}]`);
-    process.exit(r.isError ? 1 : 0);
+    // выход — концом скрипта: process.exit обрывает длинный ответ, который ещё не ушёл в канал
+    process.exitCode = r.isError ? 1 : 0;
   }
 }

@@ -28,7 +28,7 @@ export function openFleet(): void {
   });
 }
 
-export const nameOf = (callsign: string) => callsign.split("@")[0]!;
+export const nameOf = (callsign: string) => callsign.split("@")[0];
 export const machineOf = (callsign: string) => callsign.split("@")[1] ?? "";
 /** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
 export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign)]?.online !== false;

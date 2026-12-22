@@ -23,7 +23,7 @@ describe("ядро Host", () => {
     expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st.proxy.door}/mcp`, headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
     expect(opts.systemPrompt.append).toContain("site@laptop");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
-    // чьё: дизайн «Фабрика», развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
+    // чьё: дизайн часов флота, развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
     expect(opts.env.CLAUDE_CODE_DISABLE_CRON).toBe("1");
     const last = st.link.rows("site@laptop").at(-1)!;
     expect(last.row).toMatchObject({ callsign: "site@laptop", state: "idle", by: "pult~yuri@example.com", spec: { name: "site", model: "claude-fable-5-2" } });
@@ -194,7 +194,7 @@ describe("ядро Host", () => {
   // чьё: карточка web-Work-10 — «договор принимает null для этих полей, как для ведомого и родителя»
   it("patch с null снимает проект, стиль и заголовок: ключей в документе и в строке картины нет", async () => {
     st = await stand({ modules: [chat()] });
-    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
     const { s } = await st.open("site", { project: "site", style: "Explanatory", title: "шапка" });
     expect(s.rec.spec).toMatchObject({ project: "site", style: "Explanatory", title: "шапка" });
     for (const key of ["project", "style", "title"]) {

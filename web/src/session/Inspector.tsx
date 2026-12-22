@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { CLAUDE, harnessOf, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -97,12 +97,11 @@ function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; er
 }
 
 function Context({ s }: { s: SessionRow }) {
-  const live = s.state !== "stopped" && s.state !== "failed";
-  const to = live ? s.callsign : null;
+  const to = isUp(s.state) ? s.callsign : null;
   const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
   const qc = useQueryClient();
   const again = () => qc.invalidateQueries({ queryKey: ["session.call"] });
-  if (!live) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
+  if (!to) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
   const u = ctx.data;
   const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
@@ -179,7 +178,7 @@ function Points({ s }: { s: SessionRow }) {
   const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
   if (own.error) return <Failed error={own.error} retry={own.refetch} />;
   const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
-  const head = pointsHead(points, s as { archiveError?: string; archiveRetryAt?: number });
+  const head = pointsHead(points, s);
   return (
     <Stack gap="xs" p="md">
       <Text size="sm">{head.word}</Text>

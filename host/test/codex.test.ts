@@ -689,10 +689,10 @@ describe("движок Codex: точки хода хуками Codex", () => {
     expect(seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
     expect((await hook({ ...base, hook_event_name: "PostToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_response: "a", tool_use_id: "c2" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ПОСЛЕ" } });
     expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: false, last_assistant_message: "готово" })).body).toEqual({ decision: "block", reason: "доделай" });
-    expect(seen.at(-1)).toEqual(["end", { again: false, last: "готово", pending: false }]);
+    expect(seen.at(-1)).toEqual(["end"]);
     again = undefined;
     expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: true, last_assistant_message: "теперь всё" })).body).toEqual({});
-    expect(seen.at(-1)).toEqual(["end", { again: true, last: "теперь всё", pending: false }]);
+    expect(seen.at(-1)).toEqual(["end"]);
     // заплатка на два файла: точке — вызов на каждый файл с его путём; запрет одного — запрет всей заплатки
     const patch = "*** Begin Patch\n*** Add File: /repo/a.md\n+раз\n*** Update File: /repo/b.md\n@@\n-было\n+стало\n*** End Patch\n";
     await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "apply_patch", tool_input: { command: patch }, tool_use_id: "c3" });
@@ -781,6 +781,9 @@ describe("движок Codex: действия над разговором", () 
     expect(await st!.request("session.rewind", { to: CS, upto: "нет-такого" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
     expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
+    // страница спрашивает показ всегда с файлами: их харнес не возвращает — причина в ответе, а не отказ; откат с файлами отказывает, разговор цел
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два", nofiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint", why: expect.stringContaining("снимков файлов Codex не ведёт: его откат разговора файлы не меняет") });
     expect([cx.of("thread/revert"), st!.holders.spawns.length]).toEqual([[], 1]);
     expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");

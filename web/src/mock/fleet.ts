@@ -2,16 +2,15 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  type CallReply, type Dictionary,
+  type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, type PointGit,
+  MEMORY_WRITERS, type Model, effortsOf, inTurn, type PointGit,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
-import { factoryHandlers } from "./factory.ts";
-import { WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
+import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
 import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
@@ -50,7 +49,6 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   archive: ["points.put", "points.delete", "points.save"],
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
-  factory: ["ticket.new", "ticket.set", "factory.apply", "factory.pause"],
   workshop: ["workshop.pause"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
@@ -58,7 +56,6 @@ export function createMock(o: MockOptions = {}) {
   const now = o.now ?? (() => Date.now());
   const T = now();
   const latency = o.latency ?? 90;
-  let rev = 1;
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
@@ -67,14 +64,14 @@ export function createMock(o: MockOptions = {}) {
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
   const projects: Project[] = [
-    { id: "site", name: "Сайт", members: [ME, ANYA], system: "factory" },
-    { id: "infra", name: "Инфра", members: [ME, OLEG], system: "factory" },
-    { id: "research", name: "Исследования", members: [ME], system: "factory" },
-    { id: "bot", name: "Бот", members: [ME], system: "factory" },
+    { id: "site", name: "Сайт", members: [ME, ANYA] },
+    { id: "infra", name: "Инфра", members: [ME, OLEG] },
+    { id: "research", name: "Исследования", members: [ME] },
+    { id: "bot", name: "Бот", members: [ME] },
     // проект переносят в git: у него есть папка памяти, и экран «Документы» показывает оба источника
-    { id: "sb", name: "Switchboard", members: [ME], system: "factory", repo: "acme/projects/switchboard" },
-    { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], system: "workshop" },
-    ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME], system: "factory" as const }] : []),
+    { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
+    { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
+    ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -128,11 +125,11 @@ export function createMock(o: MockOptions = {}) {
   add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], wing: "wing@laptop", project: "research", backup: true } }));
   add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", lead: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
-  add(row("header-css@laptop", "busy", undefined, { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
-  add(row("header-shots@laptop", "waiting", undefined, { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
+  add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
+  add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
     ask: ask({ kind: "question", title: "Ширины снимков", text: "На каких ширинах снимать шапку?", tool: "AskUserQuestion", options: [{ label: "390 и 1280" }, { label: "390, 768 и 1280" }] }, 4) }));
-  add(row("shots-diff@laptop", "idle", undefined, { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site", pieces: ["base"] }));
-  add(row("ingest-check@server", "idle", undefined, { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest", pieces: ["base"] }));
+  add(row("shots-diff@laptop", "idle", "site", { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site", pieces: ["base"] }));
+  add(row("ingest-check@server", "idle", "infra", { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest", pieces: ["base"] }));
   // четыре больших вопроса разом: карточка на каждый, всё прокручивается вместе с лентой
   const longQ = (about: string, n: number) => `${about}\n\n` + Array.from({ length: n }, (_, i) => `${i + 1}. ${["Проверил текущую схему и её ограничения", "Сравнил с тем, что уже лежит в репозитории", "Посчитал, сколько файлов это затронет", "Оценил, что сломается у соседних команд", "Нашёл место, где это решение уже пробовали"][i % 5]} — пункт ${i + 1} разбора, от которого зависит ответ.`).join("\n");
   add(row("survey@laptop", "waiting", "site", { title: "Перенос сайта на новую сборку", last: T - 5 * MIN, pieces: ["base", "web"],
@@ -163,7 +160,7 @@ export function createMock(o: MockOptions = {}) {
     ask: ask({ kind: "form", title: "Доступ к почтовому серверу", text: "Нужны данные почтового сервера для отправки заявок.", schema: { type: "object", required: ["host", "user"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "number", title: "Порт", default: 587 }, user: { type: "string", title: "Пользователь" } } } }, 9) }));
   add(row("crawler@base2", "busy", "research", { title: "Сбор цен конкурентов", doing: "Обходит каталог цен", last: T - 3 * HOUR, pieces: ["base", "research"] }));
   add(row("backup@base2", "idle", "infra", { title: "Проверка резервных копий", last: T - 9 * HOUR, pieces: ["base", "ops"] }));
-  // пост «Кодеры» фабрики «Инфра»: одна очередь, три сессии
+  // три сессии одного неймспейса
   add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
@@ -234,7 +231,7 @@ export function createMock(o: MockOptions = {}) {
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
-    peer(".factory", "Тикет billing-12: Место на диске\n\nДиск C: заполнен на 94%: сборки в ~/projects/billing/dist занимают 61 ГБ.", T - 5.1 * MIN, "ticket", { ticket: "billing-12", on: "disk", key: "c:" }),
+    peer(".workshop", "— новый на доске «События»: site-w12 «Место на диске» · срочный", T - 5.1 * MIN, "wake"),
     peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
   ]);
   emit("wing@laptop", [peer("lead@laptop", "Найди все оставшиеся вызовы payments/legacy после правки обёртки и пришли список файлов.", T - 3 * MIN, "task")]);
@@ -506,10 +503,9 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Соединения ===== */
   const pages = new Set<(f: Frame) => void>();
-  const snapshot = (): Frame => ({ type: "roster", rev, you: { addr: MY_ADDR, person: ME, admin: true }, machines: Object.values(machines), sessions: Object.values(sessions) });
+  const snapshot = (): Frame => ({ type: "roster", you: { addr: MY_ADDR, person: ME, admin: true }, machines: Object.values(machines), sessions: Object.values(sessions) });
   const delta = (d: object) => {
-    rev++;
-    for (const p of pages) p({ type: "roster.delta", rev, ...d });
+    for (const p of pages) p({ type: "roster.delta", ...d });
   };
   /** Хозяин записей говорит страницам «изменилось» — раз на запись: несколько правок одного шага мока уходят одним кадром. */
   const told = new Set<string>();
@@ -714,7 +710,7 @@ export function createMock(o: MockOptions = {}) {
     "project.set": (f) => {
       const p = projects.find((x) => x.id === f.project);
       if (p) Object.assign(p, { name: f.name, ...(f.members ? { members: f.members } : {}) });
-      else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME], system: "factory" });
+      else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME] });
       return {};
     },
     "project.remove": (f) => (projects.splice(projects.findIndex((p) => p.id === f.project), 1), {}),
@@ -812,7 +808,7 @@ export function createMock(o: MockOptions = {}) {
     "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
-      if (f.after_turn && sessions[c]?.state === "busy") return removeAfter.add(c), { after_turn: true };
+      if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
       return setRow(c, null), {};
     },
     "session.rewind": (f) => {
@@ -1108,20 +1104,16 @@ export function createMock(o: MockOptions = {}) {
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
   // наблюдение первого класса и сводка архива в формах службы — поверх: iter4.ts
   Object.assign(H, iter4Handlers(screenCtx, { ...H }));
-  // «Фабрика»: определение проекта, тикеты и движок шагов — factory.ts
-  // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — docs.ts
-  const docs = docsMock(screenCtx, () => H);
+  // «Документы»: документы проектов и их суть, сайты документов и рабочие сессии, которые рисуют страницы, — docs.ts
+  const docs = docsMock(screenCtx);
   turnOf = docs.turn;
   // память проекта в git: записи, слово человека и страница записи — memory.ts
   const memory = memoryMock(screenCtx, { down: o.noMemory });
-  Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers, memory.handlers);
-  // работа проекта: словарь документов — из определения системы, которая ведёт проект; определения нет — словарь пуст
+  Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
+  // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
-    const p = projects.find((x) => x.id === f.project);
-    if (!p) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
-    const applied = p.system === "workshop" || (H["factory.get"]!({}) as { projects: Array<{ project: string }> }).projects.some((x) => x.project === p.id);
-    const def = !applied ? undefined : p.system === "workshop" ? (H["workshop.get"]!({ project: p.id }) as { def: Dictionary }).def : (H["factory.get"]!({ project: p.id }) as { factory: { def: Dictionary } }).factory.def;
-    return { system: p.system, kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: (p.system === "workshop" ? (def as { writers?: string[] } | undefined)?.writers : undefined) ?? MEMORY_WRITERS };
+    if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
+    return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
   };
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
