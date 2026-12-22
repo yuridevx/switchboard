@@ -68,12 +68,15 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
+  /** Документ, который берут копия и ведомый: без имени, пары, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
+   *  новой сессии человек ещё не писал. */
+  const copied = ({ name: _name, wing: _wing, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
+
   /** Открыть ведомого: та же папка и набор, что у ведущего; задачи ему даёт ведущий. */
   async function openWing(lead: Session, ctx: Ctx): Promise<string> {
     if (lead.rec.spec.wing) throw new Refusal("has_wing", `у ${lead.callsign} уже есть ведомый ${lead.rec.spec.wing}`);
     if ([...k.sessions.values()].some((x) => x.rec.spec.wing === lead.callsign)) throw new Refusal("pair_inside", `${lead.callsign} сам ведомый: пара в паре не открывается`);
-    const { name: _name, wing: _wing, parent: _parent, title: _title, ...same } = lead.rec.spec;
-    const wing = await k.open({ ...same, name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
+    const wing = await k.open({ ...copied(lead.rec.spec), name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
     lead.edit(() => (lead.rec.spec = { ...lead.rec.spec, wing: wing.callsign }));
     wing.sync();
     ledger("session.opened", wing.callsign, `${wing.callsign} открыта ведомым ${lead.callsign}`);
@@ -151,8 +154,7 @@ export function coreModule(k: Kernel): CoreModule {
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();
       const { text } = await k.past(src.rec.talk, taken);
-      const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
-      const other = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
+      const other = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
         opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
       });
@@ -166,9 +168,7 @@ export function coreModule(k: Kernel): CoreModule {
       const since = src.rec.turn?.since, begun = ask.upto === undefined && since !== undefined && src.rec.talk ? k.talk.at(src.rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
       const upto = cut === undefined ? undefined : await keptUpto(src, cut);
-      // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
-      const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
-      const copy = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
+      const copy = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
         // источник свободен — память берётся вся: её копирует запуск процесса, и место читается перед самым запуском

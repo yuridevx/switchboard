@@ -259,6 +259,19 @@ describe("chat", () => {
   // чьё: тикет «слово человека не переживает свой ход» (совет группы «модули Host Б»): процесс вышел посреди хода — записи конца хода нет,
   // следующий ход не считается ходом человека с прежними словами
   // чьё: дизайн «сдача и закрытие сессии», секция «Сессия с человеком» (слово владельца 12 дек.), эталон 3
+  // чьё: слово владельца — «пользователь может войти в сессию, написать ей что-то, и она должна стать пользовательской»: копии он не писал
+  it("копия, копия на другом харнесе и ведомый сессии «с человеком» открываются без отметки", async () => {
+    st = await stand({ modules: [chat()] });
+    const CS = "site@laptop";
+    await st.open("site");
+    expect(await st.request("session.update", { to: CS, patch: { human: "~yuri@example.com" } }, PULT)).toMatchObject({ ok: true });
+    for (const [name, other] of [["copy", {}], ["other", { key: "gemini", model: "gemini-4-neon-low" }]] as const) {
+      expect(await st.request("session.open", { to: "@laptop", spec: { name, ...other }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    }
+    const { wing } = (await st.request("session.update", { to: CS, patch: {}, pair: true }, PULT)).result as { wing: string };
+    expect([CS, "copy@laptop", "other@laptop", wing].map((cs) => st!.kernel.sessions.get(cs)!.rec.spec.human)).toEqual(["~yuri@example.com", undefined, undefined, undefined]);
+  });
+
   it("эталон 3 · рабочей сессии пишет человек, затем сосед, затем сессия по слову «дальше сама» снимает отметку: с человеком — да · да · нет; слова человека в ходе соседа нет", async () => {
     const m = chat();
     st = await stand({ modules: [m] });
@@ -272,7 +285,6 @@ describe("chat", () => {
     await until(() => api.word(CS) !== null, "ход взял сообщение человека");
     await until(() => api.human(CS), "отметка «с человеком» стоит");
     expect(s.rec.spec.human).toBe("~yuri@example.com");
-
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
     const next = st.proc(CS);
