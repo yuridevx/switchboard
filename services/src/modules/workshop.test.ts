@@ -403,6 +403,25 @@ describe("мастерская: доски и тикет", () => {
       expect(notes(s).map(([chat, text]) => [chat, String(text).split("\n")[0]])).toEqual([[YURI, "Собрать варианты"], [ANYA, "Собрать варианты"]]);
     });
 
+    // чьё: службы — asking и holding: взятый на доске человека — дело держателя; вернулся на доску — снова вопрос человеку
+    it("тикет доски человека: сессия взяла и закрыла — людей не зовут; взяла и отдала — зовут", async () => {
+      const s = await called(), one = await post(s, "Первый", { board: "human", ...TERM }), two = await post(s, "Второй", { board: "human", ...TERM });
+      s.seen.net.length = 0;
+      for (const ticket of [one, two]) expect(refused(await act(s, "coder@laptop", { do: "take", ticket }))).toBe("ok");
+      for (const line of ["смотрю", "нашла", "проверяю"]) expect(refused(await act(s, "coder@laptop", { do: "add", ticket: two, line }))).toBe("ok");
+      expect(refused(await act(s, "coder@laptop", { do: "close", ticket: one, outcome: "dropped", line: "не нужно" }))).toBe("ok");
+      expect(notes(s)).toEqual([]);
+      expect(refused(await act(s, "coder@laptop", { do: "give", ticket: two, line: "решать человеку", ...TERM }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
+    });
+    it("поручение на доске человека вернули, а принять некому — оно их вопрос: зовут один раз", async () => {
+      const s = await called();
+      const id = ((await act(s, "move-owner@laptop", { do: "post", board: "human", title: "Собрать варианты", ready: "три варианта", to: "coder@laptop" })).result as Posted).id;
+      s.state.sessions = s.state.sessions.map((r) => (r.callsign === "move-owner@laptop" ? { ...r, state: "stopped" } : r));
+      expect(refused(await act(s, "coder@laptop", { do: "give", ticket: id, line: "два варианта из трёх" }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
+    });
+
     it("человек из call сам кладёт тикет на доску человека — ему не шлют, второму — одно", async () => {
       const s = await called();
       expect(refused(await act(s, null, { do: "post", project: "site", board: "human", title: "Решить про срок" }))).toBe("ok");

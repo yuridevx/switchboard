@@ -239,7 +239,7 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .number[data-out] b { color: var(--bad); }
 .number p { grid-column: 1 / -1; font-size: 13.5px; line-height: 1.35; color: var(--soft); }
 .mark-t { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--rest); }
-.mark-t[data-pace=moves] { background: var(--busy); }
+.mark-t[data-pace=work] { background: var(--busy); }
 .mark-t[data-pace=stuck] { background: var(--ask); }
 .mark-t[data-pace=ready] { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
 .mark-t[data-pace=wait] { background: var(--rest); opacity: .75; }
