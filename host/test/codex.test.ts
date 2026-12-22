@@ -770,7 +770,9 @@ describe("движок Codex: действия над разговором", () 
     cx.say("учёл");
     cx.end();
     await until(() => row().state === "idle", "ход кончился");
-    const steered = st!.talk().filter((r) => r.kind === "in")[1]!.id!;
+    const [first, steered] = st!.talk().filter((r) => r.kind === "in").map((r) => r.id!);
+    // сообщение посреди хода на странице ходов не стоит: оно — на странице его элементов. В счёт уходящих идут все сообщения хода
+    expect(await st!.request("session.rewind", { to: CS, upto: first, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 3, text: "долгая задача" } });
     const r = await st!.request("session.rewind", { to: CS, upto: steered, dry: true }, PULT);
     expect(r).toMatchObject({ ok: false, error: "not_supported" });
     expect(String((r as { why?: string }).why)).toContain("по границе хода");
@@ -787,8 +789,24 @@ describe("движок Codex: действия над разговором", () 
     const copy = "copy@laptop";
     await until(() => !!st!.codex(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
     const twin = st!.codex(copy);
-    expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, lastTurnId: ids[0] });
+    expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, lastTurnId: ids[0], excludeTurns: true });
     expect([twin.mem(twin.sid).map((t) => t.id), src.mem(src.sid).map((t) => t.id)]).toEqual([[ids[0]], ids]);
+  });
+
+  // чьё: замер 22 дек. 2026 — разговоры прода одним ответом весили 41 и 54 МиБ, один ход — 27: строка длиннее 32 МиБ снимает процесс
+  it("длинный разговор: откат, копия и побочный вопрос читают память Codex страницами; весь разговор одной строкой Host не просит", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await turns("раз", "два", "три", "четыре", "пять");
+    const ins = st!.talk().filter((r) => r.kind === "in"), before = cx.requests.length;
+    expect(await st!.request("session.rewind", { to: CS, upto: ins[1]!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 8, text: "два" } });
+    expect(await st!.request("session.call", { to: CS, method: "sideQuestion", args: ["что дальше?"] }, PULT)).toMatchObject({ ok: true });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    await until(() => !!st!.codex("copy@laptop") && st!.kernel.sessions.get("copy@laptop")?.state === "idle", "копия готова");
+    const asked = [...cx.requests.slice(before), ...st!.codex("copy@laptop").requests];
+    expect(asked.filter((r) => r.method === "thread/read" || (r.method === "thread/fork" && !r.params.excludeTurns))).toEqual([]);
+    expect(asked.filter((r) => r.method === "thread/turns/list" || r.method === "thread/items/list").every((r) => r.params.limit > 0)).toBe(true);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 7 — справки Codex запросами app-server; чего он не умеет — отказ со словами причины из записи движка

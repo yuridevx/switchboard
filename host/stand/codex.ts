@@ -1,8 +1,8 @@
 // Поддельный Codex: агент OpenAI в режиме сервера приложения (`codex app-server` — JSON-RPC строками, без поля jsonrpc в ответах) у
 // поддельного держателя. Сам отвечает на initialize, thread/start, thread/resume, thread/settings/update, turn/start, turn/steer; ход ведёт
 // тест: куски ответа, рассуждение, вызовы инструментов и их итоги, счёт токенов, вопросы человеку и конец хода. На turn/interrupt сам
-// завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Действия над разговором: thread/read отдаёт ходы
-// треда с сообщениями и их номерами клиента, thread/revert убирает ходы с названного, thread/compact/start ведёт ход сжатия сам,
+// завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Действия над разговором: thread/turns/list и
+// thread/items/list отдают ходы и их элементы страницами, thread/revert убирает ходы с названного, thread/compact/start ведёт ход сжатия сам,
 // thread/sample отвечает сбоку, mcpServerStatus/list и hooks/list — списками теста. Команда жива от начала до итога — и после конца хода:
 // thread/backgroundTerminals/list называет живые, terminate кончает названную. Порядок и формы уведомлений — записи пробы на настоящем
 // Codex 0.177.4 (15–16 дек. 2026). Память разговора — файл хода <папка данных>/sessions/…/rollout-…-<тред>.jsonl: появляется с первым ходом,
@@ -117,9 +117,14 @@ export class FakeCodex extends FakeHeld {
       // память копии — её собственный файл хода: ходы исходного, до места — по ход lastTurnId включительно
       const src = this.mem(String(p.threadId)), at = p.lastTurnId ? src.findIndex((t) => t.id === p.lastTurnId) : src.length - 1;
       this.keep(this.sid, src.slice(0, at + 1));
-      this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId } });
+      this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId, turns: p.excludeTurns ? [] : this.mem(this.sid) } });
     } else if (m.method === "thread/settings/update") this.reply(m.id, {});
-    else if (m.method === "thread/read") this.reply(m.id, { thread: { id: p.threadId, turns: this.mem(String(p.threadId)) } });
+    else if (m.method === "thread/turns/list") {
+      // вид summary, он же по умолчанию: у хода — первое сообщение человека и последнее слово модели (проба 22 дек. 2026, codex 0.179.0)
+      const brief = (t: Turn) => [t.items.find((i) => i.type === "userMessage"), t.items.findLast((i) => i.type === "agentMessage")].filter((i) => !!i);
+      const all = this.mem(String(p.threadId)).map((t) => ({ ...t, items: p.itemsView === "notLoaded" ? [] : brief(t) }));
+      this.page(m.id, p.sortDirection === "asc" ? all : all.reverse(), p);
+    } else if (m.method === "thread/items/list") this.page(m.id, this.mem(String(p.threadId)).filter((t) => t.id === p.turnId).flatMap((t) => t.items.map((item) => ({ turnId: t.id, item }))), p);
     else if (m.method === "thread/revert") {
       const turns = this.mem(String(p.threadId)), at = turns.findIndex((t) => t.id === p.beforeTurnId);
       if (at < 0) return this.fail(m.id, -32600, `turn not found: ${p.beforeTurnId}`);
@@ -192,6 +197,12 @@ export class FakeCodex extends FakeHeld {
 
   private reply(id: number | string, result: unknown): void {
     this.write({ id, result });
+  }
+
+  /** Страница списка: не больше двух строк, сколько ни проси, — дальше по курсору. */
+  private page(id: number | string, all: unknown[], p: { cursor?: string; limit?: number }): void {
+    const from = Number(p.cursor ?? 0), to = from + Math.min(p.limit ?? 2, 2);
+    this.reply(id, { data: all.slice(from, to), nextCursor: to < all.length ? String(to) : null, backwardsCursor: null });
   }
 
   private fail(id: number | string, code: number, message: string): void {
