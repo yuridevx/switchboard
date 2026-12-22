@@ -22,8 +22,8 @@ import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
+import { AddrOpen, docsPath, type FromFeed, type Left, leftAt, placeKey, talkHref } from "./addr.ts";
+import { type Anchor, atEnd, stuckAfter, hold, keyed, mark, wantsOlder, rowAt } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -341,9 +341,12 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   const place = placeKey(s.callsign, !!slot), anchor = useRef<Anchor | null>(null);
   const leave = useCallback((link?: Element) => {
     // форк из меню нажат не в ленте: место — строка у верха окна; лента у конца открывается в конце и так
-    const el = box.current, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
-    if (el && row) leftAt.set(place, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
-  }, [place]);
+    const el = box.current!, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
+    leftAt.set(place, { focus, off: 0, ...(row ? { row: row.dataset.row, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top } : {}) });
+  }, [place, focus]);
+  // место, на которое лента ещё не вернулась: снимается, когда она встала на него, и когда человек прокрутил её сам
+  const back = useRef<Left>(undefined);
+  useEffect(() => { back.current = leftAt.get(place); leftAt.delete(place); }, [place]);
   const column = !!slot;
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
     // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
@@ -372,6 +375,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;
+    back.current = undefined;
     if (el) el.scrollTop = el.scrollHeight;
     stick.current = true;
     setStuck(true);
@@ -389,7 +393,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     // прокрутку дала сама лента, встав у низа, а до её события содержимое успело вырасти (догрузились картинки, страница прошлого
     // копии): человек ленту не крутил — она остаётся у низа и встаёт на него снова
     const own = !!scrolled && stick.current && Math.abs(el.scrollTop - put.current) < 1;
-    if (scrolled && !own) setStuck((stick.current = stuckAfter(el, stick.current)));
+    if (scrolled && !own) (back.current = undefined), setStuck((stick.current = stuckAfter(el, stick.current)));
     if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
     else if (anchor.current) hold(el, anchor.current);
     anchor.current = mark(el, rows.current!);
@@ -405,20 +409,27 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     return () => seen.disconnect();
   }, []);
   // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
-  // откуда человек ушёл к документу; иначе остаётся в конце. Встав на место, сама вниз больше не едет
+  // откуда человек ушёл; иначе остаётся в конце. Место не у низа — сама вниз больше не едет
+  const stand = (on: HTMLElement, off: number) => {
+    const el = box.current!;
+    back.current = undefined;
+    el.scrollTop = Math.max(0, el.scrollTop + on.getBoundingClientRect().top - el.getBoundingClientRect().top - off);
+    // всё уместилось без прокрутки — её события не будет: у низа ли лента, решается здесь
+    setStuck((stick.current = atEnd(el)));
+  };
   useEffect(() => {
-    const el = box.current;
-    if (!el || talk.loading) return;
-    const left = leftAt.get(place);
-    if (left) leftAt.delete(place);
-    const card = el.querySelector<HTMLElement>("[data-ask][data-open]");
-    const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
-    const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;
-    if (!at) return;
-    stick.current = false;
-    el.scrollTop = Math.max(0, el.scrollTop + at.on.getBoundingClientRect().top - el.getBoundingClientRect().top - at.off);
-    setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    const card = talk.loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
+    if (card) stand(card, 12);
   }, [s.ask?.id, talk.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  // место старше прочитанного — лента дочитывает до него страницами, как прокрутка. Дальше, чем человек уже дочитывал сам, она не идёт
+  useEffect(() => {
+    const left = back.current;
+    if (!left?.row || talk.loading || talk.older === "loading") return;
+    const row = rowAt(rows.current!, left.row);
+    if (row) stand(row, left.off);
+    else if (row === undefined && talk.more && talk.older === "idle") talk.loadMore(true);
+    else back.current = undefined;
+  }, [talk.loading, talk.older, talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isUp(s.state) && !offline;
   const env = useMemo<FeedEnv>(() => ({
@@ -450,7 +461,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
             {/* край ленты стоит и над словами отказа истории: недочитанный разрыв не отнимает страницу раньше и её «повторить» */}
             {!talk.loading && (
               talk.older === "loading" ? <div className="feed-edge" data-edge="loading"><Loader size={12} /> загружаю раньше</div>
-              : talk.older !== "idle" ? <div className="feed-edge" data-edge="failed" title={talk.older.failed}>не загрузилось · <button type="button" className="linkbtn" onClick={talk.loadMore}>повторить</button></div>
+              : talk.older !== "idle" ? <div className="feed-edge" data-edge="failed" title={talk.older.failed}>не загрузилось · <button type="button" className="linkbtn" onClick={() => talk.loadMore()}>повторить</button></div>
               : !talk.error && !talk.more && items.length > 0 && <div className="feed-edge" data-edge="start">начало разговора</div>
             )}
             <FeedEnvProvider value={env}>
@@ -506,7 +517,7 @@ function Column({ s, onBack, insp, onInsp, onWhy, onView, slot }: { s: SessionRo
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   // колонка чужого экрана показывает итоги ходов: шаги сессии — на экране «Работа»
-  const [focus, setFocus] = useState(!!slot);
+  const [focus, setFocus] = useState(() => leftAt.get(placeKey(s.callsign, !!slot))?.focus ?? !!slot);
   useEffect(() => onView?.(talk), [talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="conv" data-conv={s.callsign}>
