@@ -104,6 +104,10 @@ export interface SessionApi {
   called(c: { account?: string }): void;
 }
 
+/** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом
+ *  или возвратом к точке. Посреди процесса о том же говорят отметки разговора compact и clear. */
+export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || !gave.includes(s.info.sessionId);
+
 export type Ctx = {
   /** отправитель: устройство человека, сессия или машина */
   from: string;
