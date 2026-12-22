@@ -12,7 +12,7 @@ const names = (f: Frame) => ((f.machines as MachineRow[] | undefined) ?? []).map
 
 const post = async (body: unknown, secret = "boot-secret") => {
   const res = await SELF.fetch("https://p.test/boot", { method: "POST", headers: { authorization: "Bearer " + secret }, body: JSON.stringify(body) });
-  return { status: res.status, json: (await res.json()) as { ok: boolean; error?: string } };
+  return { status: res.status, json: await res.json<{ ok: boolean; error?: string }>() };
 };
 
 describe("заведение флота", () => {

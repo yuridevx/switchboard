@@ -1,11 +1,11 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { randomUUID } from "node:crypto";
 import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { testPort } from "@sb/protocol/testing";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, launchPrint, StartError } from "../src/core/kernel.ts";
@@ -184,10 +184,6 @@ export class FakeProxy {
       return { seats: sessions.map((s) => ({ serial: s.serial, ...this.seats.get(s.serial) })) };
     }
     if (f.type === "proxy.secret") return { secret: FakeProxy.secretOf(String(f.who)) };
-    if (f.type === "proxy.run") {
-      const id = `r-${randomUUID()}`;
-      return { id, secret: FakeProxy.secretOf(id) };
-    }
     return {};
   }
 
@@ -360,6 +356,9 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const home = o.home ?? realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
   const dir = join(home, "work");
   mkdirSync(dir, { recursive: true });
+  // дверь событий хуков: порт первого Host называет стенд, дальше его хранит сама дверь — новый Host той же папки садится на прежний
+  const doorFile = join(home, "hook-door.port");
+  if (!existsSync(doorFile)) writeFileSync(doorFile, String(await testPort()));
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
     const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, applied: EMPTY_PRINT, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
@@ -387,7 +386,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}), proxied: (s) => ({ pair: { key: s.spec.key ?? "claude", model: s.spec.model ?? "stand-model", protocol: "claude" } }) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: MACHINE_PASS, door: join(home, "door.json"), dial: proxy.dial, build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), codex: o.codex ?? (() => CODEX_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk, agy: o.agy ?? (() => AGY_BIN), codex: o.codex ?? (() => CODEX_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   // строка журнала Host — тоже событие на границе ядра: по ней ждут то, что модуль делает вне очереди ядра (git, диск)

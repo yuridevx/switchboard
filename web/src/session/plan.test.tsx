@@ -35,7 +35,7 @@ function talkAt(callsign: string, extra?: ReactNode) {
 }
 // разговор из мока: waitFor двигает часы теста, пока не придёт ответ
 const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).records);
-const box = () => screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
 /** Открыть шаг отката у последнего сообщения человека в ленте. */
 async function openRewind() {
   const links = await screen.findAllByRole("button", { name: /^Откатить сюда/ });
@@ -112,7 +112,7 @@ describe("шаг отката", () => {
     await screen.findByText("src/components/Header.tsx");
     fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
     await waitFor(() => expect(screen.getByText(/файлы возвращены: 3/)).toBeTruthy());
-    const sent = spy.mock.calls.filter(([def, input]) => def === sessionRewind && !(input as any).dry).map(([, input]) => input);
+    const sent = spy.mock.calls.filter(([def, input]) => def === sessionRewind && !input.dry).map(([, input]) => input);
     expect(sent).toMatchObject([{ to: "docs@laptop", files: true }]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/docs@laptop"));
   });
@@ -136,8 +136,8 @@ describe("шаг отката", () => {
     talkAt("docs@laptop");
     await openRewind();
     expect(await screen.findByText("Файлы к этому сообщению не вернуть: снимка файлов у этого сообщения нет")).toBeTruthy();
-    expect((screen.getByRole("radio", { name: "Разговор и файлы" }) as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByRole("radio", { name: "Только разговор" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "Разговор и файлы" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "Только разговор" }).disabled).toBe(false);
   });
 
   it("7 · откат отклонён — шаг остаётся открытым, разговор и поле ввода прежние", async () => {
@@ -150,7 +150,7 @@ describe("шаг отката", () => {
     fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
     // барьер: отказ отката дошёл до страницы
     const rewound = spy.mock.calls.findIndex(([def, input]) => def === sessionRewind && !(input as { dry?: boolean }).dry);
-    await flush(() => (spy.mock.results[rewound]!.value as Promise<unknown>).catch(() => undefined));
+    await flush(() => (spy.mock.results[rewound].value as Promise<unknown>).catch(() => undefined));
     expect(screen.getByRole("radiogroup", { name: "Что откатить" })).toBeTruthy();
     expect(box().value).toBe("");
     expect((await history("docs@laptop")).length).toBe(before);
@@ -167,7 +167,7 @@ describe("ряд под полем ввода", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect((await history("docs@laptop")).length).toBe(before);
     const step = head.closest("section") ?? document.body;
-    fireEvent.click(within(step as HTMLElement).getByRole("button", { name: /^Очистить/ }));
+    fireEvent.click(within(step).getByRole("button", { name: /^Очистить/ }));
     await waitFor(() => expect(screen.getByText("Разговор очищен")).toBeTruthy());
   });
 
@@ -193,7 +193,7 @@ describe("карточка вопроса", () => {
     // источник: устав «первый ответ выигрывает», «ошибки — словами»
     const real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === answer ? Promise.reject(new CallError("already_answered", "на вопрос ответил phone~yuri")) : real(def, input))) as never);
-    const ask = mock.state.sessions["site-tests@laptop"]!.ask!;
+    const ask = mock.state.sessions["site-tests@laptop"].ask!;
     render(<MantineProvider><Notifications /><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
     fireEvent.click(screen.getByRole("button", { name: /^main/ }));
     await flush(() => vi.advanceTimersByTimeAsync(UNDO_MS + 200));
@@ -204,7 +204,7 @@ describe("карточка вопроса", () => {
     // источник: чьё: код (UNDO_MS)
     const spy = vi.spyOn(apiModule.api, "call");
     const answers = () => spy.mock.calls.filter(([def]) => (def as { name: string }).name === "answer");
-    const ask = mock.state.sessions["site-tests@laptop"]!.ask!;
+    const ask = mock.state.sessions["site-tests@laptop"].ask!;
     const view = render(<MantineProvider><Notifications /><AskCard callsign="site-tests@laptop" ask={ask} /></MantineProvider>);
     fireEvent.click(screen.getByRole("button", { name: /^main/ }));
     expect(Object.keys(usePending.getState().items)).toHaveLength(1);

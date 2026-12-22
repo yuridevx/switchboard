@@ -3,9 +3,12 @@
 // Отказ, чья причина уже стоит на экране блоком «Повторить», полоса не повторяет; когда связи нет, говорит полоса связи — одна на всё.
 import { CallError } from "@sb/protocol";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { sayError } from "../api.ts";
 import { useInPlace } from "../common.tsx";
+
+/** Полоса с действиями: слова слева, кнопки справа. */
+export const Bar = ({ text, role = "status", children }: { text: string; role?: "status" | "alert"; children: ReactNode }) => <div className="banner" role={role} style={{ display: "flex", alignItems: "center", gap: 10 }}><span style={{ flex: 1, minWidth: 0 }}>{text}</span>{children}</div>;
 
 /** Строки полосы: по одной на отказавшее чтение. */
 export function failedReads(qc: QueryClient, inPlace: readonly unknown[]): string[] {

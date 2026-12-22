@@ -24,9 +24,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv, local, pass } from "../dev.mjs";
+import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -58,6 +58,7 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
+ *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
@@ -69,6 +70,9 @@ export const HARNESS = {
     search: (query, path) => tool("Grep", { pattern: query, path }),
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
+    question: (question, options) => tool("AskUserQuestion", { questions: [{ question, header: "Проверка", options: options.map((label) => ({ label, description: label })), multiSelect: false }] }),
+    // без run_in_background: false вызов сразу отвечает «запущен», а слово субагента приходит уведомлением
+    helper: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: false }),
     written: (content) => content,
   },
   agy: {
@@ -79,6 +83,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
   },
 };
@@ -93,6 +98,7 @@ HARNESS.codex = {
   search: (query, path) => tool("exec_command", { cmd: `rg -n "${query}" ${path}` }),
   fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
   asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
+  helper: (name, prompt) => tool("spawn_agent", { task_name: name, message: prompt, fork_turns: "none" }),
   written: (content) => content + "\n",
   // чтение и поиск Codex делает командами: род чтения и поиска он называет, только когда сам разобрал команду — у оболочки POSIX;
   // на Windows команда идёт в PowerShell и остаётся командой (проба на машине дев-флота 16 дек. 2026: commandActions — unknown)
@@ -204,7 +210,7 @@ export function kit(o) {
   const clock = o.clock ?? realClock;
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
-  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
+  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), sealed(JSON.stringify(c, null, 1))));
   const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
@@ -396,8 +402,8 @@ export function kit(o) {
   /** Скрипт node на машине: что напечатал. */
   async function node(machine, code) {
     const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";${code}` });
-    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.stderr ?? r.out ?? "").slice(0, 200)}`);
-    return String(r.out ?? r.stdout ?? "");
+    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.out ?? "").trim().slice(-200)}`);
+    return String(r.out ?? "");
   }
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
@@ -413,7 +419,7 @@ export function kit(o) {
       const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";process.stdout.write(fs.realpathSync.native(os.tmpdir()))` });
       const base = String(r.out ?? "").trim().replaceAll("\\", "/");
       // пустой ответ собрал бы папку от корня диска: сессия работала бы не там, а шаг ждал бы её файл весь бюджет
-      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? "есть" : "пуст"}${r.stderr ? ` · ${String(r.stderr).slice(0, 200)}` : ""}`);
+      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? base.slice(-200) : "пуст"}`);
       dirs.set(machine, `${base}/sb2-${slug}-${tag}`);
     }
     return dirs.get(machine);
@@ -436,7 +442,7 @@ export function kit(o) {
    *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
    *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
    *  quote — начало ответа строкой для причины отказа шага: «что модель сказала вместо метки»; решений по нему проверка не принимает.
-   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs, девятое). */
+   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs). */
   function reply(records) {
     const text = textOf(records.slice(0, -1));
     return {
@@ -741,7 +747,7 @@ export function kit(o) {
     for (const d of done) if (d.status === "rejected") out(`уборка не прошла: ${String(d.reason?.message ?? d.reason).split("\n")[0]}`);
     for (const [machine, dir] of dirs) {
       const r = await raw("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(dir)}, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })` });
-      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.stderr ?? "").slice(0, 120)}`);
+      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.out ?? "").trim().slice(-120)}`);
     }
     link?.close();
   }

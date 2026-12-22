@@ -3,7 +3,7 @@
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { Frame, LinkState } from "@sb/protocol";
+import type { LinkState } from "@sb/protocol";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -58,7 +58,7 @@ describe("вышла новая версия", () => {
   it("кадр картины не по договору — строка есть, прежняя картина и разговор на месте", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await open();
-    await act(async () => page.onFrame({ type: "roster.delta", rev: 2, sessions: "новая форма" } as unknown as Frame));
+    await act(async () => page.onFrame({ type: "roster.delta", rev: 2, sessions: "новая форма" }));
     expect(screen.getByText("Вышла новая версия")).toBeTruthy();
     expect(useFleet.getState().sessions[CS]).toBeTruthy();
     expect(field()).toBeTruthy();

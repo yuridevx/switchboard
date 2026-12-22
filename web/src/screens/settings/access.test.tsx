@@ -34,7 +34,7 @@ describe("«Пропуска»", () => {
   async function open(): Promise<PassRow[]> {
     const { passes: rows } = await waitFor(() => apiModule.api.call(passes, {}));
     page(<Passes />, "/settings/passes");
-    await waitFor(() => expect(rowOf(rows[0]!.kid)).toBeTruthy());
+    await waitFor(() => expect(rowOf(rows[0].kid)).toBeTruthy());
     return rows;
   }
 
@@ -62,7 +62,7 @@ describe("«Пропуска»", () => {
 
   it("приглашение устройству — на себя: имя и свой адрес; негодное имя кнопку не открывает", async () => {
     await open();
-    const name = screen.getByLabelText("Имя устройства"), give = () => screen.getByRole("button", { name: "Выдать приглашение" }) as HTMLButtonElement;
+    const name = screen.getByLabelText("Имя устройства"), give = () => screen.getByRole<HTMLButtonElement>("button", { name: "Выдать приглашение" });
     fireEvent.change(name, { target: { value: "мой телефон" } });
     expect(give().disabled).toBe(true);
     fireEvent.change(name, { target: { value: "tablet" } });
@@ -78,7 +78,7 @@ describe("«Люди»", () => {
 
   it("проект человеку: уходит весь его список с этим проектом или без него; админ — отдельным словом; себя админства не лишить", async () => {
     await open();
-    const was = anya().projects, box = screen.getAllByRole("checkbox", { name: /^Аня в проекте / }) as HTMLInputElement[];
+    const was = anya().projects, box = screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^Аня в проекте / });
     const free = box.find((b) => !b.checked)!, held = box.find((b) => b.checked)!;
     const idOf = (b: HTMLElement) => mock.state.projects.find((p) => b.getAttribute("aria-label") === `Аня в проекте ${p.name}`)!.id;
     fireEvent.click(free);
@@ -88,7 +88,7 @@ describe("«Люди»", () => {
     expect((sent(peopleSet)[1] as { projects: string[] }).projects).not.toContain(idOf(held));
     fireEvent.click(screen.getByRole("switch", { name: "Аня — админ" }));
     await waitFor(() => expect(sent(peopleSet)[2]).toEqual({ person: anya().person, admin: true }));
-    expect((screen.getByRole("switch", { name: "Юра — админ" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("switch", { name: "Юра — админ" }).disabled).toBe(true);
   });
 
   it("удаление из флота спрашивает и называет последствие; уходит адрес этого человека; у себя такого пункта нет", async () => {
@@ -109,7 +109,7 @@ describe("«Люди»", () => {
 
   it("новый человек: приглашение с пометкой «новый»; кто уже во флоте — кнопка закрыта и сказано почему", async () => {
     await open();
-    const mail = screen.getByLabelText("Пригласить человека"), give = () => screen.getByRole("button", { name: "Пригласить" }) as HTMLButtonElement;
+    const mail = screen.getByLabelText("Пригласить человека"), give = () => screen.getByRole<HTMLButtonElement>("button", { name: "Пригласить" });
     fireEvent.change(mail, { target: { value: anya().person.slice(1).toUpperCase() } });
     expect(give().disabled).toBe(true);
     expect(screen.getByText(/Уже во флоте/)).toBeTruthy();

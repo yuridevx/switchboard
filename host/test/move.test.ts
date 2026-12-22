@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
+import { GIST_ASK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -90,6 +90,21 @@ async function claudeTurn(text: string, said: string, usage?: Record<string, num
     { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "итог-команды-ГРАНАТ" }] } },
   ]);
 }
+/** Смена, перед которой Claude Code пишет суть: просьба дошла до процесса, ход начат. Ответ session.update — «позже»; ход кончает тест. */
+async function asksGist(patch: Record<string, string>, from = PULT) {
+  const proc = st!.proc(CS), asked = st!.request("session.update", { to: CS, patch }, from);
+  await until(() => String(proc.inputs.at(-1)?.message.content).startsWith('<fleet kind="gist">'), "просьба о сути у процесса");
+  proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+  expect(await asked).toMatchObject({ ok: true, result: { now: [] } });
+  return proc;
+}
+/** Ход о сути кончился: чем — называет тест; сессия свободна. */
+function gistEnds(proc: { send(m: Record<string, unknown>): void }, text: string, how: Record<string, unknown> = {}): void {
+  if (text) proc.send(answer("g1", [{ type: "text", text }]));
+  proc.send({ type: "result", subtype: "success", result: text, session_id: "s", ...how });
+  proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+}
+const LIMIT = { is_error: true, result: "You've hit your limit", api_error_status: 429 };
 /** Вложение истории в первом ходе agy: блок-ресурс. */
 const historyOf = (prompt: Array<{ type: string; resource?: { uri: string; mimeType: string; text: string } }>) => prompt[0]!.resource!.text;
 /** Сколько раз держателю сессии закрывали ввод или слали «убей». */
@@ -175,19 +190,20 @@ describe("перевод разговора между харнесами", () =
     agy.end();
     await until(() => recordsOf(T1).at(-1)?.kind === "end" && s.state === "idle", "второй ход agy кончился");
 
-    // обратно на Claude Code: история — блоком текста перед словами человека, в ней и ход agy
-    expect((await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).ok).toBe(true);
-    expect(st!.holders.agys.has(CS)).toBe(false);
+    // обратно на Claude Code: agy пишет суть, вид — блоком текста перед словами человека: суть и последний ход, на который отвечали
+    expect(await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+    await until(() => agy.prompts.length === 3, "просьба о сути у agy");
+    agy.say("СУТЬ: кодовое слово ГРАНАТ");
+    agy.end();
+    await until(() => !st!.holders.agys.has(CS) && s.state === "idle", "перевод на Claude Code");
     expect(st!.sdk.of(CS)).toHaveLength(2);
     expect(s.rec.talk).toBe(T1);
     await told("Какое было слово?");
     const content = st!.proc(CS).inputs[0]!.message.content as Array<{ type: string; text: string }>;
     expect(content).toHaveLength(2);
     expect(content[0]!.type).toBe("text");
-    expect(content[0]!.text.startsWith(`${VIEW_HEAD}\n\n`)).toBe(true);
-    expect(content[0]!.text.endsWith(`\n\n${VIEW_TAIL}`)).toBe(true);
-    expect(content[0]!.text).toContain(`[${PULT}] Запомни кодовое слово ГРАНАТ`);
-    expect(content[0]!.text).toContain("[ты] Gemini помнит: ГРАНАТ");
+    expect(content[0]!.text.startsWith(`${VIEW_BRIEF}\n\n[это суть; дословно — session_history {"talk": "${T1}", "before": 6, `)).toBe(true);
+    expect(content[0]!.text.endsWith(`\nСУТЬ: кодовое слово ГРАНАТ\n\n[${PULT}] Какое слово?\n[ты] Gemini помнит: ГРАНАТ\n[${PULT}] ещё раз\n\n${VIEW_TAIL}`)).toBe(true);
     expect(content[1]).toEqual({ type: "text", text: "Какое было слово?" });
     await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ" }])]);
     // места подряд, две отметки перевода
@@ -496,16 +512,131 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const s = st!.kernel.sessions.get(CS)!;
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
-    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
-    expect(r.ok).toBe(true);
-    expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }]);
+    // суть прежняя модель не дала: вид — весь разговор
+    gistEnds(await asksGist(GEMINI), "", LIMIT);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
+    expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }, { talk: "t-old" }]);
     await toldAgy("Какое слово?", 1);
-    const text = historyOf(st!.agy(CS).prompts[0]!.prompt as any[]);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
     expect(text.startsWith(`${VIEW_HEAD}\n\n[${PULT}] Начало: кодовое слово ГРАНАТ`)).toBe(true);
     expect(text.indexOf("[ты] Запомнил ГРАНАТ")).toBeGreaterThan(0);
     expect(text.indexOf("[ты] На машине: ответ")).toBeGreaterThan(text.indexOf("[ты] Запомнил ГРАНАТ"));
-    expect(marksOf("t-old")).toMatchObject([{ seq: 7, way: "history", harness: "agy", was: "claude" }]);
+    expect(marksOf("t-old")).toMatchObject([{ seq: 9, way: "history", harness: "agy", was: "claude" }]);
     expect(s.rec.talk).toBe("t-old");
+  });
+});
+
+describe("суть перед сменой: последний ход прежней модели", () => {
+  const two = async () => {
+    await claudeTurn("Почини меню. Правило: без восклицаний", "Меню готово");
+    await told("Теперь подвал");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Подвал готов" }])], "Подвал готов");
+  };
+
+  // чьё: слово владельца 22 дек. — «надо сжимать и передавать суть разговора»; договор смены, эталон 5
+  it("эталон 5 · прежняя модель пишет суть, новая получает её и последний ход — больше ничего; пришедшее за это время сообщение берёт новая; человека ход о сути не зовёт", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    const T = s.rec.talk!, calls = st!.services.of("reach.send").length, result = (st!.link.rows(CS).at(-1)!.row as any).result;
+    const proc = await asksGist(GEMINI), had = proc.inputs.length;
+    expect(String(proc.inputs.at(-1)!.message.content)).toBe(`<fleet kind="gist">\n${GIST_ASK}\n</fleet>`);
+    expect((await st!.request("message", { to: CS, text: "И шапку" }, PULT)).ok).toBe(true);
+    await proc.settle();
+    expect(proc.inputs).toHaveLength(had);
+    gistEnds(proc, "СУТЬ: сайт, меню и подвал готовы, без восклицаний");
+    await until(() => st!.agy(CS)?.prompts.length === 1, "первый ход agy");
+    const prompt = st!.agy(CS).prompts[0]!.prompt as any[];
+    expect(historyOf(prompt)).toBe([
+      VIEW_BRIEF, "", `[это суть; дословно — session_history {"talk": "${T}", "before": 5, "limit": 50}. Спросят о том, чего здесь нет, — сначала прочти]`,
+      "СУТЬ: сайт, меню и подвал готовы, без восклицаний", "", `[${PULT}] Теперь подвал`, "[ты] Подвал готов", "", VIEW_TAIL,
+    ].join("\n"));
+    expect(prompt.at(-1)).toEqual({ type: "text", text: "И шапку" });
+    expect(recordsOf(T).slice(7, 11)).toMatchObject([{ kind: "in", tag: { kind: "gist" } }, { kind: "out" }, { kind: "end", stop: "done" }, { kind: "mark", what: "open", way: "history" }]);
+    expect(marksOf(T)[0]).not.toHaveProperty("carried");
+    expect([st!.services.of("reach.send").length, (st!.link.rows(CS).at(-1)!.row as any).result]).toEqual([calls, result]);
+  });
+
+  // чьё: факт рабочего флота 7–16 дек. — у 9 смен из 61 кончились лимиты; договор, эталон 5а
+  it("эталон 5а · ход о сути кончился лимитом — смена встала, вид с начала разговора, отметка говорит, сколько записей дано", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    gistEnds(await asksGist(GEMINI), "", LIMIT);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
+    expect(recordsOf(s.rec.talk).findLast((r) => r.kind === "end")).toMatchObject({ stop: "error" });
+    await toldAgy("Продолжай", 1);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
+    expect(text.startsWith(`${VIEW_HEAD}\n\n[${PULT}] Почини меню. Правило: без восклицаний\n`)).toBe(true);
+    expect(text).not.toContain("gist");
+    expect(marksOf(s.rec.talk)).toMatchObject([{ carried: { records: 5, of: 5 } }]);
+    // просьбы о сути, которая не состоялась, в разговоре нет следа «не дошло»: сообщением она не была
+    expect(recordsOf(s.rec.talk).some((r) => r.kind === "mark" && r.what === "dropped")).toBe(false);
+  });
+
+  // чьё: слово пользователя 2 нояб. — «у всех операций должен быть лимит»
+  it("суть не дописана за две минуты — ход прерван, смена идёт без неё", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    const proc = await asksGist(GEMINI), cuts = () => st!.sdk.last(CS)!.calls.filter((c) => c.name === "interrupt").length;
+    expect(cuts()).toBe(0);
+    st!.clock.advance(120_000);
+    await until(() => cuts() === 1, "прерывание");
+    gistEnds(proc, "", { subtype: "error_during_execution", is_error: true });
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
+    expect(s.rec.spec).toMatchObject(GEMINI);
+  });
+
+  // чьё: договор, «Суть» — ответ «позже» уже дан: отказа в нём просившая сессия не увидит
+  it("смена после сути не состоялась — сессия на прежней модели берёт ждавшее сообщение, просившей сессии — весть с причиной", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    const proc = await asksGist(GEMINI, "lead@server");
+    expect((await st!.request("message", { to: CS, text: "И шапку" }, PULT)).ok).toBe(true);
+    const models = st!.services.handlers["keys.models"]!;
+    st!.services.handlers["keys.models"] = (f: any) => (f.name === "gemini" ? { models: [] } : models(f));
+    gistEnds(proc, "СУТЬ");
+    await until(() => String(proc.inputs.at(-1)!.message.content).includes("И шапку"), "сообщение у прежней модели");
+    expect([s.rec.spec.key, st!.holders.agys.has(CS), s.rec.after]).toEqual([CLAUDE.key, false, undefined]);
+    await until(() => st!.link.of("notice").length === 1, "весть просившей");
+    expect(st!.link.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
+  });
+
+  // чьё: приёмка запроса — второй выбор вытеснял ждущую смену вместе с её пометкой, и ввод оставался придержан навсегда
+  it("пока пишется суть, модель выбрали ещё раз: суть одна, смена одна, ждавшее сообщение берёт новая модель", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    const proc = await asksGist(GEMINI), had = proc.inputs.length;
+    expect((await st!.request("message", { to: CS, text: "И шапку" }, PULT)).ok).toBe(true);
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+    gistEnds(proc, "СУТЬ: готово");
+    await until(() => st!.agy(CS)?.prompts.length === 1, "сообщение у новой модели");
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt as any[])).toContain("\nСУТЬ: готово\n");
+    expect([proc.inputs.length, marksOf(s.rec.talk).length, s.rec.after]).toEqual([had, 1, undefined]);
+  });
+
+  // чьё: приёмка запроса — Host сменился, пока пишется суть: операция лежит в записи сессии
+  it("подмена Host, пока пишется суть: смена доходит, суть у новой модели", async () => {
+    await fleet();
+    await st!.open("site", CLAUDE);
+    await two();
+    await asksGist(GEMINI);
+    await swapped();
+    gistEnds(st!.proc(CS), "СУТЬ: готово");
+    await until(() => !!st!.agy(CS) && st!.kernel.sessions.get(CS)!.state === "idle", "перевод");
+    await toldAgy("Дальше", 1);
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt as any[])).toContain("\nСУТЬ: готово\n");
+  });
+
+  it("разговор в один ход суть не просит: он и так идёт дословно", async () => {
+    await fleet();
+    const { proc } = await st!.open("site", CLAUDE);
+    await claudeTurn("Почини меню", "Меню готово");
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    expect([!!st!.agy(CS), proc.inputs.length]).toEqual([true, 1]);
   });
 });
 

@@ -8,7 +8,7 @@ import { lean, toolContent, toolName } from "./mcp/mcp.ts";
 type Rpc = { result?: any; error?: { code: number; message: string } };
 async function rpc(s: Stand, method: string, params: unknown, as = "kanya1", extra: Record<string, string> = {}) {
   const res = await s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key(as), ...extra }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-  return (await res.json()) as Rpc;
+  return await res.json<Rpc>();
 }
 const SESSION = { "x-sb-as": "site@laptop" };
 
@@ -59,7 +59,7 @@ describe("знание о флоте", () => {
   // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
   it("текст проекта сессии называют записями памяти: в инструкциях и на странице «Память» нет взятия и записи документов и кусочка профиля; страницы «Документы» нет", async () => {
     const s = stand();
-    const read = async (uri: string) => (await rpc(s, "resources/read", { uri }, "klaptop", SESSION)) as Rpc;
+    const read = async (uri: string) => await rpc(s, "resources/read", { uri }, "klaptop", SESSION);
     const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
     const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
     for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);

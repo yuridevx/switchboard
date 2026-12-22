@@ -1,8 +1,8 @@
 package main
 
 // Скрипты на машине: запуск, ожидание, снятие и сведения — запросы shell.run, shell.wait, shell.kill, shell.info по соединению с флотом.
-// Формы запроса и ответа — договор (пакет wire). Скрипт — файл в своей новой папке запуска; вывод — файлы out, stdout и stderr по мере
-// прихода: конец запуска — выход оболочки, а не закрытие потоков у её фоновых детей. Файлы, которые скрипт кладёт в папку $SB_OUT,
+// Формы запроса и ответа — договор (пакет wire). Скрипт — файл в своей новой папке запуска; вывод — файл out по мере прихода, оба
+// потока одной трубой: порядок строк — тот, в котором скрипт их писал. Конец запуска — выход оболочки, а не закрытие потоков у её фоновых детей. Файлы, которые скрипт кладёт в папку $SB_OUT,
 // возвращаются в ответе. Запуск живёт не дольше runLife, итог хранится runTTL. Сессия пустила запуск и не дождалась — о конце ей уходит
 // сообщение запросом notice. Остановка Keeper и подмена его файла гасят идущие запуски: под держателей они не кладутся.
 import (
@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -64,9 +65,9 @@ type script struct {
 	started        int64
 	p              *proc
 	over           chan struct{} // закрыт: запуск кончен
-	drained        chan struct{} // закрыт: вывод дочитан, файлы вывода закрыты
+	drained        chan struct{} // закрыт: вывод дочитан, файл вывода закрыт
 	cut            chan struct{} // закрыт: запуск снимается
-	pipes          []*os.File    // читаемые концы труб вывода
+	pipe           *os.File      // читаемый конец трубы вывода
 
 	state   string
 	code    *int64
@@ -216,24 +217,21 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 	if err != nil {
 		return undo(err)
 	}
-	var sinks [3]*os.File // out, stdout, stderr
-	for i, n := range []string{"out", "stdout", "stderr"} {
-		if sinks[i] = keep(os.Create(filepath.Join(dir, n))); sinks[i] == nil {
-			return undo(fmt.Errorf("файл вывода %s не создан", n))
-		}
+	sink := keep(os.Create(filepath.Join(dir, "out")))
+	if sink == nil {
+		return undo(fmt.Errorf("файл вывода не создан"))
 	}
 	stdin := keep(os.Open(input))
 	if stdin == nil {
 		return undo(fmt.Errorf("ввод скрипта не открыт"))
 	}
-	var rd, wr [2]*os.File
-	for i := range rd {
-		if rd[i], wr[i], err = os.Pipe(); err != nil {
-			return undo(err)
-		}
-		open = append(open, rd[i], wr[i])
+	// вывод идёт трубой, а не прямо в файл: «>/dev/stderr» скрипта открыл бы файл заново и стёр написанное
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		return undo(err)
 	}
-	s = &script{id: "x" + newID(), dir: dir, started: time.Now().UnixMilli(), state: runRunning, over: make(chan struct{}), drained: make(chan struct{}), cut: make(chan struct{}), pipes: rd[:]}
+	open = append(open, rd, wr)
+	s = &script{id: "x" + newID(), dir: dir, started: time.Now().UnixMilli(), state: runRunning, over: make(chan struct{}), drained: make(chan struct{}), cut: make(chan struct{}), pipe: rd}
 	if fromSession(from) {
 		s.owner = from
 	}
@@ -242,7 +240,7 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		k.sh.mu.Unlock()
 		return undo(fmt.Errorf("Keeper остановлен"))
 	}
-	s.p, err = startProc(append([]string{path}, args...), where, append(os.Environ(), "SB_OUT="+out), stdin, wr[0], wr[1])
+	s.p, err = startProc(append([]string{path}, args...), where, append(os.Environ(), "SB_OUT="+out), stdin, wr)
 	if err != nil {
 		k.sh.mu.Unlock()
 		return undo(err)
@@ -254,39 +252,15 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 	}
 	k.sh.mu.Unlock()
 	stdin.Close()
-	wr[0].Close()
-	wr[1].Close()
+	wr.Close()
 	line, _, _ := strings.Cut(in.Script, "\n")
 	k.note("run_start", "run", s.id, "from", from, "shell", name, "pid", s.p.pid, "line", cut(line, 200))
-	// вывод — в файлы по мере прихода: запись не ждёт закрытия потоков, их могут держать фоновые дети скрипта
-	var wmu sync.Mutex
-	var readers sync.WaitGroup
-	for i, r := range rd {
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			defer r.Close()
-			buf := make([]byte, 64<<10)
-			for {
-				n, err := r.Read(buf)
-				if n > 0 {
-					wmu.Lock()
-					sinks[i+1].Write(buf[:n])
-					sinks[0].Write(buf[:n])
-					wmu.Unlock()
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
-	}
+	// вывод — в файл по мере прихода: запись не ждёт закрытия потоков, их могут держать фоновые дети скрипта
 	go func() {
-		readers.Wait()
-		for _, f := range sinks {
-			f.Close()
-		}
-		close(s.drained)
+		defer close(s.drained)
+		io.Copy(sink, rd)
+		rd.Close()
+		sink.Close()
 	}()
 	go func() {
 		code := s.p.wait()
@@ -298,7 +272,7 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		// или предел жизни): вывод может держать процесс вне дерева запуска, о котором система не скажет. Держат фоновые дети или запуск
 		// уже снят — ждём не дольше outDrain. Вывод за outDrain не кончился, а держать его некому — строка журнала run_out_wait.
 		drained := outEnd(
-			func() bool { return s.p.end(killed, s.pipes) && !killed }, // снятый запуск кончен, когда кончено снятие дерева
+			func() bool { return s.p.end(killed, s.pipe) && !killed }, // снятый запуск кончен, когда кончено снятие дерева
 			func() <-chan time.Time { return time.After(outDrain) },
 			s.drained, s.cut,
 			func() { k.note("run_out_wait", "run", s.id, "pid", s.p.pid) })
@@ -449,7 +423,7 @@ func (k *Keeper) shellSnap(s *script) wire.WireRun {
 		r.Ms = r.Ended - r.Started
 		r.Files = outFiles(filepath.Join(s.dir, "files"))
 	}
-	r.Out, r.Stdout, r.Stderr = outTail(filepath.Join(s.dir, "out")), outTail(filepath.Join(s.dir, "stdout")), outTail(filepath.Join(s.dir, "stderr"))
+	r.Out = outTail(filepath.Join(s.dir, "out"))
 	return r
 }
 
@@ -504,7 +478,7 @@ func outFiles(dir string) (out []wire.WireRunFilesItem) {
 	return out
 }
 
-// shellForget — итог запуска убран: запись, трубы вывода, папка.
+// shellForget — итог запуска убран: запись, труба вывода, папка.
 func (k *Keeper) shellForget(s *script) {
 	k.sh.mu.Lock()
 	delete(k.sh.runs, s.id)
@@ -512,9 +486,7 @@ func (k *Keeper) shellForget(s *script) {
 		t.Stop()
 	}
 	k.sh.mu.Unlock()
-	for _, r := range s.pipes { // трубы могут держать фоновые дети скрипта: чтение кончается здесь
-		r.Close()
-	}
+	s.pipe.Close() // трубу могут держать фоновые дети скрипта: чтение кончается здесь
 	<-s.drained
 	if err := os.RemoveAll(s.dir); err != nil {
 		// папку держит процесс, который скрипт пустил в фон

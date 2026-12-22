@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { HEAD, parse } from "../fleet/turn.mjs";
+import { headAt, outside, parse, PUZZLE } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -61,15 +61,27 @@ function resultOf(msgs, id) {
   return "";
 }
 
-/** Тексты контекста запроса вне сценария хода: системный промпт и блоки сообщений — так модель «видит» добавки машины. */
+/** Строки контекста запроса вне сценариев: системный промпт и блоки сообщений — так модель «видит» добавки машины и вложенную историю. */
 const context = (body) => [
   ...(Array.isArray(body.system) ? body.system.map((b) => b.text ?? "") : [String(body.system ?? "")]),
   ...(body.messages ?? []).flatMap((m) => blocks(m).filter((b) => b.type === "text").map((b) => b.text)),
-].filter((t) => t && !parse(t));
+].filter(Boolean).flatMap(outside);
+
+/** Просьба записать суть разговора перед сменой модели: её тег ставит Host (protocol/src/transcript.ts, GIST). */
+const GIST = '<fleet kind="gist">';
+/** Суть глазами двойника: сказанное ему вне сценариев и вставок машины — начало каждого сообщения дословно; полученный им самим вид прошлого —
+ *  тоже его прошлое. */
+const gist = (msgs) => ["Суть разговора.", ...msgs.filter((m) => m.role === "user").flatMap((m) => blocks(m).flatMap((b) => (b.type === "text" && !/<(fleet|system-reminder)\b/.test(b.text ?? "") ? outside(b.text ?? "").filter((l) => l.trim()).slice(0, 60) : [])))].map((l) => l.slice(0, 300)).join("\n");
+
+/** Размышление двойника: просят ответить на задачу PUZZLE — модель размышляет. Число токенов называют все три языка, текст — каждый по-своему. */
+const THOUGHT = { text: "Перебираю наборы из четырёх разных цифр с суммой 17.", tokens: 7 };
+const thinks = (body) => { const last = (body.messages ?? []).findLast((m) => m.role === "user"); return !!last && textOf(last).includes(PUZZLE); };
 
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
+  const asked = msgs.at(-1);
+  if (asked?.role === "user" && textOf(asked).includes(GIST)) return { content: [{ type: "text", text: gist(msgs.slice(0, -1)) }], stop: "end_turn" };
   let at = msgs.length - 1;
   while (at >= 0 && !(msgs[at].role === "user" && parse(textOf(msgs[at])))) at--;
   const text = (t) => ({ content: [{ type: "text", text: t }], stop: "end_turn" });
@@ -94,8 +106,7 @@ export function answer(body) {
     .replace(/\{итог (\d+)\}/g, (_, n) => { const k = steps.slice(0, Number(n)).filter((s) => "tool" in s).length - 1; return toolUses[k] ? resultOf(after, toolUses[k].id) : ""; })
     .replace(/\{прошлый итог\}/g, () => { const last = before.flatMap(uses).at(-1); return (last && resultOf(before, last.id)) || "нет"; })
     .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length))
-    // строка контекста вне сценария: системный промпт и все блоки сообщений, кроме самого сценария
-    .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).flatMap((t) => t.split("\n")).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
+    .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
   return text(said);
 }
 
@@ -103,7 +114,10 @@ function reply(res, body, account) {
   const a = answer(body);
   // расход — по размеру запроса: кольцу контекста страницы нужен процент окна
   const size = Math.ceil(JSON.stringify(body.messages ?? []).length / 4);
-  const usage = { input_tokens: size, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  // размышление Claude: блок с подписью есть всегда, когда оно включено; пересказ в нём — только по просьбе (thinking.display)
+  const thought = thinks(body) && body.thinking && body.thinking.type !== "disabled" ? { type: "thinking", thinking: body.thinking.display === "summarized" ? THOUGHT.text : "", signature: "box" } : null;
+  if (thought) a.content = [thought, ...a.content];
+  const usage = { input_tokens: size, output_tokens: 5 + (thought ? THOUGHT.tokens : 0), cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens_details: { thinking_tokens: thought ? THOUGHT.tokens : 0 } };
   // аккаунту Claude называет, на какой срок записал кэш: час — если час просили
   if (account) Object.assign(usage, { cache_creation_input_tokens: size, cache_creation: hourCache(body) ? { ephemeral_1h_input_tokens: size, ephemeral_5m_input_tokens: 0 } : { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: size } });
   const message = { id: "msg_box_" + Date.now().toString(36), type: "message", role: "assistant", model: body.model, content: a.content, stop_reason: a.stop, stop_sequence: null, usage };
@@ -111,9 +125,14 @@ function reply(res, body, account) {
   if (!body.stream) return void res.writeHead(200, { ...head, "content-type": "application/json" }).end(JSON.stringify(message));
   res.writeHead(200, { ...head, "content-type": "text/event-stream", "cache-control": "no-cache" });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  ev("message_start", { message: { ...message, content: [], stop_reason: null } });
+  // счёт размышления называет только итог вызова: в начале ответа он ноль
+  ev("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens_details: { thinking_tokens: 0 } } } });
   a.content.forEach((b, index) => {
-    if (b.type === "text") {
+    if (b.type === "thinking") {
+      ev("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } });
+      if (b.thinking) ev("content_block_delta", { index, delta: { type: "thinking_delta", thinking: b.thinking } });
+      ev("content_block_delta", { index, delta: { type: "signature_delta", signature: b.signature } });
+    } else if (b.type === "text") {
       ev("content_block_start", { index, content_block: { type: "text", text: "" } });
       ev("content_block_delta", { index, delta: { type: "text_delta", text: b.text } });
     } else {
@@ -122,7 +141,7 @@ function reply(res, body, account) {
     }
     ev("content_block_stop", { index });
   });
-  ev("message_delta", { delta: { stop_reason: a.stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } });
+  ev("message_delta", { delta: { stop_reason: a.stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens, output_tokens_details: usage.output_tokens_details } });
   ev("message_stop", {});
   res.end();
 }
@@ -133,6 +152,8 @@ function fromResponses(body) {
   const messages = (body.input ?? []).flatMap((it) =>
     // части сообщения — отдельными блоками: вложение, которое Codex несёт в одном сообщении со словами человека, — свой блок контекста
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: typeof it.content === "string" ? [{ type: "text", text: it.content }] : (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? "" })) }]
+    // задание субагенту и слова агентов друг другу: Codex несёт их своим элементом, сам текст — в поле encrypted_content (проба 22 дек. 2026, 0.179.0-2)
+    : it.type === "agent_message" ? [{ role: "user", content: (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? p.encrypted_content ?? "" })) }]
     : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: JSON.parse(it.arguments || "{}") }] }]
     : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     // вызов exec режима кода Codex: шаг сценария — в его первой строке
@@ -148,6 +169,8 @@ function fromResponses(body) {
  *  один инструмент свободной формы exec — JavaScript, где вложенные инструменты лежат на объекте tools. Шаг сценария двойник несёт первой
  *  строкой-пометкой сценария и исполняет вызовом вложенного инструмента; вход заплатки — текст, остальных — поля. */
 const coded = (body) => (body.input ?? []).some((it) => it.type === "additional_tools");
+/** Пространство имён, в котором объявлен инструмент name (запуск субагента): его зовут прямо, а не через exec, и в режиме кода. */
+const spaceOf = (body, name) => [...(body.tools ?? []), ...(body.input ?? []).flatMap((it) => (it.type === "additional_tools" ? (it.tools ?? []) : []))].find((t) => t.type === "namespace" && t.tools?.some((x) => x.name === name))?.name;
 /** Инструмент name объявлен свободной формы (type custom). */
 const custom = (body, name) => (body.tools ?? []).some((t) => t.type === "custom" && t.name === name);
 const STEP_MARK = "// шаг ";
@@ -160,7 +183,7 @@ function stepOf(it) {
 }
 /** Ответ потоком OpenAI Responses: один элемент — сообщение или вызов инструмента. */
 function replyResponses(res, body) {
-  const b = answer(fromResponses(body)).content[0];
+  const asked = fromResponses(body), b = answer(asked).content[0], thought = thinks(asked);
   const id = "resp_box_" + Date.now().toString(36);
   const size = Math.ceil(JSON.stringify(body.input ?? []).length / 4);
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
@@ -176,15 +199,24 @@ function replyResponses(res, body) {
     return { type: "text", text: "сжатие" };
   }
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
+    : spaceOf(body, b.name) ? { type: "function_call", call_id: b.id, name: b.name, namespace: spaceOf(body, b.name), arguments: JSON.stringify(b.input) }
     : coded(body) ? { type: "custom_tool_call", call_id: b.id, name: "exec", input: script(b) }
     // инструмент свободной формы (apply_patch у моделей без режима кода) зовут его же формой: вход — текст, не поля
     : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
+  // размышление OpenAI: число токенов — в расходе, сводка — своим элементом и только по просьбе (reasoning.summary); само размышление зашифровано
+  if (thought) {
+    const summary = body.reasoning?.summary ? [{ type: "summary_text", text: THOUGHT.text }] : [], head = { type: "reasoning", id: "rs_box_" + Date.now().toString(36) };
+    ev("response.output_item.added", { output_index: 0, item: { ...head, summary: [] } });
+    for (const part of summary) ev("response.reasoning_summary_text.delta", { item_id: head.id, output_index: 0, summary_index: 0, delta: part.text });
+    ev("response.output_item.done", { output_index: 0, item: { ...head, summary, encrypted_content: "box-reasoning" } });
+  }
+  const out = 5 + (thought ? THOUGHT.tokens : 0);
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
   else if (item.type === "function_call") ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
   ev("response.output_item.done", { output_index: 0, item });
-  ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: 5, total_tokens: size + 5 } } });
+  ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: out, output_tokens_details: { reasoning_tokens: out - 5 }, total_tokens: size + out } } });
   res.end();
   return b;
 }
@@ -246,7 +278,7 @@ function agyRefusal(token, body) {
 /** Текст сообщения agy блоками: вложения (ресурсы) agy ставит в тот же текст перед словами сообщения — всё до сценария идёт
  *  своим блоком, как вложение у Claude Code: так оно остаётся контекстом модели, а не частью сценария. */
 const split = (text) => {
-  const at = text.indexOf(HEAD);
+  const at = headAt(text);
   return at > 0 && text.slice(0, at).trim() ? [text.slice(0, at), text.slice(at)] : [text];
 };
 /** Запрос Antigravity → вид Anthropic: части по порядку; вызов инструмента и его итог несёт один номер. */
@@ -264,13 +296,15 @@ function fromGemini(body) {
 function replyGemini(res, body) {
   // просьба agy о сводке сжатия — тем же служебным видом, что и заголовок: узнаётся по словам. Ответ — в обёртке, которую просит agy
   const sum = body.requestType !== "agent" && JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("continuation summary");
-  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
+  const asks = body.requestType === "agent" ? fromGemini(body) : null, thought = !!asks && thinks(asks);
+  const b = asks ? answer(asks).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
   // ответ «занято N» называет расходом N токенов: по нему agy решает, что окно полно, и сжимает разговор перед следующим обращением
   // (проба 22 дек. 2026, agy 1.6.1) — набивать разговор до порога не нужно. Просьба дошла пересказом в сводке — разговор только что сжат, окно пусто
   const asked = JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("<CONTEXT_SUMMARY>") ? undefined : /^занято (\d+)$/.exec(b.text ?? "")?.[1];
   const size = Number(asked) || Math.ceil(JSON.stringify(body.request?.contents ?? []).length / 4);
-  const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, totalTokenCount: size + 5, cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
+  const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, ...(thought ? { thoughtsTokenCount: THOUGHT.tokens } : {}), totalTokenCount: size + 5 + (thought ? THOUGHT.tokens : 0), cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
   res.writeHead(200, { "content-type": "text/event-stream" });
+  if (thought) res.write(chunk({ text: THOUGHT.text, thought: true }));
   if (b.type === "text") res.write(chunk({ text: b.text }, true));
   else res.write(chunk({ functionCall: { name: b.name, args: b.input, id: b.id } }) + chunk({ text: "" }, true));
   res.end();

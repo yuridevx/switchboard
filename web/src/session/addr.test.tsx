@@ -147,7 +147,7 @@ describe("из ленты в документ и обратно", () => {
   });
   it("у сессии без проекта адрес остаётся текстом", async () => {
     // чьё: код — документы живут в проекте; без проекта открывать нечего
-    const s = useFleet.getState().sessions["show@server"]!;
+    const s = useFleet.getState().sessions["show@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, "show@server": { ...s, spec: { ...s.spec, project: undefined } } } });
     app("/work/show@server");
     await waitFor(() => expect(document.querySelector(".feed")?.textContent).toContain("page/flow-bug"));

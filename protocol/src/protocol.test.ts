@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
 import { LogEntry } from "./contracts/memory.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
@@ -44,7 +44,7 @@ describe("protocol", () => {
   });
   // чьё: код — слова окон те же, что были записаны второй таблицей
   it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
-    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap!.name] : [])]);
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
     for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
     expect(LIMIT_WORD).toEqual({
       seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
@@ -57,7 +57,7 @@ describe("protocol", () => {
     // @ts-expect-error признак замечания — перечень
     const sign: Note["sign"] = "шум";
     // состояние части и состояние документа — один перечень: присваиваются в обе стороны
-    const part: MemoryPart["state"] = "ask" as MemoryDoc["state"], doc: MemoryDoc["state"] = "ask" as MemoryPart["state"];
+    const part: MemoryPart["state"] = "ask", doc: MemoryDoc["state"] = "ask";
     expect([protocol, sign, part, doc].length).toBe(4);
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
@@ -176,7 +176,7 @@ describe("инструменты: одна таблица для страниц�
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
     const states: string[] = [], frames: string[] = [];
-    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: (f) => frames.push(`${f.type} при ${states.at(-1)}`), onState: (st, why) => states.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: (f) => frames.push(`${f.type} при ${states.at(-1)}`), onState: (st, why) => states.push(why ? `${st} ${why}` : st), WebSocket: WS });
     made[0]!.on.open!({});
     // сокет открыт, hello ушёл: вход его ещё не принял
     expect(states).toEqual(["connecting"]);
@@ -190,7 +190,7 @@ describe("инструменты: одна таблица для страниц�
     link.close();
     // вход отклонил hello словом остановки: «на связи» не было — подписываться было не на что
     const refused: string[] = [];
-    socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => refused.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => refused.push(why ? `${st} ${why}` : st), WebSocket: WS });
     made[1]!.on.open!({});
     made[1]!.on.close!({ reason: "forbidden" });
     expect(refused).toEqual(["connecting", "stopped forbidden"]);
@@ -199,7 +199,7 @@ describe("инструменты: одна таблица для страниц�
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
     const states: string[] = [];
-    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS as never });
+    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS });
     const accept = (i: number) => (made[i]!.on.open!({}), made[i]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) }));
     accept(0);
     made[0]!.on.close!({ reason: "access" });
@@ -277,7 +277,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; closedWith?: unknown[] }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; closedWith?: unknown[]; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close(...a: unknown[]) { this.closedWith = a; } addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       vi.advanceTimersByTime(PING_MS);
@@ -313,7 +313,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       // закрытие началось, события close ещё нет
@@ -336,7 +336,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[] }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      socketLink({ url: "ws://x", hello: { type: "hello", key: "k1", role: "page" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      socketLink({ url: "ws://x", hello: { type: "hello", key: "k1", role: "page" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       made[0]!.on.close!({});
@@ -546,6 +546,19 @@ describe("ключи флота: у кого есть каталог модел�
   });
 });
 
+import { copiedFrom, type TalkRecord } from "./index.ts";
+describe("копия разговора", () => {
+  // чьё: код — отметка открытия копии несёт исходный разговор from и последнюю взятую запись upto; тикет pmx6r0757-w532
+  it("чей разговор и до какого места: только у отметки открытия с исходным разговором; без места — взят целиком", () => {
+    const open = (o: object) => ({ seq: 1, at: 1, kind: "mark", what: "open", harness: "claude", way: "memory", ...o }) as TalkRecord;
+    expect(copiedFrom(open({ from: "t-a", upto: 7 }))).toEqual({ talk: "t-a", before: 8 });
+    expect(copiedFrom(open({ from: "t-a", upto: 0 }))).toEqual({ talk: "t-a", before: 1 });
+    expect(copiedFrom(open({ from: "t-a" }))).toEqual({ talk: "t-a" });
+    // откат и смена харнеса открывают тот же разговор: исходного у них нет
+    for (const r of [open({ upto: 7 }), { seq: 1, at: 1, kind: "in", text: "привет" } as TalkRecord, undefined]) expect(copiedFrom(r)).toBeUndefined();
+  });
+});
+
 import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
 describe("вопросы к состоянию сессии", () => {
   // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
@@ -560,5 +573,14 @@ describe("вопросы к состоянию сессии", () => {
     const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });
     expect(["~a@b.c", "pult~a@b.c", "~x@b.c", "lead@laptop", undefined].map((to) => asks(ask(to), "~a@b.c"))).toEqual([true, true, false, false, false]);
     expect([asks({ ask: null }, "~a@b.c"), asks(ask("~a@b.c"), "")]).toEqual([false, false]);
+  });
+});
+
+// чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.); деление «в работе» — решение code-trim 22 дек.
+describe("ход тикета", () => {
+  it("«в работе» движется, пока держатель работает, иначе стоит; ожидание важнее; свободный можно брать", () => {
+    const works = (c: string) => c === "on@box";
+    const t = (holder?: string, waits?: string[]) => ({ state: holder ? ("taken" as const) : ("free" as const), ...(holder ? { holder } : {}), ...(waits ? { waits } : {}) });
+    expect([t("on@box"), t("off@box"), t("on@box", ["x"]), t(), t(undefined, ["x"])].map((x) => paceOf(x, works))).toEqual(["moves", "stuck", "wait", "ready", "wait"]);
   });
 });

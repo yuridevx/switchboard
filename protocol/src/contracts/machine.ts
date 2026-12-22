@@ -1,15 +1,8 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
+import { KeeperState, MachinePart, Run, Serial, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
-
-/* ===== Модель сессии (host-model) ===== */
-
-export const keyCheck = request("key.check", {
-  owner: "host-model", target: "machine",
-  input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),
-});
 
 /* ===== Профили (host-profiles) ===== */
 
@@ -79,15 +72,15 @@ export const pointsSave = request("points.save", {
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
   /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
-   *  с них продолжает машина, на которую сессию переносят */
-  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional() }),
+   *  с них продолжает машина, на которую сессию переносят. serial — постоянный номер сессии: у перенесённой он прежний */
+  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional(), serial: Serial.optional() }),
 });
 /* ===== Скрипты (keeper) =====
    Исполняет Keeper машины — обычной и машины для скриптов. Вызывающий называет машину (@laptop): адрес её Keeper по цели запроса ставит вход. */
 
 export const shellRun = request("shell.run", {
   owner: "keeper", target: "keeper",
-  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out.", example: {"to":"@server","script":"df -h","wait":30},
+  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out — всё, что напечатано, по порядку; нужен чистый вывод — уведи ошибки сама: 2>файл.", example: {"to":"@server","script":"df -h","wait":30},
   input: z.object({ to: MachineAddr, ...ShellRunIn.shape }),
   output: Run,
 });

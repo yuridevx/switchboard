@@ -19,6 +19,9 @@ const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_
 /** То же на харнесе Codex: аккаунты ChatGPT и модель из их каталога (в коробке её называет SB2_CODEX_MODEL). */
 const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env.SB2_CODEX_MODEL || "gpt-6.3-astra" };
 
+/** Пара «ключ/модель» — на что сменить; место Claude Code — пробных сессий списка, как у «движка». */
+const seatOf = (e) => `${e.SB2_KEY}/${e.SB2_MODEL}`;
+
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */
 export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" }) => [
@@ -51,8 +54,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
   // память проекта, правку которой ждут посреди хода, и кусочек с памятью кладёт коробка: на живом флоте проверка идёт только в ней
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
-  // перевод разговора между харнесами: сессия на Claude Code уходит на agy и обратно — нужен харнес agy
-  ["перевод между харнесами", "live-move.mjs", [fleet, device, machine], { SB2_MOVE_KEY: AGY.SB2_KEY, SB2_MOVE_MODEL: AGY.SB2_MODEL }, "коробка руками", QUIET, ["agy"]],
+  // смена харнеса, матрица случаев по направлениям; прежний харнес — окружением, как у «движка», новый — аргументами. Остальные пять — в конце списка
+  ["смена: claude → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", QUIET, ["agy"]],
   // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy приходит машине планом
   ["движок agy: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
@@ -160,6 +163,14 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Codex видео сам не смотрит: модель достаёт кадры командами (ставит ffmpeg, режет ролик, смотрит картинки — факт дев-флота 16 дек. 2026).
   // Шаг зависит от её находчивости и программ на машине: идёт только в полном списке
   ["движок codex: видео", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "video", ...CODEX }, "руками", QUIET, ["codex", "mind"]],
+  // остальные направления матрицы смены харнеса: первое стоит выше, на месте прежнего «перевода между харнесами»
+  ["смена: agy → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], AGY, "коробка руками", QUIET, ["agy"]],
+  ["смена: claude → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], {}, "коробка руками", QUIET, ["codex"]],
+  ["смена: codex → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], CODEX, "коробка руками", QUIET, ["codex"]],
+  ["смена: codex → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], CODEX, "коробка руками", QUIET, ["agy", "codex"]],
+  ["смена: agy → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", QUIET, ["agy", "codex"]],
+  // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
+  ["смена: claude → codex, младшая модель", "live-matrix.mjs", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", QUIET, ["codex", "mind"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;

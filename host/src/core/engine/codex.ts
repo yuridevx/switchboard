@@ -21,11 +21,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
-import type { HookDoor } from "./door.ts";
+import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { codexMemory } from "./codex-memory.ts";
 import { cutOf, lastDone, turnsOf } from "./codex-turns.ts";
-import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { filledOf, formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { Reply } from "./reply.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
 
@@ -117,6 +118,11 @@ function callOf(it: Item): { tool: string; kind: Action; input: Record<string, u
   if (it.type === "dynamicToolCall" || it.type === "collabAgentToolCall" || it.type === "imageGeneration") return { tool: String(it.tool ?? it.type), kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
   return undefined;
 }
+/** Счёт токенов вызова модели: вход — без прочитанного из кэша, Codex считает его внутри входа. */
+function usageOf(u: Record<string, number | undefined>): Usage {
+  const cached = Number(u.cachedInputTokens ?? 0);
+  return { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(typeof u.reasoningOutputTokens === "number" ? { think: u.reasoningOutputTokens } : {}), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
+}
 /** Текст итога вызова. */
 function outputOf(it: Item): string {
   if (typeof it.aggregatedOutput === "string") return it.aggregatedOutput;
@@ -143,7 +149,6 @@ const OUTPUT_TAIL = 30_000;
 const ABLE: Able = {
   acts: {
     interrupt: true, clear: true, compact: true, contextUsage: true, mcpStatus: true, hooks: true, sideQuestion: true, taskStop: true, taskOutput: true,
-    restart: "перезапуск ведёт ядро Host",
     // скилы сессия Codex получает сообщением памяти, а не папкой скилов харнеса: перечитывать у процесса нечего
     reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего",
     restoreFiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет",
@@ -154,6 +159,7 @@ const ABLE: Able = {
     commands: "у Codex списка команд нет: его команды — запросы протокола",
     status: "сводки состояния Codex в app-server не отдаёт: расход и окно — действием «занятость контекста»",
   },
+  modes: { all: true, ask: true, ...Object.fromEntries((["plan", "edits", "auto"] as const).map((m) => [m, "у Codex в app-server два режима — «разрешено всё» и «спрашивать»: плана, правок без вопроса и «авто» он не отдаёт"])) as Record<"plan" | "edits" | "auto", string> },
   tunes: { mode: true, effort: true, fast: "у Codex нет настройки fast", style: "у Codex нет настройки style", thinking: "у Codex нет настройки thinking: глубину рассуждения задаёт effort" },
 };
 /** Режим разрешений словами Codex. «Разрешено всё» — без вопросов о действиях, но с формами серверов инструментов: never глушит и их. Иначе
@@ -164,15 +170,13 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
-type Kept = { v: 1; turn: string | null; runs?: string[]; last?: string; said?: true; head?: string };
+type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
+/** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
+type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string> };
 
 export function codexEngine(a: CodexOpts): Engine {
   const talks = codexMemory(a.dir);
-  /** живые процессы Codex этого Host: по номеру треда в событии хука находится точка хода */
-  type Hook = (event: Record<string, unknown>) => Promise<unknown>;
-  const wires = new Set<{ sid(): string; hook: Hook }>();
-  // событие называет свой тред; сессии треда нет — пустой ответ: хук ничего не меняет
-  a.door.route(HOOK_PATH, async (event) => (await [...wires].find((w) => w.sid() === event.session_id)?.hook(event)) ?? {});
+  const serve = a.door.route(HOOK_PATH, "session_id");
 
   return {
     harness: CODEX,
@@ -203,95 +207,103 @@ export function codexEngine(a: CodexOpts): Engine {
       const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}/backend-api"`];
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir } });
 
-      // шаги — очередью: ядро читает их по порядку
-      const queue: Step[] = [];
-      let wake = () => {};
-      let over = false;
-      /** кусок вывода, который сейчас разбирается: шаги из его разбора несут его номер; 0 — шаг не из куска */
-      let unit = 0;
-      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
-      /** последний разобранный кусок и последний, названный ядру обработанным */
-      let read = 0, told = 0;
-      /** Граница: частей ответа, не ставших записью, нет и открытого вопроса агента нет — только до неё куски называются обработанными */
-      const settle = () => {
-        if (read === told || parts.length || open.size) return;
-        told = read;
-        const last = queue.at(-1);
-        if (last && last.seq === read) last.upto = read;
-        else queue.push({ records: [], live: [], lines: [], upto: read }), wake();
-      };
-      /** куски с вопросом агента, на который Host ещё не ответил */
-      const open = new Set<number>();
-      // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
-      // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
-      void hold.exited.then(() => { if (busy && interrupted) finish("interrupted"); dropAsks(); over = true; wake(); free(); known(); });
-
       /** свой тред Codex; у нового его называет thread/start */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
       let model = o.model;
       const kept = o.kept as Kept | undefined;
       /** идущий ход: его номер называет ответ turn/start и уведомление turn/started; у подхваченного — память движка */
       let turnId: string | undefined = o.start === "attach" && kept?.v === 1 ? (kept.turn ?? undefined) : undefined;
-      // ход: части идущего ответа, последний текст модели, было ли её слово, прерван ли ядром
-      let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
+      const reply = new Reply(CODEX, () => model);
+      let interrupted = false, busy = !!o.busy;
       /** сообщение, которым начат идущий ход */
       let head: string | undefined;
-      if (o.start === "attach" && kept?.v === 1 && busy) (last = kept.last ?? ""), (said = !!kept.said), (head = kept.head);
+      if (o.start === "attach" && kept?.v === 1 && busy) (reply.last = kept.last ?? ""), (reply.said = !!kept.said), (head = kept.head);
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
-      /** расход последнего вызова модели: уходит с ближайшей записью ответа */
-      let usage: Usage | undefined;
       /** занятость контекста по последнему вызову модели и окно модели — как их называет Codex */
       let filled: { used: number; size: number } | undefined;
       const limit = { ms: RPC_MS, timer: a.clock };
       /** «разрешено всё» живого треда: правка режима меняет его без нового процесса */
-      let allowed = !!o.free;
+      let allowed = o.mode === "all";
       /** усилие мысли: при запуске — вклад ядра из документа сессии, дальше — правка живому треду; идёт Codex с каждым ходом, как модель */
       let effort = typeof o.options.effort === "string" ? o.options.effort : undefined;
-      /** ход кончился или процесс вышел: будит ждущих конца хода; known — номер идущего хода стал известен */
-      let free = () => {}, known = () => {};
-      let closing = false;
       /** вложения, пришедшие, когда ход уже кончился: уходят с ближайшим сообщением */
       let pending: unknown[] = [];
-      /** идущие вопросы человеку: ход кончился или процесс вышел — ждать ответа некому */
-      const asking = new Set<AbortController>();
-      const dropAsks = () => { for (const x of asking) x.abort(); asking.clear(); };
 
-      const out = (): EngineRecord[] => {
-        if (!parts.length && !usage) return [];
-        const r: EngineRecord = { kind: "out", harness: CODEX, ...(model ? { model } : {}), parts, ...(usage ? { usage } : {}) };
-        parts = [];
-        usage = undefined;
-        return [r];
-      };
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set<string>();
-      const chunk = (t: "text" | "think", text: string, item?: string): Live[] => {
-        if (!text) return [];
-        if (item) streamed.add(item);
-        const cur = parts.at(-1);
-        if (cur && cur.t === t) cur.text += text;
-        else parts.push({ t, text });
-        if (t === "text") (last += text), (said = true);
-        return [{ t: "delta", part: t, text }];
+      const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
+        if (text) streamed.add(item);
+        return reply.chunk(t, text);
       };
-      /** вызовы хода, уже ставшие записью, и те, что отклонил человек, с его причиной */
+      /** вызовы хода, уже ставшие записью */
       const called = new Set<string>();
-      const denied = new Map<string, { why?: string }>();
       /** идущие команды по номеру элемента хода — он же номер вызова и номер работы флота: хвост вывода (cut — начала в нём нет), весь
-       *  вывод в байтах, bg — в фоне. У подхваченных от прежнего Host вывода до подмены нет */
-      const running = new Map<string, { text: string; total: number; cut: boolean; bg: boolean }>();
-      for (const id of kept?.v === 1 && o.start === "attach" ? (kept.runs ?? []) : []) running.set(id, { text: "", total: 0, cut: true, bg: false }), called.add(id);
+       *  вывод в байтах, bg — в фоне; answer — которым ответом модели начата. У подхваченных от прежнего Host вывода до подмены нет */
+      const running = new Map<string, { text: string; total: number; cut: boolean; bg: boolean; answer: number }>();
+      /** ответов модели: счёт каждого Codex шлёт, когда его инструменты вернулись модели */
+      let answers = 0;
+      for (const id of kept?.v === 1 && o.start === "attach" ? (kept.runs ?? []) : []) running.set(id, { text: "", total: 0, cut: true, bg: kept?.back?.includes(id) ?? true, answer: -1 }), called.add(id);
+      /** Субагенты по номеру их треда. Свой ход субагента Codex шлёт тому же клиенту событиями его треда (проба 22 дек. 2026, 0.179.0-2) —
+       *  он встаёт записями под вызовом, которым субагент запущен: одна форма у всех харнесов. */
+      const subs = new Map<string, Sub>((o.start === "attach" && kept?.v === 1 ? (kept.subs ?? []) : []).map(({ thread, runs, ...x }) => [thread, { ...x, parts: [], last: "", runs: new Set(runs) }]));
+      /** Элемент о субагенте: запущен — вызов и идущая работа, кончил — итог вызова его последним словом. under — запустил другой субагент. */
+      function helper(it: Item, under: { under?: string }): Partial<Step> | undefined {
+        const thread = String(it.agentThreadId ?? "");
+        if (it.kind === "started") {
+          const title = String(it.agentPath ?? "").split("/").at(-1)!;
+          subs.set(thread, { call: it.id, ...(it.model ? { model: String(it.model) } : {}), parts: [], last: "", runs: new Set() });
+          return {
+            records: [...(under.under ? [] : reply.out()), { kind: "out", harness: CODEX, ...(model ? { model } : {}), parts: [{ t: "call", id: it.id, tool: "spawn_agent", kind: "agent", input: { description: title, ...(it.model ? { model: it.model } : {}) } }], ...under }],
+            live: [{ t: "task", id: thread, call: it.id, title, agent: true, bg: true, at: o.now() }],
+          };
+        }
+        const sub = subs.get(thread);
+        if (!sub || (it.kind !== "completed" && it.kind !== "interrupted")) return undefined;
+        subs.delete(thread);
+        return { records: [{ kind: "tool", id: sub.call, text: sub.last, ...(it.kind === "interrupted" ? { error: true as const } : {}), ...under }], live: [{ t: "task", id: thread, end: it.kind === "completed" ? "done" : "stopped", ...(sub.last ? { text: sub.last } : {}) }] };
+      }
+      /** Событие треда субагента: ответ — записью со счётом вызова модели, вызов и его итог — своими. */
+      function aside(sub: Sub, method: string, p: any): void {
+        const under = { under: sub.call }, it = (p.item ?? {}) as Item;
+        const said = (usage?: Usage): EngineRecord[] => (sub.parts.length || usage ? [{ kind: "out", harness: CODEX, ...(sub.model ?? model ? { model: sub.model ?? model } : {}), parts: sub.parts.splice(0), ...(usage ? { usage } : {}), ...under }] : []);
+        if (method === "thread/tokenUsage/updated" && p.tokenUsage?.last) return conn.emit({ records: said(usageOf(p.tokenUsage.last)), keep: keep() });
+        if (method === "turn/completed") return conn.emit({ records: said(), keep: keep() });
+        if (method !== "item/started" && method !== "item/completed") return;
+        const done = method === "item/completed";
+        if (it.type === "subAgentActivity") {
+          const step = done ? undefined : helper(it, under);
+          return step && conn.emit({ ...step, records: [...said(), ...step.records!], keep: keep() });
+        }
+        if (done && it.type === "agentMessage" && it.text) return void sub.parts.push({ t: "text", text: (sub.last = String(it.text)) });
+        const thought = [...(it.summary ?? []), ...(it.content ?? [])].join("\n");
+        if (done && it.type === "reasoning" && thought) return void sub.parts.push({ t: "think", text: thought });
+        const call = callOf(it);
+        if (!call || typeof it.id !== "string") return;
+        const records: EngineRecord[] = [];
+        if (!sub.runs.has(it.id)) sub.runs.add(it.id), sub.parts.push({ t: "call", id: it.id, ...call }), records.push(...said());
+        if (done) sub.runs.delete(it.id), records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(failed(it) ? { error: true } : {}), ...under });
+        if (records.length) conn.emit({ records, keep: keep() });
+      }
       /** команды, которые остановил флот: их конец — «остановлена» */
       const stopping = new Set<string>();
+      /** Снять идущую команду: процесс Codex называет своим номером — он находится по номеру элемента в списке живых команд треда. */
+      const halt = async (id: string): Promise<void> => {
+        const list = ((await conn.call("thread/backgroundTerminals/list", { threadId: sid }, limit))?.data ?? []) as Array<{ itemId?: string; processId?: string }>;
+        const found = list.find((x) => x.itemId === id);
+        if (!found) throw new Refusal("not_found", `идущей команды ${id} у Codex нет: она уже кончила`);
+        stopping.add(id);
+        await conn.call("thread/backgroundTerminals/terminate", { threadId: sid, processId: found.processId }, limit).catch((e) => { stopping.delete(id); throw e; });
+      };
       /** Команда начата: работа флота. */
       const began = (it: Item): Live[] => {
         if (it.type !== "commandExecution" || typeof it.id !== "string" || running.has(it.id)) return [];
-        running.set(it.id, { text: "", total: 0, cut: false, bg: false });
+        running.set(it.id, { text: "", total: 0, cut: false, bg: false, answer: answers });
         return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: false, at: o.now() }];
       };
-      /** Ход пошёл дальше — словом модели, другим инструментом или своим концом: команды, которые ещё идут, — в фоне. */
-      const behind = (): Live[] => [...running].filter(([, r]) => !r.bg).map(([id, r]) => ((r.bg = true), { t: "task", id, bg: true }));
+      /** Ход пошёл дальше — словом модели, другим инструментом, командой нового ответа или своим концом: команды прежних, которые ещё идут, —
+       *  в фоне. Команду, конца которой модель ждёт опросом, Codex клиенту не называет (проба 22 дек. 2026): она остаётся командой хода. */
+      const behind = (before = Infinity): Live[] => [...running].filter(([, r]) => !r.bg && r.answer < before).map(([id, r]) => ((r.bg = true), { t: "task", id, bg: true }));
       /** Команда кончила: конец работы. Вне хода её номер вызова больше не нужен. */
       const ended = (it: Item): Live[] => {
         if (typeof it.id !== "string" || !running.delete(it.id)) return [];
@@ -305,18 +317,10 @@ export function codexEngine(a: CodexOpts): Engine {
         if (!called.has(it.id)) {
           called.add(it.id);
           // в подхваченном ходе о вызове, начатом до подмены Host, приходит только конец: его запись прежний Host уже сделал
-          if (!(joined && done)) {
-            parts.push({ t: "call", id: it.id, ...call });
-            last = "";
-            records.push(...out());
-          }
+          if (!(joined && done)) records.push(...reply.call(it.id, call));
         }
-        if (done) {
-          const no = denied.get(it.id);
-          // картинку, которую модель посмотрела, Codex в элементе не отдаёт — только путь: её содержимое движок берёт с диска сам
-          const pics = it.type === "imageView" && !failed(it) ? readPic(it.path, o.cwd) : [];
-          records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(pics.length ? { pics } : {}), ...(failed(it) || no ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
-        }
+        // картинку, которую модель посмотрела, Codex в элементе не отдаёт — только путь: её содержимое движок берёт с диска сам
+        if (done) records.push(reply.result(it.id, outputOf(it), failed(it), it.type === "imageView" && !failed(it) ? readPic(it.path, o.cwd) : []));
         return records;
       }
       /** Просьба прервать идущий ход уходит Codex один раз — когда его номер известен: до ответа на запрос хода его ещё нет. */
@@ -325,67 +329,61 @@ export function codexEngine(a: CodexOpts): Engine {
         if (!interrupted || !turnId || stopped === turnId) return;
         stopped = turnId;
         // прерывание — запрос протокола (схема app-server 0.177.4: у клиента одно уведомление — initialized): без номера запроса Codex его не видит
-        const asked = turnId;
-        void conn.call("turn/interrupt", { threadId: sid, turnId }, limit).catch((e: unknown) => {
+        const asked = turnId, waited = [...running].filter(([, r]) => !r.bg).map(([id]) => id);
+        const line = (why: string, e: unknown) => conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: `${why}: ${(e as Error)?.message ?? String(e)}` }] });
+        void conn.call("turn/interrupt", { threadId: sid, turnId }, limit).then(() => {
+          // команду, конца которой ждал ход, Codex с ним не снимает (проба 22 дек. 2026, 0.179.0-2) — снимает движок; фоновые живут дальше
+          for (const id of waited) if (running.has(id)) void halt(id).catch((e: unknown) => running.has(id) && line(`команда ${id} прерванного хода не снята`, e));
+        }, (e: unknown) => {
           // Codex прерывание не принял: ход идёт дальше и кончится сам — его конец не «прерван»; новая просьба прервать уйдёт снова
           if (turnId === asked) (interrupted = false), (stopped = "");
-          emit({ lines: [{ level: "warn", msg: "codex.error", why: `прерывание хода не принято: ${(e as Error)?.message ?? String(e)}` }] });
+          line("прерывание хода не принято", e);
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}), ...(head ? { head } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(reply.last ? { last: reply.last } : {}), ...(reply.said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
-        dropAsks();
-        const end = interrupted ? "interrupted" : stop;
-        const records: EngineRecord[] = [...out(), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? "Codex остановил ход с ошибкой" } : {}) }];
-        const answered = said;
+        conn.dropAsks();
+        const step = reply.end(interrupted ? "interrupted" : stop, why ?? "Codex остановил ход с ошибкой");
         turnId = undefined;
         head = undefined;
-        last = "";
-        said = false;
-        emit({ records, ended: true, ...(answered ? { answered: true } : {}), state: "idle", keep: keep() });
+        conn.emit({ ...step, keep: keep() });
         interrupted = false;
         busy = false;
         joined = false;
-        known();
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of [...called]) if (!running.has(id)) called.delete(id);
-        denied.clear();
         streamed.clear();
-        free();
+        conn.nudge();
       }
 
-      const conn = connect(hold, "codex", {
-        line(seq, asks) {
-          unit = seq;
-          // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
-          return !(asks && o.answered(seq));
-        },
-        done(seq) {
-          unit = 0;
-          read = seq;
-          settle();
-        },
-        mark: (id, seq) => o.mark(id, seq),
-        answer(seq, line) {
-          o.answer(seq, line);
-          open.delete(seq);
-          settle();
+      const conn = connect(hold, "codex", o, {
+        busy: () => busy,
+        edge: () => (reply.empty && ![...subs.values()].some((x) => x.parts.length) ? {} : undefined),
+        // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
+        // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
+        gone() {
+          if (busy && interrupted) finish("interrupted");
+          if (subs.size) conn.emit({ live: [...subs.keys()].map((id) => ({ t: "task", id, end: "gone" })) }), subs.clear();
         },
         note(method, p) {
-          if (p?.threadId !== undefined && p.threadId !== sid) return;
+          if (p?.threadId !== undefined && p.threadId !== sid) {
+            const sub = subs.get(p.threadId);
+            return sub && aside(sub, method, p);
+          }
           if (method === "turn/started") {
             turnId = String(p.turn?.id ?? turnId ?? "");
-            known();
+            conn.nudge();
             stop();
-            emit({ keep: keep() });
-          } else if (method === "item/agentMessage/delta") emit({ live: chunk("text", String(p.delta ?? ""), p.itemId) });
-          else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
+            conn.emit({ keep: keep() });
+          } else if (method === "item/agentMessage/delta") conn.emit({ live: chunk("text", String(p.delta ?? ""), p.itemId) });
+          else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") conn.emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
           else if (method === "item/started") {
-            const it = (p.item ?? {}) as Item;
+            const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
+            if (step) return conn.emit({ ...step, moved: true, keep: keep() });
             // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят
-            const live = [...(it.type === "commandExecution" ? [] : behind()), ...began(it)], records = tool(it, false);
-            if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
+            const live = [...behind(it.type === "commandExecution" ? answers : Infinity), ...began(it)], records = tool(it, false);
+            if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
           } else if (method === "item/commandExecution/outputDelta") {
             const run = running.get(String(p.itemId)), delta = String(p.delta ?? "");
             if (!run) return;
@@ -395,56 +393,46 @@ export function codexEngine(a: CodexOpts): Engine {
           } else if (method === "item/completed") {
             const it = (p.item ?? {}) as Item;
             // текст элемента целиком — только если его куски не приходили (подхваченный ход)
-            if (it.type === "agentMessage" && !streamed.has(it.id)) emit({ live: chunk("text", String(it.text ?? "")) });
-            else if (it.type === "agentMessage") last = String(it.text ?? last);
-            else if (it.type === "reasoning" && !streamed.has(it.id)) emit({ live: chunk("think", [...(it.summary ?? []), ...(it.content ?? [])].join("\n")) });
+            if (it.type === "agentMessage" && !streamed.has(it.id)) conn.emit({ live: reply.chunk("text", String(it.text ?? "")) });
+            else if (it.type === "agentMessage") reply.last = String(it.text ?? reply.last);
+            else if (it.type === "reasoning" && !streamed.has(it.id)) conn.emit({ live: reply.chunk("think", [...(it.summary ?? []), ...(it.content ?? [])].join("\n")) });
             // разговор сжат: отметка — по элементу хода сжатия, сам ход кончается своим концом
             // размера в отметке нет: Codex называет занятость до сжатия — новой он в этот миг ещё не знает
-            else if (it.type === "contextCompaction") emit({ records: [{ kind: "mark", what: "compact" }] });
+            else if (it.type === "contextCompaction") conn.emit({ records: [{ kind: "mark", what: "compact" }] });
             else {
               const records = tool(it, true), live = ended(it);
-              if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
+              if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
             }
           } else if (method === "thread/tokenUsage/updated") {
             const u = p.tokenUsage?.last;
             if (!u) return;
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
-            const cached = Number(u.cachedInputTokens ?? 0);
-            usage = { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(typeof u.reasoningOutputTokens === "number" ? { think: u.reasoningOutputTokens } : {}), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
+            reply.usage = usageOf(u);
             // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
-            emit({ records: out(), keep: keep() });
+            conn.emit({ records: reply.out(), keep: keep() });
+            answers++;
           } else if (method === "turn/completed") {
             const t = p.turn ?? {};
             if (!busy) return;
             const live = behind();
-            if (live.length) emit({ live });
+            if (live.length) conn.emit({ live });
             finish(STOPS[String(t.status)] ?? "error", t.error?.message ? String(t.error.message) : undefined);
-          } else if (method === "error" && p?.willRetry === false) emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
+          } else if (method === "error" && p?.willRetry === false) conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
         },
         async ask(method, p, seq) {
-          open.add(seq);
-          const stop = new AbortController();
-          asking.add(stop);
-          const waited = <T>(work: Promise<T>): Promise<T> => work.finally(() => {
-            asking.delete(stop);
-            // ход за время вопроса мог кончиться (прерван): «занята» — только идущему ходу
-            if (busy) emit({ state: "busy" });
-          });
           const id = String(p?.itemId ?? "");
           // вопрос о разрешении действия: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             const command = method === "item/commandExecution/requestApproval";
-            emit({ state: "waiting" });
-            const answer = await waited(o.decide(command ? COMMAND : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal: stop.signal }));
+            const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal }));
             if (answer.behavior === "allow") return { decision: "accept" };
-            if ("by" in answer) denied.set(id, answer.why ? { why: answer.why } : {});
+            if ("by" in answer) reply.denied.set(id, answer.why ? { why: answer.why } : {});
             return { decision: "decline" };
           }
           // вопрос модели человеку: тот же вопрос, что AskUserQuestion у Claude Code
           if (method === "item/tool/requestUserInput") {
             const qs = (p.questions ?? []) as Array<{ id: string; header?: string; question: string; options?: Array<{ label: string; description?: string }> | null }>;
-            emit({ state: "waiting" });
-            const answer = await waited(o.decide("AskUserQuestion", { questions: qs.map((q) => ({ question: q.question, header: q.header ?? "", options: q.options ?? [], multiSelect: false })) }, { toolUseID: id, signal: stop.signal }));
+            const answer = await conn.question((signal) => o.decide("AskUserQuestion", { questions: qs.map((q) => ({ question: q.question, header: q.header ?? "", options: q.options ?? [], multiSelect: false })) }, { toolUseID: id, signal }));
             const given = answer.behavior === "allow" ? ((answer.updatedInput?.answers ?? {}) as Record<string, string>) : {};
             return { answers: Object.fromEntries(qs.filter((q) => given[q.question] !== undefined).map((q) => [q.id, { answers: [String(given[q.question])] }])) };
           }
@@ -452,16 +440,13 @@ export function codexEngine(a: CodexOpts): Engine {
             // вопрос о разрешении вызова инструмента сервера Codex задаёт формой сервера с пометкой: «разрешено всё» — «да» без вопроса
             // (формы серверов режим не глушит), иначе — тот же вопрос человеку, что о любом действии
             if (p?._meta?.codex_approval_kind === "mcp_tool_call") {
-              if (allowed) return asking.delete(stop), { action: "accept", content: {} };
-              emit({ state: "waiting" });
-              const answer = await waited(o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, (p._meta.tool_params ?? {}) as Record<string, unknown>, { toolUseID: String(seq), signal: stop.signal }));
+              if (allowed) return { action: "accept", content: {} };
+              const answer = await conn.question((signal) => o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, (p._meta.tool_params ?? {}) as Record<string, unknown>, { toolUseID: String(seq), signal }));
               return answer.behavior === "allow" ? { action: "accept", content: {} } : { action: "decline" };
             }
             // форма сервера инструментов: её ведёт ядро
-            emit({ state: "waiting" });
-            return waited(o.elicit(p ?? {}, { signal: stop.signal, requestId: String(seq) }));
+            return conn.question((signal) => o.elicit(p ?? {}, { signal, requestId: String(seq) }));
           }
-          asking.delete(stop);
           throw new Error(`${method}: Host этого не умеет`);
         },
         orphan: () => {},
@@ -471,30 +456,29 @@ export function codexEngine(a: CodexOpts): Engine {
       async function give(m: Input): Promise<void> {
         const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
         // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
-        if (m.attach && !busy) return void (pending.push(...words), emit({ taken: [m.id] }));
+        if (m.attach && !busy) return void (pending.push(...words), conn.emit({ taken: [m.id] }));
         const input = m.attach ? words : [...pending.splice(0), ...words];
         // пустой ввод — не ход
-        if (!input.length) return emit({ taken: [m.id] });
+        if (!input.length) return conn.emit({ taken: [m.id] });
         if (busy) {
           // номер идущего хода называет ответ на его запрос: до него ввод ждёт
-          while (busy && !turnId && !over) await new Promise<void>((r) => (known = r));
+          await conn.until(() => !busy || !!turnId);
           // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
           if (busy && turnId && m.priority !== "now" && !interrupted) {
-            const steered = await new Promise<boolean>((done) => conn.now("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, { done: () => (emit({ taken: [m.id], moved: true }), done(true)), fail: () => done(false) }, m.id));
+            const steered = await new Promise<boolean>((done) => conn.now("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, { done: () => (conn.emit({ taken: [m.id], moved: true }), done(true)), fail: () => done(false) }, m.id));
             if (steered) return;
           }
           // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
-          while (busy && !over) await new Promise<void>((r) => (free = r));
-          if (over || closing) return;
+          if (!(await conn.until(() => !busy))) return;
         }
         busy = true;
         head = m.id;
-        emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
+        conn.emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
         // пересказ рассуждения Codex отдаёт только по просьбе: по умолчанию у всех моделей каталога его нет
         conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
           done: (r) => {
             turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
-            known();
+            conn.nudge();
             stop();
           },
           fail: (e) => finish("error", e.message),
@@ -505,27 +489,28 @@ export function codexEngine(a: CodexOpts): Engine {
       const common = () => ({ cwd: o.cwd, ...(model ? { model } : {}), approvalPolicy: policyOf(allowed), sandbox: "danger-full-access", config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) });
 
       /** Разговор начинается заново в том же процессе: новый тред с теми же серверами, моделью и режимом; прежний остаётся в памяти Codex,
-       *  его события движок больше не слушает. Ядро узнаёт шагом conversation + cleared; точка fresh у нового разговора называется снова.
+       *  его события движок больше не слушает. Ядро узнаёт шагом conversation + cleared.
        *  Не вышло — приказ взят, причина в журнале: разговор прежний. */
       async function clear(m: Input): Promise<void> {
         try {
           sid = String((await conn.call("thread/start", { ...common(), historyMode: "paginated" }, limit)).thread.id);
         } catch (e) {
-          return emit({ taken: [m.id], lines: [{ level: "error", msg: "codex.clear", why: `Codex не начал разговор заново: ${(e as Error).message}` }] });
+          return conn.emit({ taken: [m.id], lines: [{ level: "error", msg: "codex.clear", why: `Codex не начал разговор заново: ${(e as Error).message}` }] });
         }
-        last = "";
+        reply.last = "";
         filled = undefined;
-        // события прежнего треда движок больше не слушает: о конце его команд никто не скажет
-        const gone: Live[] = [...running.keys()].map((id) => ({ t: "task", id, end: "gone" }));
+        // события прежнего треда движок больше не слушает: о конце его команд и субагентов никто не скажет
+        const gone: Live[] = [...running.keys(), ...subs.keys()].map((id) => ({ t: "task", id, end: "gone" }));
         running.clear();
-        emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, keep: keep() });
+        subs.clear();
+        conn.emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, keep: keep() });
       }
       /** Сжать разговор: запрос thread/compact/start — Codex ведёт сжатие своим ходом без слов модели; отметку пишет движок по элементу
        *  contextCompaction, конец хода — как у любого. Отказ запроса или сбой хода — конец «ошибка» со словами Codex, отметки нет. */
       function compact(m: Input): void {
         busy = true;
         head = m.id;
-        emit({ taken: [m.id], state: "busy", keep: keep() });
+        conn.emit({ taken: [m.id], state: "busy", keep: keep() });
         conn.now("thread/compact/start", { threadId: sid }, { done: () => {}, fail: (e) => finish("error", e.message) }, m.id);
       }
 
@@ -545,24 +530,23 @@ export function codexEngine(a: CodexOpts): Engine {
             const turns = await turnsOf(ask, sid), at = turns.findIndex((t) => t.id === o.upto);
             if (at < 0) throw new Error(`хода ${o.upto}, которым кончается память после отката, в треде Codex нет`);
             if (turns[at + 1]) await conn.call("thread/revert", { threadId: sid, beforeTurnId: turns[at + 1]!.id });
-            emit({ moved: true });
+            conn.emit({ moved: true });
           }
         }
-        emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
+        conn.emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
       // ввод берётся и посреди хода: Codex принимает его на границе шага
       void (async () => {
         if (!(await opened.catch(() => false))) return;
         for await (const m of o.input) {
-          if (over || closing) return;
+          if (conn.ended()) return;
           if (!m.order) {
             await give(m);
             continue;
           }
           // приказ исполняется между ходами: идущий ход кончается раньше
-          while (busy && !over) await new Promise<void>((r) => (free = r));
-          if (over || closing) return;
+          if (!(await conn.until(() => !busy))) return;
           if (m.order === "clear") await clear(m);
           else compact(m);
         }
@@ -574,21 +558,11 @@ export function codexEngine(a: CodexOpts): Engine {
         interrupted = true;
         stop();
       };
-      const wire: Wire & { hook: Hook } = {
-        steps: (async function* () {
-          for (;;) {
-            while (queue.length) yield queue.shift()!;
-            if (over) return;
-            await new Promise<void>((r) => (wake = r));
-          }
-        })(),
-        // отказ открытия — строкой журнала: иначе от него виден только выход процесса
-        ready: () => opened.catch((e) => (emit({ lines: [{ level: "warn", msg: "codex.open_failed", why: (e as Error)?.message ?? String(e) }] }), false)),
+      const wire: Wire & { hook: OnHook } = {
+        steps: conn.steps(),
+        ready: () => conn.ready(opened),
         interrupt,
-        close() {
-          closing = true;
-          hold.stdin.end();
-        },
+        close: conn.close,
         async call(name, args) {
           // место отката — из памяти самого Codex
           if (name === "rewindPoint") return cutOf(ask, sid, args[0] === undefined ? undefined : String(args[0]), head);
@@ -604,10 +578,7 @@ export function codexEngine(a: CodexOpts): Engine {
         },
         // действия живого разговора; чего Codex не умеет (ABLE), сюда не приходит
         async act(method, args) {
-          if (method === "contextUsage") {
-            if (!filled) throw new Unable("занятость контекста Codex называет с первым ходом разговора: хода ещё не было");
-            return formed(method, { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
-          }
+          if (method === "contextUsage") return filledOf("Codex", filled);
           if (method === "mcpStatus") {
             const r = await conn.call("mcpServerStatus/list", { threadId: sid, detail: "toolsAndAuthOnly" }, limit);
             return formed(method, ((r?.data ?? []) as Array<{ name?: string; runtimeStatus?: string | null; tools?: Record<string, unknown>; toolsError?: string | null }>).map((x) => ({ name: x.name, status: MCP_STATES[String(x.runtimeStatus)] ?? "pending", ...(x.toolsError ? { error: x.toolsError } : {}), tools: Object.keys(x.tools ?? {}).length })));
@@ -624,13 +595,7 @@ export function codexEngine(a: CodexOpts): Engine {
             return formed(method, typeof r?.text === "string" ? { text: r.text } : {});
           }
           if (method === "taskStop") {
-            // процесс команды Codex называет своим номером: он находится по номеру элемента в списке живых команд треда
-            const id = String(args[0] ?? "");
-            const list = ((await conn.call("thread/backgroundTerminals/list", { threadId: sid }, limit))?.data ?? []) as Array<{ itemId?: string; processId?: string }>;
-            const found = list.find((x) => x.itemId === id);
-            if (!found) throw new Refusal("not_found", `идущей команды ${id} у Codex нет: она уже кончила`);
-            stopping.add(id);
-            await conn.call("thread/backgroundTerminals/terminate", { threadId: sid, processId: found.processId }, limit).catch((e) => { stopping.delete(id); throw e; });
+            await halt(String(args[0] ?? ""));
             return formed(method, {});
           }
           if (method === "taskOutput") {
@@ -662,9 +627,8 @@ export function codexEngine(a: CodexOpts): Engine {
             const id = typeof event.tool_use_id === "string" ? event.tool_use_id : "";
             if (why && id && !called.has(id)) {
               called.add(id);
-              parts.push({ t: "call", id, tool: all[0]!.tool === "Bash" ? COMMAND : all[0]!.tool, kind: all[0]!.kind, input: all[0]!.input });
-              last = "";
-              emit({ records: [...out(), { kind: "tool", id, text: why, error: true }], moved: true, keep: keep() });
+              const call = { ...all[0]!, tool: all[0]!.tool === "Bash" ? COMMAND : all[0]!.tool };
+              conn.emit({ records: [...reply.call(id, call), reply.result(id, why, true)], moved: true, keep: keep() });
             }
             return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
           }
@@ -687,12 +651,8 @@ export function codexEngine(a: CodexOpts): Engine {
           if (t.effort !== undefined) effort = typeof t.effort === "string" ? t.effort : undefined;
           return true;
         },
-        // серверы инструментов живого треда не меняются: новые встанут с новым процессом
-        fit: async () => ({ codex: "серверы инструментов живого процесса Codex не меняются — нужен перезапуск сессии" }),
       };
-      const mine = { sid: () => sid, hook: wire.hook };
-      wires.add(mine);
-      void hold.exited.then(() => wires.delete(mine));
+      void hold.exited.then(serve({ sid: () => sid, hook: wire.hook }));
       return wire;
     },
 

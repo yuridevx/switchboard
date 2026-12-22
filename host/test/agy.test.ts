@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -9,13 +9,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY, openPort } from "@sb/protocol";
+import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
 import type { Hold } from "../src/core/holders.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -224,7 +224,7 @@ describe("движок agy", () => {
     await s.restart(PULT);
     const second = st!.agy(CS);
     expect(second.args).not.toContain("--dangerously-skip-permissions");
-    expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);
+    expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model", "session/set_mode"]);
     expect(second.of("session/resume")[0]).toMatchObject({ sessionId: first.sid, cwd: s.rec.cwd });
     expect(s.rec.sessionId).toBe(first.sid);
 
@@ -386,7 +386,7 @@ describe("движок agy", () => {
   it("подмена Host посреди длинной строки вывода, слова до неё ещё не запись: процесс тот же, слова и строка целы", async () => {
     await fleet();
     await st!.open("site", GEMINI);
-    const agy = st!.agy(CS), held = agy.wire as Held2;
+    const agy = st!.agy(CS), held = agy.wire;
     await say("расскажи", 1);
     agy.say("начало, ");
     const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: agy.sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "длинная строка" } } } }) + "\n");
@@ -471,21 +471,19 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, не исполняется — причина в журнале, во ввод ничего не ушло", async () => {
+  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, — тоже отказ с причиной, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
-    const lines = () => st!.agy(CS)!.prompts.length;
+    const lines = () => st!.agy(CS).prompts.length;
     const before = lines();
     expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
-    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
-    await until(() => st!.journal().some((l) => l.msg === "agy.compact"), "причина несжатия в журнале");
-    expect(st!.journal().filter((l) => l.msg === "agy.compact")).toMatchObject([{ level: "warn", callsign: CS }]);
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не объявил команду сжатия") });
     // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
     expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
-    expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+    expect(st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).
@@ -699,6 +697,45 @@ describe("движок agy", () => {
     expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "clear")).toHaveLength(1);
     expect(s.rec.sessionId).toBe(agy.sid);
     expect(agy.prompts.map((p) => JSON.stringify(p.prompt)).filter((x) => x.includes("/clear"))).toEqual([]);
+  });
+
+  // чьё: закреплено «Не умеет — отказ с причиной, без обходов»; факт — проба 22 дек., agy 1.6.1: режимы default, accept-edits и plan он меняет на
+  // ходу, на auto отвечает отказом
+  it("режимы у agy: «правки» и «план» — его режимами, при открытии и на ходу; «авто» — отказ с причиной, документ прежний", async () => {
+    await fleet();
+    const { s } = await st!.open("site", { ...GEMINI, mode: "edits" });
+    const agy = st!.agy(CS), modes = () => agy.of("session/set_mode").map((p) => p.modeId);
+    expect([agy.args.includes("--dangerously-skip-permissions"), modes()]).toEqual([false, ["accept-edits"]]);
+    expect(await st!.request("session.update", { to: CS, patch: { mode: "plan" } }, PULT)).toMatchObject({ ok: true, result: { now: ["mode"], later: [] } });
+    expect(modes()).toEqual(["accept-edits", "plan"]);
+    expect(await st!.request("session.update", { to: CS, patch: { mode: "auto" } }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("авто") });
+    expect(s.rec.spec.mode).toBe("plan");
+    // новый разговор после очистки — в том же режиме: иначе agy спрашивал бы о каждом действии, а документ говорил бы «план»
+    const was = agy.sid;
+    await s.act("clear", []);
+    await until(() => modes().length === 3, "режим у нового разговора");
+    expect(agy.of("session/set_mode").at(-1)).toEqual({ sessionId: agy.sid, modeId: "plan" });
+    expect(agy.sid).not.toBe(was);
+  });
+
+  // чьё: слово владельца — «один разговор, любые харнесы»; факт — проба 22 дек., agy 1.6.1: вопрос модели он шлёт формой, если клиент её объявил, иначе — текстом
+  it("вопрос модели agy — тот же вопрос человеку, что у Claude Code; ответ уходит вариантами и своими словами; ход прерван — отмена", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    expect(agy.of("initialize")[0].clientCapabilities.elicitation).toEqual({ form: {} });
+    await say("спроси", 1);
+    const qs = [{ question: "Город?", options: ["Рига", "Вильнюс"] }, { question: "Что взять?", options: ["чай", "кофе"], multi: true }, { question: "Когда?", options: ["утром", "вечером"] }];
+    const answer = agy.askUser("ask-1", qs);
+    await until(() => row()?.ask?.id === "ask-1", "вопрос в строке");
+    expect(row()!.ask).toMatchObject({ kind: "question", text: "Город?", options: [{ label: "Рига" }, { label: "Вильнюс" }] });
+    expect((await st!.request("answer", { to: CS, ask: "ask-1", answer: { answers: { "Город?": "Вильнюс", "Что взять?": "чай, кофе, мёд", "Когда?": "завтра" } } }, PULT)).ok).toBe(true);
+    expect(await answer).toEqual({ action: "accept", content: { q1: "2", q2: ["1", "2"], q2_other: "мёд", q3_other: "завтра" } });
+    const second = agy.askUser("ask-2", qs.slice(0, 1));
+    await until(() => row()?.ask?.id === "ask-2", "второй вопрос");
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    agy.end("cancelled");
+    expect(await second).toEqual({ action: "cancel" });
   });
 
   // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»
@@ -983,9 +1020,7 @@ describe("движок agy: точки хода хуками agy", () => {
   it("старт Host с прежним файлом хуков: в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     // свободный порт: прежний Host слушал его и вышел
-    const was = createServer();
-    const port = await openPort(was, 0);
-    await new Promise((r) => was.close(r));
+    const port = await testPort();
     const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = `http://127.0.0.1:${port}/agy/hook`;
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
@@ -1005,8 +1040,8 @@ describe("движок agy: точки хода хуками agy", () => {
   // файлом не держат
   it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    const was = createServer();
-    const port = await openPort(was, 0);
+    const port = await testPort(), was = createServer();
+    await openPort(was, port);
     writeFileSync(join(home, "hook-door.port"), String(port));
     // порт у другого процесса — Host не стартует и называет порт; сам на другой не уходит: у живых процессов в хуках стоит этот
     st = await stand({ home, modules: [], refused: true });
@@ -1017,6 +1052,16 @@ describe("движок agy: точки хода хуками agy", () => {
     st = await stand({ home, modules: [] });
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
     expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
+  });
+
+  // чьё: код — первый старт на машине: файла порта нет, адреса ещё никто не знает
+  it("первый старт: файла порта нет — дверь берёт порт сама, записывает его в файл и слушает", async () => {
+    st = await stand({ modules: [], start: false });
+    const file = join(st.home, "hook-door.port");
+    rmSync(file);
+    await st.kernel.start();
+    expect(hookDoor(st.home)).toBe(`http://127.0.0.1:${readFileSync(file, "utf8")}/agy/hook`);
+    expect((await fetch(hookDoor(st.home), { method: "POST", body: "{}" })).status).toBe(403);
   });
 
   // чьё: устав — «Каждая часть останавливается штатно»: дверь событий закрыта вместе с Host

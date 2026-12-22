@@ -28,7 +28,7 @@ const FILES = [{ path: "index.html", hash: "a".repeat(64), size: 14 }];
 const site = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ url: string }>(await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES, ...fields }, "klaptop")).url;
 const page = (s: Stand, url: string, path: string, body: unknown) => s.http(new URL(path, url).href, { method: "POST", body: JSON.stringify(body) });
 const comment = (s: Stand, url: string, text: string) => page(s, url, "/_sb/db", { sql: "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES ('index.html', 'queue', '0/1', 'Шаг 3', NULL, ?, 1)", params: [text] });
-const submit = async (s: Stand, url: string) => (await (await page(s, url, "/_sb/submit", {})).json()) as { ticket?: string | null; comments?: number; error?: string; why?: string };
+const submit = async (s: Stand, url: string) => await (await page(s, url, "/_sb/submit", {})).json<{ ticket?: string | null; comments?: number; error?: string; why?: string }>();
 /** Машина отказывает сообщению: сессии нет или она остановлена. */
 const deaf = (s: Stand) => void (s.state.answer = (f) => (f.id ? (f.type === "message" ? fail(f.id, "stopped", `${String(f.to)}: сессия stopped — запускает session.start`) : ok(f.id, { got: f.type })) : null));
 

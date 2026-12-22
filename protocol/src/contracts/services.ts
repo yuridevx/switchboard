@@ -10,11 +10,11 @@ import { MACHINE_PART_WORD } from "../words.ts";
 
 /* ===== Выпуски (builds) ===== */
 
-/** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
+/** Файл сборки — файл части машины: print — отпечаток кода части, build — сборка, в которой файл собран:
  *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, на которых часть работает.
  *  Имя говорит, чей файл: <часть>.tgz — архив части, которую Keeper ведёт процессом, keeper-<ос>-<процессор>[.exe] — часть keeper под
  *  свою систему. */
-export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
+export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string(), build: z.number(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
 export type BuildFile = z.infer<typeof BuildFile>;
 /** Часть машины, чей это файл сборки: keeper-… — keeper; архив <часть>.tgz, который называет свои программы, — эта часть. Архив без
  *  программ запустить не на чем — частью плана он не называется (посредник сборок до того, как каталог стал класть его в план). */
@@ -35,7 +35,7 @@ export function behind(state: KeeperState | null, row: Pick<MachineRow, "online"
   if (!state) return "служба машины не отвечает";
   const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
   const keeper = part("keeper");
-  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
+  // Keeper прежнего вида частей не называет, и план по частям ему не прочесть: сборку на такую машину ставят руками
   if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
@@ -55,8 +55,8 @@ export const failWord = (part: string): string => part + ".failed";
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
 export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
 export type BuildProgram = z.infer<typeof BuildProgram>;
-/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки с частями. */
-export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()), parts: z.array(BuildFile).optional() });
+/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки. */
+export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), parts: z.array(BuildFile) });
 export const buildsList = request("builds.list", {
   owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
   input: Empty,
@@ -65,8 +65,7 @@ export const buildsList = request("builds.list", {
 });
 /** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
  *  и только на то, чего в хранилище флота ещё нет — из файлов сборки, её программ и программ каталога, которые нужны её частям.
- *  Сборка с частями записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и
- *  повторяет запрос. Файлы без print — сборка прежнего вида: запись сразу, ссылки под именами файлов. */
+ *  Сборка записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и повторяет запрос. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
   input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
@@ -80,15 +79,14 @@ export const buildsDeploy = request("builds.deploy", {
   // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
   output: z.object({ told: z.array(Name), rev: z.number() }),
 });
-/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
- *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — мост:
- *  та же сборка только прежними полями, build — номер сборки, где собран её файл Keeper. Поле и мост уходят вместе с прежними полями плана. */
+/** План машины: спрашивает Keeper своим пропуском; форма — в договоре машины (wire.ts). parts — Keeper читает план по частям: службы сборки 133
+ *  и раньше на вопрос без поля отвечают планом без частей. Поле уходит, когда откат на них больше не нужен. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.boolean().optional() }),
+  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.literal(true) }),
   output: Plan.nullable(),
 });
-/** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
+/** Ссылка на файл плана — части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
 export const buildsLink = request("builds.link", {
   owner: "builds", target: "service", machineOnly: true,
   input: z.object({ sha256: Hash }),

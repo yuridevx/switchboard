@@ -109,13 +109,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
    *  и ставит её ждать сброса, служебный запрос харнеса идёт аккаунтом проекта, места не трогая. */
   async function routeOf(who: Caller, tried: Set<string>, talks: boolean, asked?: string): Promise<Route> {
     // вызов пробы идёт названным аккаунтом и ни на какой другой не уходит
-    if (who.run?.account) {
+    if (who.run) {
       const name = who.run.account, kind = o.ladder.current()?.accounts.find((a) => a.name === name)?.kind;
       if (tried.has(name) || !kind) throw new Refusal("no_account", `проба ${name}: аккаунт отказал`);
       return { ...(await accountRoute(name, kind)), fly: o.seats.fly(name) };
     }
-    const s = who.session, pair = who.run?.pair ?? s!.pair;
-    if (!s || !isAccount(pair.key)) return keyRoute(pair);
+    const s = who.session!, pair = s.pair;
+    if (!isAccount(pair.key)) return keyRoute(pair);
     const ladder = await o.ladder.ready();
     for (;;) {
       const d = talks ? o.seats.decide(s, tried, ladder) : { account: o.seats.service(s, tried, ladder), commit: () => {} };
@@ -146,7 +146,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
   return async function serve(req, res, who, door, signal) {
     const d = door.dialect, path = door.path, t0 = o.now();
     const s = who.session;
-    const whose = s ? { callsign: s.callsign } : who.run?.account ? { probe: true } : { run: who.id };
+    const whose = s ? { callsign: s.callsign } : { probe: true };
     let route: Route | null = null;
     /** имя модели из вызова и имя, которым он ушёл */
     let asked: string | undefined, model: string | undefined;
@@ -196,7 +196,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
        *  снят либо это проба названного аккаунта — ошибка идёт дальше как есть. Следующего аккаунта нет — отказ его словами и причиной прокси. */
       const hop = async (e: unknown): Promise<void> => {
         const from = route!;
-        if (!from.account || !from.proxy || who.run?.account || signal.aborted || from.fly?.stop.signal.aborted) throw e;
+        if (!from.account || !from.proxy || who.run || signal.aborted || from.fly?.stop.signal.aborted) throw e;
         const why = `${from.account}: ${say(e)}`;
         o.log.error("account.proxy", { account: from.account, ...whose, why: `${why} — вызов уходит на следующий аккаунт` });
         tried.add(from.account);
@@ -275,7 +275,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           if (up.status === 401 && route.name) o.keys.refused(route.name, keyTail(route.key!));
         }
         // аккаунт ответил пробе: её окна уже у службы
-        if (who.run?.account) o.probed(who.run.account);
+        if (who.run) o.probed(who.run.account);
         if (verdict.act === "pass") {
           // принятый вызов разговора продлевает тёплую сессию; итог уходит Host с заголовками ответа — раньше записи ответа в разговоре
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);

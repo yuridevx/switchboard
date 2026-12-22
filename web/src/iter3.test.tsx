@@ -22,7 +22,7 @@ vi.hoisted(() => {
 afterEach(cleanup);
 
 const T = 1_800_000_000_000;
-const row = (callsign: string, spec: Partial<SessionRow["spec"]> = {}, o: Partial<SessionRow> = {}) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~/p", ...spec }, by: "~a@b.c", since: 0, ...o }) as SessionRow;
+const row = (callsign: string, spec: Partial<SessionRow["spec"]> = {}, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...spec }, by: "~a@b.c", since: 0, ...o });
 
 describe("порядок перетаскиванием — один жест", () => {
   it("с клавиатуры строка сдвигается на одно место; у края порядок тот же", () => {
@@ -60,8 +60,8 @@ describe("профили", () => {
     });
     expect(layers.map((l) => l.layer)).toEqual(["основа", "агент", "добавка", "инструкции", "индекс памяти"]);
     expect(layers[1]).toEqual({ layer: "агент", name: "reviewer", bytes: 2048 });
-    expect(layers[2]!.bytes).toBe(new TextEncoder().encode("Пиши по-русски").length);
-    expect(layers[0]!.bytes).toBeUndefined();
+    expect(layers[2].bytes).toBe(new TextEncoder().encode("Пиши по-русски").length);
+    expect(layers[0].bytes).toBeUndefined();
   });
   it("тип записи памяти — названный, из описания или из имени файла; иначе «прочее»", () => {
     expect([memoryType({ type: "user" }), memoryType({ about: "feedback: не писать числа" }), memoryType({ path: "memory/project_v2.md" }), memoryType({ about: "заметка" })]).toEqual(["user", "feedback", "project", "прочее"]);

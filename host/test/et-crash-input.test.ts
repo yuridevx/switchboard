@@ -30,7 +30,7 @@ async function opened(): Promise<{ st: Stand; proc: FakeProc; w: Held2; holders:
   const st = keep(await stand({ holders, modules: [chat()] }));
   expect(await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }), "сессия открыта на держателе по договору").toMatchObject({ ok: true });
   const proc = st.proc(CS);
-  return { st, proc, w: proc.wire as Held2, holders };
+  return { st, proc, w: proc.wire, holders };
 }
 
 describe("эталон перехода: обрыв Host на вводе", () => {
@@ -83,7 +83,7 @@ describe("эталон перехода: обрыв Host на вводе", () =>
     const next = keep(await crashed(st, { modules: [chat()] }));
     await until(() => next.kernel.sessions.get(CS)!.state === "idle" && holders.procs.has(CS), "сессия возобновлена на новом держателе");
     const fresh = next.proc(CS);
-    const now = fresh.wire as Held2;
+    const now = fresh.wire;
     expect(holdSent(mark, { start: now.start, in: now.in })).toBe(c.is);
     await next.settle(CS);
     // молча текст новому процессу не повторён

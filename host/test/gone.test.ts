@@ -8,7 +8,6 @@ import type { TalkRecord } from "@sb/protocol";
 import { memoryForever, memoryPlace } from "../src/core/engine/memory.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { CODEX_BIN, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
@@ -207,7 +206,7 @@ describe("память разговора ушедшей сессии", () => {
   it("эталон «дерево не снято» · процесс не вышел сам, после «убей» держатель назвал оставшиеся процессы — сбой, удаление стоит: строки на месте", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
-    (proc.wire as Held2).left = 2;
+    proc.wire.left = 2;
     proc.busy = true;
     proc.noInterrupt = true;
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
@@ -228,7 +227,7 @@ describe("память разговора ушедшей сессии", () => {
   it("эталон «отделённый потомок» · процесс вышел сам, держатель назвал оставшихся в группе ОС — сессия убрана с первого запроса, без сбоя; число — в журнале", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
-    (proc.wire as Held2).left = 1;
+    proc.wire.left = 1;
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect(st.kernel.sessions.has(CS)).toBe(false);
     expect(rows(st, s.rec.serial)).toBe(0);
@@ -239,7 +238,7 @@ describe("память разговора ушедшей сессии", () => {
   it("эталон «отделённый потомок» · остановка: сессия «остановлена», а не в сбое", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
-    (proc.wire as Held2).left = 1;
+    proc.wire.left = 1;
     expect(await st.request("session.stop", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect(s.state).toBe("stopped");
     expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
