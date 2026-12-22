@@ -608,6 +608,17 @@ describe("движок agy", () => {
     await until(() => row().state === "idle", "сессия свободна после сжатия");
     // ответ agy на ход сжатия несёт счёт токенов: отметка, запись со счётом и конец хода — все три в записях, по порядку
     expect(st!.talk().slice(-3).map((r) => (r.kind === "out" ? `out ${r.usage?.in}` : r.kind))).toEqual(["mark", "out 5", "end"]);
+    // чьё: находка совета prod64 (Opus), проба на agy 1.6.1 — «/compact» возвращается сообщением человека без слов модели после него: за
+    // молчаливый ход оно не считается, и откат к сообщению после сжатия идёт — память кончается ответом до сжатия
+    await say("два", 3);
+    agy.say("готово");
+    agy.end("end_turn");
+    await until(() => row().state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 3, "ход после сжатия кончился");
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
+    const after = st!.talk().filter((r) => r.kind === "in").at(-1)!;
+    expect(await st!.request("session.rewind", { to: CS, upto: after.id }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "два" } });
+    await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
+    expect(st!.agy(CS).of("session/fork")).toMatchObject([{ _meta: { jetbrains: { air: { fork: { messageId: "step-1" } } } } }]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 4 и проба 16 дек. 2026 — команды и занятость окна agy называет событиями разговора

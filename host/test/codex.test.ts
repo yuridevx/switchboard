@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
+import { cutOf } from "../src/core/engine/codex-turns.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { Disk } from "../src/core/store.ts";
@@ -46,6 +47,8 @@ async function swap(): Promise<Stand> {
   await st.kernel.start();
   return st;
 }
+/** Сообщение человека элементом хода. */
+const said = (clientId: string) => ({ type: "userMessage", clientId, content: [] });
 /** Сообщение человека принято; ход дошёл до нынешнего процесса Codex — n-й ход этого процесса. */
 const say = async (text: string, n: number, more: Record<string, unknown> = {}) => {
   expect((await st!.request("message", { to: CS, text, ...more }, PULT)).ok).toBe(true);
@@ -812,6 +815,35 @@ describe("движок Codex: действия над разговором", () 
     await swap();
     await until(() => st!.kernel.sessions.get(CS)!.launched === "attach" && row()?.state === "busy", "подключение к процессу Codex");
     expect(await copy("two")).toMatchObject({ threadId: cx.sid, lastTurnId: ids[1] });
+  });
+
+  // чьё: находка совета prod64 (Opus) — номер сообщения, которым начат ход, писался только с turn/started
+  it("ход взят, Codex о его начале ещё не сказал, Host подменён: копия находит место по памяти движка", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await turns("раз");
+    const ids = cx.mem(cx.sid).map((t) => t.id);
+    cx.precompact = true;
+    cx.silentStart = true;
+    await say("два", 2);
+    await until(() => row().state === "busy", "ход идёт");
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.launched === "attach" && row()?.state === "busy", "подключение к процессу Codex");
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    await until(() => !!st!.codex("copy@laptop")?.of("thread/fork").length, "копия открыта");
+    expect(st!.codex("copy@laptop").of("thread/fork")[0]).toMatchObject({ lastTurnId: ids[0] });
+  });
+
+  // чьё: находка совета prod64 (Opus) — место становилось концом списка, когда идёт ход с другим сообщением
+  it.each([
+    ["ход без сообщения — он сам", [{ id: "t1", status: "completed", items: [said("m1")] }, { id: "t2", status: "inProgress", items: [] }], { gone: 1, kept: "t1" }],
+    ["хода в списке ещё нет — конец списка", [{ id: "t1", status: "completed", items: [said("m1")] }], { gone: 0, kept: "t1" }],
+    ["идёт ход с другим сообщением — отказ", [{ id: "t1", status: "completed", items: [said("m1")] }, { id: "t2", status: "inProgress", items: [said("m9")] }], "not_found"],
+  ])("место сообщения, которым начат идущий ход: %s", async (_, data, want) => {
+    const cut = cutOf(async () => ({ data, nextCursor: null }), "t", "m2", "m2");
+    if (typeof want === "string") await expect(cut).rejects.toMatchObject({ word: want });
+    else expect(await cut).toEqual(want);
   });
 
   // чьё: замер 22 дек. 2026 — разговоры прода одним ответом весили 41 и 54 МиБ, один ход — 27: строка длиннее 32 МиБ снимает процесс;

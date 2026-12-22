@@ -39,6 +39,8 @@ export class FakeCodex extends FakeHeld {
   refuseInterrupt = false;
   /** на turn/steer — ошибка: ход успел кончиться */
   noSteer = false;
+  /** ход взят, а ни ответа на turn/start, ни turn/started ещё нет */
+  silentStart = false;
   /** память сжимается перед ходом: ход начат, а сообщение человека в него ещё не легло */
   precompact = false;
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
@@ -162,6 +164,7 @@ export class FakeCodex extends FakeHeld {
       // память треда — с первого хода
       const turn = this.turn;
       this.edit(this.sid, (t) => t.push({ id: turn, status: "inProgress", items: this.precompact ? [] : [this.user(p)] }));
+      if (this.silentStart) return;
       this.reply(m.id, { turn: { id: this.turn, status: "inProgress", items: [], error: null } });
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
     } else if (m.method === "turn/steer") {
