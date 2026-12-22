@@ -52,12 +52,12 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
 describe("эталоны левого меню", () => {
-  it("эталон 54 · в панели ровно пять разделов: Работа, Документы, Флот, Фабрика, Настройки", async () => {
+  it("эталон 54 · в панели ровно пять разделов: Работа, Документы, Флот, Мастерская, Настройки", async () => {
     // чьё: слово пользователя 1 дек.
     shell("/work");
     await waitFor(() => expect(rail()).toHaveLength(5));
-    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Документы", "Флот", "Фабрика", "Настройки"]);
-    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/docs", "/fleet", "/factory", "/settings"]);
+    expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Документы", "Флот", "Мастерская", "Настройки"]);
+    expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/docs", "/fleet", "/workshop", "/settings"]);
     expect(lit()).toEqual(["Работа"]);
   });
 
@@ -68,7 +68,7 @@ describe("эталоны левого меню", () => {
     expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
     expect(bar[3]!.getAttribute("href")).toBe("/fleet");
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
-    expect(more).toContain("Фабрика");
+    expect(more).toContain("Мастерская");
     expect(more).not.toContain("Флот");
     fireEvent.click(bar[3]!);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));

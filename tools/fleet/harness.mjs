@@ -203,16 +203,6 @@ function refusedStep(records) {
   }
   return found;
 }
-/** Снять тикет в уборке: закрытый (bad_state) снимать нечего — настоящая модель успевает сдать его сама. Только для уборки (t.defer):
- *  в теле шага отказ остаётся отказом. */
-export async function dropTicket(go, ticket) {
-  const once = () => go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" });
-  // вставший тикет с заметками, которых никто не читал, отказывает один раз (unread): уборке их судьба не нужна — второй drop проходит
-  const first = await once();
-  const r = !first.ok && first.error === "unread" ? await once() : first;
-  return r.ok || r.error === "bad_state" ? undefined : r;
-}
-
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
  *  tag — метка; machine, second — машины; base и key — адрес флота и пропуск устройства (серверу инструментов, странице); seat — { key, model } пробных сессий; away — человек проверки не на связи: без соединения картины;
  *  out — куда печатать строки; journal — куда отдать строку шага; leave — куда отдать дело красного шага (по умолчанию — файл рядом со снимками). */
@@ -526,9 +516,6 @@ export function kit(o) {
     const ended = (uuid, how) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined, how);
     /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последнее входящее с этим текстом. */
     const after = (text, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)), how);
-    /** Итог хода, который взял тикет: входящее с его номером в теге. Номер сверяется целиком, а не поиском в тексте: «queue-8» есть и в ключе
-     *  «queue-83dea9» чужого тикета — тогда итогом вышел бы его ход. */
-    const given = (ticket, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "ticket" && r.tag.ticket === ticket), how);
     /** Ход за сообщением uuid кончился отказом модели или ошибкой: ждать в нём шага, вызова или вопроса больше нечего — шаг красный сразу,
      *  со словами записи конца хода. Зовётся из ожиданий посреди хода; ход идёт или кончен обычно — молчит. */
     const alive = async (uuid, all) => {
@@ -592,7 +579,7 @@ export function kit(o) {
         if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
-      ended, after, given, alive,
+      ended, after, alive,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
        *  Ответ — release(): отпустить и дождаться итога хода. */
       async hold(...then) {

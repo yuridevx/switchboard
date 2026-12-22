@@ -3,13 +3,13 @@
 // (ждёт слова); всё остальное в файле — рабочее. Замок держит служба: версия, в которой закреплённой секции нет или её текст изменён,
 // не принимается. Слово человека приходит двумя путями: с его устройства («да», «снять») и вместе с версией, которую сессия
 // кладёт в ходе, куда взято его сообщение, — тогда изменения закреплённого в этой версии и есть его слово. Закреплённое, к которому
-// жизнь ещё надо свести, уходит фабрике событием правила входа fixed; исход проверки пишет тот, кто часть держит.
+// жизнь ещё надо свести, уходит событием на доску мастерской; исход проверки пишет тот, кто часть держит.
 // Сессии проекта служба отвечает, что та должна иметь по своим тегам (doc.session): закреплённое, скилы, индекс; что из этого
 // сессии уже дано, знает её компьютер.
 // Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов, места и теги — словарь проекта: его называет определение системы, которая ведёт проект, и читается он входом работы проекта. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   newId, type PlaceDef, type Ref, Refusal, under, within,
   docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
   errFields,
@@ -18,14 +18,14 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, FIXED_HINT, line as history } from "../analytics/contract.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { dictionary, event, events, raise, worked } from "../work/contract.ts";
+import { dictionary, raise, serviceEvent, worked } from "../workshop/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropDocsSite, dropPage, placePage, siteAt } from "../sites/contract.ts";
 import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
 
 const NAME = "docs";
-/** Адрес автора у события правила fixed. */
+/** Адрес автора у событий документов. */
 const FROM = ".docs";
 
 // таблицы doc и ver — этого устройства документа; прежние docs и vers не читаются
@@ -42,7 +42,7 @@ const QUEUE_MIN = 8, QUEUE_DAYS = 7;
 /** Вид правила часов «очередь на слово» и его срок: раз в сутки служба считает ждущие секции проекта сама — авторы узнают об очереди
  *  только с записью, а пока они не пишут, она стоит молча. Правило — на проект, имя — вид и проект. */
 const QUEUE = "docs.queue", DAY = 86_400_000;
-/** Предметы событий службы — ключи тикетов на доске событий проекта-мастерской: расхождение и сведение закреплённого; очередь на слово. */
+/** Предметы событий службы — ключи тикетов на доске событий мастерской: расхождение и сведение закреплённого; очередь на слово. */
 const FIXED = "docs/fixed", QUEUE_SUBJECT = "docs/queue";
 const HOUR = 3_600_000;
 /** Предел очереди на слово в момент now: done — сколько секций человек закрепил за QUEUE_DAYS дней. */
@@ -168,7 +168,7 @@ function linked(page: string, href: string): string | null {
 /** Проект запроса, его словарь документов и записи. */
 async function open(ctx: Ctx, named?: string) {
   const project = await projectFor(ctx, named);
-  const dict = await dictionary(ctx.env, ctx, ctx.fleet, project.id);
+  const dict = await dictionary(ctx.env, ctx.fleet, project.id);
   await daily(ctx.env, ctx.fleet, project.id);
   return { project, tags: dict.tags, kinds: dict.kinds, places: dict.places, d: db(ctx.env, ctx.fleet, project.id) };
 }
@@ -217,28 +217,28 @@ const line = (at: number, e: { doc: string; part?: string; who: string; what: Lo
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
 const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "none");
 
-/** Закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, — событие правила устава fixed: кто сводит и к
- *  какому сроку — у правила; открытый тикет правила копит такие события; у мастерской — тикет на часть. Правила нет — тикета нет. */
+/** Закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, — тикет на доске событий
+ *  мастерской, на каждую часть свой: повтор о той же части — строка в её тикете. Принять некому — тикета нет. */
 async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null; /** нарушена: что и где расходится */ broken?: string }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    // ключ события — документ и часть: закрепления разных секций в один тикет не сходятся, повтор о той же секции — строка в её тикете
-    const ids = await events(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, by: FROM, cause: ctx.who.addr, trace: ctx.trace, items: fix.map((p) => ({
-      subject: `${FIXED}/${p.doc}/${p.id}`,
-      text: `${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`,
-    })) });
+    const ids: string[] = [];
+    for (const p of fix)
+      ids.push((await serviceEvent(ctx.env, outside(ctx), ctx.fleet, {
+        project, key: `${FIXED}/${p.doc}/${p.id}`, by: FROM, trace: ctx.trace,
+        text: `${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`,
+      })).id);
     await d.batch(fix.map((p, n): Op => ["UPDATE parts SET ticket = ? WHERE id = ?", ids[n]!, p.id]));
-    const id = ids[0]!;
-    return id;
+    return ids[0];
   } catch (e) {
     if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
-    ctx.log.info("закреплено без тикета: правила fixed в уставе нет", { project, parts: fix.map((p) => p.id) });
+    ctx.log.info("закреплено без тикета: принять событие у проекта некому", { project, parts: fix.map((p) => p.id) });
     return undefined;
   }
 }
 
-// срок очереди на слово: ждущих больше предела и старшая ждёт дольше суток — тикет тому, кто очередь разберёт. Это пост правила
-// fixed; правила нет — сессия, которая последней предложила ждущую секцию. Открытый тикет получает заметку, второго нет.
+// срок очереди на слово: ждущих больше предела и старшая ждёт дольше суток — тикет на доске событий мастерской;
+// принять некому — сообщение сессии, которая последней предложила ждущую секцию. Открытый тикет получает строку, второго нет.
 on(QUEUE, async (env, fleet, input, w) => {
   const { project } = input as { project: string };
   const d = db(env, fleet, project);
@@ -255,17 +255,17 @@ on(QUEUE, async (env, fleet, input, w) => {
   const trace = newId("t");
   try {
     try {
-      const { id, note } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: QUEUE_SUBJECT, by: FROM, trace, text: `${title}\n${text}` });
-      return w.log.info("очередь на слово выше предела: событие правила fixed", { ...fields, ticket: id, note });
+      const { id, note } = await serviceEvent(env, w, fleet, { project, key: QUEUE_SUBJECT, by: FROM, trace, text: `${title}\n${text}` });
+      return w.log.info("очередь на слово выше предела: событие проекту", { ...fields, ticket: id, note });
     } catch (e) {
       if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
     }
     const lead = waits.findLast((p) => kindOf(p.who) === "session")?.who;
-    if (!lead) return w.log.info("очередь на слово выше предела, тикета нет: правила fixed нет, и ждущие секции предложила не сессия", fields);
-    const { id, note } = await raise(env, w, fleet, { project, to: lead, for: "1d", title, text, subject: QUEUE_SUBJECT, key: QUEUE, once: true, by: FROM, trace });
-    w.log.info("очередь на слово выше предела: тикет последнему автору", { ...fields, ticket: id, note, lead });
+    if (!lead) return w.log.info("очередь на слово выше предела, тикета нет: принять событие некому, и ждущие секции предложила не сессия", fields);
+    const { id, note } = await raise(env, w, fleet, { project, to: lead, title, text, subject: QUEUE_SUBJECT, by: FROM, trace });
+    w.log.info("очередь на слово выше предела: сообщение последнему автору", { ...fields, ticket: id, note, lead });
   } catch (e) {
-    // исполнителю негде встать (сессии автора уже нет, пост не принял ключ) — отказ словом в журнал: завтра срок придёт снова
+    // исполнителю негде встать (сессии автора уже нет, доски событий тоже) — отказ словом в журнал: завтра срок придёт снова
     if (!(e instanceof Refusal)) throw e;
     w.log.warn("очередь на слово выше предела, тикета нет", { ...fields, word: e.word, why: e.why });
   }
@@ -403,7 +403,7 @@ export const docs: Module = {
     handle(docStore, async (i, ctx) => {
       const sessions = await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), project = sessions.find((s) => s.callsign === i.callsign)?.spec.project;
       if (!project) throw new Refusal("no_project", `сессия ${i.callsign} без проекта: документ кладёт сессия проекта`);
-      const def = await dictionary(ctx.env, ctx, ctx.fleet, project), kinds = def.kinds, places = def.places;
+      const def = await dictionary(ctx.env, ctx.fleet, project), kinds = def.kinds, places = def.places;
       const d = db(ctx.env, ctx.fleet, project);
       await daily(ctx.env, ctx.fleet, project);
       const p = await pageAt(ctx.env, ctx.fleet, i.hash);
@@ -555,7 +555,7 @@ export const docs: Module = {
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
       // «документ положен» — событие работы автора: система проекта даёт версию проверяющим — тикетом проверки или побудкой роли
-      await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, asks: asked, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
+      await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, kind: head.kind, asks: asked, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes: [...notes, ...queue] };
     }),
@@ -616,7 +616,7 @@ export const docs: Module = {
         ["UPDATE parts SET state = ?, note = ? WHERE id = ?", i.state, i.note ?? null, p.id],
         line(now, { doc: p.doc, part: p.id, who: ctx.who.addr, what: "check", text: `${PART_WORD[i.state]}${i.note ? `: ${i.note}` : ""}` }),
       ]);
-      // новый исход «нарушена» — работа посту правила fixed: он решает, чинить код или нести человеку замену секции; тот же
+      // новый исход «нарушена» — событие на доску мастерской: её хозяин решает, чинить код или нести человеку замену секции; тот же
       // исход с той же заметкой (суточная проверка, вторая сессия) события не повторяет
       if (i.state === "bad" && (p.state !== "bad" || (p.note ?? "") !== (i.note ?? ""))) await converge(ctx, project.id, d, [{ id: p.id, doc: p.doc, text: p.text, broken: i.note ?? "" }]);
       // исход проверки — тоже новость: нарушенную часть подписанные сессии узнают заметкой
