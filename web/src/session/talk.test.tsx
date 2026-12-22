@@ -302,6 +302,34 @@ describe("страница раньше", () => {
     vi.unstubAllGlobals();
   });
 
+  // чьё: находка снимков 22 дек. — вопрос уместился без прокрутки, потом под лентой выросла панель идущих работ, и кнопки ушли за край
+  it("лента открылась на вопросе, а окно стало ниже — конец вопроса с кнопками остаётся виден", async () => {
+    const watched: Array<{ on: Element[]; changed(): void }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      on: Element[] = [];
+      changed: () => void;
+      constructor(changed: () => void) { this.changed = changed; watched.push(this); }
+      observe(el: Element) { this.on.push(el); }
+      disconnect() {}
+    });
+    let height = 600;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? height : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 500 : 0; });
+    // как у браузера: место не сменилось — события прокрутки нет
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((v) => void (top = Math.max(0, Math.min(v, 500 - height))));
+    talkAt("audit@server");
+    // разговор пришёл — лента встала на вопрос
+    await screen.findByText(/Раздаю проверку трём субагентам/);
+    expect(document.querySelector("[data-ask][data-open]")).toBeTruthy();
+    const feed = document.querySelector<HTMLElement>(".feed")!;
+    height = 300;
+    act(() => watched.find((w) => w.on.includes(feed))!.changed());
+    expect(top).toBe(200);
+    vi.unstubAllGlobals();
+  });
+
   // чьё: находка совета 8 дек. — недочитанный разрыв прятал край ленты: отказ страницы раньше оставался без «повторить»
   it("разрыв после подписки не дочитан, страница раньше отказала: край ленты стоит над словами отказа и повторяет запрос", async () => {
     await grow(120);
