@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
 import { LogEntry } from "./contracts/docs.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
@@ -251,7 +251,7 @@ describe("инструменты: одна таблица для страниц�
     expect(found("glm-5.3")).toEqual(["orca/glm-5.3"]);
     expect(found("qwen")).toEqual([]);
   });
-  it("ведущая управляет ведомым инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
+  it("сессия управляет другой инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
     const tools = contract.tools().map((d) => d.name);
     expect(tools).toEqual(expect.arrayContaining(["session.rewind", "session.call", "session.open"]));
     expect(contract.request("session.compact")).toBeUndefined();
@@ -558,6 +558,19 @@ describe("ключи флота: у кого есть каталог модел�
   });
 });
 
+import { copiedFrom, type TalkRecord } from "./index.ts";
+describe("копия разговора", () => {
+  // чьё: код — отметка открытия копии несёт исходный разговор from и последнюю взятую запись upto; тикет pmx6r0757-w532
+  it("чей разговор и до какого места: только у отметки открытия с исходным разговором; без места — взят целиком", () => {
+    const open = (o: object) => ({ seq: 1, at: 1, kind: "mark", what: "open", harness: "claude", way: "memory", ...o }) as TalkRecord;
+    expect(copiedFrom(open({ from: "t-a", upto: 7 }))).toEqual({ talk: "t-a", before: 8 });
+    expect(copiedFrom(open({ from: "t-a", upto: 0 }))).toEqual({ talk: "t-a", before: 1 });
+    expect(copiedFrom(open({ from: "t-a" }))).toEqual({ talk: "t-a" });
+    // откат и смена харнеса открывают тот же разговор: исходного у них нет
+    for (const r of [open({ upto: 7 }), { seq: 1, at: 1, kind: "in", text: "привет" } as TalkRecord, undefined]) expect(copiedFrom(r)).toBeUndefined();
+  });
+});
+
 import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
 describe("вопросы к состоянию сессии", () => {
   // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
@@ -572,5 +585,14 @@ describe("вопросы к состоянию сессии", () => {
     const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });
     expect(["~a@b.c", "pult~a@b.c", "~x@b.c", "lead@laptop", undefined].map((to) => asks(ask(to), "~a@b.c"))).toEqual([true, true, false, false, false]);
     expect([asks({ ask: null }, "~a@b.c"), asks(ask("~a@b.c"), "")]).toEqual([false, false]);
+  });
+});
+
+// чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.); деление «в работе» — решение code-trim 22 дек.
+describe("ход тикета", () => {
+  it("«в работе» движется, пока держатель работает, иначе стоит; ожидание важнее; свободный можно брать", () => {
+    const works = (c: string) => c === "on@box";
+    const t = (holder?: string, waits?: string[]) => ({ state: holder ? ("taken" as const) : ("free" as const), ...(holder ? { holder } : {}), ...(waits ? { waits } : {}) });
+    expect([t("on@box"), t("off@box"), t("on@box", ["x"]), t(), t(undefined, ["x"])].map((x) => paceOf(x, works))).toEqual(["moves", "stuck", "wait", "ready", "wait"]);
   });
 });

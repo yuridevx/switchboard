@@ -3,7 +3,7 @@ import { CLAUDE, profileList, type SessionRow } from "@sb/protocol";
 import { useCall } from "../common.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
-import { useModelWord, type Offer } from "../lib/ModelPicker.tsx";
+import { providerWord, useModelWord, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 
 export function useDoc(s: SessionRow) {
@@ -23,5 +23,5 @@ export const pickModel = (s: SessionRow, o: Offer, effort: string | null) => pat
 export function ModelFace({ s }: { s: Pick<SessionRow, "answers"> & { spec: { key?: string; model?: string } } }) {
   const offerWord = useModelWord();
   const onKey = s.spec.key && s.spec.key !== CLAUDE ? s.spec.key : undefined;
-  return <><span className="mp-word">{offerWord(s.spec.model)}</span>{onKey && <span className="mp-on"> · {onKey}</span>}{s.answers && <span className="mp-drift"> ≠ {offerWord(s.answers)}</span>}</>;
+  return <><span className="mp-word">{offerWord(s.spec.model)}</span>{onKey && <span className="mp-on"> · {providerWord(onKey)}</span>}{s.answers && <span className="mp-drift"> ≠ {offerWord(s.answers)}</span>}</>;
 }

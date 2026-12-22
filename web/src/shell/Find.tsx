@@ -1,11 +1,12 @@
 // Разделы оболочки страницами: «Найти» (сессии, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
 import { hasWords, peopleList } from "@sb/protocol";
-import { Table, Text, TextInput, useMantineColorScheme } from "@mantine/core";
-import { IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
+import { Table, Text, TextInput } from "@mantine/core";
+import { IconSearch } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, STATE_WORD, useCall } from "../common.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";
 import { RoutePage } from "./Page.tsx";
@@ -22,7 +23,7 @@ export function Find() {
   const go = useNavigate();
   const picture = useFleet();
   const projects = useCall(peopleList, {});
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const scheme = useScheme();
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const items: Found[] = useMemo(() => {
@@ -50,9 +51,9 @@ export function Find() {
       { id: "a:alerts", label: "Уведомления на этом устройстве", words: [], run: to("/settings/alerts") },
       { id: "a:fails", label: "Наблюдение: почему запрос отказал", words: [], run: to("/observe/refused") },
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
-      { id: "a:theme", label: colorScheme === "dark" ? "Светлая тема" : "Тёмная тема", words: ["тема"], run: () => setColorScheme(colorScheme === "dark" ? "light" : "dark") },
+      { id: "a:theme", label: scheme.word, words: ["тема"], run: scheme.flip },
     ];
-  }, [picture.sessions, picture.machines, colorScheme, projects.data]);
+  }, [picture.sessions, picture.machines, scheme.word, projects.data]);
   const found = findIn(items, q).slice(0, 30);
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (
@@ -79,20 +80,19 @@ export function Find() {
 /** «Ещё» на телефоне: разделы, которых нет в нижней панели, поиск, тема, связь. */
 export function More() {
   const picture = useFleet();
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
-  const lamp = LAMP[picture.link] ?? "failed";
+  const scheme = useScheme();
   return (
     <RoutePage title="Ещё">
       {NAV.filter(([to]) => to !== "/work" && to !== "/docs" && to !== "/fleet").map(([to, word, I]) => <NavLink key={to} to={to} className="row morerow"><I size={20} stroke={1.6} /><span>{word}</span></NavLink>)}
       <NavLink to="/find" className="row morerow"><IconSearch size={20} stroke={1.6} /><span>Найти</span></NavLink>
-      <button type="button" className="row morerow" onClick={() => setColorScheme(colorScheme === "dark" ? "light" : "dark")}>{colorScheme === "dark" ? <IconSun size={20} stroke={1.6} /> : <IconMoon size={20} stroke={1.6} />}<span>{colorScheme === "dark" ? "Светлая тема" : "Тёмная тема"}</span></button>
-      <div className="row morerow" style={{ cursor: "default" }}><span className={`lamp ${lamp}`} style={{ marginTop: 0, justifySelf: "center" }} /><span>{personWord(picture.you?.person ?? "")} · {linkWord(picture.link)}</span></div>
+      <button type="button" className="row morerow" onClick={scheme.flip}><scheme.Icon size={20} stroke={1.6} /><span>{scheme.word}</span></button>
+      <div className="row morerow" style={{ cursor: "default" }}><span className={`lamp ${LAMP[picture.link]}`} style={{ marginTop: 0, justifySelf: "center" }} /><span>{personWord(picture.you?.person ?? "")} · {linkWord(picture.link)}</span></div>
     </RoutePage>
   );
 }
 
 const KEYS: Array<[string, string]> = [
-  ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["E", "Прочитано"], ["I", "Инспектор"],
+  ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["I", "Инспектор"],
   ["G затем W A S F O T", "Разделы: Работа, Архив, Расход, Флот, Наблюдение, Настройки"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
 ];
 

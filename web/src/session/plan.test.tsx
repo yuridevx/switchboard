@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — разговор: шаг отката, очистка, машина без связи, отложенный ответ на вопрос.
-import { answer, CallError, sessionHistory, sessionRewind, sessionUpdate } from "@sb/protocol";
+import { answer, CallError, sessionHistory, sessionRewind } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -118,7 +118,7 @@ describe("шаг отката", () => {
   });
 
   it("5 · откат посреди хода предупреждает, что ход прервётся; у свободной сессии строки нет", async () => {
-    // источник: дизайн «Откат и ведомый», находка критика принята
+    // источник: дизайн отката, находка критика принята
     talkAt("site@laptop");
     await openRewind();
     await screen.findByText(/Из разговора уйдёт ходов/);
@@ -178,28 +178,6 @@ describe("ряд под полем ввода", () => {
     expect(screen.queryByLabelText("Сообщение сессии")).toBeNull();
     for (const name of ["Инспектор", "Ещё"]) expect(within(acts).getByRole("button", { name })).toBeTruthy();
     expect(screen.getByText(/без связи с/)).toBeTruthy();
-  });
-});
-
-describe("ведомый значком в ряду", () => {
-  it("11 · «Открыть ведомого» открывает пару одним запросом; «Убрать ведомого» — страницей подтверждения, до неё ведомый на месте", async () => {
-    // источник: слово пользователя «все значки действий — в одном месте»; подтверждение страницей — «против попапов»
-    // соединение остаётся открытым: строка сессии с ведомым доходит до страницы
-    const link = mock.transport.open("page", { onFrame: (f) => useFleet.getState().apply(f) });
-    talkAt("docs@laptop");
-    const spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.click(await screen.findByRole("button", { name: "Открыть ведомого" }));
-    const drop = await screen.findByRole("button", { name: "Убрать ведомого" });
-    expect(spy.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => input)).toMatchObject([{ to: "docs@laptop", pair: true }]);
-    const wing = mock.state.sessions["docs@laptop"]!.spec.wing!;
-    expect(mock.state.sessions[wing]).toBeTruthy();
-    fireEvent.click(drop);
-    const head = await screen.findByRole("heading", { name: `Убрать ведомого ${wing}?` });
-    expect(mock.state.sessions["docs@laptop"]!.spec.wing).toBe(wing);
-    fireEvent.click(within(head.closest("section") as HTMLElement).getByRole("button", { name: /^Убрать/ }));
-    await waitFor(() => expect(mock.state.sessions["docs@laptop"]!.spec.wing).toBeUndefined());
-    await screen.findByRole("button", { name: "Открыть ведомого" });
-    link.close();
   });
 });
 

@@ -4,6 +4,7 @@ import { ActionIcon } from "@mantine/core";
 import { CallError } from "@sb/protocol";
 import { IconArrowsMaximize, IconDownload, IconFile } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { type Answered, answer } from "../chat/tools.ts";
 import { download, type FileRef, useBytes } from "../lib/files.ts";
 import { bytesWord } from "../lib/time.ts";
 import { sayWord } from "../lib/words.ts";
@@ -42,11 +43,7 @@ export function Sheet({ title, opened, onClose, children }: { title: ReactNode; 
 }
 
 /** Вызов инструмента глазами ленты: ввод и ответ. */
-export type Call = { input?: Record<string, unknown>; result?: { text: string; error?: boolean } };
-export function answer<T>(call: Call): T | null {
-  if (!call.result || call.result.error) return null;
-  try { return JSON.parse(call.result.text) as T; } catch { return null; }
-}
+export type Call = Answered & { input?: Record<string, unknown> };
 /** Отказ словом: ответ инструмента начинается со слова отказа; отказ запроса несёт слово сам. */
 const refusal = (e: unknown): string => (e instanceof CallError ? sayWord(e.word) : typeof e === "string" ? sayWord(/^[a-z_]+/.exec(e)?.[0]) || e : "Ошибка");
 

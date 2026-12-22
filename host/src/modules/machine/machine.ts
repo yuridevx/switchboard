@@ -64,6 +64,9 @@ export const SHIP_MS = 5_000;
 export const SHIP_RETRY_MS = 60_000;
 /** Срок одной пачки: служба пишет её в ClickHouse внутри запроса. */
 const SHIP_CALL_MS = 60_000;
+/** Сколько суток после своего дня файл разговора лежит на машине, хотя ушёл в историю целиком: база истории поднимается из ночной копии, а записи
+ *  новее копии досылаются из этих файлов. */
+const TALK_KEEP_DAYS = 3;
 /** Пачка строк, байты файла: в кадр она идёт строками JSON (экранирование удлиняет), служба держит её в памяти Worker'а несколько раз. */
 const BATCH = MAX_FRAME / 8;
 
@@ -118,8 +121,6 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let host: HostApi;
   /** закрыть окно счётчиков Host: даёт ядро перед start */
   let take: () => Window;
-  /** окно счётчиков, отданное последним */
-  let last: Window = { counts: {}, times: {} };
   let timer: unknown;
   /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, записи хранилища, сбои и возобновления — за окно. */
   const numbers = (w: Window): HostMetrics => {
@@ -139,8 +140,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   };
   /** Такт: закрыть окно и отдать числа службе; служба не ответила — строка журнала, следующее окно уйдёт своим тактом. */
   const tick = async () => {
-    last = take();
-    await host.call(obsMetrics, numbers(last)).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
+    await host.call(obsMetrics, numbers(take())).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
   };
   let stopped = false;
   let shipTimer: unknown;
@@ -150,13 +150,13 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let unread = false;
   /** отправка идёт: такт не ждёт; again — за это время кончился ход: после прохода нужен ещё один */
   let shipping = false, again = false;
-  /** Файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
+  /** Файл разговора старше TALK_KEEP_DAYS, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
    *  их читает журнал машины. Файл с пропущенной строкой остаётся тоже: эта запись есть только в нём. */
   const sweep = async ({ sent, skipped = [] }: Shipped) => {
-    const today = new Date(host.clock.now()).toISOString().slice(0, 10);
+    const oldest = new Date(host.clock.now() - TALK_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
     for (const [file, pos] of Object.entries(sent)) {
       const day = TALK_FILE.exec(file)?.[1];
-      if (!day || day >= today || skipped.includes(file)) continue;
+      if (!day || day >= oldest || skipped.includes(file)) continue;
       const path = join(host.journalDir, file);
       if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
     }
@@ -281,7 +281,6 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         }
       },
       "machine.journal": (q: JournalQuery, ctx: Ctx) => journal(host.journalDir, q, ctx.signal),
-      "machine.metrics": () => numbers(last),
       // просьба службы ключей посреднику: через Host он и доступен. Другим не исполняется — запрос носит вход аккаунта
       "proxy.fetch"(i: InputOf<typeof proxyFetch>, ctx: Ctx) {
         if (ctx.from !== KEYS) throw new Refusal("forbidden", "к провайдеру через прокси аккаунта ходит только служба ключей");

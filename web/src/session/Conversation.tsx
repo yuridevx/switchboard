@@ -4,11 +4,10 @@ import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, sessionCall, se
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
-import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { act } from "../api.ts";
-import { useLocal } from "../lib/local.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
@@ -21,10 +20,10 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
+import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
+import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -179,29 +178,23 @@ function save(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, ведомый, инспектор, «ещё» и кнопки сессии. */
+/** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
   const prefs = useMyPrefs();
   const pins = (prefs.values.pins as string[] | undefined) ?? [];
   const pinned = pins.includes(s.callsign);
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
-  // на телефоне ряд — одна строка: фокус и ведомый стоят в «ещё», кнопками остаются инспектор и кнопки сессии
+  // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
   const wide = useWide();
-  const wingOn = () => act(sessionUpdate, { to: s.callsign, patch: {}, pair: true });
-  const wingOff = () => confirmDanger({ title: `Убрать ведомого ${s.spec.wing}?`, body: `${s.spec.wing} перестанет получать задачи от ${s.callsign}, и его сессия будет убрана с машины. Точки в архиве останутся.`, confirm: "Убрать ведомого", onConfirm: () => void patchDoc(s, { wing: null }) });
   return (
     <div className="docacts" role="group" aria-label="Действия">
-      {wide && <><Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>
-      {live && !s.spec.wing && !s.lead && <Tooltip label="Открыть ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Открыть ведомого" onClick={wingOn}><IconUserPlus size={16} /></ActionIcon></Tooltip>}
-      {live && s.spec.wing && <Tooltip label="Убрать ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Убрать ведомого" onClick={wingOff}><IconUserMinus size={16} /></ActionIcon></Tooltip>}</>}
+      {wide && <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>}
       {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
       <Menu position="top-end" withinPortal>
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          {!wide && live && !s.spec.wing && !s.lead && <Menu.Item onClick={wingOn}>Открыть ведомого</Menu.Item>}
-          {!wide && live && s.spec.wing && <Menu.Item onClick={wingOff}>Убрать ведомого</Menu.Item>}
           <Menu.Item onClick={() => prefs.save("pins", pinned ? pins.filter((p) => p !== s.callsign) : [...pins, s.callsign])}>{pinned ? "Открепить" : "Закрепить"}</Menu.Item>
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
@@ -235,7 +228,7 @@ function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   );
 }
 
-/** Действия в разговоре-колонке чужого экрана: только кнопки сессии. Ведомого, фокуса и «ещё» здесь нет: остальным управляют на экране «Работа». */
+/** Действия в разговоре-колонке чужого экрана: только кнопки сессии. Фокуса и «ещё» здесь нет: остальным управляют на экране «Работа». */
 function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   return <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} offline={offline} /></div>;
 }
@@ -244,30 +237,6 @@ const nowWord = (x: SessionRow, offline: boolean): string => {
   const now = x.compacting ? "сжимает контекст" : (x.doing ?? STATE_WORD[x.state]);
   return offline ? `нет связи · было: ${now}` : now;
 };
-
-/** Шапка пары — одна на обоих: два участника с лампой, именем и тем, чем занят. Нажатие на участника показывает только его; на показанного ещё раз — обе стороны. */
-function PairBar({ lead, wing, shown, both, onPick, onBack }: { lead: SessionRow; wing: SessionRow; /** позывной показанной стороны */ shown: string; both: boolean; onPick(callsign: string): void; onBack?: () => void }) {
-  const offline = useFleet((f) => f.machines[machineOfCall(lead.callsign)]?.online === false);
-  const cell = (x: SessionRow, word: string) => {
-    const on = both || shown === x.callsign;
-    return (
-      <div className={`pm${on ? " on" : ""}`}>
-        <button type="button" className="pm-who" aria-pressed={on} aria-label={`${word} ${x.callsign}`} title={word} onClick={() => onPick(x.callsign)}>
-          <Lamp state={x.state} offline={offline} />
-          <span className="pm-t"><b className="trunc">{x.title ?? x.spec.name}</b><span className="trunc muted"><span className="mono">{x.callsign}</span> · {nowWord(x, offline)}</span></span>
-        </button>
-        {!isUp(x.state) && !offline && <Button size="compact-xs" leftSection={<IconPlayerPlay size={13} />} onClick={() => act(sessionStart, { to: x.callsign })}>Запустить</Button>}
-      </div>
-    );
-  };
-  return (
-    <div className="pairbar" role="group" aria-label="Пара">
-      {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
-      {cell(lead, "Ведущий")}
-      {cell(wing, "Ведомый")}
-    </div>
-  );
-}
 
 /** Имя сессии для людей: нажатие на заголовок превращает его в поле на том же месте; Enter записывает, Esc отменяет, пустое имя снимает его — заголовок снова даёт разговор. Имя — заголовок в документе сессии. */
 function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
@@ -284,8 +253,6 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   );
   return <button type="button" className="namebtn trunc" title="Назвать сессию" onClick={() => (setV(s.spec.title ?? ""), setOpen(true))}>{shown}</button>;
 }
-
-export type Side = "lead" | "wing" | "both";
 
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
@@ -316,7 +283,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
           <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
-      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов Claude нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
+      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
       {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );
@@ -355,7 +322,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   );
 }
 
-function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWhy, slot }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; insp: boolean; onInsp?: () => void; autoFocus?: boolean; pair?: boolean; onWhy(): void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
+function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; insp: boolean; onInsp?: () => void; onWhy(): void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
   const machine = machineOfCall(s.callsign);
   const m = useFleet((f) => f.machines[machine]);
   const me = useFleet((f) => f.you?.person);
@@ -371,14 +338,18 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project;
-  const leave = useCallback((link: Element) => {
-    const el = box.current, row = link.closest<HTMLElement>("[data-row]");
-    if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
-  }, [s.callsign, slot]);
+  const place = placeKey(s.callsign, !!slot), anchor = useRef<Anchor | null>(null);
+  const leave = useCallback((link?: Element) => {
+    // форк из меню нажат не в ленте: место — строка у верха окна; лента у конца открывается в конце и так
+    const el = box.current, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
+    if (el && row) leftAt.set(place, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
+  }, [place]);
+  const column = !!slot;
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
-    leave(link);
+    // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
+    if (!column) leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
-  } : null), [project, s.callsign, leave, go]);
+  } : null), [project, s.callsign, leave, go, column]);
   // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
   const toTalk = (e: MouseEvent<HTMLElement>) => {
     const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
@@ -395,7 +366,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);
-    if (o.from) leave(o.from);
+    leave(o.from);
     go(talkHref(made).slice(1));
   };
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
@@ -408,7 +379,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
-  const anchor = useRef<Anchor | null>(null);
   const wants = talk.more && talk.older === "idle" && !talk.loading;
   /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
   const put = useRef(-1);
@@ -439,8 +409,8 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   useEffect(() => {
     const el = box.current;
     if (!el || talk.loading) return;
-    const left = slot ? undefined : leftAt.get(s.callsign);
-    if (left) leftAt.delete(s.callsign);
+    const left = leftAt.get(place);
+    if (left) leftAt.delete(place);
     const card = el.querySelector<HTMLElement>("[data-ask][data-open]");
     const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
     const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;
@@ -468,7 +438,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
         <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
           onScroll={() => settle.current(true)}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
-          onMouseUp={() => pair && window.getSelection()?.isCollapsed !== false && composer.current?.focus()}
           onDragLeave={() => setDrop(false)}
           onDrop={(e) => { if (!live || !e.dataTransfer.files.length) return; e.preventDefault(); setDrop(false); composer.current?.addFiles([...e.dataTransfer.files]); }}>
           <div className="feed-in" ref={rows}>
@@ -518,20 +487,20 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
           {/* машина без связи: писать некому, но инспектор и «ещё» остаются под рукой */}
           {offline
             ? <div className="composer-opts">{acts}</div>
-            : <Composer ref={composer} s={s} talk={talk} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} autoFocus={autoFocus} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
+            : <Composer ref={composer} s={s} talk={talk} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
         </div>
       </div>
     </>
   );
 }
 
-/** Один разговор: шапка и лента. У пары шапка общая — bare. */
 /** Что экран-хозяин ставит в разговор-колонку: above — над полем ввода, asks — готовые просьбы над ним (нажатие вставляет просьбу
  *  в поле, стрелка отправляет сразу), top — в само поле над текстом, title — на место имени в шапке (выбор сессии), more — в её конец,
  *  wrap — что он дописывает к сообщению человека. */
 export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.ReactNode; title?: React.ReactNode; more?: React.ReactNode; wrap?: (text: string) => string };
 
-function Column({ s, pair, primary, bare, onBack, insp, onInsp, onWhy, onView, slot }: { s: SessionRow; pair?: boolean; primary?: boolean; bare?: boolean; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; onView?(talk: Talk): void; slot?: Slot }) {
+/** Один разговор: шапка и лента. */
+function Column({ s, onBack, insp, onInsp, onWhy, onView, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; onView?(talk: Talk): void; slot?: Slot }) {
   const own = useTalk(s.callsign);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
@@ -540,25 +509,14 @@ function Column({ s, pair, primary, bare, onBack, insp, onInsp, onWhy, onView, s
   useEffect(() => onView?.(talk), [talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="conv" data-conv={s.callsign}>
-      {!bare && <Header s={s} onBack={onBack} title={slot?.title} more={slot?.more} />}
-      <FeedPane key={s.callsign} s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} autoFocus={primary && pair} pair={pair} onWhy={onWhy} slot={slot} />
+      <Header s={s} onBack={onBack} title={slot?.title} more={slot?.more} />
+      <FeedPane key={s.callsign} s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} onWhy={onWhy} slot={slot} />
     </div>
   );
 }
 
-/** Пара сессии: позывные ведущего и ведомого, если оба есть в картине. */
-export function pairOf(sessions: Record<string, SessionRow>, callsign: string): { lead: string; wing: string } | null {
-  const x = sessions[callsign];
-  if (!x) return null;
-  const lead = x.spec.wing ? x.callsign : (x.lead ?? (x.spec.parent && sessions[x.spec.parent]?.spec.wing === callsign ? x.spec.parent : undefined));
-  const wing = lead ? sessions[lead]?.spec.wing ?? (lead !== callsign ? callsign : undefined) : undefined;
-  return lead && wing && sessions[lead] && sessions[wing] ? { lead, wing } : null;
-}
-/** Где устройство помнит, какую сторону пары человек смотрел последней. */
-export const pairKey = (lead: string) => "pair." + lead;
-
 /** Разговор колонкой рядом с другим экраном: шапка, лента итогов ходов, поле ввода и ряд под ним — значения документа сессии
- *  и три действия над ней: запустить или остановить, перезапустить, очистить. Инспектора, пары и ведомого у колонки нет. */
+ *  и три действия над ней: запустить или остановить, перезапустить, очистить. Инспектора у колонки нет. */
 export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
   const s = useFleet((f) => f.sessions[callsign]);
   if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
@@ -567,55 +525,24 @@ export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
 
 export function Conversation({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
   const s = useFleet((f) => f.sessions[callsign]);
-  const duo = useFleet((f) => { const p = pairOf(f.sessions, callsign); return p ? `${p.lead} ${p.wing}` : ""; });
-  const [leadCall = "", wingCall = ""] = duo.split(" ");
-  const other = useFleet((f) => (duo ? f.sessions[callsign === leadCall ? wingCall : leadCall] : undefined));
   const ui = useUi();
   const wide = useWide();
-  const go = useNavigate();
-  const here = useLocation().pathname;
-  // какую сторону пары показать, помнит устройство: «обе» — два разговора рядом, иначе — тот, что в адресе
-  const [stored, setStored] = useLocal<Side>(pairKey(leadCall || "-"), "lead");
-  // при виде «обе» инспектор открывается у одной стороны: вторая остаётся участником в шапке, закрытие возвращает обе
-  const [inspSide, setInspSide] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [tab, setTab] = useState("doc");
   const [talk, setTalk] = useState<Talk | null>(null);
   useEffect(() => (setSheet(false), setTab("doc")), [callsign]);
-  useEffect(() => setInspSide(null), [leadCall]);
-  const both = !!other && stored === "both" && wide;
-  const inspOn = wide && (both ? inspSide !== null : ui.inspector);
-  const showPair = both && !inspOn;
+  const inspOn = wide && ui.inspector;
   const split = useSplit({ key: "insp.w", initial: 336, min: 280, rest: 420, right: true, cssVar: "--insp", label: "Ширина инспектора" }, inspOn);
   if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
-  // один разговор на экране: тот, что в адресе; при «обе» с инспектором — сторона, чей инспектор открыт
-  const shown = both && inspOn && other && inspSide === other.callsign ? other : s;
-  const pick = (cs: string) => {
-    if (both && inspOn) return setInspSide(cs === shown.callsign ? null : cs);
-    if (wide && !both && cs === callsign) return setStored("both");
-    setStored(cs === wingCall ? "wing" : "lead");
-    if (cs !== callsign) go(here.replace(/[^/]+$/, cs));
-  };
-  const openInsp = (cs: string) => (!wide ? setSheet(true) : both ? setInspSide(cs) : ui.set({ inspector: true }));
-  const toggleInsp = (cs: string) => (!wide ? setSheet(true) : both ? setInspSide(inspSide === cs ? null : cs) : ui.set({ inspector: !ui.inspector }));
-  const why = (cs: string) => (setTab("log"), openInsp(cs));
-  const inspector = (of: SessionRow) => <Inspector s={of} other={of === s ? other : s} view={talk?.view} tab={tab} onTab={setTab} />;
-  // пара рядом: ведущий слева, ведомый справа
-  const left = showPair && other && callsign === wingCall ? other : shown;
-  const right = showPair && other ? (left === s ? other : s) : undefined;
-  const col = (x: SessionRow) => (
-    <Column key={x.callsign} s={x} primary={x === s} pair={showPair} bare={!!other} onBack={onBack} insp={inspOn && shown === x} onInsp={() => toggleInsp(x.callsign)} onWhy={() => why(x.callsign)} onView={x === (showPair ? s : shown) ? setTalk : undefined} />
-  );
+  const toggle = () => (wide ? ui.set({ inspector: !ui.inspector }) : setSheet(true));
+  const why = () => (setTab("log"), wide ? ui.set({ inspector: true }) : setSheet(true));
+  const inspector = <Inspector s={s} view={talk?.view} tab={tab} onTab={setTab} />;
   return (
-    <>
-      {other && <PairBar lead={callsign === leadCall ? s : other} wing={callsign === leadCall ? other : s} shown={shown.callsign} both={showPair} onPick={pick} onBack={onBack} />}
-      <div ref={split.box} className={`talk${showPair ? " pair" : inspOn ? " with-insp" : ""}${split.pulling ? " pulling" : ""}`} style={split.style}>
-        {col(left)}
-        {right && col(right)}
-        {inspOn && <aside className="insp" aria-label="Инспектор">{inspector(shown)}</aside>}
-        {split.edge}
-        {!wide && <Page name="info" opened={sheet} onClose={() => setSheet(false)} title={s.callsign}>{inspector(s)}</Page>}
-      </div>
-    </>
+    <div ref={split.box} className={`talk${inspOn ? " with-insp" : ""}${split.pulling ? " pulling" : ""}`} style={split.style}>
+      <Column key={s.callsign} s={s} onBack={onBack} insp={inspOn} onInsp={toggle} onWhy={why} onView={setTalk} />
+      {inspOn && <aside className="insp" aria-label="Инспектор">{inspector}</aside>}
+      {split.edge}
+      {!wide && <Page name="info" opened={sheet} onClose={() => setSheet(false)} title={s.callsign}>{inspector}</Page>}
+    </div>
   );
 }

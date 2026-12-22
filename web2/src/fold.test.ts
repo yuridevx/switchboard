@@ -1,5 +1,5 @@
 // Свёртка разговора: из событий ленты — слово, работа одной строкой, ответ. Вход — записи и живые куски формы договора.
-import type { FeedEvent } from "@sb/protocol";
+import { ACTION_WORD, type FeedEvent } from "@sb/protocol";
 import { expect, test } from "vitest";
 import { fold, type Item } from "./talk.ts";
 import { MY, rec } from "./test-wire.ts";
@@ -97,12 +97,16 @@ test("взятое из очереди и откаченное сообщени�
   expect(lines(fold([said(1, "первое"), out(2, text("раз")), end(3), queued, said(4, "второе"), end(5), undo], false))).toEqual(["слово: первое", "ход: раз"]);
 });
 
-test("решение по разрешению — словами, с причиной; ответ на вопрос — как дан", () => {
-  const got = (answer: unknown) => lines(fold([rec(1, { kind: "mark", what: "answer", id: "q", asked: { q: { text: "?" }, answer } })], false));
-  expect(got({ action: "allow" })).toEqual(["ответ на вопрос: Разрешено"]);
-  expect(got({ action: "deny", message: "не сюда" })).toEqual(["ответ на вопрос: Отклонено; не сюда"]);
-  expect(got({ answers: { "Что делать?": "allow" } })).toEqual(["ответ на вопрос: allow"]);
-  expect(got("cancelled")).toEqual([]);
+test("решение по разрешению и плану — подписью действия из договора, с причиной; ответ на вопрос — как дан", () => {
+  const got = (kind: string, answer: unknown) => lines(fold([rec(1, { kind: "mark", what: "answer", id: "q", asked: { q: { kind, text: "?" }, answer } })], false));
+  const { permission, plan } = ACTION_WORD;
+  expect(got("permission", { action: "allow" })).toEqual([`ответ на вопрос: ${permission.allow}`]);
+  expect(got("permission", { action: "deny", message: "не сюда" })).toEqual([`ответ на вопрос: ${permission.deny}: не сюда`]);
+  expect(got("plan", { action: "deny", message: "мало тестов" })).toEqual([`ответ на вопрос: ${plan.deny}: мало тестов`]);
+  expect(got("plan", { action: "allow_always" })).toEqual([`ответ на вопрос: ${plan.allow_always}`]);
+  expect(got("form", { action: "accept", content: { a: 1 } })).toEqual(["ответ на вопрос: Принято"]);
+  expect(got("question", { answers: { "Что делать?": "allow" } })).toEqual(["ответ на вопрос: allow"]);
+  expect(got("question", "cancelled")).toEqual([]);
 });
 
 test("печать видна, пока ответа нет, и заменяется его записью", () => {

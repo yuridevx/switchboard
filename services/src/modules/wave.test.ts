@@ -570,7 +570,9 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     const { s } = await logged(12);
     const soon = expOf(Date.now() + 12 * HOUR), far = expOf(Date.now() + 240 * HOUR);
     auth(s, (refresh) => (refresh === "rt-1" ? Response.json({ access_token: access(soon, "a2"), refresh_token: "rt-2" }) : Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" })));
-    expect((await value(s)).result).toMatchObject({ value: access(soon, "a2"), until: soon - 24 * HOUR });
+    // и у нового токена до срока меньше суток: машина спросит снова через минуту, а не на каждом вызове
+    const t = Date.now(), got = (await value(s)).result as { value: string; until: number };
+    expect([got.value, got.until >= t + 60_000, got.until <= Date.now() + 60_000]).toEqual([access(soon, "a2"), true, true]);
     // следующий обмен идёт уже новым refresh-токеном: вход записан
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3"), until: far - 24 * HOUR });
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3") });
@@ -600,14 +602,19 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   });
 
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
-  it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — upstream; вход в записях прежний", async () => {
-    const { s } = await logged(12);
+  it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — прежний токен, а истёк он — upstream; вход в записях прежний", async () => {
+    const { s, exp } = await logged(12);
     auth(s, () => Response.json({ error: { code: "refresh_token_expired", message: "Your refresh token has expired" } }, { status: 401 }));
     expect(await value(s)).toMatchObject({ ok: false, error: "bad_token", why: expect.stringMatching(/вход ChatGPT chatgpt\/gpt@example.com: refresh_token_expired: Your refresh token has expired/) });
     auth(s, () => new Response("upstream", { status: 503 }));
-    expect(await value(s)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
+    expect((await value(s)).result).toMatchObject({ value: access(exp, "a1") });
     s.state.net = () => Promise.reject(new Error("connect timeout"));
-    expect(await value(s)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
+    expect((await value(s)).result).toMatchObject({ value: access(exp, "a1") });
+    const { s: late } = await logged(-1);
+    auth(late, () => new Response("upstream", { status: 503 }));
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
+    late.state.net = () => Promise.reject(new Error("connect timeout"));
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
     // отказ ничего не записал: следующий обмен идёт прежним refresh-токеном
     const far = expOf(Date.now() + 240 * HOUR);
     auth(s, () => Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
@@ -1104,7 +1111,7 @@ describe("наблюдение: строка только об отказе", ()
   });
 
   // эталон 13 — чьё: код (срок хранения — неделя)
-  it("13 · минутный срок убирает строки старше недели во всех пяти таблицах наблюдения; свежие остаются", async () => {
+  it("13 · минутный срок убирает строки старше недели во всех таблицах наблюдения; свежие остаются", async () => {
     const s = stand();
     const now = Date.now(), old = now - 8 * DAY;
     await s.ask("obs.metrics", metrics(now), "klaptop");
@@ -1112,18 +1119,16 @@ describe("наблюдение: строка только об отказе", ()
     for (const at of [old, now - DAY])
       await db.batch([
         ["INSERT INTO refused (trace, at, type, src, ms) VALUES ('t', ?, 'message', 'a', 1)", at],
-        ["INSERT INTO reports (at, part, level, msg, who) VALUES (?, 'web', 'error', 'm', 'a')", at],
-        ["INSERT INTO fails (id, at, what, who) VALUES (?, ?, 'host.failed', '@laptop')", "f" + at, at],
         ["INSERT INTO alerts (kind, at) VALUES (?, ?)", "k" + at, at],
         ["INSERT INTO hosts (machine, at, data) VALUES ('server', ?, '{}')", at],
       ]);
-    const TABLES = ["refused", "reports", "fails", "alerts", "hosts"];
+    const TABLES = ["refused", "alerts", "hosts"];
     const count = async (where: string) => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, (await db.first<{ n: number }>(`SELECT count(*) AS n FROM ${t} WHERE ${where}`, now - 7 * DAY))!.n])));
-    expect(await count("at < ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 1, hosts: 1 });
+    expect(await count("at < ?")).toEqual({ refused: 1, alerts: 1, hosts: 1 });
     expect(await fire(s.env, s.fleet, watch(s), now + 61_000)).toBe(1);
-    expect(await count("at < ?")).toEqual({ refused: 0, reports: 0, fails: 0, alerts: 0, hosts: 0 });
+    expect(await count("at < ?")).toEqual({ refused: 0, alerts: 0, hosts: 0 });
     // свежее на месте: по строке на таблицу, у чисел машин — ещё число laptop, у оповещений — отметка сверки
-    expect(await count("at >= ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 2, hosts: 2 });
+    expect(await count("at >= ?")).toEqual({ refused: 1, alerts: 2, hosts: 2 });
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 });

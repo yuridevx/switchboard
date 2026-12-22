@@ -82,7 +82,7 @@ export type BoardDef = z.infer<typeof BoardDef>;
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
  *  без from его считают службы своим доступом к истории;
  *  первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано») либо команда на машине (check: первое слово первой
- *  строки вывода — значение, код 75 — «рано»). main — главное число проекта: его называет владелец, оно одно
+ *  строки вывода — значение, код 75 — «рано»; вывод — оба потока по порядку: нужен чистый — ошибки уводит сама команда, 2>файл). main — главное число проекта: его называет владелец, оно одно
  *  и в чтении книги стоит первым. params — параметры запроса: {имя:Тип} в его тексте. */
 export const NumberDef = z.strictObject({
   title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), measure: Name.optional(), params: z.record(Name, z.string()).optional(),
@@ -136,6 +136,12 @@ export function prOf(link: string): string | undefined {
   const m = /^([A-Za-z0-9-]+\/[\w.-]+)#([1-9]\d*)$/.exec(link) ?? /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/.exec(link);
   return m ? `${m[1]}#${m[2]}` : undefined;
 }
+/** Ссылка тикета: вид того, на что она указывает, и его имя — полное имя запроса на слияние, имя числа книги или проверки, метка события;
+ *  остальное — номер тикета, как записан. Ожидание в ответе чтения — та же ссылка, у проверки за именем стоит её последний ответ. */
+export function linkOf(link: string): { kind: "pr" | "number" | "check" | "wait" | "ticket"; name: string } {
+  const pr = prOf(link), m = /^(number|check|wait):(.*)$/s.exec(link);
+  return pr ? { kind: "pr", name: pr } : m ? { kind: m[1] as "number" | "check" | "wait", name: m[2]! } : { kind: "ticket", name: link };
+}
 
 /* ===== Тикет ===== */
 
@@ -161,6 +167,13 @@ export type WsRow = z.infer<typeof WsRow>;
  *  «в работе» (work); иначе — «можно брать» (ready). */
 export type WsPile = "ready" | "work" | "wait";
 export const pileOf = (t: Pick<WsRow, "state" | "waits">): WsPile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
+/** Как идёт открытый тикет: стопка «в работе» делится на «движется» (moves) — держатель сейчас работает — и «стоит» (stuck).
+ *  Работает ли держатель, говорит тот, у кого строка его сессии: идёт ход или фоновая работа. */
+export type WsPace = Exclude<WsPile, "work"> | "moves" | "stuck";
+export function paceOf(t: Pick<WsRow, "state" | "waits" | "holder">, works: (holder: string) => boolean): WsPace {
+  const pile = pileOf(t);
+  return pile !== "work" ? pile : works(t.holder!) ? "moves" : "stuck";
+}
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({

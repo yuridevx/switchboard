@@ -45,7 +45,7 @@ describe("эталоны страницы «Связь сессий»", () => {
     const wake = card("Побудка от .workshop")[0]!;
     expect(wake.className).toBe("pcard pk-wake");
     expect(within(wake).queryByRole("link")).toBeNull();
-    // два вопроса ведомого: на первый эта сессия ответила инструментом answer, второй ещё ждёт; номер вопроса человеку не показываем
+    // два вопроса дочери: на первый эта сессия ответила инструментом answer, второй ещё ждёт; номер вопроса человеку не показываем
     const [answered, waiting] = card("Вопрос от wing@laptop");
     expect(answered!.querySelector(".pcard-answer")!.textContent).toBe("отвечено: оставить");
     expect(waiting!.querySelector(".pcard-answer")).toBeNull();

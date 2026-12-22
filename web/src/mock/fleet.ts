@@ -67,8 +67,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "site", name: "Сайт", members: [ME, ANYA] },
     { id: "infra", name: "Инфра", members: [ME, OLEG] },
     { id: "research", name: "Исследования", members: [ME] },
-    { id: "bot", name: "Бот", members: [ME] },
-    // проект переносят в git: у него есть папка памяти, и экран «Документы» показывает оба источника
+    { id: "bot", name: "Бот", members: [ME], repo: "acme/projects/bot" },
     { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
@@ -122,8 +121,8 @@ export function createMock(o: MockOptions = {}) {
   add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", pieces: ["base", "web"], last: T - 6 * MIN,
     ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", tool: "AskUserQuestion", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
-  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], wing: "wing@laptop", project: "research", backup: true } }));
-  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", lead: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
+  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], project: "research", backup: true } }));
+  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
   add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
   add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
@@ -221,9 +220,9 @@ export function createMock(o: MockOptions = {}) {
   emit("site-tests@laptop", [...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN)]);
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
     reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000)]);
-  emit("lead@laptop", [...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай ведомому.", T - 4 * MIN), reply([text("Отдал поиск ведомому `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN)]);
-  // пара: ведущая дала ведомому задачу; до этого он сдал итог прошлого хода и спросил, какую ветку брать
-  // у ведущей в ленте — все виды входящего от флота: вопрос, на который она ответила, итог, сообщение соседа, весть, обращение и вопрос, который ещё ждёт
+  emit("lead@laptop", [...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай помощнику.", T - 4 * MIN), reply([text("Отдал поиск помощнику `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN)]);
+  // родитель дал дочерней сессии задачу; до этого она сдала итог прошлого хода и спросила, какую ветку брать
+  // у родителя в ленте — все виды входящего от флота: вопрос, на который она ответила, итог, сообщение соседа, весть, обращение и вопрос, который ещё ждёт
   emit("lead@laptop", [
     peer("wing@laptop", "Трогать ли тесты старого клиента?\n· оставить — пока идут оба клиента\n· удалить — вместе со старым клиентом", T - 9 * MIN, "question", { ask: "q6" }),
     reply([text("Тесты старого клиента пока нужны: по ним сверяем обёртку."), use("ans-q6", "mcp__fleet__answer", "other", { to: "wing@laptop", ask: "q6", answer: "оставить" })], T - 9 * MIN + 20_000),
@@ -634,8 +633,8 @@ export function createMock(o: MockOptions = {}) {
       if (f.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
-      // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
-      const { wing: _wing, parent: _parent, title: _title, ...same } = here.spec;
+      // документ копии — документ источника с названными отличиями; родитель остаётся у источника
+      const { parent: _parent, title: _title, ...same } = here.spec;
       // parent: null — «без родителя»: в документ сессии не идёт, как у машины
       const { parent, ...own } = given as Partial<SessionRow["spec"]> & { parent?: string | null };
       const c = seat(m, { ...same, ...own, ...(parent ? { parent } : {}), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
@@ -730,16 +729,11 @@ export function createMock(o: MockOptions = {}) {
       const c = `${name}@${m}`;
       if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
       if (!f.mkdir && /nope|нет-такой/.test(String(f.spec.cwd))) throw new Refusal("bad_input", `spec.cwd: папка не найдена — ${f.spec.cwd}`);
-      const wing = f.pair ? `${name}-wing@${m}` : undefined;
       // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
-      if (wing) {
-        sessions[wing] = { callsign: wing, serial: nextSerial(), state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
-        delta({ sessions: [{ callsign: wing, row: sessions[wing] }] });
-      }
       setTimeout(() => {
         if (!sessions[c]) return;
         if (f.prompt) {
@@ -748,7 +742,7 @@ export function createMock(o: MockOptions = {}) {
           setRow(c, { state: "busy", doing: "Читает задачу" });
         } else setRow(c, { state: "idle" });
       }, 1200);
-      return { callsign: c, ...(wing ? { wing } : {}) };
+      return { callsign: c };
     },
     "session.update": (f) => {
       const { c, s } = sess(f);
@@ -766,29 +760,12 @@ export function createMock(o: MockOptions = {}) {
         const own = effortsOf(catalogs[key]?.models ?? [], model).filter((e) => e.model === model).map((e) => e.level);
         if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
       }
-      // как Host: null снимает поле — в документ null не идёт, ключ из него уходит; ведомый уходит ниже, вместе со своей сессией
+      // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
       const gone = (["parent", "project", "style", "title", "effort"] as const).filter((key) => patch[key] === null);
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота
       if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);
-      let wing: string | undefined;
-      if (patch.wing === null) {
-        const was = s.spec.wing;
-        delete patch.wing;
-        const spec = { ...s.spec, ...patch };
-        delete spec.wing;
-        setRow(c, { spec });
-        // как Host: снятый ведомый убирается с машины
-        if (was && sessions[was]) setRow(was, null);
-      } else {
-        if (f.pair && !s.spec.wing) {
-          wing = `${s.spec.name}-wing@${machineOf(c)}`;
-          sessions[wing] = { callsign: wing, serial: nextSerial(), state: "idle", spec: { ...s.spec, name: `${s.spec.name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), account: s.account, cache: filled(0.02, 0, windowOf(s.spec)) };
-          delta({ sessions: [{ callsign: wing, row: sessions[wing] }] });
-          patch.wing = wing;
-        }
-        setRow(c, { spec: { ...s.spec, ...patch } });
-      }
+      setRow(c, { spec: { ...s.spec, ...patch } });
       if (gone.length) {
         const spec = { ...sessions[c]!.spec };
         for (const key of gone) delete spec[key];
@@ -802,7 +779,7 @@ export function createMock(o: MockOptions = {}) {
       const live = s.state !== "stopped" && s.state !== "failed";
       const slow = keys.filter((k) => (live && ["pieces", "cwd"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
       if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
-      return { now: keys.filter((k) => !slow.includes(k)), later: slow, ...(wing ? { wing } : {}) };
+      return { now: keys.filter((k) => !slow.includes(k)), later: slow };
     },
     "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
     "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined }), {}),
@@ -1015,7 +992,6 @@ export function createMock(o: MockOptions = {}) {
           }),
       };
     },
-    "key.check": (f) => (mach(f), { ok: true, word: "glm-abliterated ответила за 1,4 с" }),
     "profile.file": () => ({ text: "---\nname: deliver\ndescription: Доводит принятое до конца\n---\n\n# Порядок\n\n1. Код с тестами\n2. Выпуск и живой прогон\n3. Второй проход" }),
     "shell.info": (f) => ({ os: machines[mach(f)].os, shells: ["bash", "node"], home: "/home/yuri" }),
     "shell.run": (f) => (mach(f), { run: "r" + newId().slice(0, 5), state: "done", code: 0, out: "ok", started: now() - 800, ended: now() }),
@@ -1103,7 +1079,7 @@ export function createMock(o: MockOptions = {}) {
   const docs = docsMock(screenCtx);
   turnOf = docs.turn;
   // память проекта в git: записи, слово человека и страница записи — memory.ts
-  const memory = memoryMock(screenCtx, { down: o.noMemory });
+  const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {

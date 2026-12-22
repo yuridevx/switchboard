@@ -11,11 +11,11 @@ import { confirmDanger, Lamp, personWord, ROW_PARTS, SessionLine, useCall, useMy
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
-import { getLocal, useLocal } from "../lib/local.ts";
+import { useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
 import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
-import { Conversation, pairKey, type Side } from "../session/index.ts";
+import { Conversation } from "../session/index.ts";
 import { groupOf, isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
 const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.doing);
@@ -137,7 +137,7 @@ export function Work() {
     // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
     const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0].s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
     // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
-    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со ведомыми пар и свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
+    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
     const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], held: [], over: [] }];
     const walk = (sp: Space<TreeRow[]>, level: number, over: string[]): TreeRow[] => {
       // как в папке файлов: сначала подпапки, потом свои строки — они идут отдельной записью без заголовка на том же уровне
@@ -156,13 +156,9 @@ export function Work() {
   const isShut = (id: string) => !asked && closed.includes(id);
   const shown = groups.flatMap((g) => { const l = layouts.get(g.project)!; return isShut(g.project) ? [] : l.secs.flatMap((sp) => (sp.over.some(isShut) || (sp.id && isShut(sp.id)) ? [] : sp.rows)); });
   const flat = shown.map((r) => r.s.callsign);
-  // строка, в которой стоит открытая сессия: своя, строка ведущего или строка свёрнутого родителя
+  // строка, в которой стоит открытая сессия: своя или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
-  // пара открывается той стороной, которую человек смотрел последней
-  const open = (c: string) => {
-    const wing = picture.sessions[c]?.spec.wing;
-    go(`/work/${wing && picture.sessions[wing] && getLocal<Side>(pairKey(c), "lead") === "wing" ? wing : c}`);
-  };
+  const open = (c: string) => void go(`/work/${c}`);
   // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
   useEffect(() => {
     if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
@@ -312,7 +308,7 @@ export function Work() {
                       <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
                     </div>
                   )}
-                  {!(sp.id && isShut(sp.id)) && sp.rows.map(({ s, depth, wing, kids, folded }) => {
+                  {!(sp.id && isShut(sp.id)) && sp.rows.map(({ s, depth, kids, folded }) => {
                     const pinned = pins.includes(s.callsign);
                     const mine = isMine(picture, s);
                     // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
@@ -326,7 +322,7 @@ export function Work() {
                             {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </button>
                         )}
-                        <SessionLine s={s} depth={d} wing={wing} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
+                        <SessionLine s={s} depth={d} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
                           {askLine(s) ? <> · {askLine(s)}</> : s.state === "failed" ? <> · {s.error ?? "сбой"}</> : null}
                           {!mine && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
                           {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}

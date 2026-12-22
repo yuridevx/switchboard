@@ -44,8 +44,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка руками", QUIET],
   ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка руками", QUIET],
   // длинные проверки идут частями (SB2_PART): у каждой части свои сессии, части идут разом
-  ["откат разговора", "live-rewind.ts", [fleet, device, machine], { SB2_PART: "rewind" }, "коробка руками", QUIET],
-  ["пара: ведущая и ведомый", "live-rewind.ts", [fleet, device, machine], { SB2_PART: "pair" }, "коробка руками", QUIET],
+  ["откат разговора", "live-rewind.ts", [fleet, device, machine], {}, "коробка руками", QUIET],
   ["разговор на странице: ходы", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
   ["разговор на странице: живое", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "live" }, "коробка руками", QUIET],
   ["разговор на странице: экран", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "screen" }, "коробка руками", QUIET],

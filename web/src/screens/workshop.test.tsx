@@ -14,6 +14,7 @@ vi.hoisted(() => {
 
 import { CallError, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
+import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import type { Mock } from "../mock/fleet.ts";
@@ -138,7 +139,7 @@ describe("«Мастерская»", () => {
     // последний открытый проект помнит устройство: соседние проверки его уже назвали
     setLocal("workshop.project", "");
     open("/workshop");
-    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Switchboard");
+    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Бот");
     expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
     setLocal("workshop.project", "arena");
@@ -189,10 +190,10 @@ describe("«Мастерская»", () => {
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
   it("на доске три стопки: можно брать, в работе, ждёт — ждущий лежит в «ждёт», взят он или нет, и называет, чего ждёт и сколько; доска человека — первой", async () => {
     open("/workshop/arena/boards");
-    // срочный w58 — можно брать; w57 — в работе; ждут свободный w59 и взятый w52: кто ждёт дольше — выше
-    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w57", "arena-w59", "arena-w52"]));
+    // срочный w58 — можно брать; w57 — в работе; ждут свободный w59 и взятый w52: старший — выше
+    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w57", "arena-w52", "arena-w59"]));
     const piles = (board: string) => [...document.querySelectorAll(`[data-board="${board}"] .wtiles`)].map((g) => [g.getAttribute("aria-label"), [...g.querySelectorAll("[data-ticket]")].map((t) => t.getAttribute("data-ticket"))]);
-    expect(piles("problems")).toEqual([["можно брать", ["arena-w58"]], ["в работе", ["arena-w57"]], ["ждёт", ["arena-w59", "arena-w52"]]]);
+    expect(piles("problems")).toEqual([["можно брать", ["arena-w58"]], ["в работе", ["arena-w57"]], ["ждёт", ["arena-w52", "arena-w59"]]]);
     expect(document.querySelector('[data-board="problems"] [data-piles]')!.textContent).toBe("можно брать 1 · в работе 1 · ждёт 2");
     // пустой стопки на доске нет
     expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["ждёт", ["arena-w60"]]]);
@@ -208,6 +209,16 @@ describe("«Мастерская»", () => {
     expect(taken.querySelector("[data-count]")!.textContent).toBe("×3");
     expect(taken.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: check:crowd-deaths — рано: 12 минут из 30 · /);
     expect(document.querySelector('[data-board="problems"] [data-closed]')!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
+  });
+
+  // чьё: закреплённые секции «Три стопки» и «Тикет лежит на доске: работники берут сами» — в строке видно, сколько тикет ждёт (слово владельца 12 дек.)
+  it("на плашке — возраст тикета, а не время последней правки", async () => {
+    open("/workshop/arena/boards");
+    await waitFor(() => expect(ids("problems").length).toBe(4));
+    const when = (id: string) => document.querySelector(`[data-ticket="${id}"] :is(.fwhen, [data-waits])`)!.textContent!.split(" · ").at(-1);
+    // w57 заведён 70 минут назад и взят 22 минуты назад; w52 заведён больше суток назад, последняя строка — 48 минут
+    expect([when("arena-w57"), when("arena-w52")]).toEqual([ago(Date.now() - 70 * 60_000), ago(Date.now() - (24 * 60 + 124) * 60_000)]);
+    expect(when("arena-w57")).not.toBe(ago(Date.now() - 22 * 60_000));
   });
 
   it("на досках и странице тикета кнопок действия нет", async () => {

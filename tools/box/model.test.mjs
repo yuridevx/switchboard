@@ -154,3 +154,20 @@ test("просьба о сути: ответ — сказанное людьми
     server.close();
   }
 });
+
+// чьё: факт — проба 22 дек. 2026, Codex 0.179.0-2: субагент запускается вызовом с пространством имён, а задание приходит ему элементом
+// agent_message с текстом в encrypted_content; двойник его не видел — субагент отвечал «ок», и итога проверка не дождалась
+test("язык Responses: субагента модель зовёт в его пространстве имён, а его задание — элемент agent_message — исполняет как сценарий", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const tools = { type: "additional_tools", tools: [{ type: "custom", name: "exec" }, { type: "namespace", name: "collaboration", tools: [{ type: "function", name: "spawn_agent" }] }] };
+    const job = turn(say("слово субагента"));
+    const main = await responses(port, { model: "gpt-6.3-astra", input: [tools, { type: "message", role: "user", content: [{ type: "input_text", text: turn(tool("spawn_agent", { task_name: "probe", message: job }), say("готово")) }] }] });
+    assert.deepEqual([main.type, main.namespace, main.name, JSON.parse(main.arguments)], ["function_call", "collaboration", "spawn_agent", { task_name: "probe", message: job }]);
+    const sub = await responses(port, { model: "gpt-6.3-astra", input: [tools, { type: "agent_message", author: "/root", recipient: "/root/probe", content: [{ type: "input_text", text: "Message Type: NEW_TASK\nPayload:\n" }, { type: "encrypted_content", encrypted_content: job }] }] });
+    assert.deepEqual([sub.type, sub.content[0].text], ["message", "слово субагента"]);
+  } finally {
+    server.close();
+  }
+});

@@ -28,12 +28,6 @@ func Alive(pid int) (bool, error) {
 	}
 }
 
-// Terminate — попросить процесс остановиться средствами ОС: держатель по этому сигналу закрывает ввод своего процесса.
-func Terminate(pid int) { syscall.Kill(pid, syscall.SIGTERM) }
-
-// Kill — снять процесс средствами ОС.
-func Kill(pid int) { syscall.Kill(pid, syscall.SIGKILL) }
-
 // lockFile — исключительный замок ОС на файле; занят — errLocked. Замок живёт, пока файл открыт; потомкам он не достаётся.
 func lockFile(path string) (io.Closer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)

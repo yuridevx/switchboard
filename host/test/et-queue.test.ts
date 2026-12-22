@@ -773,19 +773,89 @@ describe("очередь сессии: правки документа по од
   });
 
   // hostcore-sessions-8
-  it("хозяин ключа отказал правке с режимом, заголовком и снятием ведомого: режим процесса, заголовок строки и запись прежние, ведомый жив", async () => {
+  it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
     const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (_s, keys) => void (keys.includes("backup") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
-    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" }, pair: true }, PULT);
-    expect(opened.result).toMatchObject({ callsign: CS, wing: "site-wing@laptop" });
+    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
+    expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
-    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", wing: null, backup: true } }, PULT);
+    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", backup: true } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "nope" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);
     expect(st.kernel.disk.records().find((x) => x.callsign === CS)!.spec).toEqual(before);
     expect(st.link.rows(CS).map((f) => (f.row as { title?: string }).title)).not.toContain("Новое");
-    expect([st.kernel.sessions.has("site-wing@laptop"), st.proc("site-wing@laptop").alive]).toEqual([true, true]);
+  });
+});
+
+// чьё: решение code-trim 22 дек. — страница должна отличать сессию, которая ждёт свой прогон, от стоящей
+describe("фоновая работа в строке сессии", () => {
+  const started = (id: string) => ({ type: "system", subtype: "task_started", task_id: id, description: "прогон", task_type: "local_bash", is_backgrounded: true });
+  const done = (id: string) => ({ type: "system", subtype: "task_notification", task_id: id, status: "completed", summary: "готово" });
+  const marks = (st: Stand, from = 0) => st.link.rows(CS).slice(from).map((f) => [(f.row as any).state, (f.row as any).background]);
+
+  // чьё: факт прода 22 дек. — тысяча команд в час внутри ходов: строка на каждой была бы пустым потоком
+  it("команды внутри хода строк не шлют: о ходе говорит состояние", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    const sent = st.link.rows(CS).length;
+    for (const id of ["c1", "c2", "c3"]) {
+      proc.send(started(id));
+      await until(() => s.rec.tasks?.length === 1, `${id} идёт`);
+      proc.send(done(id));
+      await until(() => !s.rec.tasks, `${id} кончила`);
+    }
+    expect(marks(st, sent)).toEqual([]);
+    endTurn(st);
+    await until(() => s.state === "idle", "ход кончился");
+    expect(row(st).background).toBeUndefined();
+  });
+
+  it("ход кончен, две работы идут — признак приходит со строкой конца хода и уходит одним кадром, когда кончила последняя", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send(started("b1")), proc.send(started("b2"));
+    await until(() => s.rec.tasks?.length === 2, "две работы идут");
+    const sent = st.link.rows(CS).length;
+    endTurn(st);
+    await until(() => row(st).background === true, "признак в строке");
+    const waiting = st.link.rows(CS).length;
+    expect(marks(st, sent).filter(([state]) => state === "idle")).toEqual([["idle", true]]);
+    proc.send(done("b1"));
+    await until(() => s.rec.tasks?.length === 1, "первая кончила");
+    expect(marks(st, waiting)).toEqual([]);
+    proc.send(done("b2"));
+    await until(() => !s.rec.tasks, "обе кончили");
+    expect(marks(st, waiting)).toEqual([["idle", undefined]]);
+  });
+
+  it("подмена Host: новый Host называет работу, которая идёт у держателя, и снимает признак с её концом", async () => {
+    const holders = new FakeHolders(), first = keep(await stand({ holders }));
+    const { proc } = await first.open("site");
+    await busy(first);
+    proc.send(started("b1"));
+    endTurn(first);
+    await until(() => row(first).background === true, "признак у прежнего Host");
+    await first.kernel.shutdown("подмена");
+    const st = keep(await stand({ holders, home: first.home })), s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle" && s.launched === "attach", "подключение");
+    await until(() => row(st).background === true, "признак у нового Host");
+    st.proc(CS).send(done("b1"));
+    await until(() => row(st).background === undefined, "признак снят");
+  });
+
+  it("процесс умер вместе со своей работой — признака нет", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send(started("b1"));
+    endTurn(st);
+    await until(() => row(st).background === true, "признак в строке");
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => s.state === "stopped", "остановлена");
+    expect(row(st)).not.toHaveProperty("background");
   });
 });
