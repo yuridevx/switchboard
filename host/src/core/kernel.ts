@@ -847,11 +847,7 @@ export class Kernel {
     // снятое названо в журнале: потеря не молчаливая
     const dropped = Object.keys(given).filter((key) => !(key in spec));
     if (dropped.length) this.log.warn("doc_keys", { callsign: `${spec.name}@${this.machine}`, keys: dropped, why: `ключей ${dropped.join(", ")} нет в договоре документа сессии — в документ новой сессии они не вошли` });
-    if (o.number) {
-      let n = 1;
-      while (taken(`${given.name}-${n}`)) n++;
-      spec = { ...spec, name: `${given.name}-${n}` };
-    }
+    if (o.number) for (let n = 1; taken(spec.name); n++) spec = { ...spec, name: `${given.name}-${n}` };
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
     // без посредника процессу сессии некуда слать вызовы и нечем себя назвать: отказ до записи сессии

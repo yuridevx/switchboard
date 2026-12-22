@@ -170,9 +170,9 @@ export function mockWire(): Transport {
     },
     "session.open": (f) => {
       const from = f.source && sessions.get(f.source.session), base = f.spec.name as string;
-      // как у машины: просили номер — он стоит у имени всегда, с первого свободного
-      let name = f.number ? `${base}-1` : base;
-      for (let n = 2; sessions.has(name + f.to); n++) name = `${base}-${n}`;
+      // как у машины: имя занято — к нему первый свободный номер
+      let name = base;
+      for (let n = 1; sessions.has(name + f.to); n++) name = `${base}-${n}`;
       const callsign = name + f.to;
       // в разговоре копии — только отметка, откуда она: прошлое остаётся у источника
       if (from) (history(from.callsign), write(callsign, { kind: "mark", what: "open", harness: "claude", way: "own", from: "t-" + from.callsign, upto: f.source.upto ?? talk(from.callsign).records.length }));

@@ -179,7 +179,7 @@ export interface Module {
 }
 
 export type OpenOpts = {
-  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** к имени — первый свободный номер */ number?: boolean;
+  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** имя занято — к нему первый свободный номер */ number?: boolean;
   /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
    *  upto — номер сообщения харнеса, которым память кончается */
   memory?: { id: string; copy?: boolean; upto?: string };
