@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
+  type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
@@ -13,7 +13,7 @@ import { memoryMock } from "./memory.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
-import { screenHandlers } from "./screens.ts";
+import { type Account, screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
 import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
 import { BLOBS, goneTurn, showTurn } from "./show.ts";
@@ -64,9 +64,9 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", WORKSHOP_PROJECT, ...(o.farm ? ["farm"] : []), ...(o.stock ? [STOCK_PROJECT] : [])], at: T - 40 * DAY },
-    { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
-    { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", WORKSHOP_PROJECT, ...(o.farm ? ["farm"] : []), ...(o.stock ? [STOCK_PROJECT] : [])], machines: [], at: T - 40 * DAY },
+    { person: ANYA, name: "Аня", admin: false, projects: ["site"], machines: [], at: T - 21 * DAY },
+    { person: OLEG, name: "Олег", admin: false, projects: ["infra"], machines: [], at: T - 9 * DAY },
   ];
   const projects: Project[] = [
     { id: "site", name: "Сайт", members: [ME, ANYA] },
@@ -736,7 +736,7 @@ export function createMock(o: MockOptions = {}) {
     },
     "people.set": (f) => {
       let p = people.find((x) => x.person === f.person);
-      if (!p) people.push((p = { person: f.person, admin: false, projects: [], at: now() }));
+      if (!p) people.push((p = { person: f.person, admin: false, projects: [], machines: [], at: now() }));
       if (f.name !== undefined) p.name = f.name;
       if (f.admin !== undefined) p.admin = f.admin;
       if (f.projects) {
@@ -1019,39 +1019,6 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
 
-    // числа аккаунта — общие для флота: по окну самое свежее из того, что видели машины; годность входа — по первой записи аккаунта; отвечает служба ключей
-    "account.list": () => {
-      const all = Object.values(accounts).flat();
-      /** канал, по которому мок ставит строки вида в порядок траты */
-      const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini" };
-      return {
-        accounts: keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
-          const kind = k.protocol as AccountKind;
-          const mine = all.find((a) => a.name === k.name)!;
-          const limits: typeof mine.limits = [];
-          for (const l of all.filter((a) => a.name === k.name).flatMap((a) => a.limits)) {
-            const was = limits.find((x) => x.name === l.name);
-            if (!was) limits.push({ ...l });
-            else if ((l.at ?? 0) > (was.at ?? 0) || ((l.at ?? 0) === (was.at ?? 0) && l.used > was.used)) Object.assign(was, l);
-          }
-          // пятичасовое окно: в тесном окне упирается первым — night на 62%, у yuri выбрано до сброса
-          const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
-          if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
-          // срок, темп, запас Fable и час «остынет в» у недели каждого канала — правило договора, то же, что у службы ключей; у годного аккаунта
-          // неделя есть в ответе всегда — ещё не начатая идёт с нулём; вход не принят и окон флот не видел — окон нет
-          if (!mine.ok && !limits.length) return { ...mine, kind, limits };
-          const seen: AccountSeen = { ok: mine.ok, kind, ...(k.channels ? { channels: k.channels } : {}), ...(k.keep ? { keep: true } : {}), ...(k.paid !== undefined ? { paid: k.paid } : {}), limits: Object.fromEntries(limits.map((l) => [l.name, { used: l.used, resets: l.resets ?? 0, at: l.at ?? T }])) };
-          return { ...mine, kind, limits: accountLimits(seen, now()) };
-        })
-          // строки вида — рядом, в порядке траты: «первым», дальше — по давлению: остаток на оставшиеся часы
-          .sort((x, y) => {
-            const tier = (a: typeof x) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === a.name)?.channels?.[LEAD[a.kind]]?.mode ?? "auto"];
-            const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].week);
-            const need = (a: typeof x) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (week(a)?.due ?? 0) - now());
-            return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || tier(y) - tier(x) || need(y) - need(x);
-          }),
-      };
-    },
     "profile.file": () => ({ text: "---\nname: deliver\ndescription: Доводит принятое до конца\n---\n\n# Порядок\n\n1. Код с тестами\n2. Выпуск и живой прогон\n3. Второй проход" }),
     "shell.info": (f) => ({ os: machines[mach(f)].os, shells: ["bash", "node"], home: "/home/yuri" }),
     "shell.run": (f) => (mach(f), { run: "r" + newId().slice(0, 5), state: "done", code: 0, out: "ok", started: now() - 800, ended: now() }),
@@ -1130,7 +1097,38 @@ export function createMock(o: MockOptions = {}) {
   };
 
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
-  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
+  /** Числа аккаунтов — общие для флота: по окну самое свежее из того, что видели машины; годность входа — по первой записи аккаунта. Порядок — порядок траты. */
+  const numbers = (): Account[] => {
+    const all = Object.values(accounts).flat();
+    /** канал, по которому мок ставит строки вида в порядок траты */
+    const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini" };
+    return keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
+      const kind = k.protocol as AccountKind;
+      const mine = all.find((a) => a.name === k.name)!;
+      const limits: typeof mine.limits = [];
+      for (const l of all.filter((a) => a.name === k.name).flatMap((a) => a.limits)) {
+        const was = limits.find((x) => x.name === l.name);
+        if (!was) limits.push({ ...l });
+        else if ((l.at ?? 0) > (was.at ?? 0) || ((l.at ?? 0) === (was.at ?? 0) && l.used > was.used)) Object.assign(was, l);
+      }
+      // пятичасовое окно: в тесном окне упирается первым — night на 62%, у yuri выбрано до сброса
+      const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
+      if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
+      // срок, темп, запас Fable и час «остынет в» у недели каждого канала — правило договора, то же, что у службы ключей; у годного аккаунта
+      // неделя есть в ответе всегда — ещё не начатая идёт с нулём; вход не принят и окон флот не видел — окон нет
+      if (!mine.ok && !limits.length) return { ...mine, kind, limits };
+      const seen: AccountSeen = { ok: mine.ok, kind, ...(k.channels ? { channels: k.channels } : {}), ...(k.keep ? { keep: true } : {}), ...(k.paid !== undefined ? { paid: k.paid } : {}), limits: Object.fromEntries(limits.map((l) => [l.name, { used: l.used, resets: l.resets ?? 0, at: l.at ?? T }])) };
+      return { ...mine, kind, limits: accountLimits(seen, now()) };
+    })
+      // строки вида — рядом, в порядке траты: «первым», дальше — по давлению: остаток на оставшиеся часы
+      .sort((x, y) => {
+        const tier = (a: typeof x) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === a.name)?.channels?.[LEAD[a.kind]]?.mode ?? "auto"];
+        const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].week);
+        const need = (a: typeof x) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (week(a)?.due ?? 0) - now());
+        return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || tier(y) - tier(x) || need(y) - need(x);
+      });
+  };
+  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, numbers, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

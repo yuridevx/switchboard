@@ -1,8 +1,8 @@
 // Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt или gemini (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт служба ключей. Каналы вида, окна канала и полосы вида — таблицы и функция договора.
-import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, WINDOWS, type Account, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Tier } from "@sb/protocol";
+import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
 
-export type LimitRow = Account["limits"][number];
+export type LimitRow = Limit;
 /** Строка ресурса: одна на флот. */
 export type Column = {
   name: string;
@@ -38,17 +38,15 @@ export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.nam
 const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", chatgpt: "ChatGPT не принял вход", gemini: "Google не принял вход" };
 
 /** Строки ресурсов: по ключу флота на ресурс любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
-export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
-  const at = (name: string) => { const i = accounts.findIndex((a) => a.name === name); return i < 0 ? accounts.length : i; };
+export function columns(keys: KeyRow[]): Column[] {
   return keys.flatMap((k): Column[] => {
     if (!isAccount(k.protocol)) return [];
-    const kind = k.protocol, a = accounts.find((x) => x.name === k.name);
-    const bad = a && !a.ok;
+    const kind = k.protocol, bad = k.ok === false;
     return [{
-      name: k.name, kind, ok: !bad, ...(bad ? { why: a.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
-      ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), ...(k.proxy ? { proxy: k.proxy } : {}), limits: a?.limits ?? [],
+      name: k.name, kind, ok: !bad, ...(bad ? { why: k.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
+      ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), ...(k.proxy ? { proxy: k.proxy } : {}), limits: k.limits ?? [],
     }];
-  }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
+  }).sort((x, y) => Number(y.ok) - Number(x.ok));
 }
 
 /** Ёмкость недели ресурса в единицах: тариф 10x — 10, 5x — 5; у вида без тарифов — 1; тариф Claude неизвестен — ёмкости нет. */
