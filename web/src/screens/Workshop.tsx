@@ -15,6 +15,8 @@ import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
+import { useFleet } from "../store/fleet.ts";
+import { Marks, standing, Stands } from "./WorkshopStands.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
 type Tab = "" | "boards" | "panel" | "book" | "setup";
@@ -34,13 +36,20 @@ const Holder = ({ who }: { who: string }) => (kindOf(who) === "session" ? <Link 
  *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
 type Pile = WsPile;
 const PILES: Array<[Pile, string]> = [["ready", "можно брать"], ["work", "в работе"], ["wait", "ждёт"]];
-/** Чего ждёт тикет — словами: первое ожидание и счёт остальных; ждёт только срока — до какого часа и что будет сделано. say — слова ссылки. */
-const waitWord = ({ waits = [], term }: Pick<WsRow, "waits" | "term">, say?: (w: string) => string) =>
-  waits.length ? `ждёт${say ? ` ${say(waits[0])}` : `: ${waits[0]}`}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}` : term ? `ждёт до ${resetWord(term.at)}: ${term.or}` : "";
+/** Заголовки открытых тикетов по номеру: ожидание называют заголовком. */
+type Titles = Map<string, string>;
+const titlesOf = (boards: WsBoard[]): Titles => new Map(boards.flatMap((b) => b.tickets.map((t) => [t.id, t.title])));
+/** Чего ждёт тикет — словами: корень цепочки, на котором она кончается, иначе первое ожидание, и счёт остальных; ждёт только срока — до какого
+ *  часа и что будет сделано. say — слова ссылки, которая не тикет. */
+const waitWord = ({ waits = [], term, root }: Pick<WsRow, "waits" | "term" | "root">, titles?: Titles, say?: (w: string) => string) => {
+  if (!waits.length) return term ? `ждёт до ${resetWord(term.at)}: ${term.or}` : "";
+  const on = root ?? waits[0], title = titles?.get(on);
+  return `ждёт${title || !say ? `: ${title ?? on}` : ` ${say(on)}`}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}`;
+};
 
 /** Плашка тикета на доске — ссылка на его страницу: «можно брать» — пунктиром, «в работе» — залитая, «ждёт» — с тем, чего ждёт,
  *  и сколько; держатель — у взятого, в какой бы стопке он ни лежал. */
-function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean }) {
+function Tile({ t, project, human, titles }: { t: WsRow; project: string; human: boolean; titles: Titles }) {
   const pile = pileOf(t);
   return (
     <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
@@ -48,12 +57,14 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
       {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t)} · {ago(t.since)}</span> : <span className="fwhen">{ago(t.since)}</span>}
+      <Marks t={t} />
+      {human && t.term ? <span className="fnote wwait" data-or>идём так: {t.term.or} · до {resetWord(t.term.at)}</span>
+        : pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t, titles)} · {ago(t.since)}</span> : <span className="fwhen">{ago(t.since)}</span>}
     </Link>
   );
 }
 
-function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: string }) {
+function Board({ b, def, project, titles }: { b: WsBoard; def?: WorkshopDef; project: string; titles: Titles }) {
   // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
   const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
   piles[2].tickets.sort((x, y) => x.since - y.since);
@@ -68,7 +79,7 @@ function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: st
         {ended.length > 0 && <span className="fnote" data-closed>закрыто: {ended.map((o) => `${OUTCOME[o]} ${b.closed[o]}`).join(" · ")}</span>}
       </header>
       {piles.filter((p) => p.tickets.length).map((p) => (
-        <div key={p.pile} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={human} />)}</div>
+        <div key={p.pile} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={human} titles={titles} />)}</div>
       ))}
     </section>
   );
@@ -122,10 +133,12 @@ const waitKind = (t: WsRow) => {
  *  (сколько держат, сколько ждут меру), стопки по всем доскам ролей и чем кончились закрытые. */
 function Overview({ boards, workers, numbers, now, def, project }: { boards: WsBoard[]; workers: PanelRow[]; numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
   const mine = boards.filter((b) => b.owner === HUMAN).flatMap((b) => b.tickets), work = boards.filter((b) => b.owner !== HUMAN).flatMap((b) => b.tickets);
-  const byId = new Map(work.map((t) => [t.id, t]));
+  const byId = new Map(work.map((t) => [t.id, t])), titles = titlesOf(boards);
   const saying = new Map(workers.filter((w) => w.callsign && w.now).map((w) => [w.callsign!, w.now!]));
   const main = numbers.find((n) => n.main);
-  const walls = numbers.filter((n) => n.out && n.ticket && !late(n, now) && n !== main);
+  // тикет числа, который стоит, — строкой блока «Стоит»: второй раз его не называют
+  const stands = standing(work, useFleet((f) => f.sessions)), shown = new Set(stands.map((x) => x.t.id));
+  const walls = numbers.filter((n) => n.out && n.ticket && !shown.has(n.ticket) && !late(n, now) && n !== main);
   const measured = (measure: string) => numbers.find((n) => def?.numbers[n.name]?.measure === measure && n.value !== undefined);
   const held = measured("fix-held"), kept = measured("fix-kept"), failed = measured("fix-failed");
   const asking = work.filter((t) => t.waits?.some((w) => w.startsWith("check:"))).length;
@@ -133,14 +146,18 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const kinds = new Map<string, number>();
   for (const t of work) if (pileOf(t) === "wait") kinds.set(waitKind(t), (kinds.get(waitKind(t)) ?? 0) + 1);
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
+  const says = (t: WsRow) => {
+    const said = t.holder ? saying.get(t.holder) : undefined;
+    return <span className="fnote" data-says>{t.holder ? <><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</> : "никто не взял"}</span>;
+  };
   const wall = (n: BookNumber, bare = false) => {
-    const t = byId.get(n.ticket!), said = t?.holder ? saying.get(t.holder) : undefined, pile = t ? pileOf(t) : undefined;
+    const t = byId.get(n.ticket!), pile = t ? pileOf(t) : undefined;
     return (
       <Link key={n.name} className="wwall" to={ticketPath(project, n.ticket!)} data-wall={n.name}>
         {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span>{t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}</span>}
         {bare && t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}
-        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `${waitWord(t, (w) => waitHuman(w, def))} · ${ago(t.moved)}` : pile === "work" ? `в работе · ${ago(t.moved)}` : `можно брать · никто не взял ${ago(t.moved)}`}</span>}
-        {t?.holder && <span className="fnote" data-says><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</span>}
+        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `${waitWord(t, titles, (w) => waitHuman(w, def))} · ${ago(t.since)}` : pile === "work" ? `в работе · ${ago(t.since)}` : `можно брать · никто не взял ${ago(t.since)}`}</span>}
+        {t?.holder && says(t)}
       </Link>
     );
   };
@@ -149,14 +166,15 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
       {mine.length > 0 && (
         <section className="wboard" aria-label="Ждёт вас" data-over="human">
           <header className="wboard-h"><h2>Ждёт вас</h2><span className="fnote">{mine.length} · старшему {ago(Math.min(...mine.map((t) => t.since)))}</span></header>
-          <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} project={project} human />)}</div>
+          <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} project={project} human titles={titles} />)}</div>
         </section>
       )}
+      <Stands rows={stands} to={(id) => ticketPath(project, id)} says={says} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>
           <div className="wbig"><b className={main.out ? "why" : "wok"} data-out={!!main.out}>{main.value !== undefined ? `${main.out ? "✕" : "✓"} ${valueWord(main)}` : "—"}</b><span className="fnote">цель {main.goal}</span></div>
-          {main.out && main.ticket && wall(main, true)}
+          {main.out && main.ticket && !shown.has(main.ticket) && wall(main, true)}
         </section>
       )}
       {walls.length > 0 && (
@@ -318,7 +336,7 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
     if (tab === "") return boards && workers && onBook.data && <Overview boards={boards} workers={workers} numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
     return boards && (
       <div className="wboards">
-        {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} />)}
+        {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} titles={titlesOf(boards)} />)}
       </div>
     );
   };
@@ -362,9 +380,13 @@ export function WorkshopTicket() {
           <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
+          <Marks t={t} />
+          {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(project, t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
-        {t.term && <section><h3>Срок</h3><p data-term>до {resetWord(t.term.at)}: {t.term.or}</p></section>}
+        {t.term && (def?.boards[t.board]?.owner === HUMAN
+          ? <section><h3>Идём так</h3><p data-term>{t.term.or} · возразить до {resetWord(t.term.at)}</p></section>
+          : <section><h3>Срок</h3><p data-term>до {resetWord(t.term.at)}: {t.term.or}</p></section>)}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
         {t.ready && <section><h3>Готово, когда</h3><p data-ready>{t.ready}</p></section>}
         <section>
