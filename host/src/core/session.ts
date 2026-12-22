@@ -292,14 +292,12 @@ export class Session {
   row(): SessionRow {
     const { serial, callsign, spec, by, since, last, error } = this.rec;
     const title = this.title;
-    // ведущий пары — тот, у кого эта сессия записана ведомым
-    const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
     const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" || this.rec.after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY && method !== "restart");
     return {
-      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
@@ -866,7 +864,7 @@ export class Session {
     this.disarm("calm");
     this.save();
     this.sync();
-    // убрать и перевести — дело запросов ядра: пара, проверка окна, хозяева ключей
+    // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
     if (a.op !== "restart") return this.k.after(this, a);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (!this.live) return;

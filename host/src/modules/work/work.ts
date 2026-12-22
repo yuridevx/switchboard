@@ -22,7 +22,7 @@ export function make(): Module {
   let host: HostApi;
 
   /** Что числится за сессией вне ролей, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние сессии этой машины
-   *  (ядро; ведомый пары уходит вместе с ведущим и в счёт не идёт) и сайты, чьи комментарии идут на её позывной (говорит служба сайтов).
+   *  (ядро) и сайты, чьи комментарии идут на её позывной (говорит служба сайтов).
    *  Работник роли, сессия без проекта и проекта без мастерской — пусто. */
   async function left(s: SessionApi): Promise<string[]> {
     const project = s.spec.project;
@@ -38,7 +38,7 @@ export function make(): Module {
     const mine = rows.find((r) => r.callsign === s.callsign);
     if (mine?.role) return [];
     const { sites } = await host.call(siteList, { to: s.callsign });
-    const kids = host.sessions().filter((x) => x.spec.parent === s.callsign && x.callsign !== s.spec.wing);
+    const kids = host.sessions().filter((x) => x.spec.parent === s.callsign);
     return [
       ...(mine?.tickets ?? []).map((t) => `дело «${t.title}» (${t.id}) — отдай со строкой, что сделано и что мешает: board_do give`),
       ...kids.map((x) => `сессия ${x.callsign} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`),
