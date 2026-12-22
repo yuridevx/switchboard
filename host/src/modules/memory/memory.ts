@@ -269,9 +269,10 @@ export function make(o: { /** адрес репозитория для git; те
   const fullOf = (s: SessionApi, can: boolean): string => JSON.stringify([s.info.sessionId, s.spec.tags ?? [], can, SECTIONS]);
   /** Разговор харнеса, которому память дана; право писать, с которым она дана. */
   const talkOf = (t: { full: string }): string => (JSON.parse(t.full) as [string])[0];
-  const canOf = (t: { full: string }): boolean => (JSON.parse(t.full) as [string, string[], boolean])[2];
+  const CAN = 2; // место права в метке целого — см. fullOf
+  const canOf = (t: { full: string }): boolean => (JSON.parse(t.full) as unknown[])[CAN] as boolean;
   /** Метка того же целого с другим правом: из чего оно собрано, остаётся как было. */
-  const withCan = (t: { full: string }, can: boolean): string => JSON.stringify((JSON.parse(t.full) as unknown[]).with(2, can));
+  const withCan = (t: { full: string }, can: boolean): string => JSON.stringify((JSON.parse(t.full) as unknown[]).with(CAN, can));
 
   /** Модель сменили на ходу: право писать память у новой другое — сессия узнаёт об этом строкой. */
   async function rights(s: SessionApi): Promise<void> {
