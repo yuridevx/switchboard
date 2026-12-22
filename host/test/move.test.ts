@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GIST_ASK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
+import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -92,8 +92,8 @@ async function claudeTurn(text: string, said: string, usage?: Record<string, num
   ]);
 }
 /** Смена, перед которой Claude Code пишет суть: просьба дошла до процесса, ход начат. Ответ session.update — «позже»; ход кончает тест. */
-async function asksGist(patch: Record<string, string>, from = PULT) {
-  const proc = st!.proc(CS), asked = st!.request("session.update", { to: CS, patch }, from);
+async function asksGist(patch: Record<string, string>, from = PULT, cs = CS) {
+  const proc = st!.proc(cs), asked = st!.request("session.update", { to: cs, patch }, from);
   await until(() => String(proc.inputs.at(-1)?.message.content).startsWith('<fleet kind="gist">'), "просьба о сути у процесса");
   proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
   expect(await asked).toMatchObject({ ok: true, result: { now: [] } });
@@ -141,7 +141,7 @@ describe("перевод разговора между харнесами", () =
 
   // чьё: слово пользователя 2 дек. — «перевод сессии через переоткрытие истории в другом клиенте и харнесе»; факт 2 дек. — agy назвал 3 факта из 3 по истории вложением.
   // Дизайн «Gemini во флоте», эталон 9
-  it("эталон 9 «Другой харнес»: Claude Code → agy — прежний процесс закрыт, agy новым разговором, разговор флота тот же, отметка open историей; первый ход несёт историю вложением, второй — нет; обратно на Claude Code — история блоком текста перед словами человека", async () => {
+  it("эталон 9 «Другой харнес»: Claude Code → agy — прежний процесс закрыт, agy новым разговором, разговор флота тот же, отметка open историей; первый ход несёт историю вложением, второй — нет; обратно на Claude Code — своей памятью, вид только того, что было без неё, блоком текста перед словами человека", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
@@ -191,20 +191,16 @@ describe("перевод разговора между харнесами", () =
     agy.end();
     await until(() => recordsOf(T1).at(-1)?.kind === "end" && s.state === "idle", "второй ход agy кончился");
 
-    // обратно на Claude Code: agy пишет суть, вид — блоком текста перед словами человека: суть и последний ход, на который отвечали
-    expect(await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
-    await until(() => agy.prompts.length === 3, "просьба о сути у agy");
-    agy.say("СУТЬ: кодовое слово ГРАНАТ");
-    agy.end();
-    await until(() => !st!.holders.agys.has(CS) && s.state === "idle", "перевод на Claude Code");
+    // обратно на Claude Code: разговор харнеса — его прежний; было без него немного — суть не просят, оно идёт дословно
+    expect(await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).toMatchObject({ ok: true, result: { later: [] } });
+    expect(agy.prompts).toHaveLength(2);
     expect(st!.sdk.of(CS)).toHaveLength(2);
-    expect(s.rec.talk).toBe(T1);
+    expect([s.rec.talk, s.rec.sessionId]).toEqual([T1, sid]);
+    expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: sid });
     await told("Какое было слово?");
     const content = st!.proc(CS).inputs[0]!.message.content as Array<{ type: string; text: string }>;
     expect(content).toHaveLength(2);
-    expect(content[0]!.type).toBe("text");
-    expect(content[0]!.text.startsWith(`${VIEW_BRIEF}\n\n[это суть; дословно — session_history {"talk": "${T1}", "before": 6, `)).toBe(true);
-    expect(content[0]!.text.endsWith(`\nСУТЬ: кодовое слово ГРАНАТ\n\n[${PULT}] Какое слово?\n[ты] Gemini помнит: ГРАНАТ\n[${PULT}] ещё раз\n\n${VIEW_TAIL}`)).toBe(true);
+    expect(content[0]).toEqual({ type: "text", text: [VIEW_BACK, "", `[${PULT}] Какое слово?`, "[другая модель] Gemini помнит: ГРАНАТ", `[${PULT}] ещё раз`, "", VIEW_TAIL].join("\n") });
     expect(content[1]).toEqual({ type: "text", text: "Какое было слово?" });
     await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ" }])]);
     // места подряд, две отметки перевода
@@ -258,25 +254,15 @@ describe("перевод разговора между харнесами", () =
     expect(s.state).not.toBe("failed");
   });
 
-  it("эталон 11 «История не влезает»: контекст последнего ответа больше окна модели нового харнеса — отказ too_long; прежний процесс не тронут, документ прежний, новый ход идёт прежним харнесом, отметки нет", async () => {
-    await fleet({ window: 1000 });
+  it("эталон 11 «История не влезает»: разговор больше окна новой модели — смена встаёт, вид — по окну: начало, номера пропущенного и конец", async () => {
+    await fleet({ window: 2000 });
     const { s } = await st!.open("site", CLAUDE);
-    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
-    const T = s.rec.talk!;
-    const before = shut();
-    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "too_long" });
-    expect(shut()).toBe(before);
-    expect(st!.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("close");
-    expect(st!.holders.spawns.filter((x) => x.id === CS)).toHaveLength(1);
-    expect(st!.holders.agys.has(CS)).toBe(false);
-    expect(s.rec.spec).toMatchObject(CLAUDE);
-    // сессия отвечает прежним харнесом
-    await told("Дальше");
-    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Иду дальше" }])]);
-    expect(recordsOf(T).filter((x) => x.kind === "out").at(-1)).toMatchObject({ harness: "claude", parts: [{ t: "text", text: "Иду дальше" }] });
-    expect(st!.sdk.of(CS)).toHaveLength(1);
-    expect(marksOf(T)).toEqual([]);
+    await claudeTurn("Большая работа", `Сделал ${"я".repeat(5000)} КОНЕЦ`, { input_tokens: 5000, output_tokens: 10 });
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: true });
+    await toldAgy("Дальше", 1);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
+    expect([text.length <= 2000, text.includes("[пропущено записей: "), text.includes("итог-команды-ГРАНАТ")]).toEqual([true, true, true]);
+    expect(marksOf(s.rec.talk)).toMatchObject([{ way: "history", harness: "agy", carried: { of: 3 } }]);
   });
 
   // чьё: факт — прод 7–19 дек.: семь переводов с Antigravity отказаны зря, например «7791 К»; дев-флот 22 дек. — занято 34 399, сумма хода 573 007.
@@ -297,42 +283,40 @@ describe("перевод разговора между харнесами", () =
     expect(s.harness).toBe("claude");
   });
 
-  // чьё: факт — находка 2 дек.: проверка окна при переводе портила запись аккаунта о паре
-  it("после отказа too_long смена модели в пределах Claude с тем же окружением идёт на лету, а не перезапуском", async () => {
-    await fleet({ window: 1000 });
-    await st!.open("site", CLAUDE);
-    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
-    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
-    expect((await st!.request("session.update", { to: CS, patch: { model: OPUS } }, PULT)).ok).toBe(true);
-    const switched = st!.journal().filter((l) => l.msg === "model_switch") as any[];
-    expect(switched).toHaveLength(1);
-    expect(switched[0]).toMatchObject({ callsign: CS, to: `claude/${OPUS}`, how: "hot" });
-    expect(st!.sdk.last(CS)!.calls.map((c) => c.name)).toContain("setModel");
-  });
-
-  // чьё: факт — прод 7–8 дек.: после отказа по размеру сессия выпала из снимка посреднику, как только открыли соседнюю, и 38 ходов подряд
-  // кончились 403; дев-флот 22 дек. — 3 из 3
-  it("отказ too_long, потом открыта соседняя сессия: в снимке посреднику отказанная сессия с прежней парой, её ход кончается ответом", async () => {
-    await fleet({ window: 1000 });
+  // чьё: слово владельца — d-switch «Смена не вышла — работает прежняя модель»; факт — прод 7–8 дек.: после отказа в смене сессия выпала из
+  // снимка посреднику, как только открыли соседнюю, и 38 ходов подряд кончились 403
+  it("эталон 2 · новый харнес не поднялся — просивший получает причину, документ, память и очередь прежние; следующий ход отвечает прежняя модель, и в снимке посреднику она со своей парой", async () => {
+    await fleet();
     const { s } = await st!.open("site", CLAUDE);
-    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
-    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
+    await claudeTurn("Большая работа", "Сделал");
+    const was = s.memo(), T = s.rec.talk!;
+    st!.holders.agyFailNew = "квота разговоров исчерпана";
+    const r = await st!.request("session.update", { to: CS, patch: { ...GEMINI, mode: "ask" } }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("квота разговоров исчерпана") });
+    await until(() => s.state === "idle", "прежний харнес");
+    expect(s.memo()).toEqual(was);
+    expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: was.sessionId });
     await st!.open("near", CLAUDE);
     expect(st!.proxy.sessions!.map((x) => [x.callsign, x.pair.key, x.pair.model]).sort()).toEqual([["near@laptop", "claude", FABLE], [CS, "claude", FABLE]]);
     await told("Дальше");
     await st!.turn(CS, [answer("a2", [{ type: "text", text: "Иду дальше" }])]);
-    expect(recordsOf(s.rec.talk).filter((x) => x.kind === "out").at(-1)).toMatchObject({ parts: [{ t: "text", text: "Иду дальше" }] });
+    expect(recordsOf(T).filter((x) => x.kind === "out").at(-1)).toMatchObject({ harness: "claude", parts: [{ t: "text", text: "Иду дальше" }] });
+    expect(marksOf(T)).toEqual([]);
+    // пара прежней модели цела: смена внутри харнеса идёт на лету
+    expect((await st!.request("session.update", { to: CS, patch: { model: OPUS } }, PULT)).ok).toBe(true);
+    expect(st!.journal().filter((l) => l.msg === "model_switch")).toMatchObject([{ to: `claude/${OPUS}`, how: "hot" }]);
   });
 
-  // чьё: слово code-chief 22 дек. — «проверка ничего не пишет»: вклад в запуск пишет записи модулей (пара, копия памяти, «дано»), ради проверки его не зовут
-  it("проверка окна перед переводом вкладов модулей не собирает: после отказа их столько же, сколько запусков", async () => {
-    let composed = 0;
-    await fleet({ window: 1000, modules: [{ name: "probe", compose: () => (composed++, {}) }] });
-    await st!.open("site", CLAUDE);
-    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
-    const launches = composed;
-    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
-    expect([launches > 0, composed]).toEqual([true, launches]);
+  // чьё: договор смены, «Неудача» — «возврат один на все неудачи»: части запуска не собрались
+  it("части запуска новой модели спорят — документ и память прежние", async () => {
+    const clash = (name: string): Module => ({ name, compose: (x) => (x.spec.key === GEMINI.key ? { env: { SB_CLASH: name } } : {}) });
+    await fleet({ modules: [clash("one"), clash("two")] });
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Слово: ГРАНАТ", "Запомнила");
+    const was = s.memo();
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("SB_CLASH") });
+    await until(() => s.state === "idle", "прежний харнес");
+    expect(s.memo()).toEqual(was);
   });
 
   // чьё: дизайн «Смена модели и харнеса», эталон 6; факт дев-флота 22 дек. — после смены модель не знала, где лежит присланный ей файл
@@ -436,6 +420,16 @@ describe("эталон 27 «Открытие досылает очередь»: 
     mkdirSync(dir, { recursive: true });
     return fleet({ home, sessions: [{ callsign: CS, spec: { name: "site", cwd: dir, ...CLAUDE }, cwd: dir, talk: "t-old", seq: 3 }] });
   }
+  /** Смена, перед которой прежняя модель пишет суть, не состоялась: причина — в журнале, сессия снова на прежней модели и своей памяти. */
+  async function stays(s: { state: string; rec: { spec: object; sessionId: string } }, why: RegExp): Promise<void> {
+    const sid = s.rec.sessionId;
+    gistEnds(await asksGist(GEMINI), "СУТЬ");
+    await until(() => st!.journal().some((l) => l.msg === "undone") && s.state === "idle", "возврат на прежнюю модель");
+    expect(String(st!.journal().find((l) => l.msg === "undone")!.why)).toMatch(why);
+    expect([s.rec.sessionId, st!.holders.agys.has(CS)]).toEqual([sid, false]);
+    expect(s.rec.spec).toMatchObject(CLAUDE);
+    expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: sid });
+  }
   const silent = () => {
     throw { word: "offline", message: "история флота не отвечает" };
   };
@@ -455,38 +449,32 @@ describe("эталон 27 «Открытие досылает очередь»: 
   });
 
   // чьё: тикет pmx6r0757-223 (hostcore-kernel-12) — потеря ходов не молчит
-  it("история флота кончается записью 2, на машине записи с 4 — отказ словом с номерами, прежний харнес не тронут; хвоста на машине нет — перевод проходит", async () => {
+  it("история флота кончается записью 2, на машине записи с 4 — смена не состоялась, причина — с номерами, сессия на прежней модели; хвоста на машине нет — записи отдаёт история", async () => {
     await olderFleet();
     const s = st!.kernel.sessions.get(CS)!;
     // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), cut: false });
-    expect(await st!.kernel.past("t-old")).toMatchObject({ text: expect.stringContaining("ГРАНАТ") });
+    expect(await st!.kernel.past("t-old", { after: 0 })).toMatchObject({ records: head(), stale: false });
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
     expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
     // запись 3 не дошла до истории и на машине её нет
     st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head().slice(0, 2), cut: false });
-    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "talk_gap" });
-    expect(r.why).toMatch(/записью 2.*следующая — 4.*записей 3–3/);
-    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
-    expect(s.rec.spec).toMatchObject(CLAUDE);
+    await stays(s, /записью 2.*следующая — 4.*записей 3–3/);
   });
 
   // чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.)
-  it("история отвечает «есть ещё» без конца — отказ timeout за общий предел чтения; прежний харнес не тронут", async () => {
+  it("история отвечает «есть ещё» без конца — чтение кончается общим пределом, сессия остаётся на прежней модели", async () => {
     await olderFleet();
     let seq = 1_000_000;
     // каждая страница отвечает в свой предел: 5 с из 10
     st!.services.handlers["session.history"] = (f: any) => (st!.clock.advance(5_000), { talk: f.talk, records: [{ ...head()[0]!, seq: --seq }], cut: true });
-    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "timeout" });
+    await stays(st!.kernel.sessions.get(CS)!, /не прочитана за 120 с/);
     expect(st!.services.of("session.history"), "страниц прочитано за 120 с").toHaveLength(24);
-    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
   });
 
-  // чьё: устав — отказ словом, без запасных режимов; код — «история не ответила — отказ словом: харнес при этом ещё не тронут» (sessions.ts, pastOf)
-  it("(б) начала разговора на машине нет и история молчит — отказ словом службы; прежний харнес не тронут, сессия работает", async () => {
+  // чьё: устав — отказ словом, без запасных режимов; договор смены, «Неудача» — прежний харнес поднят снова на своей памяти
+  it("(б) начала разговора на машине нет и история молчит — смена не состоялась, причина — слова службы; сессия работает на прежней модели", async () => {
     await olderFleet();
     st!.services.handlers["session.history"] = silent;
     const s = st!.kernel.sessions.get(CS)!;
@@ -494,12 +482,8 @@ describe("эталон 27 «Открытие досылает очередь»: 
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
     expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
-    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "offline" });
+    await stays(s, /история флота не отвечает/);
     expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }]);
-    expect(shut()).toBe(0);
-    expect(st!.holders.agys.has(CS)).toBe(false);
-    expect(s.rec.spec).toMatchObject(CLAUDE);
     await told("Ещё");
     await st!.turn(CS, [answer("a5", [{ type: "text", text: "Работаю" }])]);
     expect(recordsOf("t-old").filter((x) => x.kind === "out").at(-1)).toMatchObject({ harness: "claude", parts: [{ t: "text", text: "Работаю" }] });
@@ -516,7 +500,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     // суть прежняя модель не дала: вид — весь разговор
     gistEnds(await asksGist(GEMINI), "", LIMIT);
     await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
-    expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }, { talk: "t-old" }]);
+    expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }]);
     await toldAgy("Какое слово?", 1);
     const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
     expect(text.startsWith(`${VIEW_HEAD}\n\n[${PULT}] Начало: кодовое слово ГРАНАТ`)).toBe(true);
@@ -672,6 +656,209 @@ describe("суть перед сменой: последний ход прежн
     await claudeTurn("Почини меню", "Меню готово");
     expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
     expect([!!st!.agy(CS), proc.inputs.length]).toEqual([true, 1]);
+  });
+});
+
+describe("своя память до места, остальное — из разговора флота", () => {
+  const GPT = { key: "chatgpt", model: "gpt-5.5" };
+  /** Ход Codex целиком: сообщение человека и ответ. */
+  async function codexTurn(text: string, said: string, n: number): Promise<void> {
+    expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+    await until(() => st!.codex(CS)?.turns.length === n, `ход ${n} у Codex`);
+    st!.codex(CS).say(said);
+    st!.codex(CS).end();
+    await until(() => st!.kernel.sessions.get(CS)!.state === "idle" && st!.talk().at(-1)?.kind === "end", "ход Codex кончен");
+  }
+  /** Смена, перед которой суть не просят. */
+  async function to(patch: Record<string, string>): Promise<void> {
+    expect(await st!.request("session.update", { to: CS, patch }, PULT)).toMatchObject({ ok: true, result: { later: [] } });
+  }
+  const start = async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Слово: ГРАНАТ", "Запомнила");
+    return { s, sid: s.rec.sessionId };
+  };
+  /** Первое сообщение нынешнего процесса Claude Code: вид и слова человека. */
+  const first = () => st!.proc(CS).inputs[0]!.message.content as string | Array<{ text: string }>;
+
+  // чьё: опыт 22 дек. — вернувшись, Claude помнит своё и получает только то, что было без неё: 8 из 8
+  it("эталон 3 · Claude → Codex → Claude: память первая, вставка — только записи после места; прежний разговор второй раз в списке прежних не стоит", async () => {
+    const { s, sid } = await start();
+    await to(GPT);
+    await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    await to(CLAUDE);
+    expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: sid });
+    expect([s.rec.sessionId, s.rec.old!.some((o) => o.id === sid)]).toEqual([sid, false]);
+    await told("Назови оба");
+    expect(first()).toEqual([{ type: "text", text: [VIEW_BACK, "", `[${PULT}] Слово два: БЕРЁЗА`, "[другая модель] Записала", "", VIEW_TAIL].join("\n") }, { type: "text", text: "Назови оба" }]);
+    // вид взят: перезапуск второй раз его не даёт
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ и БЕРЁЗА" }])]);
+    await s.restart(PULT);
+    await told("Ещё раз");
+    expect(first()).toBe("Ещё раз");
+  });
+
+  // чьё: договор смены, «Правило» — отметка очистки скрыла записи до ухода: память первой негодна
+  it("эталон 4 · очистка на втором харнесе, возврат на первый: новый разговор, вид без записей до очистки", async () => {
+    const { s, sid } = await start();
+    await to(GPT);
+    await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    expect((await st!.request("session.rewind", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => recordsOf(s.rec.talk).some((r) => r.kind === "mark" && r.what === "clear") && s.state === "idle", "очистка");
+    await codexTurn("Слово три: ВЯЗ", "Есть", 2);
+    await to(CLAUDE);
+    expect(s.rec.sessionId).not.toBe(sid);
+    expect(st!.sdk.last(CS)!.options).not.toHaveProperty("resume");
+    await told("Какие слова?");
+    expect(JSON.stringify(first())).toContain("ВЯЗ");
+    expect(JSON.stringify(first())).not.toMatch(/ГРАНАТ|БЕРЁЗА/);
+  });
+
+  // чьё: договор смены, «Правило» — место памяти стоит до вида, который ход ещё не взял
+  it("эталон 8 · Claude → Codex → Claude без хода у Codex, затем снова Codex: у Claude вида нет, Codex получает вид с начала", async () => {
+    const { s, sid } = await start();
+    await to(GPT);
+    await to(CLAUDE);
+    expect([s.rec.sessionId, s.rec.view, s.state]).toEqual([sid, undefined, "idle"]);
+    await told("Ты тут?");
+    expect(first()).toBe("Ты тут?");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Тут" }])]);
+    gistEnds(await asksGist(GPT), "", LIMIT);
+    await until(() => !!st!.codex(CS) && s.state === "idle", "снова Codex");
+    await codexTurn("Какое слово?", "ГРАНАТ", 1);
+    const got = st!.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n");
+    expect([got.includes(VIEW_HEAD), got.includes("Слово: ГРАНАТ"), got.includes("Ты тут?")]).toEqual([true, true, true]);
+  });
+
+  // чьё: факт дев-флота — откат к первому сообщению после смены стирал весь разговор, и записи до смены вместе с ним
+  it("эталон 9 · откат к первому сообщению после смены: записи до смены остались, модель снова получает вид", async () => {
+    const { s } = await start();
+    await to(GEMINI);
+    await toldAgy("Слово два: БЕРЁЗА", 1);
+    const id = (recordsOf(s.rec.talk).findLast((r) => r.kind === "in") as { id: string }).id;
+    st!.agy(CS).say("Записала");
+    st!.agy(CS).end();
+    await until(() => s.state === "idle", "ход agy кончен");
+    const was = st!.agy(CS);
+    expect(await st!.request("session.rewind", { to: CS, upto: id }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "Слово два: БЕРЁЗА" } });
+    expect(st!.agy(CS)).not.toBe(was);
+    await toldAgy("Какие слова?", 1);
+    const got = historyOf(st!.agy(CS).prompts[0]!.prompt);
+    expect([got.includes("ГРАНАТ"), got.includes("БЕРЁЗА")]).toEqual([true, false]);
+    // отметка скрывает только то, что откатили
+    expect(recordsOf(s.rec.talk).findLast((r) => r.kind === "mark" && r.what === "open")).toMatchObject({ upto: marksOf(s.rec.talk)[0]!.seq });
+  });
+
+  // чьё: договор смены, «Неудача» — к сообщению, которое брал другой харнес: в памяти нынешнего его нет
+  it("откат к сообщению прежнего харнеса: новый разговор, вид до этого сообщения", async () => {
+    const { s } = await start();
+    await told("Слово два: БЕРЁЗА");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Записала" }])]);
+    const id = (recordsOf(s.rec.talk).findLast((r) => r.kind === "in") as { id: string }).id;
+    gistEnds(await asksGist(GEMINI), "", LIMIT);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
+    expect(await st!.request("session.rewind", { to: CS, upto: id }, PULT)).toMatchObject({ ok: true, result: { text: "Слово два: БЕРЁЗА" } });
+    await toldAgy("Какие слова?", 1);
+    const got = historyOf(st!.agy(CS).prompts[0]!.prompt);
+    expect([got.includes("ГРАНАТ"), got.includes("БЕРЁЗА")]).toEqual([true, false]);
+  });
+
+  // чьё: договор смены, «Неудача» — откат не состоялся: разговор и ждавшие сообщения прежние
+  it("откат не поднял нового процесса — разговор, место памяти и сессия прежние", async () => {
+    const { s } = await start();
+    await to(GEMINI);
+    await toldAgy("Слово два: БЕРЁЗА", 1);
+    const id = (recordsOf(s.rec.talk).findLast((r) => r.kind === "in") as { id: string }).id;
+    st!.agy(CS).say("Записала");
+    st!.agy(CS).end();
+    await until(() => s.state === "idle", "ход agy кончен");
+    const was = s.memo();
+    st!.holders.agyFailNew = "квота разговоров исчерпана";
+    expect(await st!.request("session.rewind", { to: CS, upto: id }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    await until(() => s.state === "idle", "прежний разговор");
+    expect(s.memo()).toEqual(was);
+    expect(st!.agy(CS).of("session/resume")).toMatchObject([{ sessionId: was.sessionId }]);
+  });
+
+  // чьё: факт — код до w621 читал только собственный разговор копии
+  it("эталон 10 · копия своей памятью переведена на другой харнес: в виде есть записи исходного разговора", async () => {
+    await start();
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    const copy = st!.kernel.sessions.get("copy@laptop")!;
+    gistEnds(await asksGist(GEMINI, PULT, "copy@laptop"), "", LIMIT);
+    await until(() => !!st!.agy("copy@laptop") && copy.state === "idle", "перевод копии");
+    await toldAgy("Какое слово?", 1, "copy@laptop");
+    expect(historyOf(st!.agy("copy@laptop").prompts[0]!.prompt)).toContain("Слово: ГРАНАТ");
+  });
+
+  // чьё: стык дизайнов, проход 3 — в памяти источника вида ещё нет, копия её не берёт
+  it("копия сессии, чья модель вида ещё не взяла: свой разговор, вид с начала", async () => {
+    await start();
+    await to(GEMINI);
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    expect(st!.agy("copy@laptop").of("session/fork")).toEqual([]);
+    await toldAgy("Какое слово?", 1, "copy@laptop");
+    expect(historyOf(st!.agy("copy@laptop").prompts[0]!.prompt)).toContain("Слово: ГРАНАТ");
+  });
+
+  // чьё: договор смены, «Правило» — файлы памяти пропали
+  it("эталон 13 · файлов памяти харнеса на диске нет: новый разговор, вид с начала", async () => {
+    const { s, sid } = await start();
+    await to(GPT);
+    await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    (st!.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
+    await to(CLAUDE);
+    expect(s.rec.sessionId).not.toBe(sid);
+    await told("Назови оба");
+    const got = JSON.stringify(first());
+    expect([got.includes(VIEW_HEAD), got.includes("Слово: ГРАНАТ"), got.includes("БЕРЁЗА")]).toEqual([true, true, true]);
+  });
+
+  // чьё: приёмка 22 дек. — очистка, нажатая, пока прежняя модель пишет суть, терялась: новая получала весь прежний разговор
+  it("смена просит суть, приходит очистка: у новой модели прошлого нет, в разговоре — отметка очистки", async () => {
+    const { s } = await start();
+    await told("Слово два: БЕРЁЗА");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Записала" }])]);
+    const proc = await asksGist(GEMINI);
+    expect((await st!.request("session.rewind", { to: CS }, PULT)).ok).toBe(true);
+    gistEnds(proc, "", { subtype: "error_during_execution", is_error: true });
+    await until(() => recordsOf(s.rec.talk).some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
+    await until(() => !!st!.agy(CS) && s.state === "idle" && !s.rec.after, "перевод");
+    expect((await st!.request("message", { to: CS, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => JSON.stringify(st!.agy(CS).prompts).includes("Какое слово?"), "сообщение у новой модели");
+    expect(JSON.stringify(st!.agy(CS).prompts)).not.toMatch(/ГРАНАТ|БЕРЁЗА/);
+  });
+
+  // чьё: стык дизайнов, проход 2 — ход о сути служебный: точка конца хода модулей его не возвращает
+  it("прерванное поручение без решения, сменили харнес: ход о сути модуль не возвращает — новая модель получила суть", async () => {
+    let ends = 0;
+    await fleet({ modules: [{ name: "duty", compose: () => ({ points: { end: () => (ends++, "поручение без решения — продолжай") } }) }] });
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Слово: ГРАНАТ", "Запомнила");
+    await told("Слово два: БЕРЁЗА");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Записала" }])]);
+    const proc = await asksGist(GEMINI), stop = (st!.sdk.last(CS)!.options as any).hooks.Stop[0].hooks[0], had = ends;
+    const said = await stop({ hook_event_name: "Stop", session_id: "s" }, undefined, { signal: new AbortController().signal });
+    expect([ends - had, said?.decision]).toEqual([0, undefined]);
+    gistEnds(proc, "СУТЬ: два слова");
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
+    expect(s.answered).toBe(false);
+    await toldAgy("Дальше", 1);
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt)).toContain("СУТЬ: два слова");
+  });
+
+  // чьё: стык дизайнов, проход 3 — у живых сессий прежней сборки есть только поле pair; снимок посреднику уходит раньше чтения каталога
+  it("запись прежнего Host только с парой pair, держатель жив: сессия есть в первом же снимке посреднику нового Host", async () => {
+    await start();
+    const part = st!.kernel.disk.section<Record<string, unknown>>("host-model", st!.kernel.sessions.get(CS)!.rec.serial);
+    expect(Object.keys(part.get()!)).not.toContain("pairs");
+    st!.services.handlers["keys.models"] = () => { throw { word: "offline", message: "каталог молчит" }; };
+    const old = st!;
+    await old.kernel.shutdown("подмена");
+    st = await stand({ home: old.home, holders: old.holders, modules: [chat(), model()], start: false });
+    await st.kernel.start();
+    expect(st.proxy.sessions!.map((x) => [x.callsign, x.pair.key, x.pair.model])).toEqual([[CS, "claude", FABLE]]);
   });
 });
 

@@ -22,7 +22,7 @@ import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMess
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { ANSWER_MAX, CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
-import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
+import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
 
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
@@ -43,12 +43,15 @@ type Place = { repo: string; roots: string[] };
 /** Память целиком и из чего она собрана: число записей и пути файлов инструкций — по ним видно в журнале, что дошло до ввода сессии. */
 /** can — сказано ли сессии «пишешь». */
 type Whole = { text: string; can: boolean; made: { records: number; instructions: string[] } };
+type Told = { at: string; full: string };
 type Given = Place & {
   at: string; whole?: string;
   /** слово человека, названное сессией: действует только на записи хода, который шёл, когда оно названо (turn — место начала хода) */
   word?: Said & { turn: number };
   /** какому разговору и какая память дана целиком: разговор харнеса, теги и право писать. Продолженный разговор с тем же получает разницу */
   full?: string;
+  /** то же о прежних разговорах харнесов сессии, каждый со своим коммитом: сессия вернулась к своему — разница идёт от него */
+  were?: Told[];
   /** о каком споре с веткой сказано автору: пока он тот же, второй раз не говорится */
   apart?: string;
   /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
@@ -248,6 +251,17 @@ export function make(o: { /** адрес репозитория для git; те
     if (full) s.store<Given>().set({ ...g, whole: uuid, full: fullOf(s, full.can) });
   }
   const fullOf = (s: SessionApi, can: boolean): string => JSON.stringify([s.info.sessionId, s.spec.tags ?? [], can]);
+  /** Разговор харнеса, которому память дана; право писать, с которым она дана. */
+  const talkOf = (t: { full: string }): string => (JSON.parse(t.full) as [string])[0];
+  const canOf = (t: { full: string }): boolean => (JSON.parse(t.full) as [string, string[], boolean])[2];
+
+  /** Модель сменили на ходу: право писать память у новой другое — сессия узнаёт об этом строкой. */
+  async function rights(s: SessionApi): Promise<void> {
+    const can = await writes(s, true), g = s.store<Given>().get();
+    if (!g?.full || canOf({ full: g.full }) === can) return;
+    s.store<Given>().set({ ...g, full: fullOf(s, can) });
+    put(s, memoryChanged({ was: [], now: [], writes: can }));
+  }
 
   /** Память целиком живой сессии заново: контекст модели начат с нуля или у сессии сменили теги. */
   function again(s: SessionApi, why: string): void {
@@ -634,6 +648,7 @@ export function make(o: { /** адрес репозитория для git; те
       // Копию памяти снятого ключа живой процесс ещё читает: её убирает запуск нового процесса
       if (keys.includes("memory") || (on && keys.includes("project"))) return keys.filter((key) => key === "memory" || key === "project");
       if (on && keys.includes("tags") && live(s)) again(s, "tags");
+      else if (on && live(s) && (keys.includes("model") || keys.includes("key"))) void rights(s).catch(warn(s, "право писать память у новой модели не узнано"));
     },
     async compose(s, signal) {
       const kept = s.store<Given>().get(), dir = dirOf(s);
@@ -658,12 +673,17 @@ export function make(o: { /** адрес репозитория для git; те
         const asked = quietly(writes(s, !s.info.launch && !s.info.seq));
         const given = await prepare(s, p, signal, cost, took);
         const can = await asked;
-        // разговор продолжен, и память целиком в нём уже есть: готовому процессу уйдёт разница с тем, что ему дано. Откат мог унести её или
-        // часть разниц — тогда целиком
-        if (kept && s.info.launch === "resume" && !s.info.cut && kept.full === fullOf(s, can) && !made && same(kept, p)) {
-          s.store<Given>().set({ ...given, at: kept.at });
+        // разговор продолжен, и память целиком — этим тегам и с этим правом писать — в нём уже есть: готовому процессу уйдёт разница с тем, что
+        // дано ему. Целое для другого разговора, которое ход не взял, снимается: в том разговоре его нет
+        const was: Told[] = kept && !made && same(kept, p) ? [...(kept.full ? [{ at: kept.at, full: kept.full }] : []), ...(kept.were ?? [])] : [];
+        const moved = !!kept?.full && talkOf({ full: kept.full }) !== s.info.sessionId;
+        const lost = moved && kept.whole && (await s.cancel(kept.whole)) ? kept.full : undefined;
+        const had = was.filter((t) => t.full === fullOf(s, can)), were = was.filter((t) => t.full !== lost && talkOf(t) !== s.info.sessionId);
+        if (!anew(s, had.map(talkOf))) {
+          s.store<Given>().set({ ...given, ...had[0]!, were });
           return part(dir, given.roots);
         }
+        s.store<Given>().set({ ...given, full: undefined, were });
         const read = host.clock.now();
         const w = await inLine(given.repo, () => whole(s, given, can, signal, cost));
         took.read = host.clock.now() - read;

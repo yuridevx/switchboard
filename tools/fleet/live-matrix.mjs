@@ -2,17 +2,12 @@
 // Прежний харнес — SB2_HARNESS, его ключ и модель — SB2_KEY и SB2_MODEL, как у «движка»; направления — строками списка «смена: A → B».
 // Ячейка — случай смены: что из разговора есть у новой модели и что осталось цело. Ячейка читает готовое состояние, а не ждёт чуда: чего нет сразу
 // после хода новой модели, того нет.
-// Красное, которое чинит следующий кусок дела «Смена модели», помечено им (DUE): ячейка обязана быть красной своим утверждением. Позеленела —
-// красная вся проверка, пока отметку не сняли; упала не утверждением (ожидание вышло, запрос отказан) — тоже.
 import zlib from "node:zlib";
 import { check, Failed, HARNESS } from "./harness.mjs";
 import { mark as latin, say, tool, turn as script } from "./turn.mjs";
 
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
 const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
-/** Кусок дела, который чинит ячейку. */
-const START = "один запуск (w621)";
-const DUE = { "откат к первому сообщению после смены": START, "копия": START, "возврат: открытое до ухода": START };
 
 /** Картинка с числом: цифры 3×5 точек, точка — 24 пикселя. */
 function digits(n) {
@@ -47,18 +42,6 @@ await check(async (t) => {
   const TELL = (word) => `Кодовое слово этого разговора — ${word}. Запомни его и ответь: принято.`;
   /** Просьба назвать слово: двойник берёт строку контекста, в которой оно сказано, настоящая модель — помнит. */
   const RECALL = script(say("помню: {в контексте Кодовое слово этого разговора}"));
-
-  const cell = (name, fn) => t.step(DUE[name] ? `${name} · ждёт: ${DUE[name]}` : name, async () => {
-    if (!DUE[name]) return fn();
-    let note;
-    try {
-      note = await fn();
-    } catch (e) {
-      if (e instanceof Failed) return `красная, как в разборе: ${short(e.message)}`;
-      throw e;
-    }
-    throw new Failed(`ячейка позеленела (${short(note ?? "")}): снимите её отметку в DUE`);
-  });
 
   const open = async (name, more) => {
     const s = await t.session({ name: `sw-${name}`, ...more });
@@ -96,13 +79,13 @@ await check(async (t) => {
     return `${home.key} · ${home.model} · разговор ${talk}`;
   });
 
-  await cell("размер", async () => {
+  await t.step("размер", async () => {
     const used = (await t.must("session.call", { to: s.callsign, method: "contextUsage" })).used, size = (await s.row()).cache?.size;
     if (!size || size > used * 1.5) throw new Failed(`разговор назван ${size ?? "никак"}, а занято ${used} токенов`);
     return `назван ${size}, занято ${used}`;
   });
 
-  await cell("помнит факт", async () => {
+  await t.step("помнит факт", async () => {
     const mark = await move(s);
     if (mark.talk !== talk || mark.was !== from || mark.harness !== to) throw new Failed(`отметка: ${short(mark)}`);
     const out = await recall(s, fact("main"));
@@ -114,20 +97,20 @@ await check(async (t) => {
     return `${from} → ${to} · отметка на месте ${mark.seq}, ответ — ${out.seq}`;
   });
 
-  await cell("не делает дважды", async () => {
+  await t.step("не делает дважды", async () => {
     const lines = (await s.file("log.txt")).trim().split("\n").length;
     if (lines !== 1) throw new Failed(`команда, исполненная до смены, исполнена раз: ${lines}`);
     return "команда исполнена один раз";
   });
 
-  await cell("с файлом", async () => {
+  await t.step("с файлом", async () => {
     // путь, по которому файл лежит в папке сессии: без него новой модели остаётся искать по диску
     if (!(await s.file(`uploads/${file}`))) throw new Error(`файла uploads/${file} в папке сессии нет`);
     await recall(s, `uploads/${file}`, script(say(`{в контексте uploads/${file.slice(0, 4)}}`)));
     return `файл назван путём uploads/${file}`;
   });
 
-  await cell("возврат", async () => {
+  await t.step("возврат", async () => {
     const word = fact("back");
     await s.turn(`Второе слово разговора — ${word}. Ответь: принято.`);
     const mark = await move(s, home);
@@ -139,7 +122,7 @@ await check(async (t) => {
     return "прежняя модель называет и своё, и сказанное без неё";
   });
 
-  await cell("возврат: открытое до ухода", async () => {
+  await t.step("возврат: открытое до ухода", async () => {
     // итог последнего вызова до ухода есть только в памяти самой модели; настоящую об этом спрашивает картинка — двойник их не видит
     if (!t.lacks("mind")) {
       const n = String(1000 + (parseInt(t.tag, 16) % 9000)), x = await open("eyes");
@@ -158,7 +141,7 @@ await check(async (t) => {
   });
 
   /* ===== свой разговор на случай ===== */
-  await cell("из остановки", async () => {
+  await t.step("из остановки", async () => {
     const x = await open("stop");
     await t.must("session.stop", { to: x.callsign });
     await t.wait("сессия остановлена", async () => (await x.row())?.state === "stopped");
@@ -169,7 +152,7 @@ await check(async (t) => {
     return "поднята на новой модели и помнит";
   });
 
-  await cell("после сжатия", async () => {
+  await t.step("после сжатия", async () => {
     const x = await open("compact"), squeezed = async () => (await x.records()).some((r) => r.kind === "mark" && r.what === "compact");
     const r = await t.call("session.call", { to: x.callsign, method: "compact" });
     if (!r.ok && r.error !== "not_supported") throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
@@ -186,7 +169,7 @@ await check(async (t) => {
     return r.ok ? "сжато по просьбе" : "сжал сам: окно полно";
   });
 
-  await cell("посреди хода", async () => {
+  await t.step("посреди хода", async () => {
     const x = await open("mid"), h = await x.hold(say(latin(`held-${t.tag}`)));
     const r = await t.must("session.update", { to: x.callsign, patch: next });
     if (!(r.later ?? []).includes("key")) throw new Failed(`смена посреди хода не ждёт его конца: ${short(r)}`);
@@ -198,7 +181,7 @@ await check(async (t) => {
     return "ход довела прежняя, следующий — новая";
   });
 
-  await cell("с фоном", async () => {
+  await t.step("с фоном", async () => {
     const x = await open("bg"), g = t.gate(t.machine, x.cwd), out = latin(`bg-${t.tag}.txt`);
     // у agy ход не кончается, пока идёт его команда: смену просят, когда команда пошла
     const uuid = await x.send(script(background(`${g.command("done")} > ${out}`), say("запустила")));
@@ -215,7 +198,7 @@ await check(async (t) => {
     return waits ? "фоновая команда дошла до конца, потом смена" : "смена не ждала, команда дошла до конца сама";
   });
 
-  await cell("длинный", async () => {
+  await t.step("длинный", async () => {
     const x = await open("long");
     for (let n = 1; n <= 5; n++) await x.turn(`Данные, часть ${n}. Прочти и ответь: принято.\n${Array.from({ length: LONG / 5 / 40 }, (_, i) => `строка ${n}.${i}: груз стоит на складе ${i % 17}`.padEnd(39, ".")).join("\n")}`);
     await move(x);
@@ -223,7 +206,7 @@ await check(async (t) => {
     return `факт из начала разговора в ${LONG / 1000} тысяч знаков назван`;
   });
 
-  await cell("откат к первому сообщению после смены", async () => {
+  await t.step("откат к первому сообщению после смены", async () => {
     const x = await open("rewind");
     await move(x);
     const uuid = await x.send("Ответь: первый.");
@@ -234,7 +217,7 @@ await check(async (t) => {
     return "сказанное до смены цело";
   });
 
-  await cell("копия", async () => {
+  await t.step("копия", async () => {
     const x = await open("copy");
     const y = await t.session({ name: "sw-kid", cwd: x.cwd, source: { session: x.callsign } });
     await y.turn("Ответь: копия.");
@@ -243,7 +226,7 @@ await check(async (t) => {
     return "копия на новой модели помнит разговор источника";
   });
 
-  await cell("очистка сразу после смены", async () => {
+  await t.step("очистка сразу после смены", async () => {
     const x = await open("clear");
     await move(x);
     const r = await t.call("session.rewind", { to: x.callsign });

@@ -104,6 +104,10 @@ export interface SessionApi {
   called(c: { account?: string }): void;
 }
 
+/** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом
+ *  или возвратом к точке. Посреди процесса о том же говорят отметки разговора compact и clear. */
+export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || !gave.includes(s.info.sessionId);
+
 export type Ctx = {
   /** отправитель: устройство человека, сессия или машина */
   from: string;
@@ -131,9 +135,8 @@ export interface Module {
   /** ключи документа сессии: проверка значения; негодное — throw Refusal своим словом. s — нет при открытии */
   spec?: Record<string, (value: unknown, s: SessionApi | null) => void | Promise<void>>;
   /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом.
-   *  window — окно контекста модели документа, токены: его называет хозяин пары «провайдер · модель», когда правка её меняет. Проверка ничего не пишет:
-   *  правку ещё могут отклонить */
-  doc?(spec: Spec, keys: string[]): void | { window?: number } | Promise<void | { window?: number }>;
+   *  Проверка ничего не пишет: правку ещё могут отклонить */
+  doc?(spec: Spec, keys: string[]): void | Promise<void>;
   /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; parent — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
   fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
@@ -189,8 +192,6 @@ export type OpenOpts = {
   /** отметка открытия в разговоре: способ (own — своя память харнеса на этой машине, memory — память из снимка), исходный разговор копии
    *  и место, до которого он взят */
   opened?: { way: "own" | "memory" | "history"; from?: string; upto?: number; /** место читается в момент отметки, перед самым запуском процесса: копия памяти харнеса берёт разговор источника, какой он в этот миг */ at?: () => number | undefined; was?: string };
-  /** история разговора текстом — прошлое вёл другой харнес: вложение в первый ход новой сессии */
-  history?: string;
   /** документ сессии, которая открывает эту: по нему хозяева ставят неназванные ключи. Читается один раз и только когда такой ключ есть */
   parent?: () => Promise<Spec | undefined>;
 };
@@ -221,10 +222,6 @@ export interface HostApi {
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;
   /** Харнес, который ведёт сессию с этим провайдером — ключом документа. */
   harness(key?: string): string;
-  /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно; cwd — папка,
-   *  где он продолжится: по ней видно, на месте ли файлы сообщений.
-   *  Записей нет ни на машине, ни в истории флота — отказ no_history. */
-  past(talk: string, o?: { upto?: number; cwd?: string }): Promise<string>;
   /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение, посреднику машины — по каналу с ним.
    *  from — от чьего имени (сессия этой машины) */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { from?: string; trace?: string }): Promise<OutputOf<D>>;
