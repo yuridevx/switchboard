@@ -83,14 +83,14 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("memory.project.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
-  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение
-  // мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
-  it("чтения документов и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — документы, сайт — нет", async () => {
-    const NAMES = ["doc.list", "doc.book", "doc.get", "doc.session", "site.get"];
+  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь проекта называет применённое определение мастерской;
+  // папка памяти и адрес сайта из git — запись проекта
+  it("чтения памяти, словарь и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — словарь, остальное — нет", async () => {
+    const NAMES = ["memory.project.book", "memory.project.text", "work.dictionary", "site.get"];
     const asked: string[] = [];
     const Open = () => (NAMES.forEach((name) => useQuery({ queryKey: [name, "bot"], queryFn: async () => (asked.push(name), name), staleTime: Infinity, retry: false })), null);
     show(<Open />);
-    await waitFor(() => expect(asked.length).toBe(5));
+    await waitFor(() => expect(asked.length).toBe(4));
     await settled();
     asked.length = 0;
     await elsewhere(apiModule.api.call(projectSet, { project: "bot", name: "Бот", repo: "team/roles/bot" }));
@@ -99,9 +99,9 @@ describe("кэш чтений слушает кадр «изменилось»",
     asked.length = 0;
     // кадр хозяина записей — мастерской: его шлёт применение определения
     staleBy({ type: "changed", from: ".workshop" }, false);
-    await waitFor(() => expect([...asked].sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session"]));
+    await waitFor(() => expect(asked).toEqual(["work.dictionary"]));
     await settled();
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(1);
   });
 
   it.each([

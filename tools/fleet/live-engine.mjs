@@ -3,7 +3,7 @@
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
-// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
+// points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
 // (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
 // effort — уровень усилия из каталога модели: выбор уровня по правилу договора принят, ход идёт на нём (Codex — параметр, agy — модель линии);
@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
-import { KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
+import { PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { PUZZLE, said, say, turn as script } from "./turn.mjs";
@@ -291,31 +291,27 @@ await check(async (t) => {
   });
 
   /* ===== точки хода модулей ===== */
-  await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
-    // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
-    const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
-    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
-    t.defer(`документ ${doc}`, async (go) => {
-      await go("doc.say", { project: DOCS, says: [{ part, word: "drop" }] });
-      const r = await go("doc.remove", { project: DOCS, doc });
-      return r.ok || r.error === "no_doc" ? undefined : r;
-    });
-    const author = await t.session({ name: "eng-doc", project: DOCS });
-    // файл страницы кладёт в папку сессии сама проверка: предмет шага — точка хода, а не запись файла моделью
-    await t.node(author.machine, `fs.mkdirSync(${JSON.stringify(author.cwd + "/docs")}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html)})`);
-    // первый ход сессии зовёт инструмент сервера флота: дошли ли инструменты до харнеса, говорит его ответ на вызов — ход повторяется, пока они не дошли
-    let put;
-    await t.wait("инструменты сервера флота у сессии автора", async () => {
-      put = answerOf((await author.turn(script(H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
-      return !H.late(put.text);
-    }, () => put.text);
-    if (put.refused) throw new Failed(`документ не положен: ${short(put.text, 200)}`);
-    // новая сессия проекта: индекс с этим документом модуль документов даёт началу её разговора — точкой хода, а не системным промптом
-    const p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
-    // строку своего контекста называет двойник модели: часть идёт только в коробке
-    const text = (await p.turn(script(say(`документ: {в контексте (page/${doc})}`)))).scripted;
-    if (!text.includes(`(page/${doc})`)) throw new Failed(`индекса документов в контексте модели нет: ${short(text, 200)}`);
-    return short(text, 140);
+  /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод. */
+  const memoryLine = (s, why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
+    (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+  let p;
+  await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта в контексте модели", async () => {
+    p = await t.session({ name: "eng-pt", project: DOCS, memory: true, tags: [DOCS_TAG] });
+    const line = await memoryLine(p, "start");
+    const reply = await p.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    return `${p.callsign} · записей ${line.records}`;
+  });
+
+  // чьё: дизайн «Память проекта — папка в git», секция «Память приходит сообщением»: новое посреди хода модель видит до его конца — на любом харнесе
+  await partPoints("память изменилась, пока ход стоит на шаге: модель видит новое до конца этого хода", async () => {
+    const held = await p.hold(say("{в контексте Поздняя запись коробки}"));
+    // у сессии сменили теги: память целиком встаёт во ввод заново — теперь с записью под новым тегом
+    await t.must("session.update", { to: p.callsign, patch: { tags: [DOCS_TAG, MEMORY.lateTag] } });
+    await memoryLine(p, "tags");
+    const reply = await held.release();
+    if (!reply.has(MEMORY.late)) throw new Failed(`вложение, положенное посреди хода, до конца этого хода модель не увидела · ${reply.quote}`);
+    return "запись под новым тегом названа в том же ходе";
   });
 
   await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
@@ -367,9 +363,7 @@ await check(async (t) => {
   // Действие исполнено — шаг сверяет его след в записях разговора и журнале машины. Харнес его не умеет — отказ not_supported со словами
   // причины: шаг зелёный и называет причину. Молчаливый отказ и отказ другим словом — красный.
   let act;
-  /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод заново. */
-  const memoryAgain = (why) => t.wait(`строка журнала «память: ${why}» о ${act.callsign}`, async () =>
-    (await t.must("machine.journal", { to: "@" + act.machine, session: act.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+  const memoryAgain = (why) => memoryLine(act, why);
   /** Отказ «харнес не умеет» со словами причины; иначе — ничего. */
   const unable = (r) => (!r.ok && r.error === "not_supported" && r.why ? String(r.why) : undefined);
 
