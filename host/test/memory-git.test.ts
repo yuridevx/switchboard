@@ -569,4 +569,13 @@ describe("ключ, проект и копия", () => {
     // холодный путь первой сессии клон создал; вторая платит тёплый: получение ветки, копия, чтение
     expect(told("prepared")).toMatchObject([{ callsign: "next@laptop", cold: false, git: 7, fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) }]);
   });
+
+  // чьё: слово пользователя 1 дек. — теги сессии — ключ её документа; дочь наследует теги родителя
+  it("теги — ключ сессии: дочь без названных тегов берёт теги родителя и получает память по ним; названные свои — остаются свои", async () => {
+    await fleet();
+    await open(CLAUDE, ["db"]);
+    const kid = await st!.open("kid", { project: "site", ...CLAUDE }, CS), own = await st!.open("own", { project: "site", tags: ["ui"], ...CLAUDE }, CS);
+    expect([session(), kid.s, own.s].map((x) => x.rec.spec.tags)).toEqual([["db"], ["db"], ["ui"]]);
+    expect([kid.s, own.s].map((x) => x.rec.spec.memory)).toEqual([true, true]);
+  });
 });
