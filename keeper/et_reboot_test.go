@@ -8,8 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"switchboard/keeper/hold"
 )
 
 func TestRebootSkipsRecordOfPreviousBoot(t *testing.T) {
@@ -40,7 +38,7 @@ func TestRebootSkipsRecordOfPreviousBoot(t *testing.T) {
 	s.until("план спрошен", func() bool { return s.f.asksN() > asks })
 	s.planned() // барьер: сохранённый план и план флота исполнены
 	now, _ := heldOf(s.home, "host")
-	if now.Boot != hold.Boot() || now.Pid == int64(other.Process.Pid) || !alive(now.Pid) || !alive(now.Holder) || hostPart(k).Pid != now.Pid || s.n("host_start") != 1 {
+	if now.Boot != bootMark() || now.Pid == int64(other.Process.Pid) || !alive(now.Pid) || !alive(now.Holder) || hostPart(k).Pid != now.Pid || s.n("host_start") != 1 {
 		t.Fatalf("Host после перезагрузки: запись %+v, состояние %+v", now, stateOf(k))
 	}
 	if !alive(other.Process.Pid) {

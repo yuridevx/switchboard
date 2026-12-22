@@ -106,7 +106,7 @@ async function bot<T>(w: Wire, token: string, method: string, body: unknown): Pr
   try {
     // адрес Telegram: по умолчанию — сам Telegram; TELEGRAM_API — другой сервер с тем же API бота
     const res = await w.fetch(`${(w.env.TELEGRAM_API ?? "https://api.telegram.org").replace(/\/+$/, "")}/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_MS) });
-    return (await res.json()) as TgAnswer<T>;
+    return await res.json<TgAnswer<T>>();
   } catch (e) {
     return { ok: false, description: `Telegram не ответил: ${e}` };
   }
@@ -212,7 +212,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
   if (!b) return new Response(null, { status: 404 });
   const token = b.token;
   if (req.headers.get("x-telegram-bot-api-secret-token") !== (await hookSecret(token))) return new Response(null, { status: 401 });
-  const u = (await req.json()) as TgUpdate;
+  const u = await req.json<TgUpdate>();
   // всегда 200: повтор доставки дал бы двойной ввод
   const done = new Response(null, { status: 200 });
   const d = db(env, fleet);

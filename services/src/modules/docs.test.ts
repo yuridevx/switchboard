@@ -1,12 +1,12 @@
 // Эталоны службы «Документы» (дизайн «Документ — один файл», слово пользователя 30 нояб.): документ — один файл страницы, служба
 // читает из него всё сама. Часть документа — секция страницы (дизайн «Скилы из документов»). Номер эталона — номер в дизайне;
-// эталоны дизайна «Документы», чьё свойство сохранилось (слово только с устройства человека, тикет правила fixed, «снять», документ
+// эталоны дизайна «Документы», чьё свойство сохранилось (слово только с устройства человека, событие закрепления, «снять», документ
 // целиком, проверка, оглавление, журнал, ответ странице), идут без номера, с источником над тестом. Версию кладёт машина так же, как
 // в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import { ANSWER_MAX, type DocsFixed, type DocsLine, type DocsSkill, type Entity, type Found, type LogEntry, LINE_MAX, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
-import { appliedFleet, factoryFleet } from "../../test/factory.ts";
+import { ANSWER_MAX, type DocsFixed, type DocsLine, type DocsSkill, type Entity, type Found, type LogEntry, LINE_MAX, type Note, type Part, type Ref, type Reply, type SessionRow } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop, board, DEF, FILE, repoFleet, ROLE, ticket, wakes } from "../../test/workshop.ts";
 import { type Op, records } from "../records.ts";
 import { readPage } from "./docs/page.ts";
 import { store } from "./files/contract.ts";
@@ -17,8 +17,6 @@ const CS = "design@laptop";
 const OTHER = "coder@laptop";
 const LONER = "loner@laptop";
 const YURI = "~yuri@example.com";
-const POST = { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" };
-const RULE = { name: "fixed", title: "Свести к закреплённому", to: "lead" };
 const KINDS = [
   { name: "design", title: "Дизайны", one: "дизайн" },
   { name: "etalon", title: "Эталоны", one: "эталон", many: true },
@@ -32,9 +30,9 @@ const TAGS = [{ name: "бой", title: "Бой" }, { name: "ui", title: "Инт�
 
 const session = (callsign: string, project?: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", ...(project ? { project } : {}) }, by: YURI, since: 1 });
 
-/** Флот с применённым уставом проекта «site»: пост lead, виды, места, теги; сайта в уставе нет. rule — правило входа fixed. */
-async function fleet(o: { rule?: boolean } = {}): Promise<Stand> {
-  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: o.rule === false ? [] : [RULE], kinds: KINDS, places: PLACES, tags: TAGS });
+/** Флот с применённым определением проекта «site»: виды, места, теги, доска событий; def — поля поверх. */
+async function fleet(def: object = {}): Promise<Stand> {
+  const { s } = await appliedShop({ kinds: KINDS, places: PLACES, tags: TAGS, ...def });
   s.state.sessions = [session(CS, "site"), session(OTHER, "site"), session(LONER)];
   return s;
 }
@@ -94,7 +92,6 @@ type Brief = { prompt: DocsFixed[]; skills: DocsSkill[]; index: DocsLine[]; unkn
 const brief = async (s: Stand, tags?: string[]) => result<Brief>(await s.ask("doc.session", { project: "site", ...(tags ? { tags } : {}) }));
 /** Документы в индексе сессии — по порядку строк. */
 const indexed = (b: Brief) => b.index.flatMap((l) => (l.doc ? [l.doc] : []));
-const ticketOf = async (s: Stand, id: string) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: id })).tickets[0]!;
 /** Адрес, на котором служба держит страницы документов проекта. */
 const docsUrl = async (s: Stand) => result<{ url: string }>(await s.ask("site.get", { name: "docs-site" })).url;
 /** Запрос страницы к своему сайту: какие части у неё. */
@@ -311,27 +308,24 @@ describe("документы: замок и слово человека", () => 
     expect(got.parts.find((p) => p.id === "p2")).toMatchObject({ state: "work", held: "code" });
   });
 
-  // дизайн «Документы» — чьё: слово пользователя (сверка — процесс фабрики)
-  it("«да» заводит тикет правила fixed посту правила; второе «да» при открытом тикете — тот же номер; без правила — без тикета", async () => {
+  // дизайн «Документы» — чьё: слово пользователя (закреплённое, к которому жизнь ещё надо свести, — работа, а не строка)
+  it("«да» заводит тикет о части на доске событий, и часть его называет; «да» другой части — свой тикет; доска событий не названа — без тикета", async () => {
     const s = await fleet();
     const first = await fixedPlan(s);
-    expect(first.ticket).toMatch(/^site-\d+$/);
+    expect(first.ticket).toBe("site-w1");
     expect((await partOf(s, "p1"))?.ticket).toBe(first.ticket);
-    const t = await ticketOf(s, first.ticket!);
-    expect(t).toMatchObject({ on: "fixed", to: "lead", title: "Свести к закреплённому", by: ".docs" });
-    expect(t.text).toContain(P1);
-    expect(t.text).toContain("написать проверку");
+    expect(await ticket(s, first.ticket!)).toMatchObject({ by: ".docs", machine: `${P1} — написать проверку (документ page/plan, часть p1)` });
 
     result(await put(s, "plan", page([el("p1", P1), el("p2", P2)]), { why: "вторая" }));
     const second = result<{ ticket?: string }>(await say(s, [{ part: "p2", word: "yes" }]));
-    expect(second.ticket).toBe(first.ticket);
-    expect((await ticketOf(s, first.ticket!)).notes?.some((n) => n.text.includes(P2))).toBe(true);
+    expect(second.ticket).toBe("site-w2");
+    expect((await board(s)).map((t) => [t.id, t.key, t.count])).toEqual([["site-w1", "docs/fixed/plan/p1", 1], ["site-w2", "docs/fixed/plan/p2", 1]]);
 
-    const bare = await fleet({ rule: false });
+    const bare = await fleet({ events: undefined });
     expect(await fixedPlan(bare)).toEqual({});
     expect(await partOf(bare, "p1")).toMatchObject({ state: "none" });
     expect((await partOf(bare, "p1"))?.ticket).toBeUndefined();
-    expect(result<{ tickets: Ticket[] }>(await bare.ask("ticket.list", { project: "site" })).tickets).toHaveLength(0);
+    expect(await board(bare)).toEqual([]);
   });
 
   // дизайн «Документы» — чьё: слово пользователя («снять»)
@@ -854,67 +848,24 @@ describe("документы: список — текст, реестр — от
 });
 
 describe("документы: событие «положен»", () => {
-  const CARD = { name: "card", when: "doc", kinds: ["design"], title: "Сверка страницы", text: "Смысл секции несёт рисунок?", to: "lead" };
-  /** Флот, у которого в уставе правило-проверка записи документа посту lead; без него — только fixed. */
-  async function putFleet(on: unknown[]): Promise<Stand> {
-    const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on, kinds: KINDS, places: PLACES });
-    s.state.sessions = [session(CS, "site")];
-    return s;
-  }
-  const tickets = async (s: Stand) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site" })).tickets;
-
-  // эталон 27 — чьё: слово пользователя 3 дек. («инструменты документации могут запускать задания сверочной сессии») и код (копящий тикет)
-  it("эталон 27 · событие «положен»: версия документа — тикет проверяющему от имени автора, предмет — документ; вторая версия при открытой проверке — заметкой в неё; другой документ — свой тикет; вид вне фильтра и флот без правила — без события", async () => {
-    const s = await putFleet([CARD]);
-    const kind = { kind: "design" };
-    result(await put(s, "plan", page(el("p1", P1), kind), { words: WORDS }));
-    result(await put(s, "plan", page(el("p1", P1 + " Всегда."), kind), { words: WORDS }));
-    result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge", ...kind }), { words: WORDS }));
-    const got = (await tickets(s)).reverse();
-    expect(got).toHaveLength(2);
-    expect(got[0]).toMatchObject({ on: "card", to: "lead", by: CS, key: "plan" });
-    expect(got[1]).toMatchObject({ on: "card", key: "dodge" });
-    const said = async (id: string) => { const t = await ticketOf(s, id); return [t.text, ...(t.notes ?? []).map((n) => n.text)].join("\n"); };
-    expect(await said(got[0]!.id)).toContain("Документ plan, версия 1");
-    expect(await said(got[0]!.id)).toContain("Документ plan, версия 2");
-    expect(await said(got[0]!.id)).toContain("Смысл секции несёт рисунок?");
-    // вид документа вне фильтра правила — события нет
-    result(await put(s, "draft", page("<p>Срез.</p>", { kind: "view", title: "Срез" })));
-    expect(await tickets(s)).toHaveLength(2);
-
-    const bare = await putFleet([RULE]);
-    expect(result<Stored>(await put(bare, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
-    expect(await tickets(bare)).toEqual([]);
-  });
-
-  // эталон 35 — чьё: замер 6 дек. (112 сверок правила card, 19 из 28 с замечаниями — «не исправлено» на версиях, где менялся только рабочий текст)
-  it("эталон 35 · правило с asks: тикет даёт версия, где секция, ждущая слова, появилась или сменила слова; рабочий текст, закрепление словом и документ без ждущих — события нет; asks вне when: doc — отказ устава", async () => {
-    const s = await putFleet([{ ...CARD, asks: true }]);
-    const said = async () => { const [t] = await tickets(s); const full = await ticketOf(s, t!.id); return [full.text, ...(full.notes ?? []).map((n) => n.text)].join("\n"); };
-    // первая версия с ждущей секцией — тикет
+  // эталон 35 — чьё: замер 6 дек. (112 сверок правила card, 19 из 28 с замечаниями — «не исправлено» на версиях, где менялся только рабочий текст).
+  // Первая версия со ждущей секцией, правка рабочего текста, вид вне списка и автор — в work.test.ts
+  it("эталон 35 · роль с asks будит версия, где секция, ждущая слова, сменила слова или появилась; закрепление словом в той же версии и документ без ждущих — нет", async () => {
+    const s = await fleet({ roles: { ...DEF.roles, check: { ...ROLE, title: "Проверяющий", boards: [], wake: { work: [{ when: "doc", asks: true }] } } } });
+    s.state.sessions.push(session("check@laptop", "site"));
+    const told = () => wakes(s).filter((w) => w.to === "check").map((w) => /Документ (\S+), версия (\d+)/.exec(w.text)!.slice(1).join(" "));
     result(await put(s, "plan", page(el("p1", P1), { work: "Заметка." })));
-    expect(await tickets(s)).toHaveLength(1);
-    expect(await said()).toContain("Документ plan, версия 1");
-    // правка только рабочего текста — события нет
-    expect(result<Stored>(await put(s, "plan", page(el("p1", P1), { work: "Заметка другая." }))).rev).toBe(2);
-    expect(await said()).not.toContain("версия 2");
+    expect(told()).toEqual(["plan 1"]);
     // ждущая секция сменила слова — событие
-    result(await put(s, "plan", page(el("p1", P1 + " Всегда."), { work: "Заметка другая." })));
-    expect(await said()).toContain("Документ plan, версия 3");
+    result(await put(s, "plan", page(el("p1", P1 + " Всегда."), { work: "Заметка." })));
+    expect(told()).toEqual(["plan 2"]);
     // новая ждущая секция — событие
-    result(await put(s, "plan", page([el("p1", P1 + " Всегда."), el("p3", "Откат уворота — 1 с")], { work: "Заметка другая." })));
-    expect(await said()).toContain("Документ plan, версия 4");
+    result(await put(s, "plan", page([el("p1", P1 + " Всегда."), el("p3", "Откат уворота — 1 с")], { work: "Заметка." })));
+    expect(told()).toEqual(["plan 3"]);
     // секции закреплены словом человека в той же версии и документ без частей: ждущих нет — события нет
     result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge" }), { said: { who: YURI, words: WORDS } }));
     result(await put(s, "notes", page("<p>Текст.</p>", { title: "Заметки" })));
-    expect(await tickets(s)).toHaveLength(1);
-
-    const bad = await appliedFleet({ project: "site", posts: { lead: POST }, on: [], kinds: KINDS });
-    bad.file.text = JSON.stringify({ project: "site", posts: { lead: POST }, on: [{ name: "late", when: "done", asks: true, to: "lead" }], kinds: KINDS });
-    bad.file.sha = "c2";
-    const no = await bad.s.ask("factory.apply", { project: "site", repo: "team/roles" });
-    expect(no).toMatchObject({ ok: false, error: "bad_factory" });
-    expect(JSON.stringify(no)).toContain("asks");
+    expect(told()).toEqual([]);
   });
 });
 
@@ -1280,12 +1231,11 @@ describe("скилы из документов: что должна иметь �
     expect(p?.text).not.toContain(WORDS);
   });
 
-  // чьё: код — устав проверяет теги постов по словарю
-  it("пост с тегом вне словаря — ошибка устава bad_factory: posts.<имя>.tags называет тег", async () => {
-    const s = await factoryFleet({ text: JSON.stringify({ project: "site", posts: { lead: { ...POST, tags: ["бой", "чужой"] } }, tags: [{ name: "бой" }] }), sha: "c1" });
-    const r = await s.ask("factory.apply", { project: "site", repo: "team/roles" });
-    expect(r).toMatchObject({ ok: false, error: "bad_factory" });
-    expect(r.why).toContain("posts.lead.tags: тега чужой нет в словаре tags");
+  // чьё: код — определение проверяет теги ролей по словарю
+  it("роль с тегом вне словаря — определение не принято: roles.<имя>.tags называет тег", async () => {
+    const s = await repoFleet({ files: { [FILE]: JSON.stringify({ ...DEF, roles: { lead: { ...ROLE, tags: ["бой", "чужой"] } }, tags: [{ name: "бой" }] }) }, sha: "c1" });
+    const r = await s.ask("workshop.apply", { project: "site" });
+    expect(r).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.lead.tags: тега чужой нет в словаре tags") });
     expect(r.why).not.toContain("тега бой");
   });
 });

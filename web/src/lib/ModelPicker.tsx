@@ -37,7 +37,7 @@ const pinned = (offers: Offer[], pins: string[], o: Offer) => pinnedIds(offers, 
 /** Что показать: подходящие словам, закреплённые — первыми, остальные — по группам в порядке каталога. */
 export function arrange(offers: Offer[], q: string, pins: string[]): { pinned: Offer[]; groups: Array<{ group: string; list: Offer[] }> } {
   // линия Antigravity — одна строка списка: её уровни выбирает «Усилие», а не список моделей
-  const shown = (findModels(q, offers) as Offer[]).filter((o, i, all) => !o.line || all.findIndex((x) => x.key === o.key && x.line?.name === o.line!.name) === i);
+  const shown = findModels(q, offers).filter((o, i, all) => !o.line || all.findIndex((x) => x.key === o.key && x.line?.name === o.line!.name) === i);
 
   const rest = shown.filter((o) => !pinned(offers, pins, o));
   return { pinned: shown.filter((o) => pinned(offers, pins, o)), groups: [...new Set(rest.map((o) => o.group))].map((group) => ({ group, list: rest.filter((o) => o.group === group) })) };

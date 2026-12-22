@@ -21,7 +21,7 @@ export function checkWord(c: OpenCheck, files: "keep" | "point"): { word: string
     case "same": return { word: `${c.dir}: тот же репозиторий без правок${files === "point" && c.branch ? ` — встанет ветка точки ${c.branch}` : ""}.${keep}`, bad: false };
     case "dirty": return { word: `${c.dir}: в папке несохранённые правки (${nFiles(c.files)}) — её файлы останутся как есть.`, bad: false };
     case "shared": return { word: `${c.dir}: в папке работают ${c.sessions.join(", ")} — её файлы останутся как есть.`, bad: false };
-    default: return { word: `${c.dir}: другой репозиторий — сюда поднять нельзя, выберите другую папку.`, bad: true };
+    case "other": return { word: `${c.dir}: другой репозиторий — сюда поднять нельзя, выберите другую папку.`, bad: true };
   }
 }
 
@@ -63,7 +63,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
   const { order: targets, near } = nearFirst(kind === "move" ? online.filter((m) => m !== s.machine) : online, s.project, Object.values(all));
-  const base = s.callsign.split("@")[0]!;
+  const base = s.callsign.split("@")[0];
   const [machine, setMachine] = useState<string | null>(kind === "rollback" ? s.machine : targets.includes(s.machine) && kind !== "move" ? s.machine : targets[0] ?? null);
   const [name, setName] = useState(kind === "copy" ? base + "-copy" : base);
   const [cwd, setCwd] = useState(s.cwd ?? "");
@@ -125,7 +125,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
       {(kind === "copy" || kind === "raise") && <TextInput label="Имя сессии" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} error={badName ? "латиница, цифры, дефис" : undefined} />}
       {kind !== "rollback" && <TextInput label="Папка" className="mono" value={cwd} onChange={(e) => (setCwd(e.currentTarget.value), setCheck(null))} />}
       <ModelPicker field value={doc} onPick={(o) => setDoc({ key: o.key, model: o.model })} face={<span className={doc.model ? undefined : "muted"}>{offerWord(offers, doc.model)}</span>} />
-      <SegmentedControl value={files} onChange={(v) => (setFiles(v as "keep" | "point"), setCheck(null))} data={[{ value: "point", label: "Файлы папки — как в точке" }, { value: "keep", label: "Файлы не трогать" }]} aria-label="Что делать с файлами папки" />
+      <SegmentedControl value={files} onChange={(v) => (setFiles(v), setCheck(null))} data={[{ value: "point", label: "Файлы папки — как в точке" }, { value: "keep", label: "Файлы не трогать" }]} aria-label="Что делать с файлами папки" />
       {said && <Text size="sm" c={said.bad ? "red" : undefined}>{said.word}</Text>}
       {why && <Text size="sm" c="red">{why}</Text>}
       {kind === "move" && <Text size="sm">Разговор продолжится на новой машине; если она не поднимет сессию, прежняя запустит её снова.</Text>}

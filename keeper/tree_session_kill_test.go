@@ -9,8 +9,6 @@ package main
 import (
 	"os"
 	"testing"
-
-	"switchboard/keeper/hold"
 )
 
 // «Убей» снимает и тех потомков, что ушли в свою сессию ОС.
@@ -18,7 +16,7 @@ func TestTreeKillTakesOwnSessionKids(t *testing.T) {
 	h, _, kids := treeStand(t, "child")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'k', nil)
+	writeFrame(o.c, 'k', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода после «убей»")
 	}

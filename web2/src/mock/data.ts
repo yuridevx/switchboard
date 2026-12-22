@@ -1,7 +1,7 @@
 // Содержание мока: проекты, сессии, доски, разговоры. Все имена и события вымышлены.
 import type { Ask, BookNumber, Kind } from "@sb/protocol";
 
-type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string } };
+type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string } };
 type Ticket = { title: string; age: number; gist?: string; ready?: string; holder?: string; urgent?: true; /** ссылка вида =заголовок — на тикет того же проекта */ waits?: string[]; round?: number };
 type Role = { title: string; duties: string; boards?: string[]; wake?: object; size?: number };
 export type House = {
@@ -19,7 +19,7 @@ export const HOUSES: House[] = [
       { name: "shop-code", title: "Кодер: корзина", busy: true, now: "свожу две формы адреса в одну, жду проверку запроса 412" },
       { name: "shop-code-2", title: "Кодер: поиск", busy: true, now: "индекс по артикулу, прогон на копии базы", model: ASTRA },
       { name: "shop-judge", title: "Приёмка: оплата и возвраты", result: "Приняла возвраты: 12 случаев, отобранных до правки, все сошлись с банком.", model: NEON },
-      { name: "shop-design", title: "Дизайн: быстрый заказ", unread: true, result: "Прототип готов: заказ в два нажатия вместо шести. Показала три состояния — пустая корзина, одна карта, оплата не прошла." },
+      { name: "shop-design", title: "Дизайн: быстрый заказ", unread: true, later: ["build", "style"], result: "Прототип готов: заказ в два нажатия вместо шести. Показала три состояния — пустая корзина, одна карта, оплата не прошла." },
       { name: "shop-load", title: "Нагрузка: распродажа", busy: true, now: "третий прогон, 1 800 заказов в минуту" },
     ], crowd: [["shop-probe", 11], ["shop-job-import", 6], ["shop-job-mail", 5]],
     boards: [

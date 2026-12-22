@@ -902,6 +902,27 @@ describe("архив: каталог и хозяин", () => {
     expect(all[0]!.owner).toBe("~yuri@example.com");
   });
 
+  // чьё: тикет pmx6r0757-w516; факт — на флоте 22 дек. у gemv-2@hz-ex44-2 две записи с разными номерами, у astra@hz-ex44-2 пять записей с одним
+  it("точки сессии по её постоянному номеру: все её записи и ни одной чужой с тем же позывным; удаляет хозяин машины; записей нет — не отказ", async () => {
+    const s = stand();
+    const OWN = "s-00000000-0000-4000-8000-00000000000a", WAS = "s-00000000-0000-4000-8000-00000000000b";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const [n, p] of ([{ sid: "own1", point: "p1", serial: OWN }, { sid: "own2", point: "p2", serial: OWN }, { sid: "was", point: "p3", serial: WAS }] as const).entries()) {
+      vi.setSystemTime((n + 1) * 1_000_000);
+      await save(s, p);
+    }
+    const own = await list(s, { serial: OWN });
+    expect([own.sessions.map((x) => x.sid), own.points!.map((p) => p.point)]).toEqual([["own2", "own1"], ["p2", "p1"]]);
+    expect((await list(s, { serial: OWN, machine: "oleg-mac" })).sessions).toEqual([]);
+    for (const bad of [{}, { sid: "own1", serial: OWN }, { serial: OWN, point: "p1" }]) expect(await s.ask("points.delete", bad)).toMatchObject({ ok: false, error: "bad_input" });
+    // Аня достаёт до laptop, но машина Юры
+    expect(await s.ask("points.delete", { serial: OWN }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await list(s)).sessions).toHaveLength(3);
+    expect((await s.ask("points.delete", { serial: OWN })).ok).toBe(true);
+    expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["was"]);
+    expect((await s.ask("points.delete", { serial: OWN })).ok).toBe(true);
+  });
+
   it("удаляет хозяин сессии — владелец её машины — и админ; ожидаемая последняя точка сверяется", async () => {
     const s = stand();
     await save(s, { sid: "s1", point: "p1" });

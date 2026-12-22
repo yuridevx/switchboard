@@ -20,6 +20,6 @@ export function AgentEffort({ effort, model }: { effort: unknown; model?: string
   const { levels } = useEfforts(CLAUDE, model);
   const at = levels.findIndex((l) => l.level === effort);
   if (at < 0) return null;
-  const word = effortWord(levels[at]!.level);
+  const word = effortWord(levels[at].level);
   return <span className="effortmark" role="img" aria-label={`усилие ${word}`} title={`усилие ${word}`}><EffortBars level={at + 1} of={levels.length} /></span>;
 }

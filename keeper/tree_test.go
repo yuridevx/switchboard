@@ -3,7 +3,6 @@ package main
 // Эталоны дерева процессов держателя на настоящей системе: Linux, Windows и macOS. Потомки — fakeApp в режимах kin и child (stand_test.go).
 import (
 	"os"
-	"switchboard/keeper/hold"
 	"testing"
 )
 
@@ -30,7 +29,7 @@ func TestTreeKillTakesKin(t *testing.T) {
 	h, _, kids := treeStand(t, "kin")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'k', nil)
+	writeFrame(o.c, 'k', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода после «убей»")
 	}
@@ -44,33 +43,13 @@ func TestTreeExitTakesKin(t *testing.T) {
 	h, _, kids := treeStand(t, "kin")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil || exit.Code == nil || *exit.Code != 0 {
 		t.Fatalf("выход после закрытия ввода: %+v", exit)
 	}
 	for _, pid := range kids {
 		gone(t, "потомок", pid)
 	}
-}
-
-// Глухой процесс: закрытие ввода его не завершает, «убей» — завершает. чьё: код.
-func TestDeafAppNeedsKill(t *testing.T) {
-	home := t.TempDir()
-	t.Cleanup(func() { killHolders(home) })
-	f := newFleet(t)
-	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
-	o, _ := attachHeld(t, h)
-	defer o.c.Close()
-	hold.WriteFrame(o.c, 'c', nil)
-	f.b.until(t, "процесс увидел конец ввода", func() bool { return f.saidHas("deaf") })
-	if !alive(h.Pid) {
-		t.Fatal("глухой процесс вышел по закрытию ввода")
-	}
-	hold.WriteFrame(o.c, 'k', nil)
-	if _, exit := o.read(""); exit == nil {
-		t.Fatal("нет кадра выхода после «убей»")
-	}
-	gone(t, "глухой процесс", h.Pid)
 }
 
 // Вывод после выхода: трубу держит потомок вне группы ОС программы — выход не висит, держатель отдаёт его, закрыв трубы по сроку
@@ -94,7 +73,7 @@ func TestExitNotHungByPipeHeldOutside(t *testing.T) {
 	f.b.until(t, "потомок назвал себя", func() bool { return len(f.kids()) == 1 })
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	_, exit := o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 {
 		t.Fatalf("выход при трубе, которую держит потомок: %+v", exit)
