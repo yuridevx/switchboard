@@ -17,7 +17,7 @@ import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
-import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
+import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
 
@@ -121,7 +121,8 @@ async function check([title, file, args, env, , laneOf]) {
 const lane = (name) => LIST.filter((c) => c[5] === name);
 const inTurn = async (checks) => { for (const c of checks) await check(c); };
 await inTurn(lane(ALONE));
-await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
+const crowd = (name) => Promise.all(lane(name).map(check));
+await Promise.all([crowd(QUIET).then(() => crowd(HEAVY)), inTurn(lane(NOISY))]);
 
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed - unproven.length} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
