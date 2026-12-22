@@ -10,6 +10,7 @@ import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
 import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { usePages } from "../lib/pages.ts";
+import { right, StackTable } from "../lib/StackTable.tsx";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { TabsPage } from "./Fleet.tsx";
@@ -58,25 +59,20 @@ function Refused() {
   return (
     <Stack gap="sm">
       <TextInput size="xs" w={220} placeholder="Имя запроса" aria-label="Имя запроса" className="mono" value={type} onChange={(e) => setType(e.currentTarget.value)} />
-      <div className="table-wrap">
-        <Table verticalSpacing={5} horizontalSpacing="md" highlightOnHover className="stack">
-          <Table.Thead><Table.Tr><Table.Th>Когда</Table.Th><Table.Th>Запрос</Table.Th><Table.Th>От кого → кому</Table.Th><Table.Th ta="right">Время</Table.Th><Table.Th>Отказ</Table.Th></Table.Tr></Table.Thead>
-          <Table.Tbody>
-            {(rows.data?.rows ?? []).map((r) => (
-              <Fragment key={r.trace + r.at}>
-                <Table.Tr style={{ cursor: "pointer" }} tabIndex={0} aria-expanded={open === r.trace} onClick={() => setOpen(open === r.trace ? null : r.trace)} onKeyDown={(e) => e.key === "Enter" && setOpen(open === r.trace ? null : r.trace)}>
-                  <Table.Td className="muted" style={{ whiteSpace: "nowrap" }} data-l="Когда">{hhmm(r.at)}</Table.Td>
-                  <Table.Td className="mono" fw={500}>{r.type === "report" ? "ошибка на месте" : r.type}</Table.Td>
-                  <Table.Td className="mono" style={{ overflowWrap: "anywhere" }} data-l="От кого → кому">{r.from}{r.to ? ` → ${r.to}` : ""}</Table.Td>
-                  <Table.Td ta="right" style={{ whiteSpace: "nowrap" }} data-l="Время">{r.type === "report" ? "" : ms(r.ms)}</Table.Td>
-                  <Table.Td data-l="Отказ"><Badge color="red">{outcome(r)}</Badge></Table.Td>
-                </Table.Tr>
-                {open === r.trace && <Table.Tr className="full"><Table.Td colSpan={5}><Path r={r} /></Table.Td></Table.Tr>}
-              </Fragment>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </div>
+      <StackTable verticalSpacing={5} highlightOnHover head={["Когда", "Запрос", "От кого → кому", right("Время"), "Отказ"]}>
+        {(rows.data?.rows ?? []).map((r) => (
+          <Fragment key={r.trace + r.at}>
+            <Table.Tr style={{ cursor: "pointer" }} tabIndex={0} aria-expanded={open === r.trace} onClick={() => setOpen(open === r.trace ? null : r.trace)} onKeyDown={(e) => e.key === "Enter" && setOpen(open === r.trace ? null : r.trace)}>
+              <Table.Td className="muted" style={{ whiteSpace: "nowrap" }} data-l="Когда">{hhmm(r.at)}</Table.Td>
+              <Table.Td className="mono" fw={500}>{r.type === "report" ? "ошибка на месте" : r.type}</Table.Td>
+              <Table.Td className="mono" style={{ overflowWrap: "anywhere" }} data-l="От кого → кому">{r.from}{r.to ? ` → ${r.to}` : ""}</Table.Td>
+              <Table.Td ta="right" style={{ whiteSpace: "nowrap" }} data-l="Время">{r.type === "report" ? "" : ms(r.ms)}</Table.Td>
+              <Table.Td data-l="Отказ"><Badge color="red">{outcome(r)}</Badge></Table.Td>
+            </Table.Tr>
+            {open === r.trace && <Table.Tr className="full"><Table.Td colSpan={5}><Path r={r} /></Table.Td></Table.Tr>}
+          </Fragment>
+        ))}
+      </StackTable>
     </Stack>
   );
 }
@@ -250,20 +246,15 @@ export function Analytics() {
         <div className="stat"><b>{d.machines.reduce((n, m) => n + m.rows, 0).toLocaleString("ru")}</b><span>записей разговоров</span></div>
       </div>
       {d.machines.length > 0 && (
-        <div className="table-wrap">
-          <Table verticalSpacing={6} horizontalSpacing="md" className="stack">
-            <Table.Thead><Table.Tr><Table.Th>Машина</Table.Th><Table.Th ta="right">Записей</Table.Th><Table.Th>Последняя запись</Table.Th></Table.Tr></Table.Thead>
-            <Table.Tbody>
-              {d.machines.map((m) => (
-                <Table.Tr key={m.machine}>
-                  <Table.Td>{m.machine}</Table.Td>
-                  <Table.Td ta="right" data-l="Записей">{m.rows.toLocaleString("ru")}</Table.Td>
-                  <Table.Td data-l="Последняя запись">{m.last ? `${day(m.last)} ${hhmm(m.last)} · ${ago(m.last)}` : "—"}</Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </div>
+        <StackTable verticalSpacing={6} head={["Машина", right("Записей"), "Последняя запись"]}>
+          {d.machines.map((m) => (
+            <Table.Tr key={m.machine}>
+              <Table.Td>{m.machine}</Table.Td>
+              <Table.Td ta="right" data-l="Записей">{m.rows.toLocaleString("ru")}</Table.Td>
+              <Table.Td data-l="Последняя запись">{m.last ? `${day(m.last)} ${hhmm(m.last)} · ${ago(m.last)}` : "—"}</Table.Td>
+            </Table.Tr>
+          ))}
+        </StackTable>
       )}
     </Stack>
   );

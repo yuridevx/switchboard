@@ -14,6 +14,7 @@ import { Failed, modelWord, useCall, useWide } from "../common.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
 import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
+import { right, StackTable } from "../lib/StackTable.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
@@ -133,24 +134,19 @@ export const modelCalls = (records: readonly TalkRecord[], upto?: number): Array
 function Calls({ records, upto }: { records: readonly TalkRecord[]; upto?: number }) {
   const go = useNavigate();
   return (
-    <div className="table-wrap" style={{ maxHeight: "60vh", overflowY: "auto" }}>
-      <Table verticalSpacing={4} horizontalSpacing="sm" className="stack">
-        <Table.Thead><Table.Tr><Table.Th>Когда</Table.Th><Table.Th>Модель</Table.Th><Table.Th ta="right">Ввод</Table.Th><Table.Th ta="right">Вывод</Table.Th><Table.Th ta="right">Из кэша</Table.Th><Table.Th ta="right">В кэш</Table.Th><Table.Th /></Table.Tr></Table.Thead>
-        <Table.Tbody>
-          {modelCalls(records, upto).map((x) => (
-            <Table.Tr key={x.seq}>
-              <Table.Td className="muted" style={{ whiteSpace: "nowrap" }}>{day(x.at)}, {hhmm(x.at)}</Table.Td>
-              <Table.Td data-l="Модель" className="mono">{modelWord(x.model)}</Table.Td>
-              <Table.Td data-l="Ввод" ta="right">{kilo(x.usage.in)}</Table.Td>
-              <Table.Td data-l="Вывод" ta="right">{kilo(x.usage.out)}</Table.Td>
-              <Table.Td data-l="Из кэша" ta="right">{kilo(x.usage.cached ?? 0)}</Table.Td>
-              <Table.Td data-l="В кэш" ta="right">{kilo(x.usage.written ?? 0)}</Table.Td>
-              <Table.Td ta="right"><Button size="compact-xs" variant="subtle" onClick={() => go(`/settings/proxy?talk=${encodeURIComponent(x.talk)}&seq=${x.seq}`)}>Правила</Button></Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </div>
+    <StackTable verticalSpacing={4} horizontalSpacing="sm" wrap={{ maxHeight: "60vh", overflowY: "auto" }} head={["Когда", "Модель", ...["Ввод", "Вывод", "Из кэша", "В кэш"].map(right), ""]}>
+      {modelCalls(records, upto).map((x) => (
+        <Table.Tr key={x.seq}>
+          <Table.Td className="muted" style={{ whiteSpace: "nowrap" }}>{day(x.at)}, {hhmm(x.at)}</Table.Td>
+          <Table.Td data-l="Модель" className="mono">{modelWord(x.model)}</Table.Td>
+          <Table.Td data-l="Ввод" ta="right">{kilo(x.usage.in)}</Table.Td>
+          <Table.Td data-l="Вывод" ta="right">{kilo(x.usage.out)}</Table.Td>
+          <Table.Td data-l="Из кэша" ta="right">{kilo(x.usage.cached ?? 0)}</Table.Td>
+          <Table.Td data-l="В кэш" ta="right">{kilo(x.usage.written ?? 0)}</Table.Td>
+          <Table.Td ta="right"><Button size="compact-xs" variant="subtle" onClick={() => go(`/settings/proxy?talk=${encodeURIComponent(x.talk)}&seq=${x.seq}`)}>Правила</Button></Table.Td>
+        </Table.Tr>
+      ))}
+    </StackTable>
   );
 }
 

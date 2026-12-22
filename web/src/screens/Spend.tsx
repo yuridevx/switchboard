@@ -5,6 +5,7 @@ import { Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/co
 import { useState } from "react";
 import { Failed, modelWord, personWord, useCall, useWide } from "../common.tsx";
 import { day, kilo, num } from "../lib/time.ts";
+import { right, StackTable } from "../lib/StackTable.tsx";
 
 const BY = [["model", "Модели"], ["account", "Аккаунты"], ["machine", "Машины"], ["session", "Сессии"], ["person", "Люди"], ["project", "Проекты"]] as const;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -64,19 +65,14 @@ export function Spend() {
             <div className="card">
               <BarChart h={wide ? 240 : 180} data={data} dataKey="day" type="stacked" series={series} tickLine="none" gridAxis="y" withTooltip withLegend={split} valueFormatter={money} yAxisLabel={wide ? "$ в день" : undefined} />
             </div>
-            <div className="table-wrap">
-              <Table verticalSpacing={6} horizontalSpacing="md" className="stack">
-                <Table.Thead><Table.Tr><Table.Th>{BY.find(([v]) => v === by)![1]}</Table.Th><Table.Th ta="right">Расход</Table.Th><Table.Th ta="right">Вызовы</Table.Th><Table.Th ta="right">Ввод</Table.Th><Table.Th ta="right">Ответ</Table.Th><Table.Th ta="right">Из кэша</Table.Th></Table.Tr></Table.Thead>
-                <Table.Tbody>
-                  {(cut.data?.rows ?? []).map((r) => (
-                    <Table.Tr key={r.key}>
-                      <Table.Td className={by === "session" || by === "machine" ? "mono" : undefined} fw={500}>{word(r.key)}</Table.Td>
-                      <Table.Td ta="right" data-l="Расход">${num(Math.round((r.cost ?? 0) * 100) / 100)}</Table.Td><Table.Td ta="right" data-l="Вызовы">{num(r.calls)}</Table.Td><Table.Td ta="right" data-l="Ввод">{kilo(r.input)}</Table.Td><Table.Td ta="right" data-l="Ответ">{kilo(r.output)}</Table.Td><Table.Td ta="right" data-l="Из кэша">{kilo(r.cacheRead)}</Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </div>
+            <StackTable verticalSpacing={6} head={[BY.find(([v]) => v === by)![1], ...["Расход", "Вызовы", "Ввод", "Ответ", "Из кэша"].map(right)]}>
+              {(cut.data?.rows ?? []).map((r) => (
+                <Table.Tr key={r.key}>
+                  <Table.Td className={by === "session" || by === "machine" ? "mono" : undefined} fw={500}>{word(r.key)}</Table.Td>
+                  <Table.Td ta="right" data-l="Расход">${num(Math.round((r.cost ?? 0) * 100) / 100)}</Table.Td><Table.Td ta="right" data-l="Вызовы">{num(r.calls)}</Table.Td><Table.Td ta="right" data-l="Ввод">{kilo(r.input)}</Table.Td><Table.Td ta="right" data-l="Ответ">{kilo(r.output)}</Table.Td><Table.Td ta="right" data-l="Из кэша">{kilo(r.cacheRead)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </StackTable>
           </Stack>
         )}
       </div>
