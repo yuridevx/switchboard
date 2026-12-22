@@ -1,0 +1,53 @@
+# Выкладка второй страницы (web2/): свой Worker sb2-web2 на workers.dev, за ним — службы тестового флота. Прода у неё нет.
+# От выкладки флота (deploy.yml) не зависит и её не трогает: своя работа, своя очередь, своя метка не нужна — страница на адресе
+# сверяется со сборкой этого коммита. Код проверен до слияния (ci.yml, часть web2).
+name: deploy-web2
+on:
+  push:
+    branches: [main]
+    paths: ["web2/**", "protocol/**", "package-lock.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web2:
+    # всегда с main: выкладок из веток нет
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # версия устаивается до 10 мин (tools/deploy/settle.mjs)
+    timeout-minutes: 15
+    concurrency:
+      group: web2
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: |
+            node_modules
+            */node_modules
+          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+        if: steps.deps.outputs.cache-hit != 'true'
+      - name: настройки флота
+        env:
+          SB2_BASE: ${{ secrets.SB2_TEST_BASE }}
+          SB2_PASS: ${{ secrets.SB2_TEST_PASS }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node tools/deploy/settings.mjs test ci
+      - name: сборка страницы
+        working-directory: web2
+        env:
+          VITE_FLEET: origin
+        run: npx vite build
+      - name: выкладка
+        run: node tools/deploy/wrangler.mjs web2 deploy
+      - name: страница, запрос и сокет на адресе
+        run: node tools/deploy/web2.mjs test ci
