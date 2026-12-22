@@ -168,6 +168,34 @@ describe("запас Fable: остаток обычных моделей на а
   });
 });
 
+// чьё: слово владельца 22 дек. («после ресета резерв фейбл неправильно считается») — провайдер обнулил неделю за 48 ч до срока, час сброса прежний
+describe("запас Fable после сброса недели посреди цикла", () => {
+  /** Неделя на часах T0: потрачено week, до срока 48 ч; последний раз нетронутой её видели ago часов назад. */
+  const again = (week: number, ago: number, fable = 0) => {
+    const a = record({ week, hours: 48, fable, keep: true });
+    a.limits.seven_day!.zero = T0 - ago * HOUR;
+    return a;
+  };
+  it("неделя обнулена только что — запас целого окна Fable половина недели; через сутки — четверть; к сроку — ноль", () => {
+    const a = again(0, 0);
+    expect(reserve(a, "other", T0)).toBeCloseTo(0.5);
+    expect(channelRemainder(a, "other", T0)).toBeCloseTo(0.5);
+    expect(reserve(a, "other", T0 + 24 * HOUR)).toBeCloseTo(0.25);
+    expect(reserve(a, "other", T0 + 48 * HOUR - 1)).toBeCloseTo(0);
+  });
+
+  it("час нуля прошлой недели длину не меняет: запас тот же, что без него", () => {
+    expect(reserve(again(0.2, 140), "other", T0)).toBeCloseTo(reserve(record({ week: 0.2, hours: 48, fable: 0, keep: true }), "other", T0));
+  });
+
+  it("остаток недели целиком под запасом: час «закрыт до» — по той же длине траты, и в этот час аккаунт открыт", () => {
+    // неделя обнулена сутки назад, длина траты 72 ч, остаток 20 %: запас станет им за 72 × 0,2 ÷ 0,5 = 28,8 ч до срока
+    const a = again(0.8, 24), opens = T0 + (48 - 28.8) * HOUR;
+    expect(fact(a, "other", T0)).toMatchObject({ kept: true, until: expect.closeTo(opens, -1) });
+    expect([open(a, "other", opens - 60_000), open(a, "other", opens + 60_000)]).toEqual([false, true]);
+  });
+});
+
 describe("горячий аккаунт: пять часов идут быстрее времени", () => {
   // решение совета «Ресурсы и план» (пункт 5): час «остынет в» = начало окна + потрачено × длина черты
   it("от окна прошло два часа из пяти: потрачено 60 % — горяч ещё час; потрачено 30 % — остыл, поля нет", () => {
