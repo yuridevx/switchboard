@@ -8,7 +8,7 @@
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают. Оба источника разом — только у
 // адреса docs-<проект>, пока часть проекта лежит в службе документов: её страницы — в списке, страницы записей — из git.
 import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -285,7 +285,7 @@ async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }
 const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
 let drawnAs: Promise<string> | undefined;
 const drawing = (): Promise<string> =>
-  (drawnAs ??= crypto.subtle.digest("SHA-256", new TextEncoder().encode(recordPage(PROBE, "probe").html + KIT_LINE)).then((h) => [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("")));
+  (drawnAs ??= sha256hex(recordPage(PROBE, "probe").html + KIT_LINE).then((h) => h.slice(0, 16)));
 /** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
  *  отпечаток не той формы — undefined: файл читается заново. */
 function known(asked: string | null, draw: string): string | undefined {

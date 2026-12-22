@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
+import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -51,7 +51,7 @@ export function toolsWithin(budget: number | undefined): ReturnType<typeof tools
  *  Список — функция кода сборки: отпечаток полного списка считается один раз на исполнитель. Предел называет клиент, поэтому
  *  отпечатков укороченного списка помнится один — последнего предела: чисел у клиентов флота одно, а чужое число памяти не копит.
  *  Зовётся только после сверки пропуска. */
-const digest = (list: unknown) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(list))).then((d) => [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+const digest = (list: unknown) => sha256hex(JSON.stringify(list)).then((h) => h.slice(0, 16));
 let whole: { bytes: number; print: Promise<string> } | undefined;
 let cut: { budget: number; print: Promise<string> } | undefined;
 export function toolsPrint(budget: number | undefined): Promise<string> {
