@@ -63,6 +63,14 @@ await check(async (t) => {
     await s.idle();
     return mark;
   };
+  /** Суть перед сменой написала прежняя модель: на просьбу ответила она, и до отметки перехода. Слово факта доходит и дословной записью — кто писал
+   *  суть, видно только здесь (дев-флот 22 дек.: просьба доставалась новой модели, а ячейки были зелёными). */
+  const gisted = async (s) => {
+    const all = await s.records(), i = all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "gist"), next = all.slice(i + 1);
+    const out = next.find((r) => r.kind === "out"), mark = next.find((r) => r.kind === "mark" && r.what === "open");
+    if (i < 0) throw new Failed("прежнюю модель о сути не просили");
+    if (!mark || !out || out.seq > mark.seq || out.harness !== mark.was) throw new Failed(`суть написала не прежняя модель: ответил ${out?.harness ?? "никто"} · отметка ${short(mark)}`);
+  };
   /** Ход новой модели после смены: ответила она, кончила обычно; word — чего ждать в ответе. */
   const recall = async (s, name, word = fact(name), ask = RECALL(name)) => {
     const got = await s.turn(ask), out = got.records.findLast((r) => r.kind === "out");
@@ -95,6 +103,7 @@ await check(async (t) => {
     await t.step("помнит факт", async () => {
       const mark = await move(s);
       if (mark.talk !== talk || mark.was !== from || mark.harness !== to) throw new Failed(`отметка: ${short(mark)}`);
+      await gisted(s);
       const out = await recall(s, "main");
       // разговор флота один, места записей подряд, вложение записью не становится
       const all = await s.records();
@@ -189,6 +198,7 @@ await check(async (t) => {
       if (records.findLast((y) => y.kind === "out")?.harness !== from) throw new Failed("ход довела не прежняя модель");
       await t.wait("смена встала после хода", async () => (await opened(x)).length === 1);
       await x.idle();
+      await gisted(x);
       await recall(x, "mid");
       return "ход довела прежняя, следующий — новая";
     });
@@ -204,6 +214,7 @@ await check(async (t) => {
       if (waits) await t.wait("фоновая команда дошла до конца", async () => (await written(x, out)).includes("done"));
       await t.wait("смена встала", async () => (await opened(x)).length === 1);
       await x.idle();
+      await gisted(x);
       await recall(x, "bg");
       // ворота открыты до хода новой модели, команда смотрит на них пять раз в секунду: живая к концу хода своё написала
       if (!(await written(x, out)).includes("done")) throw new Failed("фоновую команду смена оборвала");
@@ -216,6 +227,7 @@ await check(async (t) => {
       const x = await open("long");
       for (let n = 1; n <= 5; n++) await x.turn(`Данные, часть ${n}. Прочти и ответь: принято.\n${Array.from({ length: LONG / 5 / 40 }, (_, i) => `строка ${n}.${i}: груз стоит на складе ${i % 17}`.padEnd(39, ".")).join("\n")}`);
       await move(x);
+      await gisted(x);
       await recall(x, "long");
       return `факт из начала разговора в ${LONG / 1000} тысяч знаков назван`;
     });
