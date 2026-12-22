@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, type Store, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -759,10 +759,10 @@ export class Session {
   }
 
   /** Вид разговора — вложением в очередь ввода: модель возьмёт его с первым сообщением. room — окно модели: знаков в виде не больше, чем в нём
-   *  токенов. */
+   *  токенов, и не больше, чем донесёт харнес. */
   private show(past: TalkRecord[], room?: number): void {
     const { rec } = this;
-    const v = transcript(past, room, (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0);
+    const v = transcript(past, Math.min(room ?? ROOM, this.engine.room ?? Infinity), (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0);
     if (v.text) this.input(v.text, { attach: HISTORY });
     else rec.view = undefined;
     if (rec.open && !v.gist && v.of) rec.open = { ...rec.open, carried: { records: v.records, of: v.of } };

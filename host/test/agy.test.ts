@@ -1207,6 +1207,18 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toEqual([]);
   });
 
+  // чьё: проба на дев-флоте 22 дек. (agy 1.6.1) — ответ хука длиннее 1 МиБ agy выбрасывает целиком: модель не видела ни строки, и об этом молчали
+  it("вложения не влезают в ответ хука agy: он остаётся в пределе, что не влезло — названо в журнале", async () => {
+    const { agy, hook, s } = await pointed({});
+    s.input("память ".repeat(12_000), { attach: "memory" });
+    s.input(Array.from({ length: 30_000 }, (_, i) => `строка ${i} «прошлого»`).join("\n"), { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const reply = await hook({ hookEventName: "PreInvocation", invocationNum: 0 }), size = Buffer.byteLength(JSON.stringify(reply));
+    expect([size < 1_048_576, JSON.stringify(reply).includes("память память")]).toEqual([true, true]);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toMatchObject([{ level: "warn", why: expect.stringContaining("модель их не увидит") }]);
+  });
+
   // чьё: проба 22 дек. (agy 1.6.1) — от сообщения системы длиннее 49 тыс. байт модель видит только начало
   it("текст точки длиннее сообщения системы agy — несколькими сообщениями, целиком", async () => {
     const text = "строка оглавления\n".repeat(4_000);
