@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PARTS } from "../gate/packages.mjs";
-import { matrix, selected, WHOLE } from "./changed.mjs";
+import { MAIN, matrix, selected } from "./changed.mjs";
 
 const of = (...files) => selected(files);
 
@@ -38,9 +38,9 @@ test("тесты и стенд части — только она сама: в �
   assert.ok(of("protocol/testing/index.ts").parts.includes("host"));
 });
 
-test("общее для пакетов — всё без macOS; запуск проверки, ci.yml и незнакомый файл — всё целиком", () => {
-  for (const f of ["package.json", "package-lock.json", "tsconfig.base.json"]) assert.deepEqual(of(f), { ...WHOLE, macos: false }, f);
-  for (const f of ["tools/test/run.mjs", ".github/workflows/ci.yml", ".gitattributes", "нечто/новое.ts", "tools/new/x.mjs"]) assert.deepEqual(of("docs/a.md", f), WHOLE, f);
+test("общее для пакетов, запуск проверки, ci.yml и незнакомый файл — все части и коробка; macOS зовут только код Keeper и эталон кадров", () => {
+  for (const f of ["package.json", "package-lock.json", "tsconfig.base.json", "tools/test/run.mjs", ".github/workflows/ci.yml", ".gitattributes", "нечто/новое.ts", "tools/new/x.mjs"]) assert.deepEqual(of("docs/a.md", f), MAIN, f);
+  assert.deepEqual(of("package.json", "keeper/go.mod"), { ...MAIN, macos: true });
 });
 
 test("матрица: часть на Linux, зависящая от системы — ещё и на Windows", () => {

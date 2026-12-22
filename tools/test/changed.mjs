@@ -1,6 +1,8 @@
 // Что гонять запросу на слияние — по изменённым файлам: части проверки, коробка, Keeper на macOS. Зовёт работа «изменённое» (ci.yml).
 //   node tools/test/changed.mjs <основа>  запрос: только тронутое с основы
-//   node tools/test/changed.mjs           push в main: всё — прогон main мог пропустить прежние слияния, и судить по одному последнему нельзя
+//   node tools/test/changed.mjs           push в main: все части и коробка — прогон main мог пропустить прежние слияния, и судить по одному
+//     последнему нельзя
+// Keeper на macOS идёт только у запроса, который тронул его код или эталон кадров: раннера там ждут до 20 минут, а порой не дают вовсе.
 // Кто от кого зависит — из package.json пакетов (tools/gate/packages.mjs). Файл, которого правила не знают, — всё целиком: пропустить нужное хуже,
 // чем прогнать лишнее. Часть tools идёт всегда: правило импортов читает весь код, эталоны инструментов — договор и Keeper.
 // Ставить пакеты до запуска не нужно.
@@ -16,8 +18,6 @@ const WINDOWS = ["host", "proxy", "keeper", "memory"];
 const BOX = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "keeper"], BOX_TOOLS = /^tools\/(box|fleet|build|deploy|dev\.mjs)(\/|$)/;
 /** Ни одна часть этого не читает, кроме tools. */
 const QUIET = /^(docs\/|\.claude\/|(STATUS|CLAUDE)\.md$|\.gitignore$|tools\/(gate|cost|send|talk-import|telegram)\/)/;
-/** Общее для пакетов: гонится всё, кроме macOS, — Keeper пакетов не берёт. */
-const SHARED = /^(package\.json|package-lock\.json|tsconfig\.base\.json)$/;
 /** Тесты и стенд части: в сборку не идут и другим частям не видны. */
 const OWN = /^[^/]+\/(test|stand|shots)\/|\.test\.\w+$/;
 
@@ -38,9 +38,8 @@ export function selected(files) {
   for (const f of files) {
     const top = f.split("/")[0];
     if (QUIET.test(f)) continue;
-    if (SHARED.test(f)) all = true;
-    else if (BOX_TOOLS.test(f)) box = true;
-    else if (top === "tools" || !PARTS.includes(top)) all = macos = true;
+    if (BOX_TOOLS.test(f)) box = true;
+    else if (top === "tools" || !PARTS.includes(top)) all = true;
     else if (OWN.test(f)) {
       parts.add(top);
       if (top === "keeper") macos = true;
@@ -57,8 +56,8 @@ export function selected(files) {
   return { parts: all ? PARTS : PARTS.filter((p) => parts.has(p)), box: all || box, macos };
 }
 
-/** Проверка целиком. */
-export const WHOLE = { parts: PARTS, box: true, macos: true };
+/** Проверка main: все части и коробка. */
+export const MAIN = { parts: PARTS, box: true, macos: false };
 
 /** Строки матрицы CI: каждая часть на Linux, зависящая от системы — ещё и на Windows. */
 export const matrix = (parts) => [...parts.map((part) => ({ part, os: "ubuntu-latest" })), ...parts.filter((p) => WINDOWS.includes(p)).map((part) => ({ part, os: "windows-latest" }))];
@@ -66,7 +65,7 @@ export const matrix = (parts) => [...parts.map((part) => ({ part, os: "ubuntu-la
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const base = process.argv[2];
   // переименование — два пути: часть, из которой файл ушёл, тронута тоже
-  const { parts, box, macos } = base ? selected(execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"], { encoding: "utf8" }).split("\0").filter(Boolean)) : WHOLE;
+  const { parts, box, macos } = base ? selected(execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, "HEAD"], { encoding: "utf8" }).split("\0").filter(Boolean)) : MAIN;
   const rows = matrix(parts);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `parts=${JSON.stringify(rows)}\nbox=${box}\nkeeper-macos=${macos}\n`);
   const idle = PARTS.filter((p) => !parts.includes(p));
