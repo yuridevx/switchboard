@@ -47,6 +47,8 @@ describe("точки, папка, подъём", () => {
     const doc = { ...s, key: "claude", model: "claude-fable-5-2" };
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-fable-5-2" }).spec).toEqual({ name: "site-copy" });
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({ name: "site-copy", key: "claude", model: "claude-opus-5-5" });
+    // откат — та же сессия: модель при нём не называется, даже выбранная
+    expect(raiseInput("rollback", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({});
     expect(stepsOf("rollback", s, "laptop", true)[0]).toBe("Остановить site@laptop");
     expect(stepsOf("rollback", s, "laptop", false).length).toBe(2);
     expect(stepsOf("move", s, "server", true).length).toBe(3);

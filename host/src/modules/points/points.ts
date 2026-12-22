@@ -379,17 +379,20 @@ export function make(): Module {
   /** Откат на месте, копия точки или прежняя сессия этой машины, которую уже убрали (same). */
   async function bringUp(got: Got, { spec: given, same, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "mkdir" | "number" | "title" | "parent"> & { same: boolean }, ctx: Ctx) {
     const sid = got.session.sid;
-    const here = host.sessions().find((s) => s.info.sessionId === sid)
+    const there = host.sessions().find((s) => s.info.sessionId === sid)
       // точка прежнего разговора этой сессии — до очистки или прошлого отката: он больше ничей, и сессия возвращается к нему
       ?? host.sessions().find((s) => s.info.old.includes(sid) && s.harness === host.harness(got.session.spec?.key) && (!given.name || given.name === sessionName(s.callsign)));
-    // сессия этого разговора харнеса стоит на этой машине: память точки легла бы поверх её памяти. Под своим именем это откат на месте;
-    // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
-    if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
+    // сессия этого разговора харнеса стоит на этой машине. Под своим именем это откат на месте; под другим — копия рядом с ней: память точки
+    // легла бы поверх её памяти, поэтому копия памяти не берёт — прошлое до места точки даёт ей запуск
+    const beside = !!there && !!given.name && given.name !== sessionName(there.callsign), here = beside ? undefined : there;
+    if (beside && !got.point.talk) throw new Refusal("no_history", `${there.callsign} стоит на этой машине, и память точки легла бы поверх её памяти, а места в разговоре флота у точки нет: копию откройте на другой машине`);
+    const extra = here ? Object.entries(given).filter(([k, v]) => k !== "name" && v !== undefined).map(([k]) => k) : [];
+    if (extra.length) throw new Refusal("bad_input", `откат ведёт ту же сессию: ${extra.join(", ")} при нём не меняют — session.update после отката`);
     if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
-    // своей памяти копия не берёт, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
+    // не берёт её копия и тогда, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
     // до места точки даст запуск — из разговора, который называет отметка «открыт». Откат на месте ведёт тот же харнес — та же сессия
     const foreign = !here && other(got, given), rows = await rowsOf(got);
-    const bare = !here && (foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory));
+    const bare = !here && (beside || foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory));
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
