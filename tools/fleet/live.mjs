@@ -5,7 +5,8 @@
 //   SB2_ONLY="смена модели" node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
 // Новая функция добавляет свою проверку строкой в list.mjs — и та идёт на каждом слиянии в коробке.
 // Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
-// Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел.
+// Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел;
+// «ключ/модель» чужого провайдера — SB2_FOREIGN.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
 // не красит, её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
 import { spawn } from "node:child_process";
@@ -47,7 +48,7 @@ const [shard, shards] = (process.env.SB2_SHARD ?? "1/1").split("/").map(Number);
 const pairs = (process.env.SB2_SWITCH ?? "").split(" ").filter(Boolean);
 // install — служба ОС ставится на этом компьютере: только раннер CI (SB2_INSTALL=1)
 const lacking = (what) => (what === "install" ? process.env.SB2_INSTALL !== "1" : lacks(what));
-const LIST = select(rows({ fleet, device, machine, second, pairs, bigMb: process.env.SB2_BIG_MB }), { place, shard, shards, only, lacks: lacking, all: process.env.SB2_ALL === "1" });
+const LIST = select(rows({ fleet, device, machine, second, pairs, foreign: process.env.SB2_FOREIGN, bigMb: process.env.SB2_BIG_MB }), { place, shard, shards, only, lacks: lacking, all: process.env.SB2_ALL === "1" });
 if (only && !LIST.length) throw new Error(`в списке нет проверки «${only}» — или у этого флота нет того, что ей нужно`);
 
 // журнал шагов: строка общей формы на каждый шаг — в файл SB2_STEPS; работа CI сохраняет его при прогоне, читает tools/test/history.mjs
