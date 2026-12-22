@@ -11,6 +11,7 @@ import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { dueOf, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
+import { StackTable } from "../../lib/StackTable.tsx";
 import { useFleet } from "../../store/fleet.ts";
 
 /** Что изменит закрепление пачкой: по каждой выбранной машине — было и станет. build null — снять закрепление, машина вернётся к сборке флота. */
@@ -144,66 +145,53 @@ export function Releases() {
               </>
             )}
           </Group>
-          <div className="table-wrap">
-            <Table verticalSpacing={8} horizontalSpacing="md" className="stack">
-              <Table.Thead><Table.Tr>
-                <Table.Th w={36}>{admin && <Checkbox aria-label="Выбрать все машины" checked={shown.length > 0 && shown.every((m) => picked.includes(m.name))} indeterminate={picked.length > 0 && !shown.every((m) => picked.includes(m.name))} onChange={(e) => setPicked(e.currentTarget.checked ? shown.map((m) => m.name) : [])} />}</Table.Th>
-                <Table.Th>Машина</Table.Th><Table.Th>Host</Table.Th><Table.Th>Keeper</Table.Th><Table.Th>Состояние</Table.Th><Table.Th />
-              </Table.Tr></Table.Thead>
-              <Table.Tbody>
-                {shown.map((m) => {
-                  const k = keepers[m.name];
-                  const target = dueOf(b.data, m.name);
-                  const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
-                  return (
-                    <Table.Tr key={m.name}>
-                      <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
-                      <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text></Table.Td>
-                      <Table.Td data-l="Host">{m.kind === "scripts" ? "—" : k?.host.build ?? m.build ?? "—"}{pins[m.name] !== undefined && <Badge ml={6} size="xs" variant="light" color="orange">закреплена на {pins[m.name]}</Badge>}</Table.Td>
-                      <Table.Td data-l="Keeper">{k?.build ?? "—"}</Table.Td>
-                      <Table.Td data-l="Состояние"><Group gap={6} wrap="nowrap" align="start" justify="flex-end" style={{ justifyContent: "inherit" }}><span className={`lamp ${s.lamp}`} /><Text size="sm" c={s.lamp === "failed" ? "red" : undefined} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.word}</Text></Group></Table.Td>
-                      <Table.Td ta="right">
-                        <Group gap={6} justify="flex-end" wrap="wrap">
-                          {m.online && m.kind !== "scripts" && mine(m) && <Button size="compact-xs" variant={k?.host.state === "failed" ? "filled" : "subtle"} onClick={() => restart(m)}>Перезапустить Host</Button>}
-                          {admin && pins[m.name] !== undefined && <Button size="compact-xs" variant="default" onClick={() => deploy(null, m.name)}>Снять закрепление</Button>}
-                        </Group>
-                      </Table.Td>
-                    </Table.Tr>
-                  );
-                })}
-              </Table.Tbody>
-            </Table>
-          </div>
+          <StackTable verticalSpacing={8} head={[{ w: 36, children: admin && <Checkbox aria-label="Выбрать все машины" checked={shown.length > 0 && shown.every((m) => picked.includes(m.name))} indeterminate={picked.length > 0 && !shown.every((m) => picked.includes(m.name))} onChange={(e) => setPicked(e.currentTarget.checked ? shown.map((m) => m.name) : [])} /> }, "Машина", "Host", "Keeper", "Состояние", ""]}>
+            {shown.map((m) => {
+              const k = keepers[m.name];
+              const target = dueOf(b.data, m.name);
+              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
+              return (
+                <Table.Tr key={m.name}>
+                  <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
+                  <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text></Table.Td>
+                  <Table.Td data-l="Host">{m.kind === "scripts" ? "—" : k?.host.build ?? m.build ?? "—"}{pins[m.name] !== undefined && <Badge ml={6} size="xs" variant="light" color="orange">закреплена на {pins[m.name]}</Badge>}</Table.Td>
+                  <Table.Td data-l="Keeper">{k?.build ?? "—"}</Table.Td>
+                  <Table.Td data-l="Состояние"><Group gap={6} wrap="nowrap" align="start" justify="flex-end" style={{ justifyContent: "inherit" }}><span className={`lamp ${s.lamp}`} /><Text size="sm" c={s.lamp === "failed" ? "red" : undefined} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.word}</Text></Group></Table.Td>
+                  <Table.Td ta="right">
+                    <Group gap={6} justify="flex-end" wrap="wrap">
+                      {m.online && m.kind !== "scripts" && mine(m) && <Button size="compact-xs" variant={k?.host.state === "failed" ? "filled" : "subtle"} onClick={() => restart(m)}>Перезапустить Host</Button>}
+                      {admin && pins[m.name] !== undefined && <Button size="compact-xs" variant="default" onClick={() => deploy(null, m.name)}>Снять закрепление</Button>}
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+          </StackTable>
         </>
       ) : (
-        <div className="table-wrap">
-          <Table verticalSpacing={8} horizontalSpacing="md" className="stack">
-            <Table.Thead><Table.Tr><Table.Th>Сборка</Table.Th><Table.Th>Собрана</Table.Th><Table.Th>Где стоит</Table.Th><Table.Th /></Table.Tr></Table.Thead>
-            <Table.Tbody>
-              {builds.map((x) => {
-                const on = all.filter((m) => standsOn(m) === x.build);
-                return (
-                  <Table.Tr key={x.build}>
-                    <Table.Td data-l="Сборка"><Text fw={x.build === stable ? 700 : 400} span>{x.build}</Text> <Text size="xs" className="mono muted" span>{x.commit}</Text></Table.Td>
-                    <Table.Td data-l="Собрана" className="muted">{day(x.at)}, {hhmm(x.at)}</Table.Td>
-                    <Table.Td data-l="Где стоит" className="mono" style={{ overflowWrap: "anywhere" }}>{on.map((m) => m.name).join(", ")}</Table.Td>
-                    <Table.Td ta="right">
-                      <Group gap={6} justify="flex-end" wrap="wrap">
-                        {x.build === stable ? <Badge color="teal">на флоте</Badge> : admin && <Button size="compact-xs" variant={x.build > (stable ?? 0) ? "filled" : "default"} onClick={() => deploy(x.build)}>{x.build > (stable ?? 0) ? "Назначить флоту" : "Откатить флот сюда"}</Button>}
-                        {admin && (
-                          <Menu withinPortal position="bottom-end">
-                            <Menu.Target><Button size="compact-xs" variant="subtle">Закрепить машину</Button></Menu.Target>
-                            <Menu.Dropdown>{all.map((m) => <Menu.Item key={m.name} className="mono" onClick={() => deploy(x.build, m.name)}>{m.name}</Menu.Item>)}</Menu.Dropdown>
-                          </Menu>
-                        )}
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                );
-              })}
-            </Table.Tbody>
-          </Table>
-        </div>
+        <StackTable verticalSpacing={8} head={["Сборка", "Собрана", "Где стоит", ""]}>
+          {builds.map((x) => {
+            const on = all.filter((m) => standsOn(m) === x.build);
+            return (
+              <Table.Tr key={x.build}>
+                <Table.Td data-l="Сборка"><Text fw={x.build === stable ? 700 : 400} span>{x.build}</Text> <Text size="xs" className="mono muted" span>{x.commit}</Text></Table.Td>
+                <Table.Td data-l="Собрана" className="muted">{day(x.at)}, {hhmm(x.at)}</Table.Td>
+                <Table.Td data-l="Где стоит" className="mono" style={{ overflowWrap: "anywhere" }}>{on.map((m) => m.name).join(", ")}</Table.Td>
+                <Table.Td ta="right">
+                  <Group gap={6} justify="flex-end" wrap="wrap">
+                    {x.build === stable ? <Badge color="teal">на флоте</Badge> : admin && <Button size="compact-xs" variant={x.build > (stable ?? 0) ? "filled" : "default"} onClick={() => deploy(x.build)}>{x.build > (stable ?? 0) ? "Назначить флоту" : "Откатить флот сюда"}</Button>}
+                    {admin && (
+                      <Menu withinPortal position="bottom-end">
+                        <Menu.Target><Button size="compact-xs" variant="subtle">Закрепить машину</Button></Menu.Target>
+                        <Menu.Dropdown>{all.map((m) => <Menu.Item key={m.name} className="mono" onClick={() => deploy(x.build, m.name)}>{m.name}</Menu.Item>)}</Menu.Dropdown>
+                      </Menu>
+                    )}
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+            );
+          })}
+        </StackTable>
       )}
     </Stack>
   );

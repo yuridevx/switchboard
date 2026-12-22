@@ -7,6 +7,7 @@ import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
+import { StackTable } from "../../lib/StackTable.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
@@ -29,24 +30,20 @@ export function Passes() {
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>
       <p className="sect">{title}</p>
-      <div className="table-wrap">
-        <Table verticalSpacing={7} horizontalSpacing="md" className="stack">
-          <Table.Tbody>
-            {rows.map((p) => (
-              <Table.Tr key={p.kid}>
-                <Table.Td className="mono">
-                  <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameIn(p.addr)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
-                </Table.Td>
-                <Table.Td data-l="Чьё">{personWord(p.person)}</Table.Td>
-                <Table.Td data-l="Пригласил" className="muted">{byWord(p.by)}</Table.Td>
-                <Table.Td data-l="Последний раз" className="muted">{p.wait ? "приглашение не принято" : p.online ? "на связи" : p.seen ? ago(p.seen) : "—"}</Table.Td>
-                <Table.Td data-l="Номер" className="mono muted">{p.kid}</Table.Td>
-                <Table.Td ta="right"><Button size="compact-xs" variant="subtle" color="red" onClick={() => drop(p)}>Отозвать</Button></Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </div>
+      <StackTable verticalSpacing={7}>
+        {rows.map((p) => (
+          <Table.Tr key={p.kid}>
+            <Table.Td className="mono">
+              <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameIn(p.addr)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
+            </Table.Td>
+            <Table.Td data-l="Чьё">{personWord(p.person)}</Table.Td>
+            <Table.Td data-l="Пригласил" className="muted">{byWord(p.by)}</Table.Td>
+            <Table.Td data-l="Последний раз" className="muted">{p.wait ? "приглашение не принято" : p.online ? "на связи" : p.seen ? ago(p.seen) : "—"}</Table.Td>
+            <Table.Td data-l="Номер" className="mono muted">{p.kid}</Table.Td>
+            <Table.Td ta="right"><Button size="compact-xs" variant="subtle" color="red" onClick={() => drop(p)}>Отозвать</Button></Table.Td>
+          </Table.Tr>
+        ))}
+      </StackTable>
     </div>
   );
   const pick = (k: string) => (setKind(k), setName(k === "program" ? "ci" : k));
