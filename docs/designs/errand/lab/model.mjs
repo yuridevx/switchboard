@@ -4,18 +4,18 @@
 const S = Number(process.argv[2] ?? 3), E = Number(process.argv[3] ?? 2), BOARD = 9, NONE = 8;
 const BUSY = 0, IDLE = 1, OFF = 2, HUMAN = 3;
 function run(rule) {
-  // поручение: [держатель, поручившая, срок, ссылки-маска, сказано]; нет поручения — null
+  // поручение: [держатель, поручившая, срок, ссылки-маска, сказано, ступень]; нет поручения — null
   const key = (s) => JSON.stringify(s);
   const open = (s) => s.e.flatMap((e, i) => (e ? [i] : []));
   const copy = (s) => ({ w: [...s.w], e: s.e.map((x) => x && [...x]) });
   const alive = (s, i) => i < S && s.w[i] !== OFF;
   const wake = (s, i) => { if (i < S && s.w[i] !== OFF) s.w[i] = BUSY; };
-  const close = (s, k) => { s.e[k] = null; for (const i of open(s)) if (s.e[i][3] & (1 << k)) { s.e[i][3] &= ~(1 << k); wake(s, s.e[i][0]); } };
+  const close = (s, k) => { s.e[k] = null; for (const i of open(s)) if (s.e[i][3] & (1 << k)) { s.e[i][3] &= ~(1 << k); s.e[i][5] = 0; wake(s, s.e[i][0]); } };
   const ring = (s, self, to) => { const seen = new Set(), walk = (n) => n === self || (!seen.has(n) && (seen.add(n), !!s.e[n] && s.e.some((_, m) => s.e[n][3] & (1 << m) && walk(m)))); return walk(to); };
   const decided = (s, i) => { if (rule.reset) for (const k of open(s)) if (s.e[k][0] === i) s.e[k][4] = 0; };
-  const hand = (s, k, to) => { const e = s.e[k]; e[0] = to; e[2] = 0; e[4] = 0; wake(s, to); };
+  const hand = (s, k, to) => { const e = s.e[k]; e[0] = to; e[2] = 0; e[4] = 0; e[5] = 0; wake(s, to); };
   // вернуть: поручившей; её нет или сама не решила — на доску: дальше обычный тикет, ссылки остаются
-  const back = (s, k) => { const e = s.e[k]; if (e[1] !== NONE && e[1] !== e[0] && alive(s, e[1])) hand(s, k, e[1]); else { e[0] = BOARD; e[1] = NONE; e[2] = 0; e[4] = 0; } };
+  const back = (s, k) => { const e = s.e[k]; if (e[1] !== NONE && e[1] !== e[0] && alive(s, e[1])) hand(s, k, e[1]); else { e[0] = BOARD; e[1] = NONE; e[2] = 0; e[4] = 0; e[5] = 0; } };
   const bad = { lost: 0 };
   function agent(s, i) {
     const out = [], go = (f) => { const t = copy(s); f(t); out.push(t); };
@@ -25,7 +25,7 @@ function run(rule) {
     go((t) => (t.w[i] = IDLE)); // прерван или ошибка: конца хода не было
     const slot = s.e.indexOf(null);
     for (let j = 0; j < S; j++) if (j !== i && alive(s, j) && s.w[j] !== HUMAN) {
-      if (slot >= 0) go((t) => { t.e[slot] = [j, i, 0, 0, 0]; wake(t, j); });
+      if (slot >= 0) go((t) => { t.e[slot] = [j, i, 0, 0, 0, 0]; wake(t, j); });
       for (const k of open(s)) if (s.e[k][0] === i && s.e[k][1] !== NONE) go((t) => { decided(t, i); hand(t, k, j); });
     }
     for (const k of open(s)) {
@@ -33,9 +33,9 @@ function run(rule) {
       if (s.e[k][0] !== i) continue;
       if (s.e[k][1] !== NONE) go((t) => { decided(t, i); back(t, k); });
       else go((t) => close(t, k)); // обычный тикет закрыт фактом
-      go((t) => { decided(t, i); t.e[k][2] = 1; });
+      go((t) => { decided(t, i); t.e[k][2] = 1; t.e[k][5] = 0; });
     }
-    for (const k of open(s)) if (s.e[k][0] === BOARD) go((t) => (t.e[k][0] = i)); // взяла с доски
+    for (const k of open(s)) if (s.e[k][0] === BOARD) go((t) => (t.e[k][0] = i, t.e[k][5] = 0)); // взяла с доски
     // конец хода
     go((t) => {
       t.w[i] = IDLE;
@@ -58,9 +58,12 @@ function run(rule) {
       const [h, a, term, links] = s.e[k];
       if (term) { const t = copy(s); t.e[k][2] = 0; wake(t, h); out.push(t); continue; }
       if (links || !rule.stand) continue;
-      if (h === BOARD) { out.push("told"); continue; }
-      const t = copy(s), to = [h, a].find((x) => x < S && (s.w[x] === IDLE || s.w[x] === BUSY));
-      if (to === undefined) out.push("told"); else { wake(t, to); out.push(t); }
+      // очередь: держатель → поручившая → хозяин доски (в модели — человек). Каждому один раз на движение; кто не работает, пропущен
+      const t = copy(s), line = h === BOARD ? [] : [h, a].filter((x, i, l) => x < S && l.indexOf(x) === i);
+      let at = t.e[k][5];
+      while (at < line.length && s.w[line[at]] !== IDLE && s.w[line[at]] !== BUSY) at++;
+      if (at >= line.length) { out.push("told"); continue; }
+      t.e[k][5] = at + 1; wake(t, line[at]); out.push(t);
     }
     return out;
   }
