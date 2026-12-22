@@ -13,6 +13,7 @@ import { Moved, useDraft } from "../../lib/draft.tsx";
 import { day, hhmm } from "../../lib/time.ts";
 import { nudge } from "../../lib/Sortable.tsx";
 import { reorder } from "../../lib/work.ts";
+import { diffLines } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 type Rule = ProxyRule;
@@ -40,24 +41,6 @@ export function callParts(records: readonly TalkRecord[], call: OutRecord, last 
       : r.kind === "tool" ? { word: "Инструмент", scope: "tool_result" as const, text: r.text } : undefined;
     return part?.text.trim() ? [{ id: "r" + r.seq, word: `${part.word} · ${r.seq}`, scope: part.scope, text: part.text }] : [];
   }).slice(-last);
-}
-
-/** Разница построчно: что правила убрали и что поставили. Одинаковые строки идут как есть. */
-export function lineDiff(before: string, after: string): Array<{ kind: "same" | "del" | "add"; text: string }> {
-  const a = before.split("\n"), b = after.split("\n");
-  // длина общей подпоследовательности строк
-  const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-  const out: Array<{ kind: "same" | "del" | "add"; text: string }> = [];
-  let i = 0, j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i] }); i++; j++; }
-    else if (lcs[i + 1][j] >= lcs[i][j + 1]) out.push({ kind: "del", text: a[i++] });
-    else out.push({ kind: "add", text: b[j++] });
-  }
-  while (i < a.length) out.push({ kind: "del", text: a[i++] });
-  while (j < b.length) out.push({ kind: "add", text: b[j++] });
-  return out;
 }
 
 /** Вызов модели из архива в адресе: talk=<разговор>&seq=<место записи ответа> — записи разговора до него встают в проверку правил. */
@@ -200,7 +183,7 @@ export function ProxyRules() {
           <>
             <Text size="sm" fw={500}>{tested.after === probe ? "Правила ничего не изменили" : "Модель увидит"}</Text>
             <div className="codebox diff" role="group" aria-label="Что изменили правила">
-              {lineDiff(probe, tested.after).map((l, i) => <div key={i} className={l.kind}>{l.kind === "del" ? "− " : l.kind === "add" ? "+ " : "  "}{l.text || " "}</div>)}
+              {diffLines(probe, tested.after, Number.MAX_SAFE_INTEGER).map((l, i) => l.k !== "fold" && <div key={i} className={l.k}>{l.k === "old" ? "− " : l.k === "new" ? "+ " : "  "}{l.text || " "}</div>)}
             </div>
           </>
         )}
