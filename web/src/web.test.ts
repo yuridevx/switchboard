@@ -5,7 +5,7 @@ import { nPoints, nTools } from "./lib/time.ts";
 import { toolLook } from "./chat/tools.ts";
 import { done, type Ev, peer, reply, researchTurn, say, seated, siteTurn, text } from "./mock/convo.ts";
 import { createMock } from "./mock/fleet.ts";
-import { applyFrame, emptyPicture, isMine, waitsYou, type Picture } from "./store/fleet.ts";
+import { applyFrame, emptyPicture, groupOf, isMine, waitsYou, type Picture } from "./store/fleet.ts";
 
 const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
@@ -35,15 +35,19 @@ describe("свёртка разговора", () => {
     const v = feed(
       peer("lead@laptop", "Найди вызовы", T, "task"),
       peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
-      peer(".factory", "Диск занят на 91%", T, "ticket", { ticket: "site-9", on: "disk", key: "c:" }),
-      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7" }),
+      peer(".workshop", "— новый на доске", T, "wake"),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
     expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
-    // тикет, заведённый событием правила входа: в шапке — номер и имя правила
-    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-9 · disk" });
-    // тикет от службы «Фабрика»: номер — в шапке карточки
-    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7", text: "Проверь срезы" });
+    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".workshop", kind: "wake", text: "— новый на доске" });
+  });
+  // чьё: приёмка удаления фабрики 22 дек. — в истории остались входящие вида ticket с полями ticket, on, key
+  it("прежняя запись вида ticket — обычное входящее от службы: текст цел, соседние строки на месте", () => {
+    const v = feed({ kind: "in", id: "old-1", from: ".factory", text: "Тикет site-7: место кончается", at: T, tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } } as never, peer("lead@laptop", "Найди вызовы", T, "task"));
+    expect(v.rows).toHaveLength(2);
+    expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".factory", text: "Тикет site-7: место кончается" });
+    expect(v.rows[0]).not.toHaveProperty("ref");
+    expect(v.rows[1]).toMatchObject({ kind: "task", text: "Найди вызовы" });
   });
   // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
   it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {
@@ -98,16 +102,20 @@ describe("картина флота", () => {
   it("снимок заменяет картину; изменение правит строку; null убирает сессию", async () => {
     const p = await snap();
     expect(Object.keys(p.machines)).toEqual(["laptop", "server", "anya-pc", "hub", "mac", "base2"]);
-    const next = applyFrame(p, { type: "roster.delta", rev: p.rev + 1, sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
+    const next = applyFrame(p, { type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
     expect(next.sessions["site@laptop"]).toMatchObject({ state: "idle", title: "Шапка сайта на узких экранах" });
     expect(next.sessions["docs@laptop"]).toBeUndefined();
-    expect(next.rev).toBe(p.rev + 1);
   });
   it("лампа «ждут вас»: горит, пока есть вопрос или непрочитанное; без них гаснет", async () => {
     const p = await snap();
     expect(waitsYou(p)).toBe(true);
     const calm = Object.fromEntries(Object.entries(p.sessions).map(([k, s]) => [k, { ...s, ask: null, unread: [] }]));
     expect(waitsYou({ ...p, sessions: calm as never })).toBe(false);
+    // вопрос дочери родителю: ждут не этого человека — лампа не горит, сессия стоит в «Работают»
+    const daughter = { ...p.sessions["docs@laptop"]!, state: "waiting", unread: [], ask: { id: "q", kind: "question", text: "?", at: 1, to: "lead@laptop" } } as never as (typeof p.sessions)[string];
+    const me = p.you!.person;
+    expect(waitsYou({ ...p, sessions: { ...calm, [daughter.callsign]: daughter } as never })).toBe(false);
+    expect([groupOf(daughter, me), groupOf({ ...daughter, ask: { ...daughter.ask!, to: me } }, me)]).toEqual(["run", "wait"]);
   });
   it("моя сессия: открыл я или сессия, которую открыл я", async () => {
     const p = await snap();

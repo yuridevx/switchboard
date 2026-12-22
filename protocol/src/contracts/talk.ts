@@ -1,15 +1,16 @@
 // Запись разговора: единственная форма разговора сессии для всех читателей флота — страницы, истории, других сессий, расхода.
 // Харнес (Claude Code, agy) знает только его движок в Host: движок переводит события харнеса в записи, ядро Host ставит записи место в разговоре.
 import { Callsign, request, z } from "../define.ts";
+import { isHuman } from "../frame.ts";
 
 /** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
- *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика»; wake — побудка работника
+ *  result, question и news называет машина отправителя запросом notice; wake — побудка работника
  *  роли от службы «Мастерская». У инструмента message поля вида нет. */
-export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket", "wake"]);
+export const Kind = z.enum(["task", "message", "result", "question", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
-/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
- *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */
-export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), on: z.string().optional() });
+/** Тег входящего от флота: вид и номер вопроса, которым оно вызвано. Собирает тег только модуль разговора — видом из Kind; у записи прежних
+ *  сборок вид бывает и снятым (ticket): история её не теряет, поэтому схема записи берёт любое слово. */
+export const Tag = z.object({ kind: z.string(), ask: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -33,8 +34,9 @@ export const OutPart = z.discriminatedUnion("t", [
 ]);
 export type OutPart = z.infer<typeof OutPart>;
 
-/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер. */
-export const Usage = z.object({ in: z.number(), out: z.number(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
+/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
+ *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл. */
+export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
 export type Usage = z.infer<typeof Usage>;
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
@@ -62,7 +64,7 @@ export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.
 export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
   denied: z.literal(true).optional(), why: z.string().optional(),
-}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
+}).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
@@ -98,6 +100,21 @@ export type OutRecord = z.infer<typeof OutRecord>;
 export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
+
+/** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
+ *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
+ *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */
+export function wordOf(r: TalkRecord): { who: string; words: string; id?: string } | null {
+  if (r.under) return null;
+  if (r.kind === "in") return isHuman(r.from) ? { who: r.from, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
+  if (r.kind !== "mark" || r.what !== "answer" || !isHuman(r.by)) return null;
+  const q = r.asked.q as { kind?: string; text?: string; input?: { questions?: { question?: string }[] } }, given = r.asked.answer as { answers?: Record<string, string> } | string | string[] | undefined;
+  if (q?.kind !== "question" || given === "cancelled") return null;
+  const flat = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : undefined;
+  const asked = q.input?.questions?.map((x) => x.question ?? "") ?? [q.text ?? ""];
+  const words = asked.flatMap((x) => { const a = flat ?? (given as { answers?: Record<string, string> } | undefined)?.answers?.[x]; return a ? [`${x} → ${a}`] : []; });
+  return words.length ? { who: r.by, words: words.join("\n"), id: r.id } : null;
+}
 
 /** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
@@ -155,8 +172,6 @@ export function visible<T extends { seq: number; kind: string; what?: string; up
 /** Беда сессии — строка журнала машины о ней уровня warn или error, кто бы её ни написал: ядро, модуль или таблица бед движка.
  *  msg — имя строки журнала, why — причина словами машины: страница рисует её как есть и своих слов о бедах не держит. */
 const TroubleShape = { level: z.enum(["warn", "error"]), msg: z.string(), why: z.string().optional(), at: z.number() };
-export const Trouble = z.object(TroubleShape);
-export type Trouble = z.infer<typeof Trouble>;
 
 /** Чем кончилась фоновая работа или субагент. gone — работы больше нет, итога харнес не назвал. */
 export const TASK_ENDS = ["done", "failed", "stopped", "gone"] as const;

@@ -8,7 +8,7 @@ import { build, preview } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
-const out = path.join(web, "..", "docs", "ux", "shots");
+const out = path.join(here, "out");
 fs.mkdirSync(out, { recursive: true });
 const port = Number(process.env.SHOTS_PORT ?? 4826);
 const dist = process.env.SHOTS_DIST ?? "dist";
@@ -29,7 +29,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
     page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
     try {
-      await page.goto(`${base}#/factory/arena/boards`);
+      await page.goto(`${base}#/workshop/arena/boards`);
       const board = page.locator('[data-board="problems"]');
       await board.locator('[data-pile="wait"] [data-ticket]').first().waitFor();
       const piles = await board.locator(".wtiles").evaluateAll((gs) => gs.map((g) => `${g.getAttribute("aria-label")} ${g.querySelectorAll("[data-ticket]").length}`));
@@ -45,7 +45,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       // нажатие на ждущий тикет открывает его страницу; назад — доски на месте
       if (size === "wide") { await free.click(); gestures.mouse++; } else { await free.tap(); gestures.touch++; }
       await page.locator(".wticket").waitFor({ timeout: 4000 });
-      check(page.url().endsWith("/factory/arena/t/arena-w59"), `${tag}: нажатие не открыло страницу тикета`);
+      check(page.url().endsWith("/workshop/arena/t/arena-w59"), `${tag}: нажатие не открыло страницу тикета`);
       await page.goBack();
       await board.locator('.wtiles[data-pile="wait"]').waitFor({ timeout: 4000 });
     } catch (e) {

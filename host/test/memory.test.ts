@@ -44,7 +44,11 @@ const write = (file: string) => ({ tool_name: "Write", tool_input: { file_path: 
 /** Причина, с которой точка «перед инструментом» запретила действие; нет её — действие идёт. */
 const denied = async (p: FakeProc, input: Record<string, unknown>) => (await p.point("PreToolUse", input)).deny;
 const trail = () => st!.journal().filter((l) => l.msg === "memory");
-const settingsOf = (cs: string) => (st!.sdk.last(cs)!.options as { settings?: Record<string, unknown> }).settings;
+/** Настройки запуска, которые назвали модули: просьбу о пересказе размышления движок ставит каждому процессу сам. */
+const settingsOf = (cs: string) => {
+  const { showThinkingSummaries: _, ...own } = (st!.sdk.last(cs)!.options as { settings: Record<string, unknown> }).settings;
+  return own;
+};
 
 describe("память флота: один старт, запись по модели", () => {
   // эталон 1 — чьё: код — папку встроенной памяти ставит хозяин кусочков; на модель старт не смотрит
@@ -54,7 +58,7 @@ describe("память флота: один старт, запись по мод
     await open("weak", HAIKU, [GAME]);
     const part = (cs: string) => {
       const o = st!.sdk.last(cs)!.options as Record<string, any>;
-      return { settings: o.settings, plugins: o.plugins, dirs: o.additionalDirectories, hooks: st!.proc(cs).hookEvents };
+      return { settings: settingsOf(cs), plugins: o.plugins, dirs: o.additionalDirectories, hooks: st!.proc(cs).hookEvents };
     };
     expect(part("strong@laptop").settings).toEqual({ autoMemoryDirectory: memory });
     expect(part("weak@laptop")).toEqual(part("strong@laptop"));
@@ -64,7 +68,7 @@ describe("память флота: один старт, запись по мод
   it("словарь проекта не ответил замку: запись сильной модели закрыта, причина — «список пишущих не получен», файл прежний", async () => {
     const { memory } = await fleet();
     st!.services.handlers["work.dictionary"] = () => { throw new Error("работа проекта молчит"); };
-    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
     const { proc } = await st!.open("site", { key: "claude", model: OPUS, pieces: [GAME], project: "site" });
     const fresh = join(memory, "new-note.md");
     expect(await denied(proc, write(fresh))).toContain("список пишущих память не получен");
@@ -213,7 +217,7 @@ describe("память флота: дочерняя берёт кусочки р
     await until(() => st!.kernel.sessions.get("kid@laptop")?.state === "idle", "дочерняя готова");
     expect(st!.kernel.sessions.get("kid@laptop")!.rec.spec.pieces).toEqual([]);
     const o = st!.sdk.last("kid@laptop")!.options as Record<string, unknown>;
-    expect(o.settings).toEqual({ autoMemoryEnabled: false });
+    expect(settingsOf("kid@laptop")).toEqual({ autoMemoryEnabled: false });
     expect(o.plugins).toBeUndefined();
   });
 });

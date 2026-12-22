@@ -7,7 +7,7 @@ import { build, preview } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
-const out = path.join(web, "..", "docs", "ux", "shots");
+const out = path.join(here, "out");
 const only = process.argv[2] ?? "";
 fs.mkdirSync(out, { recursive: true });
 
@@ -101,17 +101,10 @@ const SHOTS = [
   ["fleet-login", "/fleet/accounts", async (p) => { await p.getByRole("button", { name: "Войти", exact: true }).first().click(); await p.getByText("Получить ссылку входа").click(); }, "wide"],
   ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
-  ["factory", "/factory/infra"],
-  ["factory-lines", "/factory/sb"],
-  ["factory-line", "/factory/sb/line/host/core"],
-  ["factory-sparse", "/factory/research"],
-  ["factory-backlog", "/factory/infra/backlog"],
-  ["factory-inputs", "/factory/infra/inputs"],
-  ["factory-map", "/factory/infra/map"],
-  ["factory-map-stage", "/factory/infra/map", async (p) => void (await p.locator('[data-node="stage:code/build"]').click())],
-  ["factory-ticket", "/factory/infra/t/infra-41"],
-  ["factory-ticket-stop", "/factory/infra/t/infra-39"],
-  ["factory-new", "/factory/infra/new"],
+  ["workshop", "/workshop/arena"],
+  ["workshop-setup", "/workshop/arena/setup"],
+  ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  ["workshop-bare", "/workshop/sb"],
   ["observe", "/observe/refused"],
   ["observe-failed", "/observe/refused", async (p) => { await p.locator("tbody tr").first().click({ force: true }); }],
   ["observe-series", "/observe/series", async (p) => { await p.waitForTimeout(900); }],

@@ -6,13 +6,13 @@ import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
 import { log, logTo, outbound } from "./env.ts";
 import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, journal, archive, book, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, memory, obs, prefs, reach, rewrite, site, sites, strategy, telegram, work, workshop } from "./modules/index.ts";
+import { analytics, journal, archive, book, builds, clock, ticks, docs, docsPage, files, github, githubHook, hook, hooks, keys, ledger, mcp, memory, obs, prefs, reach, rewrite, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy, rewrite, workshop, book, work, memory];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, hooks, sites, docs, strategy, rewrite, workshop, book, memory];
 const handlers = handlersOf(MODULES);
 
 // Строки warn и error журнала служб с именем флота — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
@@ -50,7 +50,7 @@ export async function serve(req: Request, env: Env, exec: ExecutionContext, deps
     const invite = new URL(req.url).searchParams.get("invite");
     const res = await env.ASSETS.fetch(new Request(new URL("/manifest.webmanifest", req.url)));
     if (!invite || !res.ok) return res;
-    const manifest = (await res.json()) as Record<string, unknown>;
+    const manifest = await res.json<Record<string, unknown>>();
     return new Response(JSON.stringify({ ...manifest, start_url: "/i?invite=" + encodeURIComponent(invite) }), { headers: { "content-type": "application/manifest+json", "cache-control": "no-store" } });
   }
   if (pathname === "/i" && env.ASSETS) {
@@ -118,7 +118,7 @@ const QUEUES: Record<string, (batch: MessageBatch<never>, env: Env) => Promise<v
   "sb2-clock": ticks, "sb2-clock-prod": ticks,
   "sb2-log": logLines, "sb2-log-prod": logLines,
 };
-export function queued(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+export function queued(batch: MessageBatch, env: Env): Promise<void> {
   const to = QUEUES[batch.queue];
   if (!to) throw new Error("у очереди " + batch.queue + " нет получателя");
   return to(batch as MessageBatch<never>, env);

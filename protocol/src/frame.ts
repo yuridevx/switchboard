@@ -164,6 +164,9 @@ export function personOf(a: string): string | null {
   return k === "person" || k === "device" ? a.slice(a.indexOf("~")) : null;
 }
 
+/** Адрес человека: он сам или его устройство. */
+export const isHuman = (a: unknown): a is string => typeof a === "string" && personOf(a) !== null;
+
 export const sessionName = (callsign: string): string => callsign.slice(0, callsign.indexOf("@"));
 export const machineAddr = (machine: string): string => "@" + machine;
 export const keeperAddr = (machine: string): string => ".keeper@" + machine;
@@ -184,10 +187,11 @@ export function parsePass(key: unknown): Pass | null {
 
 export const formatPass = (p: Pass): string => `${p.fleet}:${p.kid}:${p.secret}`;
 
-export async function sha256hex(text: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+/** Байты текстом: шестнадцатерично и base64url без дополнения. */
+export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+export const b64url = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const sha256 = async (data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? new TextEncoder().encode(data) : data));
+export const sha256hex = async (data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<string> => hex(await sha256(data));
 
 /** Кто пришёл — ответ объекта флота на пропуск. */
 export type Who = {

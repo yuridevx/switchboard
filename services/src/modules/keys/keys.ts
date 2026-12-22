@@ -4,12 +4,11 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { event } from "../work/contract.ts";
-import { catalogBy } from "../workshop/contract.ts";
+import { catalogBy, serviceEvent } from "../workshop/contract.ts";
 
 const NAME = "keys";
 const SCHEMA = [
@@ -19,12 +18,14 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта, одни на флот: что последней увидела любая машина; over — окно выбрано, а аккаунт отвечает сверх него (LimitWindow.over).
   "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
-  // час последнего ответа, назвавшего окно нетронутым (LimitWindow.zero): от него считается запас Fable
+  // час, когда окно стало нетронутым (LimitWindow.zero): от него считается запас Fable
   "CREATE TABLE IF NOT EXISTS zeros (name TEXT NOT NULL, win TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // записи подписки ресурса, все по порядку: действующая лежит в настройках ресурса, здесь — и она, и прежние: прошлые платежи на плане
   "CREATE TABLE IF NOT EXISTS subs (name TEXT NOT NULL, start TEXT NOT NULL, at INTEGER NOT NULL, sub TEXT NOT NULL, PRIMARY KEY (name, start, at))",
+  // платежи аккаунтов Claude, записанные часом: за день — один, правка часа в тот же день заменяет прежний; суммы у такого платежа нет
+  "CREATE TABLE IF NOT EXISTS pays (name TEXT NOT NULL, day TEXT NOT NULL, at INTEGER NOT NULL, tier TEXT NOT NULL, PRIMARY KEY (name, day))",
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
@@ -292,8 +293,7 @@ function extras(s: Stored) {
 const kindOf = (provider: string): AccountKind | undefined => (isAccount(provider) ? provider : undefined);
 /** Каналы аккаунта — по его виду: не записан — по счёту. */
 const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
-/** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
-const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
+const isOff = (s: Stored) => accountOff({ kind: kindOf(s.provider), channels: optsOf(s).channels });
 /** Адрес прокси из записи человека: годность судит правило договора (socksAddress) — то же, по которому машина соединяется.
  *  Значение в отказ не идёт: в нём пароль. */
 function proxyOf(name: string, value: string): string {
@@ -398,6 +398,18 @@ export async function subsOn(env: Env, fleet: string, from: string, to: string):
   return out;
 }
 
+/** Платёж аккаунта Claude, записанный часом, — в историю платежей. */
+export async function addPay(env: Env, fleet: string, name: string, pay: PlanStep): Promise<void> {
+  await db(env, fleet).run("INSERT OR REPLACE INTO pays (name, day, at, tier) VALUES (?, ?, ?, ?)", name, new Date(pay.at).toISOString().slice(0, 10), pay.at, pay.tier);
+}
+/** Платежи, записанные часом на отрезке from — to (мс), по имени ресурса. */
+export async function paysOn(env: Env, fleet: string, from: number, to: number): Promise<Map<string, PlanStep[]>> {
+  const rows = await db(env, fleet).all<{ name: string } & PlanStep>("SELECT name, at, tier FROM pays WHERE at >= ? AND at < ? ORDER BY at", from, to);
+  const out = new Map<string, PlanStep[]>();
+  for (const { name, ...pay } of rows) out.set(name, [...(out.get(name) ?? []), pay]);
+  return out;
+}
+
 /** «Оплачено до» аккаунта Claude — в записи ресурса рядом с записью подписки: переезжает с ним при переименовании. Срок есть только у аккаунта
  *  Claude: цикл «платёж и кенсел» — его. Машинам — кадр, если запись сменилась. */
 export async function setPaid(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, paid: number): Promise<void> {
@@ -423,7 +435,11 @@ export async function setTier(env: Env, fleet: string, w: Pick<Outside, "platfor
   if ((was ?? null) === tier) return;
   await d.batch([
     ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(tier ? { tier } : {}) } satisfies Opts)],
-    ...(was && tier ? [["UPDATE windows SET used = 0, over = 0, at = ? WHERE name = ?", Date.now(), name] satisfies Op] : []),
+    // счётчик у каждого тарифа свой: и окна, и час, от которого тратится запас Fable, у нового тарифа начинаются сейчас
+    ...(was && tier ? [
+      ["UPDATE windows SET used = 0, over = 0, at = ? WHERE name = ?", Date.now(), name] satisfies Op,
+      ["INSERT INTO zeros (name, win, at) SELECT name, win, at FROM windows WHERE name = ? ON CONFLICT (name, win) DO UPDATE SET at = excluded.at", name] satisfies Op,
+    ] : []),
   ]);
   await told({ platform: w.platform, fleet });
 }
@@ -441,9 +457,11 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE windows SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE zeros SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE subs SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE pays SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -714,6 +732,7 @@ export const keys: Module = {
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
         ["DELETE FROM subs WHERE name = ?", i.name],
+        ["DELETE FROM pays WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);
@@ -778,9 +797,11 @@ export const keys: Module = {
       if (limits.length) await d.batch([...limits.map((l): Op => [
         "INSERT INTO windows (name, win, used, resets, at, over) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at, over = excluded.over WHERE excluded.at >= windows.at",
         i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
-      ]), ...limits.filter((l) => l.used === 0).map((l): Op => [
-        "INSERT INTO zeros (name, win, at) VALUES (?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET at = excluded.at WHERE excluded.at >= zeros.at", i.name, l.name, l.at,
-      ])]);
+      ]), ...limits.filter((l) => l.used === 0).map((l): Op => {
+        // нетронутым окно стало сейчас, если до этого из него тратили или оно было прошлым; простой на нуле час не двигает — запас тает и у простаивающего
+        const w = was.find((x) => x.win === l.name), began = !!w && l.at >= w.at && (w.used > 0 || (w.resets ?? 0) !== (l.resets ?? 0));
+        return [`INSERT INTO zeros (name, win, at) VALUES (?, ?, ?) ON CONFLICT (name, win) DO ${began ? "UPDATE SET at = excluded.at" : "NOTHING"}`, i.name, l.name, l.at];
+      })]);
       // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
       if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
       const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;
@@ -803,8 +824,8 @@ export const keys: Module = {
       if (died) {
         const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`}`;
         ctx.log.error("account.token", { module: NAME, account: i.name, word: "bad_token", why });
-        // проекта у сессии нет или правила у проекта нет — событие уже в журнале словом
-        if (i.dead!.project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, rule: MACHINE_RULES.account, subject: `account/${i.name}`, key: i.name, text: why, by: ctx.who.addr, trace: ctx.trace })
+        // проекта у сессии нет или доски событий у проекта нет — событие уже в журнале словом
+        if (i.dead!.project) await serviceEvent(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, key: `account/${i.name}`, text: why, by: ctx.who.addr, trace: ctx.trace })
           .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: i.name, project: i.dead!.project, ...errFields(e) }));
       }
       return ladder(d);

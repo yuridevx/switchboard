@@ -40,7 +40,6 @@ describe("раскладка папки памяти", () => {
     expect(layout("sites/board/index.html")).toEqual({ kind: "site", name: "board", file: "index.html", page: true });
     expect(layout("sites/board/img/a.png")).toEqual({ kind: "site", name: "board", file: "img/a.png", page: false });
     expect(layout("CLAUDE.md")).toEqual({ kind: "instructions" });
-    expect(layout("factory.json")).toEqual({ kind: "definition" });
     expect(layout("workshop.json")).toEqual({ kind: "definition" });
     expect(["README.md", "memory/pic.png", "memory/fight/CLAUDE.txt", "skills/SKILL.md", "docs/a.md"].map((p) => layout(p).kind)).toEqual(["other", "other", "other", "other", "other"]);
   });
@@ -445,6 +444,11 @@ describe("замечания к странице сайта (чьё: код — 
     expect(got[0]!.text).toContain("«services/src/page.ts», «doc_put»");
     expect(of(block("a", `<svg viewBox="0 0 360 200"><g data-tip="Источник: services/src/page.ts, вызов doc_put > 3 раз."><text>удар</text></g></svg>`))).toEqual([]);
   });
+
+  // чьё: факт 22 дек. 2026 — слово в 65 тысяч знаков проверялось 1,8 с, страница в 512 КБ из одного слова — больше 5 минут: разбор шёл заново с каждой буквы
+  test("слово в 200 тысяч знаков проверяется сразу: предел теста — 2 с", () => {
+    expect(of(block("a", `<p>${"x".repeat(200_000)}</p>`)).map((n) => n.sign)).toEqual(["текст"]);
+  }, 2_000);
 
   test("проверка записи судит тронутые страницы сайта: замечание несёт путь страницы; чистая страница и не страница замечаний не дают, страницу вне папки сайтов проверка сайта не судит — ей замечание «раскладка» (site-notes «сайт выложен, в ответе — адрес и замечания»)", () => {
     const bad = PAGE(block("a", "<table><tr><td>а</td></tr></table>"));

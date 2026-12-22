@@ -3,11 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CALL_MS, Refusal } from "@sb/protocol";
-
-/** Сводка git в строке точки. snap — коммит пакета: правки поверх commit или неотправленный commit. */
-export type Summary = { state: "clean" | "dirty"; files: number; unpushed: number; url?: string; branch?: string; commit: string; snap?: string };
-export type Folder = { folder: "nogit" | "empty" | "other" | "same" | "dirty" | "shared"; files: number; branch: string | null; sessions: string[] };
+import { CALL_MS, type OpenCheck, type PointGit, Refusal } from "@sb/protocol";
 
 export const BUNDLE = "git.bundle";
 const REF = "refs/points/snap";
@@ -21,14 +17,14 @@ const changed = async (cwd: string) => (await git(cwd, ["status", "--porcelain"]
 const repoKey = (url: string) => url.replace(/\.git$/, "");
 
 /** Сводка папки и пакет, если в ней есть то, чего нет на remote; папка не под git — ничего. */
-export async function snapshot(cwd: string): Promise<{ summary: Summary; bundle?: Buffer } | undefined> {
+export async function snapshot(cwd: string): Promise<{ summary: PointGit; bundle?: Buffer } | undefined> {
   const commit = await quiet(cwd, ["rev-parse", "HEAD"]);
   if (!commit) return undefined;
   const files = await changed(cwd);
   const unpushed = Number(await git(cwd, ["rev-list", "--count", "HEAD", "--not", "--remotes"]));
   const url = await quiet(cwd, ["remote", "get-url", "origin"]);
   const branch = await quiet(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
-  const summary: Summary = { state: files ? "dirty" : "clean", files, unpushed, ...(url === null ? {} : { url }), ...(branch === null ? {} : { branch }), commit };
+  const summary: PointGit = { state: files ? "dirty" : "clean", files, unpushed, ...(url === null ? {} : { url }), ...(branch === null ? {} : { branch }), commit };
   if (!files && !unpushed) return { summary };
   const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
   try {
@@ -57,8 +53,8 @@ function branchName(): string {
   return `points-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
 }
 
-/** Что будет с папкой подъёма; sessions — другие сессии в ней. */
-export async function folderOf(dir: string, summary: Summary | undefined, sessions: string[]): Promise<Folder> {
+/** Что будет с папкой подъёма — ответ проверки без самой папки; sessions — другие сессии в ней. */
+export async function folderOf(dir: string, summary: PointGit | undefined, sessions: string[]): Promise<Omit<OpenCheck, "dir">> {
   const plain = { files: 0, branch: null, sessions: [] };
   if (!summary) return { folder: "nogit", ...plain };
   if (!existsSync(dir)) return { folder: "empty", ...plain };
@@ -69,9 +65,8 @@ export async function folderOf(dir: string, summary: Summary | undefined, sessio
   return files ? { folder: "dirty", ...plain, files } : { folder: "same", files, branch: branchName(), sessions };
 }
 
-/** Папка точки: клон в пустую, ветка от коммита точки в том же репозитории без правок и чужих сессий; пакет — поверх. Ответ — имя ветки. */
-export async function bring(dir: string, summary: Summary, folder: "empty" | "same", bundle: Buffer | undefined): Promise<string> {
-  const branch = branchName();
+/** Папка точки: клон в пустую, ветка от коммита точки в том же репозитории без правок и чужих сессий; пакет — поверх. */
+export async function bring(dir: string, summary: PointGit, folder: "empty" | "same", bundle: Buffer | undefined): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
   try {
     if (folder === "empty") {
@@ -84,8 +79,7 @@ export async function bring(dir: string, summary: Summary, folder: "empty" | "sa
       writeFileSync(file, bundle);
       await git(dir, ["fetch", "-q", file, REF]);
     }
-    await git(dir, ["checkout", "-q", "-b", branch, target]);
-    return branch;
+    await git(dir, ["checkout", "-q", "-b", branchName(), target]);
   } catch (e) {
     throw new Refusal("bad_point", `папка ${dir}: ${e}`);
   } finally {

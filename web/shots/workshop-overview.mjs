@@ -8,7 +8,7 @@ import { build, preview } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
-const out = path.join(web, "..", "docs", "ux", "shots");
+const out = path.join(here, "out");
 fs.mkdirSync(out, { recursive: true });
 const port = Number(process.env.SHOTS_PORT ?? 4827);
 const dist = process.env.SHOTS_DIST ?? "dist";
@@ -29,7 +29,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
     page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
     try {
-      await page.goto(`${base}#/factory/arena`);
+      await page.goto(`${base}#/workshop/arena`);
       const over = page.locator(".wover");
       await over.locator('[data-wall="crowd-deaths"]').waitFor();
       check((await page.locator('[role="tab"][aria-selected="true"]').textContent()) === "Обзор", `${tag}: вкладка по умолчанию — не «Обзор»`);
@@ -49,13 +49,13 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       // нажатие на стену открывает её тикет; назад — обзор на месте; нажатие на стопку открывает «Доски»
       if (size === "wide") { await wall.click(); gestures.mouse++; } else { await wall.tap(); gestures.touch++; }
       await page.locator(".wticket").waitFor({ timeout: 4000 });
-      check(page.url().endsWith("/factory/arena/t/arena-w60"), `${tag}: нажатие на стену не открыло её тикет`);
+      check(page.url().endsWith("/workshop/arena/t/arena-w60"), `${tag}: нажатие на стену не открыло её тикет`);
       await page.goBack();
       const pile = over.locator(".wpiles a[data-pile=\"wait\"]");
       await pile.waitFor({ timeout: 4000 });
       if (size === "wide") { await pile.click(); gestures.mouse++; } else { await pile.tap(); gestures.touch++; }
       await page.locator('[data-board="problems"]').waitFor({ timeout: 4000 });
-      check(page.url().endsWith("/factory/arena/boards"), `${tag}: нажатие на стопку не открыло «Доски»`);
+      check(page.url().endsWith("/workshop/arena/boards"), `${tag}: нажатие на стопку не открыло «Доски»`);
     } catch (e) {
       problems.push(`${tag}: ${e.message.split("\n")[0]}`);
     }

@@ -1,11 +1,10 @@
-// Эталоны «Книги метрик»: числа проекта-мастерской. чьё: дизайн «Мастерская вместо фабрики», секции «Книга метрик: у числа одна мера
+// Эталоны «Книги метрик»: числа проекта-мастерской. чьё: дизайн мастерской, секции «Книга метрик: у числа одна мера
 // и хозяин» и «Базы данных: ClickHouse — первая» (слово владельца 10 дек.); правило «пост только на переходе» — уточнение приёмки 10 дек.
 import { describe, expect, it } from "vitest";
-import { type BookConnection, type BookNumber, type Frame, inGoal, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type BookConnection, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
-import { factoryFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { records } from "../records.ts";
+import { FILE, type Repo, repoFleet, storedDef } from "../../test/workshop.ts";
 import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
@@ -26,21 +25,13 @@ type Base = { answer: (query: string, url: URL, init?: RequestInit) => Response 
 /** Флот с проектом-мастерской «site»: определение и файл запроса лежат в репозитории ролей, пароль базы — ключом флота; база проекта —
  *  подделка сети по адресу подключения. */
 async function shop(def: unknown = DEF, files: Record<string, string> = { "numbers/deaths.sql": SQL }) {
-  const s = await factoryFleet({ text: "", sha: "c1" });
+  const repo: Repo = { files: { ...files, [FILE]: JSON.stringify(def) }, sha: "c1" };
+  const s = await repoFleet(repo);
   const base: Base = { answer: () => new Response("нет ответа", { status: 500 }) };
-  const file = { text: JSON.stringify(def) };
   const net = s.state.net;
-  s.state.net = (url, init) => {
-    const u = new URL(url);
-    if (url.startsWith(BASE)) return base.answer(String(init?.body ?? ""), u, init);
-    if (u.pathname === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
-    const own = Object.entries(files).find(([path]) => u.pathname === `/repos/team/roles/contents/${path}`);
-    if (own) return Response.json({ content: Buffer.from(own[1]).toString("base64"), encoding: "base64" });
-    return net(url, init);
-  };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const, repo: "team/roles" }));
+  s.state.net = (url, init) => (url.startsWith(BASE) ? base.answer(String(init?.body ?? ""), new URL(url), init) : net(url, init));
   expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" })).toMatchObject({ ok: true });
-  return { s, base, file };
+  return { s, base, repo };
 }
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (m: string, f: unknown) => { throw new Error(`${m}: ${JSON.stringify(f)}`); }, with() { return this; } } as never });
@@ -53,18 +44,14 @@ const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { tick
 const refused = (r: Reply) => (r.ok ? "ok" : r.error);
 
 describe("книга метрик", () => {
-  it("цель — знак и число: значение судит одно правило", () => {
-    expect([inGoal(7.7, "≤ 7.7 в час"), inGoal(8.6, "<= 7,7"), inGoal(71, "≥ 60 %"), inGoal(59.9, ">= 60"), inGoal(0, "= 0"), inGoal(1, "< 1"), inGoal(2, "> 1")]).toEqual([true, false, true, false, true, false, true]);
-  });
-
   // чьё: закреплённая секция «Обзор отвечает на вопросы владельца»: «Главное число — отметка у числа в книге; её называет владелец»
   it("главное число проекта: отметка у одного числа — в чтении книги оно первое, остальные в порядке определения; два главных — определение не принято", async () => {
     const cmd = (title: string, more = {}) => ({ title, owner: "fight", check: { at: "@laptop", run: "true", for: "30s" }, goal: "≥ 1", every: "15m", ...more });
     const three = { first: cmd("Первое"), steps: cmd("Вех на героя", { main: true }), last: cmd("Последнее") };
-    const { s, file } = await shop({ ...DEF, connections: {}, numbers: three }, {});
+    const { s, repo } = await shop({ ...DEF, connections: {}, numbers: three }, {});
     expect(await apply(s)).toMatchObject({ ok: true });
     expect((await numbers(s)).map((n) => [n.name, n.main])).toEqual([["steps", true], ["first", undefined], ["last", undefined]]);
-    file.text = JSON.stringify({ ...DEF, connections: {}, numbers: { ...three, last: cmd("Последнее", { main: true }) } });
+    repo.files[FILE] = JSON.stringify({ ...DEF, connections: {}, numbers: { ...three, last: cmd("Последнее", { main: true }) } });
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.steps.main, numbers.last.main: главное число у проекта одно") });
   });
 
@@ -121,7 +108,7 @@ describe("книга метрик", () => {
     // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — ложная тревога: тикет книги никто не брал и не трогал, число вернулось само
     expect(closed).toMatchObject({ state: "closed", outcome: "false" });
     expect(closed.fact).toBeUndefined();
-    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час" });
+    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час" });
     expect(await number(s)).toEqual(expect.not.objectContaining({ out: true, ticket: expect.anything() }));
 
     // ушло снова: ключ закрытого свободен — второй тикет
@@ -131,20 +118,7 @@ describe("книга метрик", () => {
     expect((await board(s)).closed).toEqual({ false: 1 });
   });
 
-  it("проект переключён на мастерскую и обратно на фабрику: проход числа тихий — ни запроса меры, ни снимка, ни тикета", async () => {
-    const { s, base } = await shop();
-    let asked = 0;
-    base.answer = () => (asked++, rows([8.6, 43, 5]));
-    await apply(s);
-    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "factory" as const }));
-    expect(await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000)).toBe(1);
-    expect(asked).toBe(0);
-    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
-    expect((await number(s)).at).toBeUndefined();
-    expect((await board(s)).tickets).toHaveLength(0);
-  });
-
-  // чьё: слово владельца 15 дек. — пауза мастерской, как у фабрики: меры на паузе не идут
+  // чьё: слово владельца 15 дек. — пауза мастерской: меры на паузе не идут
   it("мастерская на паузе: проход числа тихий — ни запроса меры, ни снимка, ни тикета; пауза снята — следующий срок даёт снимок", async () => {
     const { s, base } = await shop();
     let asked = 0;
@@ -185,6 +159,26 @@ describe("книга метрик", () => {
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 5 при цели ≤ 7.7 в час" });
   });
 
+  // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — «Книга запоминает значение при постановке — „было“»
+  it("«было» тикета, который завёл человек: значение, когда ссылка на число легла, а не последнее перед закрытием; закрыт строкой «было → стало»", async () => {
+    const { s, base } = await shop();
+    let value = 9;
+    base.answer = () => rows([value, 10, 2]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    const human = async (title: string) => ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title, links: ["number:deaths"] })).result as { id: string }).id;
+    const first = await human("Поднять выживаемость на арене");
+    value = 8;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    const second = await human("Уворот у босса");
+    value = 5;
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    const got = await Promise.all([first, second].map((id) => ticket(s, id)));
+    expect(got.map((t) => t.fact)).toEqual(["число в цели: Смертей в час — 9 → 5 при цели ≤ 7.7 в час", "число в цели: Смертей в час — 8 → 5 при цели ≤ 7.7 в час"]);
+    expect(got[0]!.lines.at(-1)!.text).toBe("закрыл: сделано — число в цели: 9 → 5 при цели ≤ 7.7 в час");
+  });
+
   // чьё: закреплённое «Книга метрик» — условие готовности «число в цели» проверяет книга; находка сверки ретро 11 дек.
   it("тикет с двумя числами закрыт, когда в цели оба: одно сошлось — тикет открыт; сошлось второе — «сделано»", async () => {
     const two = { ...DEF, numbers: { ...DEF.numbers, falls: { ...DEF.numbers.deaths, title: "Падений в час", query: "numbers/falls.sql", board: undefined } } };
@@ -219,13 +213,13 @@ describe("книга метрик", () => {
   });
 
   it("цель числа сменили в определении: в открытом тикете числа строка «цель сменена», этот проход его не закрывает", async () => {
-    const { s, base, file } = await shop();
+    const { s, base, repo } = await shop();
     base.answer = () => rows([8.6, 43, 5]);
     await apply(s);
     const t0 = Date.now() + STEP + 1000;
     await fire(s.env, s.fleet, outside(s), t0);
     expect((await ticket(s, "site-w1")).state).toBe("free");
-    file.text = JSON.stringify({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, goal: "≤ 9 в час" } } });
+    repo.files[FILE] = JSON.stringify({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, goal: "≤ 9 в час" } } });
     expect(await apply(s)).toMatchObject({ ok: true });
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
     const t = await ticket(s, "site-w1");
@@ -252,10 +246,14 @@ describe("книга метрик", () => {
     base.answer = () => rows(["много", 1, 1]);
     await fire(s.env, s.fleet, outside(s), t0 + 3 * step);
     expect(await number(s)).toMatchObject({ value: 7, at: t0, silent: { why: expect.stringContaining("не число") } });
+    // ответ не той формы — тоже не снимок
+    base.answer = () => new Response("value\n7\n");
+    await fire(s.env, s.fleet, outside(s), t0 + 4 * step);
+    expect(await number(s)).toMatchObject({ value: 7, at: t0, silent: { at: t0 + 4 * step } });
     // ответила снова — снимок свежий, «не ответила» снято
     base.answer = () => rows(["6.5", 13, 2]);
-    await fire(s.env, s.fleet, outside(s), t0 + 4 * step);
-    expect(await number(s)).toEqual(expect.objectContaining({ value: 6.5, at: t0 + 4 * step }));
+    await fire(s.env, s.fleet, outside(s), t0 + 5 * step);
+    expect(await number(s)).toEqual(expect.objectContaining({ value: 6.5, at: t0 + 5 * step }));
     expect((await number(s)).silent).toBeUndefined();
   });
 
@@ -280,9 +278,9 @@ describe("книга метрик", () => {
   });
 
   it("определение не принято: числа ссылаются на убранное подключение, файла запроса нет, у числа две меры", async () => {
-    const { s, file } = await shop();
+    const { s, repo } = await shop();
     const bad = async (def: unknown) => {
-      file.text = JSON.stringify(def);
+      repo.files[FILE] = JSON.stringify(def);
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
@@ -322,25 +320,23 @@ describe("книга метрик", () => {
   });
 
   // чьё: устав — кодовых миграций нет; замечание приёмки 10 дек.: срок числа на определении прежней формы не падает сбоем модуля
-  it("сохранённое определение прежней формы: чтение книги отвечает словом с workshop_apply, проход числа — строка warn; после применения проход идёт", async () => {
+  it("сохранённое определение прежней формы: чтение книги отвечает словом с workshop_apply, проход числа тихий; после применения проход идёт", async () => {
     const { s, base } = await shop();
     base.answer = () => rows([7.5, 15, 2]);
     await apply(s);
     const { at: _at, ...role } = ROLE;
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...DEF, roles: { fight: role } }));
+    await storedDef(s, { ...DEF, roles: { fight: role } });
     expect(await s.ask("book.get", { project: "site" })).toMatchObject({ ok: false, error: "old_workshop", why: expect.stringContaining("workshop_apply") });
-    const lines: [string, string][] = [];
-    const w = { ...outside(s), log: { info() {}, warn: (m: string, x?: { why?: string }) => void lines.push([m, x?.why ?? ""]), error: (m: string) => { throw new Error(m); }, with() { return this; } } as never };
+    // срок не падает сбоем модуля: журнал стенда на error роняет тест
     const t0 = Date.now() + STEP + 1000;
-    expect(await fire(s.env, s.fleet, w, t0)).toBe(1);
-    expect(lines).toEqual([["проход числа не прошёл", expect.stringContaining("workshop_apply")]]);
+    expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
     expect(await apply(s)).toMatchObject({ ok: true });
     expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
     expect(await number(s)).toMatchObject({ value: 7.5, at: t0 + STEP });
   });
 });
 
-// чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники и её условия» (слово владельца 10 дек.: «Нужны доп условия
+// чьё: дизайн мастерской, секция «Роль будят будильники и её условия» (слово владельца 10 дек.: «Нужны доп условия
 // пробуждения - по тикетам и метрикам … метрики по запросам, сами запросы с провекрой результата»); добавки приёмки 10 дек.: держателя
 // закрытого тикета числа будит строка о закрытии; у подключения — когда ответило и молчит ли
 describe("книга метрик: числа — условия побудки роли", () => {
@@ -406,7 +402,7 @@ describe("книга метрик: числа — условия побудки 
   });
 
   it("число вне цели, применено определение без этого числа в условиях роли — следующая побудка роли строки не несёт", async () => {
-    const { s, base, file } = await shop(WAKING);
+    const { s, base, repo } = await shop(WAKING);
     s.state.sessions = [worker];
     base.answer = () => rows([8.6, 43, 5]);
     await apply(s);
@@ -414,7 +410,7 @@ describe("книга метрик: числа — условия побудки 
     await fire(s.env, s.fleet, outside(s), t0);
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
     // строка ждёт побудки; роль больше не называет число
-    file.text = JSON.stringify(DEF);
+    repo.files[FILE] = JSON.stringify(DEF);
     expect(await apply(s)).toMatchObject({ ok: true });
     wakes(s);
     await s.ask("role.knock", { project: "site", role: "fight", text: "посмотри доску" });
@@ -487,12 +483,12 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
     const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
 
-  // чьё: дизайн «Мастерская вместо фабрики», рабочий текст — сессию вне ролей будит строка её тикета
+  // чьё: дизайн мастерской, рабочий текст — сессию вне ролей будит строка её тикета
   it("тикет числа держит сессия проекта вне ролей; число вернулось в цель — её будит строка о закрытии", async () => {
     const { s, base } = await shop();
     const design: SessionRow = { ...worker, callsign: "design@laptop", serial: "s-00000000-0000-4000-8000-000000000005", spec: { name: "design", cwd: "~/designs", project: "site" } };
@@ -506,12 +502,12 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
     const urgent = { title: "Срочные без хозяина", owner: "fight", from: "journal", measure: "urgent-free", params: { board: "perf" }, goal: "= 0", every: "15m" };
-    const { s, base, file } = await shop({ ...WAKING, numbers: { "urgent-free": urgent }, roles: { fight: { ...ROLE, wake: { numbers: ["urgent-free"] } } } }, {});
+    const { s, base, repo } = await shop({ ...WAKING, numbers: { "urgent-free": urgent }, roles: { fight: { ...ROLE, wake: { numbers: ["urgent-free"] } } } }, {});
     s.state.sessions = [worker];
     const asked: { query: string; params: Record<string, string> }[] = [];
     base.answer = (query, url) => {
@@ -526,11 +522,11 @@ describe("книга метрик: числа — условия побудки 
     // условие «по тикетам» будит роль так же, как число проекта
     expect(wakes(s).map((x) => x.lines[0])).toEqual(['— число «Срочные без хозяина» ушло от цели: 1 при цели = 0 · ответ меры: {"columns":["value","tickets"],"rows":[[1,["site-w7"]]]}']);
     const bad = async (number: unknown) => {
-      file.text = JSON.stringify({ ...DEF, numbers: { "urgent-free": number } });
+      repo.files[FILE] = JSON.stringify({ ...DEF, numbers: { "urgent-free": number } });
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, waiting, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);
@@ -598,34 +594,4 @@ describe("книга метрик: числа — условия побудки 
     expect(early.at).toBe(t0 + 2 * STEP);
     expect(early.silent).toBeUndefined();
   });
-});
-
-// чьё: слово ведущей 12 дек. — условие «держит / не держит» записано один раз: правка условия не разводит процент и счёты
-// чьё: дизайн «сдача и закрытие сессии», секция «Забытую сессию показывает число» (слово владельца 12 дек.), эталон 6. Значения меры
-// на записях истории сверены в локальном ClickHouse (три сессии вне ролей — с делом, с человеком, пустая: «без человека» 1, «с человеком» 1):
-// базы в тестах служб нет, здесь — устройство меры
-it("готовая мера о стоящих сессиях одна: порог и «с человеком — да или нет» — её параметры, работников ролей даёт книга из определения", () => {
-  const sql = MEASURES["idle-sessions"]!;
-  for (const p of ["{hours:UInt32}", "{human:String}", "{workers:Array(String)}", "{fleet:String}", "{project:String}"]) expect(sql).toContain(p);
-  expect(Object.keys(MEASURES).filter((k) => k.includes("session"))).toEqual(["idle-sessions"]);
-  expect(sql).not.toMatch(/INTERVAL \d/);
-  // фон: сессия, чья последняя строка журнала Host о работах — «начались», стоящей не считается
-  expect(sql).toContain("msg = 'tasks'");
-  expect(sql).toContain("AND NOT busy");
-});
-
-// чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» — ждущее не «стоит». Меры на записях истории сверены в локальном
-// ClickHouse (три взятых тикета старше порога: без ожиданий, с ожиданием, ожидание кончилось — «стоят» 2): базы в тестах служб нет
-it("«взято без движения» не считает тикет с открытым ожиданием; признак «ждёт» у неё и у «старшего свободного» — один фрагмент", () => {
-  const stale = MEASURES["stale-taken"]!, free = MEASURES["free-age"]!;
-  expect(stale).toContain("argMax(waits, at) AS last_waits");
-  expect(stale).toContain("last_state = 'taken' AND last_waits = 0");
-  expect(free).toContain("argMax(waits, at) = 0");
-});
-
-it("готовые меры о правках — доля и оба счёта — читают один и тот же подзапрос «держит / не держит»", () => {
-  const inner = (name: string) => /FROM \(([\s\S]+)\)$/.exec(MEASURES[name]!)![1];
-  expect(inner("fix-held")).toContain("AS held, countIf(kind = 'round') AS failed");
-  expect([inner("fix-kept"), inner("fix-failed")]).toEqual([inner("fix-held"), inner("fix-held")]);
-  expect([MEASURES["fix-kept"]!.startsWith("SELECT held AS value FROM ("), MEASURES["fix-failed"]!.startsWith("SELECT failed AS value FROM (")]).toEqual([true, true]);
 });

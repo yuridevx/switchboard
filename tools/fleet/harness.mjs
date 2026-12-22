@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -166,7 +166,7 @@ export class Failed extends AssertionError {
 }
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
-export const REFUSED = "модель отказала", PROVIDER = "провайдер", ENVIRONMENT = "окружение", ASSERTED = "утверждение";
+export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -203,16 +203,6 @@ function refusedStep(records) {
   }
   return found;
 }
-/** Снять тикет в уборке: закрытый (bad_state) снимать нечего — настоящая модель успевает сдать его сама. Только для уборки (t.defer):
- *  в теле шага отказ остаётся отказом. */
-export async function dropTicket(go, ticket) {
-  const once = () => go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" });
-  // вставший тикет с заметками, которых никто не читал, отказывает один раз (unread): уборке их судьба не нужна — второй drop проходит
-  const first = await once();
-  const r = !first.ok && first.error === "unread" ? await once() : first;
-  return r.ok || r.error === "bad_state" ? undefined : r;
-}
-
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
  *  tag — метка; machine, second — машины; base и key — адрес флота и пропуск устройства (серверу инструментов, странице); seat — { key, model } пробных сессий; away — человек проверки не на связи: без соединения картины;
  *  out — куда печатать строки; journal — куда отдать строку шага; leave — куда отдать дело красного шага (по умолчанию — файл рядом со снимками). */
@@ -526,9 +516,6 @@ export function kit(o) {
     const ended = (uuid, how) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined, how);
     /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последнее входящее с этим текстом. */
     const after = (text, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)), how);
-    /** Итог хода, который взял тикет: входящее с его номером в теге. Номер сверяется целиком, а не поиском в тексте: «queue-8» есть и в ключе
-     *  «queue-83dea9» чужого тикета — тогда итогом вышел бы его ход. */
-    const given = (ticket, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "ticket" && r.tag.ticket === ticket), how);
     /** Ход за сообщением uuid кончился отказом модели или ошибкой: ждать в нём шага, вызова или вопроса больше нечего — шаг красный сразу,
      *  со словами записи конца хода. Зовётся из ожиданий посреди хода; ход идёт или кончен обычно — молчит. */
     const alive = async (uuid, all) => {
@@ -592,7 +579,7 @@ export function kit(o) {
         if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
-      ended, after, given, alive,
+      ended, after, alive,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
        *  Ответ — release(): отпустить и дождаться итога хода. */
       async hold(...then) {
@@ -609,6 +596,16 @@ export function kit(o) {
         }, () => seen);
         // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
         return { uuid, gate: g.id, release: async (how) => (await g.open(), ended(uuid, how)) };
+      },
+      /** Ход, чью правку файлов проверка потом откатывает: вызовы then идут, только когда снимок файлов к этому сообщению сделан. Claude Code
+       *  снимает файлы в начале хода и модель не ждёт: двойник отвечает за десятки миллисекунд, и правка попадала в снимок — возвращать было
+       *  нечего (CI 22 дек.). Сигнал — показ отката: до снимка он называет причину, почему файлы не вернуть. Ответ — номер сообщения. */
+      async edit(...then) {
+        const h = await s.hold(...then);
+        let why = "";
+        await wait(`снимок файлов к сообщению хода ${cs}`, async () => !(why = (await must("session.rewind", { to: cs, upto: h.uuid, files: true, dry: true })).nofiles ?? ""), () => `показ отката: ${why}`);
+        await h.release();
+        return h.uuid;
       },
     };
     return s;
@@ -728,6 +725,10 @@ export function kit(o) {
     // годных аккаунтов нет — вызов до провайдера не дошёл: признак — строка account.wait журнала либо слово отказа посредника no_account
     // в причине шага; он старше ответов 5xx
     const wait = lines.find((l) => l.msg === "account.wait");
+    // служба ключей не дождалась каталога моделей от провайдера: её отказ стоит в причине шага этими словами (keys.ts, CATALOG_SAY_MS).
+    // Прочие слова catalog_failed и «службы не ответили» — не молчание провайдера: по ним слово не ставится
+    const silent = /\bcatalog_failed каталог \S+: ([^:·—]+) не ответил за \d+ с/.exec(fallen.why);
+    if (!fallen.cause && silent) fallen.cause = `${ENVIRONMENT} (каталог: ${silent[1]} не ответил)`;
     if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });

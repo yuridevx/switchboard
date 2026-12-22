@@ -26,10 +26,12 @@ export function iter2Handlers(c: MockCtx, base: H): H {
       if (row.kind === "scripts") return { build: 412, os: row.os, host: { build: 0, state: "stopped" }, plan: 0, parts: [{ name: "keeper", state: "ready", build: 412, print: "k412", since: row.since }, { name: "host", state: "none", build: 0, since: row.since }] };
       const until = restarting.get(m) ?? 0;
       const up = until > now();
+      const built = row.build ?? 412;
       return {
-        build: row.build ?? 412, os: row.os,
-        host: { build: row.build ?? 0, state: up ? "updating" : "running", since: up ? now() : until || row.since, pid: 4000 + (m.length * 137) % 900 },
-        plan: row.build ?? 412, pid: 900 + (m.length * 53) % 700,
+        parts: ["keeper", "host", "proxy"].map((name) => ({ name, state: up && name === "host" ? "started" : "ready", build: built, print: name[0] + built, since: row.since })),
+        build: built, os: row.os,
+        host: { build: built, state: up ? "updating" : "running", since: up ? now() : until || row.since, pid: 4000 + (m.length * 137) % 900 },
+        plan: built, pid: 900 + (m.length * 53) % 700,
       };
     },
     "builds.keeper": (f) => {
@@ -41,7 +43,7 @@ export function iter2Handlers(c: MockCtx, base: H): H {
     // у каждой третьей сессии архива — ветка: точка, поднятая не с последней
     "points.list": (f) => {
       const r = base["points.list"]!(f) as { points?: Array<{ point: string; base?: string }> };
-      if ((f.sid || f.talk) && r.points && r.points.length > 3) r.points = r.points.map((p, i, all) => (i === all.length - 1 ? { ...p, base: all[1]!.point } : p));
+      if ((f.sid || f.talk) && r.points && r.points.length > 3) r.points = r.points.map((p, i, all) => (i === 0 ? { ...p, base: all.at(-2)!.point } : p));
       return r;
     },
     // лимиты с временем замера: старше часа подписаны «от ЧЧ:ММ»; вход с датой окончания

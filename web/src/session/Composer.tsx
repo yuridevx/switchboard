@@ -4,7 +4,7 @@
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { inTurn, takesMessages, answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -61,14 +61,14 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
-  /** идёт ход: сообщение можно отправить следующим или сейчас */
-  const turn = s.state === "busy" || s.state === "starting";
-  const dead = s.state === "stopped" || s.state === "failed" || s.state === "stopping";
+  /** модель работает: сообщение можно отправить следующим или сейчас; на вопрос отвечают в его карточке */
+  const turn = inTurn(s.state) && s.state !== "waiting";
+  const dead = !takesMessages(s.state);
   const slash = /^\/(\S*)$/.exec(text);
   const commands = useSessionCall(slash && !dead ? s.callsign : null, "commands");
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
   const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
-  const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1]! } : null);
+  const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1] } : null);
   const setText = (t: string) => (setTextRaw(t), draft.set(s.callsign, t));
   /** что человек говорит сейчас: стоит в поле после набранного, пока он не договорил */
   const [heard, setHeard] = useState("");
@@ -82,7 +82,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       setText("");
       // сессия ждёт ответа на вопрос — сказанное и есть ответ
       if (s.ask?.kind === "question") return void act(answer, { to: s.callsign, ask: s.ask.id, answer: body });
-      void talk.send(body, undefined, s.state === "busy" || s.state === "starting" ? priority : undefined, mark);
+      void talk.send(body, undefined, turn ? priority : undefined, mark);
     },
   });
   const on = voice.state !== "off";
@@ -99,7 +99,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     if (slash) setPicks(commandPicks(commands.data, slash[1]));
     else if (file && !dead) {
       // пока список для новых букв не пришёл, стоит прежний: подсказки не мигают при наборе
-      if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1]!.length) + p + " " })));
+      if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1].length) + p + " " })));
     } else setPicks([]);
     setAt(0);
   }, [text, s.callsign, commands.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -170,7 +170,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
           }}
           onKeyDown={(e) => {
             if (picks.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) (e.preventDefault(), setAt((i) => (i + (e.key === "ArrowDown" ? 1 : picks.length - 1)) % picks.length));
-            else if (picks.length && (e.key === "Enter" || e.key === "Tab")) (e.preventDefault(), choose(picks[at]!));
+            else if (picks.length && (e.key === "Enter" || e.key === "Tab")) (e.preventDefault(), choose(picks[at]));
             else if (e.key === "Tab" && !text && hint) (e.preventDefault(), setText(hint));
             else if (e.key === "Escape") setPicks([]);
             else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send());

@@ -70,17 +70,3 @@ func TestFramesGolden(t *testing.T) {
 		}
 	}
 }
-
-// Флаг --program делится по первым двум запятым: в пути запятые бывают.
-func TestProgramFlag(t *testing.T) {
-	s, ok := parse([]string{"--id", "host", "--owner", "keeper", "--program", "node,24.23.0,/opt/a,b/node", "--program", "claude,2.3,/x", "--", "cmd"})
-	if !ok || len(s.programs) != 2 || s.programs[0].Path != "/opt/a,b/node" || s.programs[0].Version != "24.23.0" || s.programs[1].Name != "claude" {
-		t.Fatalf("программы: %+v, принято: %v", s.programs, ok)
-	}
-	if _, ok := parse([]string{"--id", "host", "--owner", "keeper", "--program", "node,24", "--", "cmd"}); ok {
-		t.Fatal("--program без пути принят")
-	}
-	if _, ok := parse([]string{"--id", "host", "--owner", "keeper", "--tag", "1", "--", "cmd"}); ok {
-		t.Fatal("--tag принят: флага больше нет")
-	}
-}

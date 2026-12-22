@@ -9,7 +9,7 @@ import { tool, say, turn } from "../fleet/turn.mjs";
 test("тело запроса, разорванное посреди буквы, читается целым: модель исполняет сценарий хода", async () => {
   const server = await serve(0);
   const { port } = server.address();
-  const body = Buffer.from(JSON.stringify({ model: "box-1", max_tokens: 10, tools: [{ name: "mcp__fleet__ticket_set" }], messages: [{ role: "user", content: turn(tool("mcp__fleet__ticket_set", { ticket: "t-1", verdict: "done" }), say("сдан")) }] }));
+  const body = Buffer.from(JSON.stringify({ model: "box-1", max_tokens: 10, tools: [{ name: "mcp__fleet__board_do" }], messages: [{ role: "user", content: turn(tool("mcp__fleet__board_do", { do: "take", ticket: "t-w1" }), say("взят")) }] }));
   // стык кусков — посреди двухбайтовой буквы «ш» из «пиши»
   const at = body.indexOf(Buffer.from("ш")) + 1;
   try {
@@ -24,7 +24,7 @@ test("тело запроса, разорванное посреди буквы,
       // второй кусок — после того, как первый ушёл: сервер получает тело двумя событиями data
       req.write(body.subarray(0, at), () => req.end(body.subarray(at)));
     });
-    assert.deepEqual(reply.content.map((b) => [b.type, b.name, b.input]), [["tool_use", "mcp__fleet__ticket_set", { ticket: "t-1", verdict: "done" }]]);
+    assert.deepEqual(reply.content.map((b) => [b.type, b.name, b.input]), [["tool_use", "mcp__fleet__board_do", { do: "take", ticket: "t-w1" }]]);
   } finally {
     server.close();
   }
@@ -53,6 +53,10 @@ test("язык Antigravity: сценарий хода — вызов инстр�
     assert.deepEqual(second.map((p) => p.text), ["итог: Command output:\nслово"]);
     const side = parts((await agy(port, "/v1internal:streamGenerateContent?alt=sse", { model: "gemini-4-neon-low", requestType: "checkpoint", request: { contents: [ask] } })).text);
     assert.deepEqual(side.map((p) => p.text), ["ок"]);
+    // «занято N» — расход ответа: им проверка доводит agy до сжатия; тот же сценарий внутри сводки окна не занимает
+    const count = async (text) => /"promptTokenCount":(\d+)/.exec((await agy(port, "/v1internal:streamGenerateContent?alt=sse", { model: "gemini-4-neon-high", requestType: "agent", request: { contents: [{ role: "user", parts: [{ text }] }] } })).text)[1];
+    assert.equal(await count(turn(say("занято 900000"))), "900000");
+    assert.ok(Number(await count(`<CONTEXT_SUMMARY>\n${turn(say("занято 900000"))}\n</CONTEXT_SUMMARY>`)) < 1000);
   } finally {
     server.close();
   }

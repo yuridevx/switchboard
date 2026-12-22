@@ -2,9 +2,9 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, type ProjectSystem, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
+  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
-import { type Card, cardOf, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
+import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -40,10 +40,8 @@ export class FleetObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS systems(project TEXT PRIMARY KEY, system TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos(project TEXT PRIMARY KEY, repo TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
@@ -58,18 +56,6 @@ export class FleetObject extends DurableObject<Env> {
 
   private q<T>(sql: string, ...params: unknown[]): T[] {
     return this.ctx.storage.sql.exec(sql, ...(params as SqlStorageValue[])).toArray() as T[];
-  }
-
-  private nextRev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    const rev = (was ? Number(was.v) : 0) + 1;
-    this.q("INSERT INTO meta(k, v) VALUES('rev', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1", String(rev));
-    return rev;
-  }
-
-  private rev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    return was ? Number(was.v) : 0;
   }
 
   /* ===== Кто пришёл и до чего достаёт ===== */
@@ -185,7 +171,6 @@ export class FleetObject extends DurableObject<Env> {
         const members = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
         this.q("DELETE FROM members WHERE project = ?", i.project);
         this.q("DELETE FROM projects WHERE id = ?", i.project);
-        this.q("DELETE FROM systems WHERE project = ?", i.project);
         this.q("DELETE FROM repos WHERE project = ?", i.project);
         return { drop: this.access(members) };
       }
@@ -196,11 +181,7 @@ export class FleetObject extends DurableObject<Env> {
   /** Строки пропусков для ответа: кто пригласил и открыто ли сейчас соединение. */
   private passRows(rows: PassRec[]): PassRow[] {
     const by = new Map(this.q<{ kid: string; by: string | null }>("SELECT kid, by FROM invites").map((r) => [r.kid, r.by]));
-    const pages = new Set<string>();
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role === "page") pages.add(c.kid);
-    }
+    const pages = new Set(this.pages().map(([, c]) => c.kid));
     const up = new Set(this.q<{ name: string }>("SELECT name FROM machines WHERE online = 1").map((m) => m.name));
     return rows.map((r) => ({
       kid: r.kid, addr: r.addr, person: r.person, wait: !!r.wait, at: r.at, ...(r.seen ? { seen: r.seen } : {}), ...(by.get(r.kid) ? { by: by.get(r.kid)! } : {}),
@@ -214,8 +195,7 @@ export class FleetObject extends DurableObject<Env> {
     if (machine && !reach.has(machine)) throw new Refusal("forbidden", "до машины " + machine + " вы не достаёте");
     const seen = (m: string) => (machine ? m === machine : reach.has(m));
     const machines = this.machines().filter((m) => seen(m.name));
-    const rows = this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow)
-      .filter((s) => (!project || s.spec?.project === project) && (!state || s.state === state) && (!q || found(s, q)));
+    const rows = this.rowsOn(seen).filter((s) => (!project || s.spec?.project === project) && (!state || s.state === state) && (!q || found(s, q)));
     // картина неймспейсами: правило одно со страницей; считается по отобранному, в каждом проекте отдельно
     const spaces: SpaceRow[] = [], loose: SessionRow[] = [];
     if (fold) {
@@ -240,13 +220,17 @@ export class FleetObject extends DurableObject<Env> {
     ]);
     const names = new Map(this.q<{ person: string; name: string | null }>("SELECT person, name FROM people").map((p) => [p.person, p.name]));
     const live = new Map<string, Set<string>>();
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role !== "page" || (!who.admin && !near.has(c.person))) continue;
+    for (const [, c] of this.pages()) {
+      if (!who.admin && !near.has(c.person)) continue;
       (live.get(c.person) ?? live.set(c.person, new Set()).get(c.person)!).add(c.addr);
     }
     const people = [...live].map(([person, devices]) => ({ person, ...(names.get(person) ? { name: names.get(person)! } : {}), devices: [...devices].sort() })).sort((a, b) => a.person.localeCompare(b.person));
     return { machines, sessions, ...(fold ? { spaces } : {}), people };
+  }
+
+  /** Строки сессий машин, которые отобрал seen. */
+  private rowsOn(seen: (machine: string) => boolean): SessionRow[] {
+    return this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
   }
 
   private async issue(fleet: string, addr: string, person: string, by: string, oauth?: { challenge: string; client: string; back: string }): Promise<{ kid: string; invite: string }> {
@@ -327,10 +311,7 @@ export class FleetObject extends DurableObject<Env> {
       if (rec.wait) this.q("DELETE FROM kinds WHERE name = ?", machineOf(rec.addr)!);
       else this.removeMachine(machineOf(rec.addr)!);
     }
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role === "page" && c.kid === kid) shut(ws, "revoked");
-    }
+    for (const [ws, c] of this.pages()) if (c.kid === kid) shut(ws, "revoked");
     return { drop: { kids: [kid] } };
   }
 
@@ -340,8 +321,7 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
     this.reachCache.clear();
-    const rev = this.nextRev();
-    for (const ws of viewers) send(ws, { type: "roster.delta", rev, gone: [name] });
+    for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }
 
   private peopleList(): { people: PersonRow[]; projects: Project[] } {
@@ -355,21 +335,18 @@ export class FleetObject extends DurableObject<Env> {
     return { people, projects: this.projects() };
   }
 
-  /** Проекты флота — службам и картине людей: имя, участники , какая система ведёт проект и папка проекта в git. Запись systems есть только у мастерской: не названо — фабрика; папка не названа — поля repo нет. */
+  /** Проекты флота — службам и картине людей: имя, участники и папка проекта в git; папка не названа — поля repo нет. */
   projects(): Project[] {
     const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
-    return this.q<{ id: string; name: string; system: ProjectSystem | null; repo: string | null }>("SELECT p.id, p.name, s.system, r.repo FROM projects p LEFT JOIN systems s ON s.project = p.id LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
-      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), system: p.system ?? "factory", ...(p.repo ? { repo: p.repo } : {}) }));
+    return this.q<{ id: string; name: string; repo: string | null }>("SELECT p.id, p.name, r.repo FROM projects p LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
+      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), ...(p.repo ? { repo: p.repo } : {}) }));
   }
 
   /** Смена доступа: сбросить расчёт и переподключить затронутых — они получат новую картину. */
   private access(persons: string[]): Drop {
     this.reachCache.clear();
     const set = new Set(persons);
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role === "page" && set.has(c.person)) shut(ws, "access");
-    }
+    for (const [ws, c] of this.pages()) if (set.has(c.person)) shut(ws, "access");
     return { persons: [...set] };
   }
 
@@ -410,24 +387,16 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM passes WHERE person = ?", person);
     this.q("DELETE FROM members WHERE person = ?", person);
     this.q("DELETE FROM people WHERE person = ?", person);
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role === "page" && c.person === person) shut(ws, "revoked");
-    }
+    for (const [ws, c] of this.pages()) if (c.person === person) shut(ws, "revoked");
     const drop = this.access(near.filter((p) => p !== person));
     return { drop: { kids, persons: drop.persons } };
   }
 
-  private projectSet(i: { project: string; name?: string; members?: string[]; system?: ProjectSystem; repo?: string }): { drop?: Drop } {
+  private projectSet(i: { project: string; name?: string; members?: string[]; repo?: string }): { drop?: Drop } {
     // проверки — до первой записи: отказ не оставляет созданный или переименованный проект
     for (const p of i.members ?? []) if (!this.q("SELECT 1 FROM people WHERE person = ?", p).length) throw new Refusal("not_found", "человека " + p + " нет во флоте");
     if (i.name !== undefined) this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
     else if (!this.q("SELECT 1 FROM projects WHERE id = ?", i.project).length) throw new Refusal("not_found", "проекта " + i.project + " нет: новому проекту нужно имя — name");
-    // какая система ведёт проект: запись есть только у мастерской
-    if (i.system) {
-      this.q("DELETE FROM systems WHERE project = ?", i.project);
-      if (i.system !== "factory") this.q("INSERT INTO systems(project, system) VALUES(?, ?)", i.project, i.system);
-    }
     if (i.repo) this.q("INSERT INTO repos(project, repo) VALUES(?, ?) ON CONFLICT(project) DO UPDATE SET repo = excluded.repo", i.project, i.repo);
     if (!i.members) return {};
     const old = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
@@ -443,7 +412,6 @@ export class FleetObject extends DurableObject<Env> {
     if (kindOf(person) !== "person") return { error: "bad_input", why: "человек вида ~a@b.c" };
     if (this.q("SELECT 1 FROM people LIMIT 1").length) return { error: "exists", why: "флот уже заведён" };
     this.q("INSERT INTO people(person, admin, at) VALUES(?, 1, ?)", person, Date.now());
-    this.q("INSERT INTO meta(k, v) VALUES('fleet', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", fleet);
     const addr = "pult" + person;
     const { invite } = await this.issue(fleet, addr, person, person);
     return { invite, addr };
@@ -451,30 +419,28 @@ export class FleetObject extends DurableObject<Env> {
 
   /* ===== Картина ===== */
 
+  /** Открытые страницы с их карточками. */
+  private pages(): Array<[WebSocket, Extract<Card, { kid: string }>]> {
+    return this.ctx.getWebSockets().flatMap((ws) => {
+      const c = cardOf(ws);
+      return c.role === "page" ? [[ws, c]] : [];
+    });
+  }
+
   /** Страницы, которым видна машина. */
   private viewers(machine: string): WebSocket[] {
-    const out: WebSocket[] = [];
-    for (const ws of this.ctx.getWebSockets()) {
-      const c = cardOf(ws);
-      if (c.role === "page" && this.reach(c.person).has(machine)) out.push(ws);
-    }
-    return out;
+    return this.pages().flatMap(([ws, c]) => (this.reaches(c.person, machine) ? [ws] : []));
   }
 
   private emit(machine: string, delta: { machines?: MachineRow[]; sessions?: Array<{ callsign: string; row: SessionRow | null }> }): void {
-    const rev = this.nextRev();
-    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", rev, ...delta });
+    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", ...delta });
   }
 
   /** Кадр страницам флота как есть; ответ — скольким отдан. Подписок нет: слушатели — живые соединения страниц. */
   tell(frame: Frame, except?: WebSocket): number {
-    let n = 0;
-    for (const ws of this.ctx.getWebSockets()) {
-      if (ws === except || cardOf(ws).role !== "page") continue;
-      send(ws, frame);
-      n++;
-    }
-    return n;
+    const to = this.pages().filter(([ws]) => ws !== except);
+    for (const [ws] of to) send(ws, frame);
+    return to.length;
   }
 
   /** «Изменилось» от самого объекта флота: его записи (люди, проекты, пропуска) или присутствие (страница вошла или ушла, машина сменила связь). */
@@ -531,10 +497,7 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   online(person: string): boolean {
-    return this.ctx.getWebSockets().some((ws) => {
-      const c = cardOf(ws);
-      return c.role === "page" && c.person === person;
-    });
+    return this.pages().some(([, c]) => c.person === person);
   }
 
   machines(): MachineRow[] {
@@ -543,7 +506,7 @@ export class FleetObject extends DurableObject<Env> {
 
   /** Строки сессий флота — службам: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */
   sessions(): SessionRow[] {
-    return this.q<{ row: string }>("SELECT row FROM sessions").map((s) => JSON.parse(s.row) as SessionRow);
+    return this.rowsOn(() => true);
   }
 
   /** Админы флота — получатели оповещений о сбоях. */
@@ -578,21 +541,17 @@ export class FleetObject extends DurableObject<Env> {
     }
     if (kindOf(who.addr) !== "device") return shut(ws, "forbidden");
     const fleet = parsePass(h.data.key)!.fleet;
-    ws.serializeAttachment({ role: "page", kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet } satisfies Card);
+    ws.serializeAttachment({ role: "page", kid: who.kid, addr: who.addr, person: who.person, fleet } satisfies Card);
     const reach = this.reach(who.person);
     const machines = this.machines().filter((m) => reach.has(m.name));
-    const sessions = this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => reach.has(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
-    send(ws, { type: "roster", rev: this.rev(), you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
+    const sessions = this.rowsOn((m) => reach.has(m));
+    send(ws, { type: "roster", you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
     this.changed(ws);
     log.info("страница вошла", { fleet, from: who.addr });
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     if (cardOf(ws).role === "page") this.changed(ws);
-    try {
-      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
-    } catch {
-      // уже закрыто
-    }
+    closeBack(ws, code, reason);
   }
 }

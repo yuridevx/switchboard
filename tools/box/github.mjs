@@ -1,6 +1,6 @@
 // GitHub для флота в коробке. Git — настоящий: репозиторий кусочков лежит на диске коробки, машины клонируют и отправляют как обычно —
 // адрес https://github.com/ подменяет настройка самого git (insteadOf) в его общем файле настроек, который коробка даёт машинам.
-// Токены приложения GitHub на раннере не получить, поэтому на запросы API о них и о PR отвечает двойник; подпись приложения он сверяет по-настоящему.
+// Токены приложения GitHub на раннере не получить, поэтому на запросы API о них отвечает двойник; подпись приложения он сверяет по-настоящему.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -12,8 +12,6 @@ import { listen } from "./double.mjs";
 
 /** Репозиторий кусочков коробки: владелец/имя, как на GitHub. */
 export const REPO = "box/pieces";
-/** PR этого репозитория у двойника: открытый и слитый. */
-export const PR_OPEN = 1, PR_MERGED = 2;
 /** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия с ключом memory;
  *  ищет проверка «память проекта» (tools/fleet/live-memory-git.mjs). Метки — то, что проверка ждёт в ответе модели. */
 export const MEMORY = { fleet: "box-fleet-3317", fleetFile: "fleet/CLAUDE.md", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report" };
@@ -43,7 +41,7 @@ const FILES = {
 const bare = (state) => path.join(state, "git", REPO + ".git");
 
 /** Голый репозиторий на диске и файл общих настроек git с подменой адреса. Ответ — путь к файлу настроек: его получают машины в GIT_CONFIG_GLOBAL.
- *  extra — файлы сверх кусочков: определение фабрики проекта коробки, его собирает сама коробка. */
+ *  extra — файлы сверх кусочков: определения мастерских проектов коробки, их собирает сама коробка. */
 export function seed(state, extra = {}) {
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "box", GIT_AUTHOR_EMAIL: "box@switchboard", GIT_COMMITTER_NAME: "box", GIT_COMMITTER_EMAIL: "box@switchboard" } });
   const work = path.join(state, "git-seed"), served = path.join(state, "git");
@@ -107,9 +105,6 @@ export function serve(port, log = () => {}, state = "") {
         return send(404, { message: "Not Found" });
       }
     }
-    // PR репозитория токеном установки: открытый и слитый — их спрашивает «сдал» поста, который сдаёт работу PR
-    const pr = new RegExp(`^/repos/${REPO}/pulls/(\\d+)$`).exec(url.pathname)?.[1];
-    if (req.method === "GET" && pr && token?.startsWith("ghs_box_")) return [PR_OPEN, PR_MERGED].includes(Number(pr)) ? send(200, { number: Number(pr), merged: Number(pr) === PR_MERGED }) : send(404, { message: "Not Found" });
     if (!signedByApp(req)) return send(401, { message: "A JSON web token could not be decoded" });
     if (req.method === "GET" && url.pathname === "/app/installations") return send(200, [{ id: INSTALL }]);
     if (req.method === "GET" && url.pathname === `/repos/${REPO}/installation`) return send(200, { id: INSTALL });
