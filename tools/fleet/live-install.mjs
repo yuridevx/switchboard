@@ -1,16 +1,17 @@
 // Живая проверка «установка службы машины»: node tools/fleet/live-install.mjs [флот] [устройство]
 // Машина ставится так, как её ставит человек: keeper install с приглашением — служба ОС этого флота; сборку Host служба берёт из каталога сама.
-// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; снятая машина сама уходит из списка флота —
+// Служба, сменённая при живой сессии, сессию не трогает. Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; снятая машина сама уходит из списка флота —
 // её пропуск отзывает себя, имя свободно; после снятия машина ставится снова.
 // Ставит службу в ОС этого компьютера, поэтому идёт только по SB2_INSTALL=1 (раннер CI) и только на флоте в коробке.
 // На Windows служба работает под текущим пользователем: его пароль — SB2_INSTALL_PASSWORD, службе он уходит строкой stdin.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { place } from "../box/programs.mjs";
 import { fleetEnv } from "../dev.mjs";
 import { check, Failed, local, root } from "./harness.mjs";
+import { say, turn } from "./turn.mjs";
 
 await check(async (t) => {
   if (!local() || process.env.SB2_INSTALL !== "1") throw new Failed("проверка ставит службу в ОС: только флот в коробке и SB2_INSTALL=1");
@@ -95,6 +96,33 @@ await check(async (t) => {
     return out.trim();
   });
 
+  // чьё: договор «Машины и места», раздел 3, эталон 13. Программы живут со счётом памяти в своём юните, а не в группе службы: в группу со счётом
+  // systemd новую службу не поставил бы и поднимал бы без конца
+  if (!win) await t.step("служба сменилась при живой сессии: снова на связи, процессы Host и сессии те же, память их групп считается", async () => {
+    const s = await t.session({ name: "kept", machine });
+    const unit = `switchboard2-keeper-${t.fleet}.service`, ctl = (...args) => execFileSync("systemctl", ["--user", ...args], { encoding: "utf8" }).trim();
+    const pids = () => Object.fromEntries(fs.readdirSync(path.join(home, "procs")).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(home, "procs", n), "utf8"))).map((r) => [r.id, r.pid]));
+    const main = () => ctl("show", "--property=MainPID", "--value", unit), before = pids(), was = main();
+    if (Object.keys(before).length < 3) throw new Failed(`до смены службы записей о процессах: ${Object.keys(before).join(", ")}`);
+    ctl("kill", "--signal=KILL", "--kill-whom=main", unit);
+    let last = "";
+    await t.wait(`${machine}: новая служба на связи`, async () => {
+      const now = main(), r = now !== "0" && now !== was ? await t.call("keeper.state", { to: `.keeper@${machine}` }) : null;
+      last = `служба ${ctl("show", "--property=ActiveState,SubState,Result", "--value", unit).split("\n").join(" ")}, Host ${r?.result?.host?.state ?? r?.error ?? "не спрошен"}`;
+      return r?.ok && r.result.host.state === "running";
+      // не встала — причину знает только systemd: его строки о службе идут в отказ
+    }, () => `${last}\n${execFileSync("sh", ["-c", `systemctl --version | head -1; systemctl --user show -p Result,ExecMainStatus,NRestarts,ControlGroup,Delegate,DelegateControllers ${unit} switchboard2-places-${t.fleet}.service; journalctl --user -u ${unit} -u switchboard2-places-${t.fleet}.service -n 25 --no-pager -o short-monotonic`], { encoding: "utf8" })}`);
+    const after = pids(), other = Object.keys(before).filter((id) => after[id] !== before[id] || !alive(before[id]));
+    if (other.length) throw new Failed(`процессы сменились: ${other.map((id) => `${id} ${before[id]} → ${after[id]}`).join(", ")}`);
+    const reply = await s.ended(await s.send(turn(say("тут"))));
+    if (reply.end.stop !== "done") throw new Failed(`ход после смены службы кончился не ответом — ${reply.end.stop}`);
+    const bare = fs.readdirSync(path.join(home, "journal")).flatMap((n) => fs.readFileSync(path.join(home, "journal", n), "utf8").split("\n")).filter((l) => l.includes('"group_bare"'));
+    if (bare.length) throw new Failed(`счёта нет: ${bare[0]}`);
+    const peaks = Object.entries(after).map(([id, pid]) => [id, Number(fs.readFileSync(path.join("/sys/fs/cgroup", /^0::(.*)$/m.exec(fs.readFileSync(`/proc/${pid}/cgroup`, "utf8"))[1], "memory.peak"), "utf8"))]);
+    if (peaks.some(([, b]) => !b)) throw new Failed(`счёта нет: ${JSON.stringify(peaks)}`);
+    return `служба ${was} → ${main()}, процессов ${Object.keys(after).length} — те же; пик памяти, МБ: ${peaks.map(([id, b]) => `${id} ${Math.round(b / 2 ** 20)}`).join(", ")}`;
+  });
+
   await t.step("повтор установки поверх стоящей службы отказан, приглашение цело", async () => {
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
     if (r.code === 0 || !r.out.includes("уже стоит")) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
@@ -112,6 +140,8 @@ await check(async (t) => {
     if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     const left = pids.filter(alive);
     if (left.length || fs.existsSync(home)) throw new Failed(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
+    const places = win ? "" : execFileSync("systemctl", ["--user", "show", "--property=LoadState,ActiveState", "--value", `switchboard2-places-${t.fleet}.service`], { encoding: "utf8" }).trim().split("\n").join(" ");
+    if (!win && places !== "not-found inactive") throw new Failed(`юнит мест после снятия: ${places}`);
     if (!r.out.includes("данными Host")) throw new Failed(`вывод не называет цену снятия: ${r.out}`);
     if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Failed(`работающий файл не отдан ОС на удаление: ${r.out}`);
     installed = false;
