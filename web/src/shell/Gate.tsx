@@ -124,8 +124,9 @@ export function Gate({ children }: { children: ReactNode }) {
   }, []);
 
   const kid = parsePass(keyStore.get())?.kid ?? "";
-  // соединение остановлено уже после входа: пропуск отозван, приложение устарело, соединение вытеснено
-  const shown: GateView = view.screen === "ready" && link.state === "stopped" ? stopOf(link.why, kid) : view;
+  // соединение остановлено уже после входа: пропуск отозван, соединение вытеснено. Вышла новая версия — открытый экран остаётся, о ней говорит
+  // строка сверху: человек мог набирать текст; картины ещё не было — показывать нечего
+  const shown: GateView = view.screen === "ready" && link.state === "stopped" && !(link.why === "proto" && seen) ? stopOf(link.why, kid) : view;
 
   if (shown.screen === "ready") return seen || isMock ? <>{children}</> : <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
@@ -171,9 +172,8 @@ export function Gate({ children }: { children: ReactNode }) {
     </Frame>
   );
   if (shown.screen === "outdated") return (
-    <Frame title="Приложение устарело">
-      <Text ta="center">Флот обновился, эта страница — прежней версии.</Text>
-      <Button onClick={() => location.reload()}>Перезагрузить</Button>
+    <Frame title="Вышла новая версия">
+      <Button onClick={() => location.reload()}>Обновить</Button>
     </Frame>
   );
   return (
