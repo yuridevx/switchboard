@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -88,10 +88,6 @@ export function coreModule(k: Kernel): CoreModule {
       return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.prior ? { prior: op.prior } : {}) }, ctx);
     })
       // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
-      .finally(() => {
-        // ход о сути придержал ввод: сменилась модель или нет, ждавшие сообщения идут той, что осталась
-        if (op.prior === "gist") s.pause("gist", false);
-      })
       .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
       .catch((e: unknown) => {
         const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${say(e)}`;
@@ -173,18 +169,26 @@ export function coreModule(k: Kernel): CoreModule {
     // Она ждёт конца хода и фоновых работ, как перезапуск: до неё документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
-    const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
-    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
+    const moving = s.moves(patch);
+    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
     if (moving && !s.free) return wait();
+    // другой выбор вместо ждавшей смены: прежняя модель — она и снимает её
+    if (!moving && (patch.key !== undefined || patch.model !== undefined)) s.unmove();
     const before = s.memo();
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
     // последним своим ходом прежняя модель пишет суть того, что новая дословно не получит; смена — после него. Просят её один раз: ход прерван,
     // кончился сбоем или лимитом — смена идёт без сути. Процесса нет — просить некого
-    if (moving && !prior && s.state === "idle" && s.untold(next) && (await s.brief(`<fleet kind="${GIST}">\n${GIST_ASK}\n</fleet>`))) {
-      ctx.log.info("update_gist", { callsign: to, keys, why: `${to}: прежняя модель пишет суть разговора, смена — после неё` });
-      return wait("gist");
+    if (moving && !prior && s.state === "idle" && s.untold(next)) {
+      if (await s.brief(`<fleet kind="${GIST}">\n${GIST_ASK}\n</fleet>`)) {
+        ctx.log.info("update_gist", { callsign: to, keys, why: `${to}: прежняя модель пишет суть разговора, смена — после неё` });
+        return wait("gist");
+      }
+      // просьба хода не начала, а пока её ждали, мог начаться другой
+      if (!s.free) return wait("gist");
     }
+    // пришедшее с этого места берёт новая модель; отпускает ввод конец правки либо, когда просят суть, — конец смены
+    if (moving) s.pause("move", true);
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
@@ -350,7 +354,10 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     "session.update"(input: { to: string; patch: SpecEdit }, ctx) {
-      return inLine(input.to, () => update(input, ctx));
+      const s = session(input.to);
+      return inLine(input.to, () => update(input, ctx).finally(() => {
+        if (s.rec.after?.prior !== "gist") s.pause("move", false);
+      }));
     },
 
     async "session.stop"({ to }: { to: string }) {
@@ -411,7 +418,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Режим — из тех, что держит харнес сессии: молча он стал бы другим режимом. Смена провайдера меняет и харнес. */
   self.doc = (spec, keys) => {
-    const can = keys.includes("mode") || keys.includes("key") ? k.engine(spec).able.modes[spec.mode ?? "all"] : true;
+    const can = keys.includes("mode") || keys.includes("key") ? modeOn(spec.key, spec.mode ?? "all") : true;
     if (can !== true) throw new Refusal("not_supported", can);
   };
 

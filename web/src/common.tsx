@@ -11,7 +11,7 @@ import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
-import { machineOfCall, useFleet } from "./store/fleet.ts";
+import { lampOf, machineOfCall, useFleet } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -43,8 +43,8 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   });
 }
 
-export function Lamp({ state, offline }: { state: SessionState; offline?: boolean }) {
-  return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : STATE_WORD[state]} />;
+export function Lamp({ state, offline }: { /** у строки сессии — lampOf */ state: SessionState | "rest"; offline?: boolean }) {
+  return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;
 }
 
 /** Кто дал сессии задачу: пометка в её строке. */
@@ -67,7 +67,7 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, c
   const mark = rowMark(s, me);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
-      <Lamp state={s.state} offline={offline} />
+      <Lamp state={lampOf(s)} offline={offline} />
       <div className="t trunc">{s.title ?? s.spec.name}</div>
       <span className="when">{lamps}<ModelIcon model={s.spec.model} />{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : mark === "new" ? <span className="newdot" role="img" aria-label="есть новое" /> : null}{parts.when ? <span className="ago">{ago(s.last ?? s.since)}</span> : null}</span>
       {deed && parts.doing && !offline ? <div className="sub deed"><span className="trunc">{deed}</span>{(parts.call || sub) && <span className="trunc"> · {parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && ownerWord(s, me)}{sub}</span>}</div>

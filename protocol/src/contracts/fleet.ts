@@ -132,6 +132,8 @@ export const SessionBrief = z.object({
   human: z.string().optional(),
   /** чего ждёт от нового процесса — как в полной строке: процесс работает на прежнем, restart встанет с перезапуском по просьбе */
   later: z.array(z.string()).optional(),
+  /** на какую модель ждёт смены — как в полной строке */
+  next: SessionRow.shape.next,
   /** ждущий вопрос: номер — для инструмента answer */
   ask: z.object({ id: z.string(), kind: z.string(), text: z.string() }).optional(),
 });

@@ -151,6 +151,9 @@ export const SessionRow = z.object({
    *  после подмены Host ещё «build» — набор запуска новой сборки и «sdk» — версия движка: процесс работает на прежних.
    *  Попросили перезапуск, и он ждёт тишины, — «restart». Ничего не ждёт — поля нет. Ядро Host собирает его из записи сессии */
   later: z.array(z.string()).min(1).optional(),
+  /** смена модели, которая ждёт: на какую. Чего ждёт, говорит state: busy — конца хода, waiting — ответа человека, idle — фоновых работ.
+   *  Ключей её правки в later нет. Снимает её выбор прежней модели */
+  next: z.object({ key: z.string(), model: z.string() }).optional(),
   /** непрерывный режим: отдых — до какого часа, мс, и что сессия проверит, проснувшись (пусто — отдыха она не назвала);
    *  when — слова условия, которое разбудит раньше. Идёт ход — поля нет */
   rest: z.object({ until: z.number(), text: z.string(), when: z.string().optional() }).optional(),
@@ -166,6 +169,10 @@ export const SessionRow = z.object({
   unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
+/** Работает ли сессия: идёт ход или её фоновая работа. Правило одно службам и страницам. */
+export const works = (s: Pick<SessionRow, "state" | "background">): boolean => inTurn(s.state) || !!s.background;
+/** В деле прямо сейчас: работает и не ждёт ни ответа на свой вопрос, ни сброса лимита аккаунта. */
+export const atWork = (s: Pick<SessionRow, "state" | "background" | "ask" | "wait">): boolean => !s.ask && !s.wait && works(s);
 /** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
 const LATER_WORD: Record<string, string> = {
   build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",

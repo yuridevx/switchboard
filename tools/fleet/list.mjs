@@ -7,11 +7,13 @@
 //   руками  — на живом тестовом флоте только при запуске всего списка (SB2_ALL=1).
 // Дорожки:
 //   тихая  — никого не задевает: все тихие идут разом на первой машине; вторую машину тихая строка не получает вовсе;
+//   тяжёлая — та же тихая, но ведёт много ходов разом: каждый ход — кадры всем открытым страницам. Тяжёлые идут разом после тихих, иначе
+//            страницам проверок не хватает процессора раннера (22 дек. восемь проверок страницы встали на полном списке);
 //   шумная — перезапускает Host своей машины или делит общий ресурс с другой шумной: шумные идут по очереди, им отдана вторая машина;
 //   одна   — меняет общее для флота (аккаунты Claude, состав проекта): идёт до остальных, по одной.
 // Что нужно — имена из lacks (tools/fleet/harness.mjs) и install — служба ОС ставится на этом компьютере (раннер CI, SB2_INSTALL=1).
 
-export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
+export const QUIET = "тихая", HEAVY = "тяжёлая", NOISY = "шумная", ALONE = "одна";
 export const BOX = "коробка", FLEET = "флот", PROD = "прод", HAND = "руками";
 export const PLACES = [BOX, FLEET, PROD, HAND];
 /** Пробные сессии сьюта движка на харнесе agy: аккаунты Antigravity и модель из их каталога (в коробке её называет SB2_AGY_MODEL). */
@@ -55,7 +57,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // память проекта, правку которой ждут посреди хода, и кусочек с памятью кладёт коробка: на живом флоте проверка идёт только в ней
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
   // смена харнеса, матрица случаев по направлениям; прежний харнес — окружением, как у «движка», новый — аргументами. Остальные пять — в конце списка
-  ["смена: claude → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", QUIET, ["agy"]],
+  ["смена: claude → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", HEAVY, ["agy"]],
   // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy приходит машине планом
   ["движок agy: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
@@ -164,13 +166,13 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Шаг зависит от её находчивости и программ на машине: идёт только в полном списке
   ["движок codex: видео", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "video", ...CODEX }, "руками", QUIET, ["codex", "mind"]],
   // остальные направления матрицы смены харнеса: первое стоит выше, на месте прежнего «перевода между харнесами»
-  ["смена: agy → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], AGY, "коробка руками", QUIET, ["agy"]],
-  ["смена: claude → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], {}, "коробка руками", QUIET, ["codex"]],
-  ["смена: codex → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], CODEX, "коробка руками", QUIET, ["codex"]],
-  ["смена: codex → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], CODEX, "коробка руками", QUIET, ["agy", "codex"]],
-  ["смена: agy → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", QUIET, ["agy", "codex"]],
+  ["смена: agy → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], AGY, "коробка руками", HEAVY, ["agy"]],
+  ["смена: claude → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], {}, "коробка руками", HEAVY, ["codex"]],
+  ["смена: codex → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], CODEX, "коробка руками", HEAVY, ["codex"]],
+  ["смена: codex → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], CODEX, "коробка руками", HEAVY, ["agy", "codex"]],
+  ["смена: agy → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", HEAVY, ["agy", "codex"]],
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
-  ["смена: claude → codex, младшая модель", "live-matrix.mjs", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", QUIET, ["codex", "mind"]],
+  ["смена: claude → codex, младшая модель", "live-matrix.mjs", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", HEAVY, ["codex", "mind"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
