@@ -20,7 +20,7 @@ const session = (callsign: string): SessionRow => ({ callsign, state: "idle", sp
 async function fleet() {
   const { s } = await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, { env: CH });
   s.state.sessions = [session(CS), session(OTHER), session(LEAD)];
-  const rest = s.state.net!, held: Array<() => void> = [];
+  const rest = s.state.net, held: Array<() => void> = [];
   let need = 1;
   s.state.net = (url, init) => {
     if (new URL(url).host !== "ch.test:8443") return rest(url, init);

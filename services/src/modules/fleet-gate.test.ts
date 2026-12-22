@@ -19,7 +19,7 @@ const addresses = (s: Stand, fleet: string) =>
 /** Запрос входа /call: key — пропуск целиком. */
 async function call(s: Stand, body: Record<string, unknown>, key?: string): Promise<Reply> {
   const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", ...(key ? { authorization: "Bearer " + key } : {}) }, body: JSON.stringify({ id: "r1", ...body }) });
-  return (await res.json()) as Reply;
+  return await res.json<Reply>();
 }
 
 describe("входы служб спрашивают список флотов", () => {

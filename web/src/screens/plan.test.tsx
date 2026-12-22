@@ -51,7 +51,7 @@ describe("новая сессия", () => {
     page(<NewForm />, AT);
     const spy = vi.spyOn(apiModule.api, "call");
     const name = screen.getByLabelText("Имя");
-    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию|Открыть и отправить/ }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию|Открыть и отправить/ }).disabled).toBe(false));
     fireEvent.change(name, { target: { value: "menu-fix" } });
     fireEvent.keyDown(name, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/menu-fix@laptop"));
@@ -64,14 +64,14 @@ describe("новая сессия", () => {
   it("4 · кусочки показывают, что ставят; кусочка, которого на машине нет, в документе новой сессии не будет", async () => {
     // источник: слово пользователя «видеть пре выбранные поля»; находка «base: такой папки нет в клонах»
     const real = (await waitFor(() => apiModule.api.call(profileList, { to: "@laptop" }))).pieces;
-    const neighbour = mock.state.sessions["site@laptop"]!.spec.pieces ?? [];
+    const neighbour = mock.state.sessions["site@laptop"].spec.pieces ?? [];
     expect(neighbour.length).toBeGreaterThan(1);
     const gone = neighbour.at(-1)!;
     const spy = stub("profile.list", () => ({ pieces: real.filter((p) => p.id !== gone) }));
     page(<NewForm />, AT);
     await waitFor(() => expect(document.querySelector('[aria-label="Что ставят кусочки"]')?.textContent?.length ?? 0).toBeGreaterThan(0));
     // модель новой сессии встаёт, когда ответил каталог: до этого открыть нельзя
-    await waitFor(() => expect((screen.getByRole("button", { name: "Открыть сессию" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Открыть сессию" }).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Открыть сессию" }));
     await waitFor(() => expect(opened(spy)).toHaveLength(1));
     expect(opened(spy)[0].spec.pieces).toEqual(neighbour.filter((id) => id !== gone));
@@ -84,7 +84,7 @@ describe("новая сессия", () => {
     // причина ведёт на вкладку, которая есть: аккаунты флота — «Флот → Аккаунты», ключи провайдеров — «Флот → Провайдеры» (shell/NewSession.tsx)
     const why = (await screen.findByRole("alert")).textContent ?? "";
     expect(why).toMatch(/^У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → (Аккаунты|Провайдеры)»/);
-    expect((screen.getByRole("button", { name: /Открыть сессию/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию/ }).disabled).toBe(true);
   });
 
   it("6а · модель новой сессии обязательна: документ называет провайдера и точную модель; поля «Аккаунт» в форме нет", async () => {
@@ -106,7 +106,7 @@ describe("новая сессия", () => {
     // источник: чьё: код
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/brand-new"));
     const spy = vi.spyOn(apiModule.api, "call");
-    await waitFor(() => expect((screen.getByRole("button", { name: "Создать папку и открыть" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Создать папку и открыть" }).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Создать папку и открыть" }));
     await waitFor(() => expect(opened(spy)).toHaveLength(1));
     expect(opened(spy)[0]).toMatchObject({ mkdir: true, spec: { cwd: "~/projects/brand-new" } });

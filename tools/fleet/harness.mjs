@@ -24,9 +24,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv, local, pass } from "../dev.mjs";
+import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -216,7 +216,7 @@ export function kit(o) {
   const clock = o.clock ?? realClock;
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
-  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
+  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), sealed(JSON.stringify(c, null, 1))));
   const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
@@ -448,7 +448,7 @@ export function kit(o) {
    *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
    *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
    *  quote — начало ответа строкой для причины отказа шага: «что модель сказала вместо метки»; решений по нему проверка не принимает.
-   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs, девятое). */
+   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs). */
   function reply(records) {
     const text = textOf(records.slice(0, -1));
     return {

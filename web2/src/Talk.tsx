@@ -1,9 +1,10 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, laterWord, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
+import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { isBusy, lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
+import { lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
@@ -77,7 +78,7 @@ export function laterWords(later: string[] = []): string {
 function Passport({ s }: { s: SessionRow }) {
   const f = useFleet(), models = useModels();
   const [sure, setSure] = useState(false), [title, setTitle] = useState(titleOf(s));
-  const to = s.callsign, off = s.state === "stopped" || s.state === "failed";
+  const to = s.callsign, off = !isUp(s.state);
   const patch = (p: SpecEdit) => act(sessionUpdate, { to, patch: p });
   const call = async (method: "compact" | "restart", done: string) => callSession(api, to, method).then(() => toast(done), (e) => toast(sayError(e), true));
   return (
@@ -97,7 +98,7 @@ function Passport({ s }: { s: SessionRow }) {
         {!off && <button disabled={!!s.unable?.compact} title={s.unable?.compact} onClick={() => call("compact", "Сжимаю разговор")}>Сжать</button>}
         {!off && <button onClick={() => call("restart", "Перезапущу, когда затихнет")}>Перезапустить</button>}
         {onlineAt(f, to) && <button onClick={() => fork(s)}>Форк</button>}
-        <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to }).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
+        <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to, after_turn: true }, inTurn(s.state) ? "Сессия уберётся после хода" : undefined).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
       </div>
     </div>
   );
@@ -206,21 +207,20 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
 
 /* ===== Вопрос ===== */
 
-type Q = { question: string; multiSelect?: boolean; options?: Array<{ label: string; description?: string }> };
 function AskBox({ to, ask }: { to: string; ask: Ask }) {
-  const raw = (ask.input as { questions?: Q[] } | undefined)?.questions;
-  const qs: Q[] = ask.kind === "question" && raw?.length ? raw : [{ question: ask.text, multiSelect: ask.multi, options: ask.options?.map((o) => ({ label: o.label, description: o.about })) }];
+  const qs = questionsOf(ask), words = wordsOf(ask.kind);
   const [picked, setPicked] = useState<string[][]>(() => qs.map(() => [])), [own, setOwn] = useState<string[]>(() => qs.map(() => "")), [why, setWhy] = useState("");
   const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
   const all = (p = picked) => qs.map((_, i) => [...p[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
   const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i].join(", ")])) });
   if (ask.kind === "url") return <div className="ask"><p>{ask.text}</p><div className="acts"><a className="solid" href={ask.url} target="_blank" rel="noreferrer" onClick={() => say({ action: "accept" })}>Открыть</a><button onClick={() => say({ action: "decline" })}>Не нужно</button></div></div>;
-  if (ask.kind !== "question") return (
+  if (ask.kind === "form") return <Form ask={ask} say={say} />;
+  if (words) return (
     <div className="ask">
       <Prose text={ask.text} />
       {ask.kind === "permission" && ask.input ? <pre>{str(ask.input)}</pre> : null}
       <Field value={why} onChange={setWhy} label={ask.kind === "plan" ? "Что доработать" : "Почему нет"} />
-      <div className="acts"><button className="solid" onClick={() => say({ action: "allow" })}>{ask.kind === "plan" ? "Одобрить" : "Разрешить"}</button>{ask.kind === "permission" && <button onClick={() => say({ action: "allow_always" })}>Разрешать всегда</button>}<button onClick={() => say({ action: "deny", ...(why.trim() ? { message: why.trim() } : {}) })}>{ask.kind === "plan" ? "Доработать" : "Отклонить"}</button></div>
+      <div className="acts">{ASK_ACTIONS.map((x) => <button key={x} className={x === "allow" ? "solid" : undefined} onClick={() => say({ action: x, ...(x === "deny" && why.trim() ? { message: why.trim() } : {}) })}>{words[x]}</button>)}</div>
     </div>
   );
   const single = qs.length === 1 && !qs[0].multiSelect;
@@ -241,6 +241,30 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
       ))}
       {(!single || own[0].trim()) && <button className="solid" disabled={!all().every((p) => p.length)} onClick={() => submit()}>Ответить</button>}
     </div>
+  );
+}
+
+/** Форма от сервера инструментов: поля — по её схеме, правила заполнения и ответа — из договора. */
+function Form({ ask, say }: { ask: Ask; say(answer: unknown): void }) {
+  const fields = formFields(ask.schema), [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map((f) => [f.key, f.initial])));
+  const ready = formReady(fields, values);
+  return (
+    <form className="ask" onSubmit={(e) => (e.preventDefault(), ready && say(formAnswer(fields, values)))}>
+      <Prose text={ask.text} />
+      {fields.map((f) => {
+        const put = (v: unknown) => setValues({ ...values, [f.key]: v }), v = values[f.key];
+        return (
+          <label key={f.key}>
+            <span>{f.title}</span>
+            {f.type === "boolean" ? <input type="checkbox" checked={!!v} onChange={(e) => put(e.target.checked)} />
+              : f.type === "enum" ? <select required={f.required} value={String(v)} onChange={(e) => put(e.target.value)}>{(!f.required || !v) && <option value="" />}{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+              : <input type={f.type === "number" ? "number" : "text"} step="any" required={f.required} value={String(v)} onChange={(e) => put(f.type === "number" && e.target.value ? Number(e.target.value) : e.target.value)} />}
+            {f.about && <span className="meta">{f.about}</span>}
+          </label>
+        );
+      })}
+      <div className="acts"><button className="solid" disabled={!ready}>Отправить</button><button type="button" onClick={() => say({ action: "decline" })}>Отказаться</button></div>
+    </form>
   );
 }
 const str = (v: unknown) => (typeof v === "object" && v && "command" in v ? String(v.command) : JSON.stringify(v, null, 2));
@@ -265,7 +289,7 @@ function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[]
     return () => kinds.forEach((k) => removeEventListener(k, on));
   }, []);
   const some = !!text.trim() || files.length > 0;
-  const busy = isBusy(s) || s.state === "waiting", off = s.state === "stopped" || s.state === "failed";
+  const busy = inTurn(s.state), off = !isUp(s.state);
   useEffect(() => void setDraft(s.callsign, text), [text, s.callsign]);
   const [rising, setRising] = useState(false);
   const push = async (now = false) => {
@@ -286,7 +310,7 @@ function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[]
       <input ref={pick} type="file" multiple hidden onChange={(e) => (add(e.target.files!), (e.target.value = ""))} />
       <button type="button" className="clip" aria-label="Приложить файл" onClick={() => pick.current!.click()}><svg viewBox="0 0 20 20" aria-hidden><path d="m16.5 9-6.8 6.8a4 4 0 0 1-5.7-5.7l7-7a2.7 2.7 0 0 1 3.8 3.8l-7 7a1.3 1.3 0 0 1-1.9-1.9l6.3-6.3" /></svg></button>
       <Field value={text} onChange={setText} onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), add(e.clipboardData.files))} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
-      {isBusy(s) && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
+      {busy && s.state !== "waiting" && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
       {busy && some && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
       {some && <button className="solid" disabled={rising}>{busy ? "В очередь" : "Отправить"}</button>}
     </form>

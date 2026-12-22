@@ -87,11 +87,11 @@ describe("панель сайта: комментарии", () => {
     expect(s.doc.body.classList.contains("sb-c")).toBe(true);
     // нажатие выбирает элемент и до страницы не доходит
     let reached = 0;
-    s.$<any>("#step3").addEventListener("click", () => reached++);
+    s.$("#step3").addEventListener("click", () => reached++);
     s.click(s.$("#step3"));
     expect(reached).toBe(0);
     expect(s.doc.body.classList.contains("sb-c")).toBe(false);
-    const text = s.$<any>(".sb-pop textarea");
+    const text = s.$(".sb-pop textarea");
     // клавиши C и A в поле ввода — буквы: режим не включается, метка не ставится
     s.over("order");
     s.key("KeyC", "c", text);
@@ -106,7 +106,7 @@ describe("панель сайта: комментарии", () => {
     // элемент без id — путь от блока по номерам детей; украинская раскладка — та же клавиша
     s.key("KeyC", "с");
     s.click(s.$("#queue b"));
-    s.$<any>(".sb-pop textarea").value = "А если срочных два?";
+    s.$(".sb-pop textarea").value = "А если срочных два?";
     s.key("Enter", "Enter", s.$(".sb-pop textarea"));
     await s.settle();
     expect(s.base.comments[1]).toMatchObject({ block: "queue", el: "1/0", label: "впереди старших" });
@@ -115,16 +115,16 @@ describe("панель сайта: комментарии", () => {
     const again = await site({ comments: true, marks: true }, PAGE, s.base);
     expect(again.all(".sb-pin")).toHaveLength(2);
     again.click(again.all(".sb-pin")[1]);
-    expect(again.$<any>(".sb-pop p").textContent).toBe("А если срочных два?");
-    expect(again.$<any>("#queue b").classList.contains("sb-hot")).toBe(true);
+    expect(again.$(".sb-pop p").textContent).toBe("А если срочных два?");
+    expect(again.$("#queue b").classList.contains("sb-hot")).toBe(true);
     // «Отправить» несёт число черновиков; после отправки метки серые с номером тикета, кнопки нет
-    const go = again.$<any>(".sb-go");
+    const go = again.$(".sb-go");
     expect([go.hidden, go.textContent]).toEqual([false, "Отправить · 2"]);
     again.click(go);
     await again.settle();
     expect(again.base.sent).toBe(1);
     expect(again.all(".sb-pin.sb-sent")).toHaveLength(2);
-    expect(again.$<any>(".sb-go").hidden).toBe(true);
+    expect(again.$(".sb-go").hidden).toBe(true);
   });
 
   it("ответ сессии виден в метке; черновик удаляется, отправленный — нет", async () => {
@@ -144,7 +144,7 @@ describe("панель сайта: комментарии", () => {
 describe("панель сайта: просмотрено и выключатели", () => {
   it("эталон 7 · клавиша A в любой раскладке: блок просмотрен — фон блока обычный; ещё раз — снято; новая правка — весь блок снова непросмотрен", async () => {
     const s = await site({ comments: true, marks: true });
-    const isNew = (id: string) => s.$<any>("#" + id).classList.contains("sb-new");
+    const isNew = (id: string) => s.$("#" + id).classList.contains("sb-new");
     // непросмотренный блок помечен целиком
     expect([isNew("queue"), isNew("order")]).toEqual([true, true]);
     s.over("queue");
@@ -159,7 +159,7 @@ describe("панель сайта: просмотрено и выключате�
 
     // после новой выкладки в блоке появилась правка, которой человек не видел: блок снова непросмотрен
     const next = await site({ comments: true, marks: true }, PAGE.replace("<h2>Очередь поста</h2>", `<h2 data-chg="c2">Очередь поста</h2>`), { marks: [{ block: "queue", seen: '["c1"]' }, { block: "order", seen: "[]" }] });
-    expect([next.$<any>("#queue").classList.contains("sb-new"), next.$<any>("#order").classList.contains("sb-new")]).toEqual([true, false]);
+    expect([next.$("#queue").classList.contains("sb-new"), next.$("#order").classList.contains("sb-new")]).toEqual([true, false]);
   });
 
   it("эталон 7 · выключатели: только метки — комментариев и «Отправить» нет; обе выключены — панели нет, sb.db есть", async () => {
@@ -183,7 +183,7 @@ describe("панель сайта: просмотрено и выключате�
   it("страница без размеченных блоков: блок один — вся страница; пальцем — кнопками панели", async () => {
     const s = await site({ comments: true, marks: true, commit: "a1b2c3d", dirty: true }, `<h1 id="t">Отчёт</h1><p>Текст</p>`);
     // правки вне коммита панель называет вместо номера коммита
-    expect(s.$<any>(".sb-bar .sb-dim").textContent).toBe("не в коммите");
+    expect(s.$(".sb-bar .sb-dim").textContent).toBe("не в коммите");
     const [c, a] = s.all(".sb-bar button");
     s.click(a);
     await s.settle();
@@ -191,7 +191,7 @@ describe("панель сайта: просмотрено и выключате�
     expect(a.classList.contains("sb-on")).toBe(true);
     s.click(c);
     s.click(s.$("#t"));
-    s.$<any>(".sb-pop textarea").value = "Заголовок";
+    s.$(".sb-pop textarea").value = "Заголовок";
     s.key("Enter", "Enter", s.$(".sb-pop textarea"));
     await s.settle();
     expect(s.base.comments[0]).toMatchObject({ block: "", el: "#t", label: "Отчёт" });
@@ -204,7 +204,7 @@ describe("панель сайта: карточка разбора", () => {
     const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", parts: PARTS });
     const html = s.doc.documentElement.classList;
     expect([html.contains("sb-only"), html.contains("sb-at")]).toEqual([true, true]);
-    const off = (id: string) => s.$<any>("#" + id).classList.contains("sb-off");
+    const off = (id: string) => s.$("#" + id).classList.contains("sb-off");
     expect(["queue", "wrap", "main", "order", "hd", "ft"].map(off)).toEqual([false, false, false, true, true, true]);
     expect(s.all(".sb-st")).toHaveLength(0);
     s.click(s.$("#urgent"));
@@ -215,7 +215,7 @@ describe("панель сайта: карточка разбора", () => {
     expect(whole.doc.documentElement.classList.contains("sb-only")).toBe(false);
     expect(whole.all(".sb-st")).toHaveLength(2);
     whole.click(whole.$("#urgent"));
-    expect(whole.$<any>(".sb-pop")?.dataset.part).toBe("queue-rule");
+    expect(whole.$(".sb-pop")?.dataset.part).toBe("queue-rule");
   });
 
   // чьё: дизайн «Память проекта — папка в git»: страницу записи служба рисует из файла, и данные частей страница несёт в себе
@@ -229,8 +229,8 @@ describe("панель сайта: карточка разбора", () => {
     expect(s.told("ready")).toHaveLength(1);
     // секция, что ждёт слова: пузырь с её текстом и словом «Да»
     s.click(s.$("#step3"));
-    expect(s.$<any>(".sb-pop")?.dataset.part).toBe("order-rule");
-    expect(s.$<any>(".sb-pop .sb-yes")?.textContent).toBe("Да");
+    expect(s.$(".sb-pop")?.dataset.part).toBe("order-rule");
+    expect(s.$(".sb-pop .sb-yes")?.textContent).toBe("Да");
     // та же страница без данных в себе спрашивает службу — прежние страницы документов
     const old = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
     expect(old.base.calls).toContain("/_sb/parts");
@@ -240,7 +240,7 @@ describe("панель сайта: карточка разбора", () => {
   // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.
   it("эталон 8а · несколько секций: адрес с part=а&part=б → видны обе в порядке страницы, остальное спрятано; названа одна из двух, которой нет, — видна вторая", async () => {
     const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=order-rule&part=queue-rule", frame: "sb-card", parts: PARTS });
-    const off = (x: typeof s) => ["queue", "order", "wrap", "main", "hd", "ft"].map((id) => x.$<any>("#" + id).classList.contains("sb-off"));
+    const off = (x: typeof s) => ["queue", "order", "wrap", "main", "hd", "ft"].map((id) => x.$("#" + id).classList.contains("sb-off"));
     expect(off(s)).toEqual([false, false, false, false, true, true]);
     expect(s.doc.documentElement.classList.contains("sb-at")).toBe(true);
     const one = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=gone-rule&part=order-rule", frame: "sb-card", parts: PARTS });
@@ -259,7 +259,7 @@ describe("панель сайта: карточка разбора", () => {
     // слово у строки внутри другой секции: режим комментария, нажатие на строку, текст
     s.host({ sb: "c" });
     s.click(s.$("#urgent"));
-    const box = s.$<any>(".sb-pop textarea");
+    const box = s.$(".sb-pop textarea");
     box.value = "1 из вариантов";
     s.key("Enter", "Enter", box);
     await vi.waitFor(() => expect(s.base.comments).toHaveLength(2));
@@ -334,9 +334,9 @@ describe("панель сайта: карточка разбора", () => {
     vi.advanceTimersByTime(499);
     expect(s.$(".sb-pop")).toBeNull();
     vi.advanceTimersByTime(1);
-    const text = s.$<any>(".sb-pop textarea");
+    const text = s.$(".sb-pop textarea");
     expect(text).not.toBeNull();
-    expect(s.$<any>("#step3").classList.contains("sb-hot")).toBe(true);
+    expect(s.$("#step3").classList.contains("sb-hot")).toBe(true);
     // телефон без жеста клавиатуру не открывает: курсор ставит отпускание пальца
     text.blur();
     expect(s.doc.activeElement).not.toBe(text);
@@ -405,7 +405,7 @@ describe("панель сайта: карточка разбора", () => {
   it("эталон 16 · жёлтого на странице документа нет: секция, что ждёт слова, без заливки и без полосы состояния — и в карточке одной секции, и на странице целиком; состояние показывает номер-выноска", async () => {
     const card = await site({ comments: true, marks: false }, DOC, {}, { at: "?part=order-rule", frame: "sb-card", parts: PARTS });
     const look = (s: typeof card) => { const c = s.win.getComputedStyle(s.$("#order")); return [c.backgroundColor, c.boxShadow]; };
-    expect(card.$<any>("#order").dataset.partState).toBe("ask");
+    expect(card.$("#order").dataset.partState).toBe("ask");
     expect(look(card)).toEqual(["", ""]);
 
     const whole = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
@@ -425,8 +425,8 @@ describe("панель сайта: пояснение узла", () => {
     let own = 0;
     s.doc.addEventListener("click", () => void own++);
     s.click(s.$("#cap"));
-    expect([s.$<any>(".sb-pop.sb-tip")?.textContent, own]).toEqual(["Проба даётся один раз на устройство.", 0]);
-    expect(s.$<any>(".sb-pop").classList.contains("sb-up") || s.$<any>(".sb-pop").classList.contains("sb-down")).toBe(true);
+    expect([s.$(".sb-pop.sb-tip")?.textContent, own]).toEqual(["Проба даётся один раз на устройство.", 0]);
+    expect(s.$(".sb-pop").classList.contains("sb-up") || s.$(".sb-pop").classList.contains("sb-down")).toBe(true);
     s.click(s.$("#cap"));
     expect(s.$(".sb-pop")).toBeNull();
     s.click(s.$("#node"));
@@ -435,17 +435,17 @@ describe("панель сайта: пояснение узла", () => {
     s.click(s.$("#node"));
     // нажатие на остальное место секции — выбор части, как прежде: пузырь уже не пояснение
     s.click(s.$("#plain"));
-    expect([s.$<any>(".sb-pop")?.dataset.part, s.$<any>(".sb-pop")?.classList.contains("sb-tip")]).toEqual(["queue-rule", false]);
+    expect([s.$(".sb-pop")?.dataset.part, s.$(".sb-pop")?.classList.contains("sb-tip")]).toEqual(["queue-rule", false]);
     // узел, который сам часть документа: один пузырь — части, а не два
     s.click(s.$("#self"));
-    expect([s.all(".sb-pop").length, s.$<any>(".sb-pop")?.dataset.part]).toEqual([1, "order-rule"]);
+    expect([s.all(".sb-pop").length, s.$(".sb-pop")?.dataset.part]).toEqual([1, "order-rule"]);
   });
 
   it("эталон 18 · карточка одной секции: пояснение узла открывается и там, и карточка говорит пульту новую высоту", async () => {
     const s = await site({ comments: true, marks: false }, TIPS, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
     const before = s.told("size").length;
     s.click(s.$("#cap"));
-    expect(s.$<any>(".sb-pop.sb-tip")?.textContent).toBe("Проба даётся один раз на устройство.");
+    expect(s.$(".sb-pop.sb-tip")?.textContent).toBe("Проба даётся один раз на устройство.");
     expect(s.told("size").length).toBeGreaterThan(before);
   });
 
@@ -453,7 +453,7 @@ describe("панель сайта: пояснение узла", () => {
     const s = await site({ comments: false, marks: false }, `<svg viewBox="0 0 100 50"><g id="node" data-tip="Подача: что из памяти попадает в окно."><path id="arrow" d="M0,0 L10,10"/></g></svg>`);
     expect(s.$("#sb-kit")).not.toBeNull();
     s.click(s.$("#arrow"));
-    expect(s.$<any>(".sb-pop.sb-tip")?.textContent).toBe("Подача: что из памяти попадает в окно.");
+    expect(s.$(".sb-pop.sb-tip")?.textContent).toBe("Подача: что из памяти попадает в окно.");
     expect(s.base.calls).toEqual([]);
   });
 });

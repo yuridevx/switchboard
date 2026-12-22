@@ -43,7 +43,7 @@ describe("список флотов", () => {
 
     const res = await SELF.fetch("https://p.test/boot", { method: "POST", headers: { authorization: "Bearer boot-secret" }, body: JSON.stringify({ fleet, person: "~other@example.com" }) });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toBe("exists");
+    expect((await res.json<{ error: string }>()).error).toBe("exists");
     expect(await api.exists(fleet)).toBe(true);
     expect(await rowsOf(fleet)).toEqual(before);
   });

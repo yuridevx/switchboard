@@ -10,7 +10,7 @@ const PASS = "home:abcdef12:0123456789abcdef0123";
 async function page(url: string, built: string | undefined) {
   vi.resetModules();
   kv.set.length = 0;
-  if (built === undefined) vi.stubEnv("VITE_FLEET", undefined as unknown as string);
+  if (built === undefined) vi.stubEnv("VITE_FLEET", undefined);
   else vi.stubEnv("VITE_FLEET", built);
   (window as any).happyDOM.setURL(url);
   const asked: { url: string; auth: string }[] = [];

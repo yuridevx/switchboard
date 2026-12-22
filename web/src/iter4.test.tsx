@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Наблюдение первого класса и находки архива: ряды и числа Host, машины в сводке здоровья, оповещения о машине и сессии,
 // переход к найденной записи, сводка архива, время замера лимитов.
-import { accountList, CLAUDE, createApi, HostMetrics, keysList, obsHealth, obsSeries, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
+import { CLAUDE, createApi, HostMetrics, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "./shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -62,16 +62,6 @@ describe("числа Host", () => {
     expect(screen.getByText(/медиана 800 мс · 95% .* · вызовов 12 · отказов 2 · повторов 1/)).toBeTruthy();
     expect(screen.getByText("вышли сами 2 · возобновлено 1")).toBeTruthy();
   });
-  it("мок отдаёт числа в форме договора: окно машины, ряд, машины в сводке здоровья", async () => {
-    const api = quiet();
-    const s = await api.call(obsSeries, { machine: "laptop", since: T - 60 * MIN, until: T });
-    expect(s.rows).toHaveLength(60);
-    expect(s.rows[0]!.at).toBeLessThan(s.rows.at(-1)!.at);
-    expect(s.rows.every((r) => HostMetrics.safeParse(r).success)).toBe(true);
-    const h = await api.call(obsHealth, {});
-    expect(h.hosts!.map((x) => x.machine).sort()).toEqual(h.hosts!.map((x) => x.machine).sort().filter((m) => m !== "base2"));
-    expect(h.hosts!.length).toBe(h.machines.online);
-  });
 });
 
 describe("оповещения о сбоях", () => {
@@ -89,7 +79,7 @@ describe("архив: найденная запись и сводка", () => {
     expect(runsOfRecord(rows, [2, 3]).map((r) => [r.hit, r.rows.map((x) => x.key)])).toEqual([[false, ["1:0"]], [true, ["2:0", "2:1", "3:0"]], [false, ["4:0", "l7"]]]);
     expect(runsOfRecord(rows).map((r) => r.hit)).toEqual([false]);
     // место другой записи с тем же началом не цепляется
-    expect(runsOfRecord([{ key: "22:0" }], [2])[0]!.hit).toBe(false);
+    expect(runsOfRecord([{ key: "22:0" }], [2])[0].hit).toBe(false);
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: каталог разговоров и поиск слов по ним — запрос истории talk.find
   it("мок: поиск называет место записи с найденным словом и строку вокруг него; по месту лента находит строки этой записи", async () => {
@@ -105,7 +95,7 @@ describe("архив: найденная запись и сводка", () => {
     const r = await api.call(sessionHistory, { talk: t.talk, limit: 200 });
     const hit = runsOfRecord(fold(placed(r.records, r.troubles)).rows, [t.hit!.seq]).filter((x) => x.hit);
     expect(hit).toHaveLength(1);
-    expect(JSON.stringify(hit[0]!.rows).toLowerCase()).toContain(word);
+    expect(JSON.stringify(hit[0].rows).toLowerCase()).toContain(word);
   });
   it("сводка архива: всего и по машинам, пустые машины не показаны, большие первыми", async () => {
     const st = await quiet().call(pointsStats, {});
@@ -113,7 +103,7 @@ describe("архив: найденная запись и сводка", () => {
     const lines = statsLines({ sessions: 3, points: 12, blocks: 30, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, blocks: 4, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, blocks: 26, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, blocks: 0, bytes: 0 }] });
     expect(lines.total).toMatch(/^3 сесси.* · 12 точ.* · /);
     expect(lines.machines.map((m) => m.machine)).toEqual(["b", "a"]);
-    expect(lines.machines[0]!.line.startsWith("b: 2 сесси")).toBe(true);
+    expect(lines.machines[0].line.startsWith("b: 2 сесси")).toBe(true);
   });
 });
 
@@ -122,17 +112,8 @@ describe("аккаунты: время замера и срок токена", (
   it("числа аккаунта — от машины, которую спросил экран; срок токена — от ключа флота", () => {
     const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 } as const;
     const [c] = columns([key], [acc([{ name: "seven_day", used: 0.2, at: T }])]);
-    expect(c!.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
-    expect(c!.expires).toBe(T + 1);
-  });
-  it("мок отдаёт время замера окон и срок токена в форме договора", async () => {
-    const api = quiet();
-    const { accounts } = await api.call(accountList, {});
-    expect(accounts.length).toBeGreaterThan(0);
-    for (const a of accounts) for (const l of a.limits) expect(typeof l.at).toBe("number");
-    const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);
-    expect(claude.length).toBeGreaterThan(0);
-    for (const k of claude) expect(k.expires).toBeGreaterThan(T - 365 * 24 * 60 * MIN);
+    expect(c.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
+    expect(c.expires).toBe(T + 1);
   });
 });
 

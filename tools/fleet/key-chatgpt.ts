@@ -21,7 +21,7 @@ try {
   if (login.status !== 0) throw new Error(`codex login вышел с кодом ${login.status}: вход не сделан`);
   const refresh = JSON.parse(fs.readFileSync(path.join(home, "auth.json"), "utf8")).tokens?.refresh_token;
   if (!refresh) throw new Error("в файле входа Codex нет refresh-токена: вход не через ChatGPT");
-  await createApi(httpTransport({ base: fleetEnv.SB2_BASE!, key })).call(keysSet, { name, protocol: CHATGPT, value: refresh });
+  await createApi(httpTransport({ base: fleetEnv.SB2_BASE, key })).call(keysSet, { name, protocol: CHATGPT, value: refresh });
   console.log(`аккаунт ${name} записан: вид chatgpt`);
 } finally {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });

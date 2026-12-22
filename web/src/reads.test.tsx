@@ -60,7 +60,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     const anya = mock.state.people.find((p) => p.name === "Аня")!;
     await elsewhere(apiModule.api.call(peopleSet, { person: anya.person, name: "Анна Сергеевна" }));
     // до опроса (он шёл раз в 20 с) часы не доходят: ожидание идёт не дольше секунды
-    await screen.findAllByText("Анна Сергеевна");
+    expect((await screen.findAllByText("Анна Сергеевна")).length).toBeGreaterThan(0);
   });
 
   it("кадр во время первой загрузки: запрос ушёл до записи — его ответ снят, чтение взято заново", async () => {
@@ -121,12 +121,12 @@ describe("кэш чтений слушает кадр «изменилось»",
     const calls = spyCalls();
     vi.advanceTimersByTime(60_000);
     // рабочая сессия проекта закончила ход: картина сказала «работает», потом «свободна»
-    const s = useFleet.getState().sessions["show@server"]!;
+    const s = useFleet.getState().sessions["show@server"];
     for (const state of ["busy", "idle"] as const) {
       useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
       await vi.advanceTimersByTimeAsync(1000);
     }
-    expect(useFleet.getState().sessions["show@server"]!.state).toBe("idle");
+    expect(useFleet.getState().sessions["show@server"].state).toBe("idle");
     expect(calls.names()).toEqual([]);
   });
 
