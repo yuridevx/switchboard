@@ -96,15 +96,14 @@ describe("экран машины", () => {
 
 // чьё: договор «Машины и места», раздел 2 — что компьютер погиб, говорит человек: кнопкой у машины без связи
 describe("«Поставить заново»", () => {
-  it("у машины без связи: имя и вид заданы, приглашение уходит с again; у машины на связи кнопки нет", async () => {
+  it("у машины без связи: имени и вида не спрашивает, приглашение уходит с again; у машины на связи кнопки нет", async () => {
     await fleetUp();
     try {
       const asked = vi.spyOn(apiModule.api, "call");
       page(<Machine />, "/machine/base2", "/machine/:name");
       fireEvent.click(await screen.findByRole("button", { name: "Поставить заново" }));
-      expect((await screen.findByLabelText<HTMLInputElement>("Имя машины")).value).toBe("base2");
-      expect(screen.getByLabelText<HTMLInputElement>("Имя машины").disabled).toBe(true);
-      fireEvent.click(screen.getByRole("button", { name: "Выдать приглашение" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Выдать приглашение" }));
+      expect(screen.queryByLabelText("Имя машины")).toBeNull();
       expect(await screen.findByRole("button", { name: "Скопировать команду" })).toBeTruthy();
       expect(asked.mock.calls.filter(([d]) => (d as { name: string }).name === "invite").map(([, input]) => input)).toEqual([{ addr: "@base2", again: true }]);
       cleanup();
