@@ -171,9 +171,6 @@ describe("мастерская: доски и тикет", () => {
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
     const { s, repo } = await shop();
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
-    // чьё: приёмка удаления фабрики 22 дек. — стук роли и «разбуди меня» без мастерской: отказ говорит, что таймера тоже нет
-    for (const knock of [{ role: "coder", text: "посмотри" }, { in: "20m", text: "проверь" }])
-      expect(await as(s, "coder@laptop", "role.knock", knock)).toMatchObject({ ok: false, error: "no_workshop", why: expect.stringMatching(/ни ролей, ни отложенного стука — таймера у его сессий тоже нет.*workshop_apply/) });
     await apply(s);
     await post(s, "Первый");
     const put = (def: unknown, sha: string) => void ((repo.files[FILE] = JSON.stringify(def)), (repo.sha = sha));
@@ -187,6 +184,22 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+  });
+
+  // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
+  it("проект без своего определения: одна доска «Задачи» человека, тикет проходит весь путь; своё определение с доской human принимает её тикеты", async () => {
+    const { s } = await shop();
+    expect(await boards(s)).toMatchObject([{ name: "human", title: "Задачи", owner: "human", tickets: [] }]);
+    // слова человека не ждут и здесь: сессия кладёт на его доску со сроком
+    expect(await as(s, "coder@laptop", "board.do", { do: "post", board: "human", title: "Без срока" })).toMatchObject({ ok: false, error: "bad_input" });
+    const id = await post(s, "Проверить счёт", { board: "human", ...TERM }), later = await post(s, "Продлить домен", { board: "human", ...TERM });
+    expect(refused(await act(s, "coder@laptop", { do: "take", ticket: id }))).toBe("ok");
+    expect((await s.ask("panel.get", { project: "site" })).result).toMatchObject({ workers: [{ callsign: "coder@laptop", tickets: [{ id }] }] });
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "dropped", line: "счёт верный" }))).toBe("ok");
+    // что применено, говорит workshop.get: своего нет
+    expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
+    expect(refused(await apply(s))).toBe("ok");
+    expect((await boards(s)).find((b) => b.name === "human")).toMatchObject({ title: "Ждёт вас", tickets: [{ id: later }] });
   });
 
   it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {

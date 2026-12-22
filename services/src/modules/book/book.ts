@@ -116,7 +116,7 @@ on(PASS, async (env, fleet, input, w) => {
   const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
   let crossed = false;
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
-    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.row.sha, ...data } })
+    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.row?.sha, ...data } })
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
   if (!("value" in got)) {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
