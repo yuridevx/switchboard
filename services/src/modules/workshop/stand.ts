@@ -1,4 +1,4 @@
-// О том, что стоит, говорят по очереди: на ком тикет → хозяин его доски → человек. Кто стоит, с какого часа и кого держит, решает
+// О том, что стоит, говорят по очереди: на ком тикет → кто поручил → хозяин его доски → человек. Кто стоит, с какого часа и кого держит, решает
 // standing.ts; здесь — кому и когда сказать. Каждому — один раз, пока тикет не тронут, человеку — раз в сутки; кончается очередь всегда
 // человеком. Кто услышать не может — остановлен, без связи, занят человеком, — пропущен сразу, и строка ждать его не кладётся: она
 // копилась бы каждый проход.
@@ -13,19 +13,19 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Сколько тикетов называет одна побудка и одно уведомление: об остальных скажет следующий проход. */
 const LINES_MAX = 20;
 /** Стоящий корень: с какого часа и каков его предел, чего ждёт сам (запрос, проверка), кто стоит за ним и чья о нём очередь. */
-export type Root = { t: Pick<Stored, "n" | "board" | "title" | "holder" | "moved">; stands: number; limit: number; waits: string[]; chain: number[]; steps: Step[] };
+export type Root = { t: Pick<Stored, "n" | "board" | "title" | "holder" | "moved">; stands: number; limit: number; waits: string[]; chain: number[]; steps: Step[]; asker?: string };
 /** Номер ступени очереди — он же лежит в said; человек — последний. */
-const STEP: Record<Step["to"], number> = { holder: 1, owner: 3 }, PERSON = 4;
+const STEP: Record<Step["to"], number> = { holder: 1, asker: 2, owner: 3 }, PERSON = 4;
 
 const span = (ms: number) => (ms < 2 * DAY ? `${Math.floor(ms / HOUR)} ч` : `${Math.floor(ms / DAY)} дн`);
 const behind = (project: string, chain: number[]) => (chain.length ? `; за ним ${chain.length}: ${chain.slice(0, 5).map((n) => idOf(project, n)).join(", ")}${chain.length > 5 ? " и ещё" : ""}` : "");
 const onWhat = (waits: string[]) => (waits.length ? `, ждёт ${waits.join(", ")}` : "");
-/** Строка о стоящем: держателю — о его тикете, хозяину доски — кто держит и что можно сделать. */
+/** Строка о стоящем: держателю — о его тикете, поручившей и хозяину доски — кто держит и что можно сделать. */
 function lineOf(sh: Shop, r: Root, step: number, who: string | undefined, why: string, now: number): string {
   const head = `${idOf(sh.project, r.t.n)} «${r.t.title}»`, stood = span(now - r.stands);
-  return step === 1
+  return step === STEP.holder
     ? `— держишь ${head}, и он стоит ${stood}${onWhat(r.waits)}${behind(sh.project, r.chain)}. Продолжи, отдай на доску (give) или назови час — board_do {do: "add", ticket, in, or}`
-    : `— стоит ${stood}: ${head}, ${who ? `держит ${who}${why ? ` — ${why}` : ""}` : "свободен"}${onWhat(r.waits)}${behind(sh.project, r.chain)}. Возьми, позови роль, разрежь, сними или назови час — board_do {do: "add", ticket, in, or}`;
+    : `— стоит ${stood}: ${head}, ${step === STEP.asker ? "поручила ты, " : ""}${who ? `держит ${who}${why ? ` — ${why}` : ""}` : "свободен"}${onWhat(r.waits)}${behind(sh.project, r.chain)}. ${step === STEP.asker ? "Спроси держателя, передай другой (give с to), отдай на доску (give) или закрой" : `Возьми, позови роль, разрежь, сними или назови час — board_do {do: "add", ticket, in, or}`}`;
 }
 
 /** Сказать о стоящих тем, чья очередь. Первому — сразу, как тикет встал; следующему — через предел, человеку после хозяина доски — через
@@ -38,11 +38,11 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
   const mark = (n: number, step: number): Op => ["INSERT INTO said (n, step, at) VALUES (?1, ?2, ?3) ON CONFLICT (n) DO UPDATE SET step = ?2, at = ?3", n, step, now];
   const log = (r: Root, word: string, who: string, text: string) =>
     history(sh, { msg: "stand", kind: word, who, text, data: { ticket: idOf(sh.project, r.t.n), board: r.t.board, behind: r.chain.length, stood: now - r.stands, to: who } });
-  /** Кого зовут на ступени: держателя либо работника роли-хозяина. Самого держателя вторым не зовут; кто в этот проход побудку не принял, —
+  /** Кого зовут на ступени: держателя, поручившую либо работника роли-хозяина. Самого держателя вторым не зовут; кто в этот проход побудку не принял, —
    *  не зовут снова. */
   const earOf = async (r: Root, to: Step["to"]): Promise<Worker | undefined> => {
     if (to === "owner") return readyOf(sh, sh.def.boards[r.t.board]!.owner, (x) => deaf.has(x.callsign) || (!!x.row && x.row.serial === r.t.holder));
-    const me = workerOf(sh, bySerial(sessions, r.t.holder));
+    const me = workerOf(sh, bySerial(sessions, to === "asker" ? r.asker : r.t.holder));
     return me && !deaf.has(me.callsign) ? me : undefined;
   };
   /** Чья очередь сейчас: ступень и работник, человек (без ear) или никто — ещё рано. Тикет двигался после сказанного — счёт заново. */

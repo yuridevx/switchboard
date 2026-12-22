@@ -65,6 +65,28 @@ describe("о стоящем говорят по очереди", () => {
     expect(nudges(s).map((w) => w.to)).toEqual(["coder@laptop"]);
   });
 
+  // чьё: договоры «Работа не встаёт молча» и «Поручение» — между держателем и хозяином доски стоит та, что поручила
+  it("поручение стоит: держателю, через предел — поручившей, потом хозяину доски; поручившая остановлена — пропущена", async () => {
+    const s = await ready(), t0 = Date.now();
+    const give = async (title: string) => ((await act(s, "coder-2@laptop", { do: "post", board: "problems", title, ready: "замер снят", to: "coder@laptop" })).result as { id: string }).id;
+    const id = await give("Снять замер");
+    nudges(s);
+    await at(s, t0 + 62 * MIN);
+    expect(nudges(s).map((w) => w.to)).toEqual(["coder@laptop"]);
+    await at(s, t0 + 123 * MIN);
+    expect(nudges(s)).toEqual([{ to: "coder-2@laptop", lines: [`— стоит 2 ч: ${id} «Снять замер», поручила ты, держит coder@laptop. Спроси держателя, передай другой (give с to), отдай на доску (give) или закрой`] }]);
+    await at(s, t0 + 184 * MIN);
+    expect(nudges(s).map((w) => w.to)).toEqual(["move-owner@laptop"]);
+
+    await act(s, "coder-2@laptop", { do: "close", ticket: id, outcome: "dropped", line: "не нужен" });
+    await movedAt(s, await give("Второй замер"), t0 + 4 * HOUR);
+    nudges(s);
+    row(s, "coder@laptop", { state: "stopped" });
+    row(s, "coder-2@laptop", { state: "stopped" });
+    await at(s, t0 + 5 * HOUR + 2 * MIN);
+    expect(nudges(s).map((w) => [w.to, w.lines[0]!.includes("— сессия остановлена")])).toEqual([["move-owner@laptop", true]]);
+  });
+
   it("эталон 10 · держатель в ходе или с фоновой работой — тихо; ждёт сброса лимита дольше предела — говорят хозяину доски, с причиной", async () => {
     const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены");
     row(s, "coder@laptop", { state: "busy" });

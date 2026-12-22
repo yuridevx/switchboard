@@ -363,6 +363,18 @@ describe("мастерская: доски и тикет", () => {
       expect(notes(s)).toEqual([[YURI, text], [ANYA, text]]);
     });
 
+    // чьё: договор поручения, forHuman: поручение на любой доске — дело держателя
+    it("поручение на доске человека никого не зовёт — ни заведённое там, ни перенесённое; поручившая сняла поручение — стало вопросом, зовут", async () => {
+      const s = await called(), lead = "move-owner@laptop";
+      const give = async (board: string) => ((await act(s, lead, { do: "post", board, title: "Собрать варианты", ready: "три варианта", to: "coder@laptop" })).result as Posted).id;
+      await give("human");
+      const id = await give("problems");
+      expect(refused(await act(s, "coder@laptop", { do: "move", ticket: id, board: "human" }))).toBe("ok");
+      expect(notes(s)).toEqual([]);
+      expect(refused(await act(s, lead, { do: "give", ticket: id, line: "решать человеку", ...TERM }))).toBe("ok");
+      expect(notes(s).map(([chat, text]) => [chat, String(text).split("\n")[0]])).toEqual([[YURI, "Собрать варианты"], [ANYA, "Собрать варианты"]]);
+    });
+
     it("человек из call сам кладёт тикет на доску человека — ему не шлют, второму — одно", async () => {
       const s = await called();
       expect(refused(await act(s, null, { do: "post", project: "site", board: "human", title: "Решить про срок" }))).toBe("ok");

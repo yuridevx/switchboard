@@ -5,10 +5,11 @@ import { bySerial, ours, ownOf, type Place, ROW, type Row, type Stored, waiting,
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
-/** Открытый тикет глазами счёта. answered — когда последний раз сменился ответ проверки, которую он ждёт. */
-export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & Waits & { answered?: number };
-/** На ком стоящий: держатель, за ним роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
-export type Step = { to: "holder" | "owner"; why?: string };
+/** Открытый тикет глазами счёта. answered — когда последний раз сменился ответ проверки, которую он ждёт; asker —
+ *  кто поручил: номер сессии. */
+export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & Waits & { answered?: number; asker?: string };
+/** На ком стоящий: держатель, у поручения за ним поручившая, потом роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
+export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
  *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
 export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
@@ -59,10 +60,11 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
     return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
   };
 
-  const holder = (t: Open): Step[] => {
-    if (!t.holder) return [];
-    const s = bySerial(sessions, t.holder), why = !s ? (kindOf(t.holder) === "person" ? "держит человек" : "сессии нет") : (away(s) ?? (s.ask ? "ждёт ответа на свой вопрос" : s.wait ? "ждёт сброса лимита аккаунта" : undefined));
-    return [{ to: "holder", ...(why ? { why } : {}) }];
+  /** Ступень сессии по её номеру или человека, который держит сам. */
+  const one = (to: "holder" | "asker", serial: string | null | undefined): Step[] => {
+    if (!serial) return [];
+    const s = bySerial(sessions, serial), why = !s ? (kindOf(serial) === "person" ? "держит человек" : "сессии нет") : (away(s) ?? (s.ask ? "ждёт ответа на свой вопрос" : s.wait ? "ждёт сброса лимита аккаунта" : undefined));
+    return [{ to, ...(why ? { why } : {}) }];
   };
   /** Работников роли ещё нет — её откроет побудка; есть — нужен живой, с которым не работает человек. */
   const owner = (t: Open): Step[] => {
@@ -79,12 +81,32 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   return new Map(open.map((t) => {
     const mine = rooted.get(t.n)!, still = mine.filter((n) => since.get(n) !== undefined), root = oldest(still.length ? still : mine);
     const at = root === t.n ? since.get(t.n) : undefined;
-    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...holder(t), ...owner(t)] }) }];
+    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...one("holder", t.holder), ...one("asker", t.asker === t.holder ? null : t.asker), ...owner(t)] }) }];
   }));
 }
 
+/** Путь по ссылкам открытых тикетов от self обратно к себе через одну из links: такая ссылка замкнула бы кольцо ожиданий. Кольца нет — null. */
+export function loop(open: ReadonlyMap<string, readonly string[]>, self: string, links: readonly string[]): string[] | null {
+  const seen = new Set<string>();
+  const walk = (at: string, path: string[]): string[] | null => {
+    if (at === self) return path;
+    if (seen.has(at)) return null;
+    seen.add(at);
+    for (const next of open.get(at) ?? []) {
+      const found = walk(next, [...path, next]);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const first of links) {
+    const path = walk(first, [self, first]);
+    if (path) return path;
+  }
+  return null;
+}
+
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
-export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
+export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[], errands: ReadonlyMap<number, { asker: string }>, now = Date.now()): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
   const [[open, early], machines] = await Promise.all([
     d.batch([
       [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
@@ -93,6 +115,6 @@ export async function standings({ d, project, w, fleet }: Place, def: WorkshopDe
     within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),
   ]);
   const waits = await waiting(d, project, def, open), answered = new Map(early.map((a) => [a.n, a.at]));
-  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n) })), { project, def, sessions, machines, now });
+  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n), asker: errands.get(t.n)?.asker })), { project, def, sessions, machines, now });
   return { open, waits, stand };
 }

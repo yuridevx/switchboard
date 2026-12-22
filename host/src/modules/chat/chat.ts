@@ -90,13 +90,14 @@ export function make(): Module {
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; ticket?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
-    const attrs = o.ask ? { ask: o.ask } : {};
+    const attrs = { ...(o.ask ? { ask: o.ask } : {}), ...(o.ticket ? { ticket: o.ticket } : {}) };
     if (kind === "task") merge(s, { asker: from });
-    if (s.spec.parent && OPENS.has(kind)) merge(s, { opens: [...(part(s).opens ?? []), uuid] });
+    // поручение сдают возвратом тикета, а не концом хода: задачу родителя оно не открывает
+    if (s.spec.parent && OPENS.has(kind) && !o.ticket) merge(s, { opens: [...(part(s).opens ?? []), uuid] });
     return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
@@ -305,9 +306,9 @@ export function make(): Module {
         return r;
       },
 
-      /** Итог хода дочери, её вопрос и весть: шлёт машина отправителя — вид называет она, а не модель. */
-      notice({ to, kind, text, ask: id }: { to: string; kind: "result" | "question" | "news"; text: string; ask?: string }, ctx: Ctx) {
-        return accept(session(to), ctx.from, kind, text, { ask: id });
+      /** Итог хода дочери, её вопрос и весть: шлёт машина отправителя — вид называет она, а не модель. С ticket — поручение: шлют службы. */
+      notice({ to, kind, text, ask: id, ticket }: { to: string; kind: "task" | "result" | "question" | "news"; text: string; ask?: string; ticket?: string }, ctx: Ctx) {
+        return accept(session(to), ctx.from, kind, text, { ask: id, ticket });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */

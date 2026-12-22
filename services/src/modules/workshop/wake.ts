@@ -83,11 +83,17 @@ async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
  *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
-/** Кто из роли услышит прямо сейчас: свободный, иначе живой без человека; живых нет вовсе — тот, кого откроет побудка. Все живые с человеком,
- *  остановлены или в but — никто. */
+/** Кто из этих работников возьмётся сейчас: свободный, иначе менее занятый живой; с кем работает человек, тех не берут. */
+const able = (team: Worker[]): Worker | undefined => {
+  const ready = team.filter((x) => alive(x) && x.row!.state !== "stopping" && !withHuman(x));
+  return ready.find(free) ?? ready[0];
+};
+/** Кому из роли отдать поручение, кроме but; сессию под поручение не открывают — держать его под именем роли некому. */
+export const handsIn = async (sh: Shop, role: string, but: string | null): Promise<SessionRow | undefined> => able((await byLoad(sh, role)).filter((x) => x.row?.serial !== but))?.row;
+/** Кто из роли услышит прямо сейчас, кроме but; живых нет вовсе — тот, кого откроет побудка. Все живые с человеком или остановлены — никто. */
 export async function readyOf(sh: Shop, role: string, but: (x: Worker) => boolean): Promise<Worker | undefined> {
-  const team = (await byLoad(sh, role)).filter((x) => !but(x)), ready = team.filter((x) => alive(x) && !withHuman(x));
-  return ready.find(free) ?? ready[0] ?? (team.some(alive) ? undefined : team.find((x) => !stopped(x) && !x.taken));
+  const team = (await byLoad(sh, role)).filter((x) => !but(x));
+  return able(team) ?? (team.some(alive) ? undefined : team.find((x) => !stopped(x) && !x.taken));
 }
 
 /* ===== Ящик ===== */
@@ -119,10 +125,10 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
 /* ===== Сводка ===== */
 
 /** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов; board — новое на досках,
- *  fresh — сколько там новых тикетов; Взятое: done — машина приняла, undo — отказала. */
+ *  fresh — сколько там новых тикетов. Взятое: done — машина приняла, undo — отказала. */
 type News = { waits: string[]; held: number; own: string[]; board: string[]; fresh: number; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
- *  ему не пересказывается. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
+ *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть. */
 async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promise<News> {
   const who = me.callsign, serial = me.row?.serial ?? "", now = Date.now(), sent = `${now}-${newId()}`;
@@ -135,7 +141,8 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
     take
       ? ["UPDATE pending SET role = role || ' ' || ?1 WHERE role IN (SELECT value FROM json_each(?2)) RETURNING rowid AS at, key, text", sent, boxes]
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
-    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1 ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
+    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${ticket} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on],
     [`${text} WHERE ${free} AND t.n <= ${ticket} AND l.rowid > ${line} AND l.by <> ?1
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
