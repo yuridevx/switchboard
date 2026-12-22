@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: scout-gate
-expected_outcome: |
-  Находит настоящие дубли входа Worker'ов и не принимает совпадения формы за дубли.

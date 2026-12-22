@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+// Прежняя форма: запись держателя без номера протокола — последнее снятие на флоте 4 дек. 2026. Уйдёт вместе с кодом перехода.
 func TestDeafOldHostIsTakenDownHardBeforeNewHost(t *testing.T) {
 	s := newStand(t)
 	session, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")

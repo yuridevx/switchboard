@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
-import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
-import { MEMORY, REPO } from "../box/github.mjs";
+import { KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
+import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -232,9 +232,6 @@ await check(async (t) => {
 
   /* ===== точки хода модулей ===== */
   await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
-    // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора
-    // устав применяется тем же определением, что у проверки «документы»: паузу фабрики проекта эта проверка не трогает — её ведут соседи
-    await t.must("factory.apply", { project: DOCS, repo: `${REPO}/${DOCS_FOLDER}` });
     // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
     const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
     const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
@@ -341,6 +338,22 @@ await check(async (t) => {
     if ((process.env.SB2_HARNESS ?? "claude") === "claude" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
     const line = await memoryAgain("compact");
     return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
+  });
+
+  // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
+  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
+    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const before = await marks();
+    // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
+    await act.turn(script(say("занято 900000")));
+    await act.turn(script(say("после сводки")));
+    await t.wait("отметка сжатия по порогу", async () => (await marks()) > before);
+    await act.idle();
+    const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`после сжатия по порогу строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    const got = (await marks()) - before;
+    if (got !== 1) throw new Failed(`отметок сжатия ${got}, ожидалась одна`);
+    return "отметка одна · память видна модели следующего хода";
   });
 
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.

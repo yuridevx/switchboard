@@ -1,9 +1,9 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
+import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
+import { appliedShop, board, ticket } from "../../test/workshop.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -67,32 +67,28 @@ describe("лестница аккаунтов — служба ключей", ()
   });
 
   // чьё: совет, условие Neon — keys.limits несёт project при «вход умер»
-  it("4 · «вход умер» с проектом — событие правила account проекта: тикет с именем аккаунта; повтор о той же версии второго события не даёт", async () => {
-    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+  it("4 · «вход умер» с проектом — событие проекту: тикет по ключу аккаунта на доске событий; повтор о той же версии второго события не даёт", async () => {
+    const { s } = await appliedShop();
     await accounts(s, [A]);
-    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
-    const before = (await tickets()).length;
     good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
     good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
-    const after = await tickets();
-    expect(after.length).toBe(before + 1);
-    expect(JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0])).toContain(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
+    const open = await board(s);
+    expect(open).toMatchObject([{ key: `account/${A}`, count: 1 }]);
+    expect((await ticket(s, open[0]!.id)).machine).toBe(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
   });
 
   // чьё: факт — прод, 5 дек.: Anthropic отказывает аккаунту с кончившейся подпиской 403 «OAuth authentication is currently not allowed for this organization.»;
   // совет «замените токен» для него неверен (тикет «причина словами провайдера», дизайн «Ресурсы и план»)
   it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в account.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
     const WORDS = "OAuth authentication is currently not allowed for this organization.";
-    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+    const { s } = await appliedShop();
     await accounts(s, [A]);
-    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
     const listed = async () => (good(await s.ask("account.list", {})) as { accounts: Array<{ name: string; ok: boolean; why?: string }> }).accounts.find((a) => a.name === A)!;
-    const before = (await tickets()).length;
     expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site", why: WORDS } })), A)).toMatchObject({ ok: false, why: WORDS });
     expect(await listed()).toMatchObject({ ok: false, why: WORDS });
-    const after = await tickets();
-    expect(after.length).toBe(before + 1);
-    const text = JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0]);
+    const open = await board(s);
+    expect(open).toHaveLength(1);
+    const text = (await ticket(s, open[0]!.id)).machine;
     expect(text).toContain(WORDS);
     expect(text).not.toContain("замените");
     await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new-bbbb" });
@@ -215,6 +211,9 @@ describe("запас Fable после сброса недели посреди �
     const said = async (week: number, at: number) => {
       vi.setSystemTime(at);
       good(await limits(s, A, [{ name: "seven_day", used: week, resets: due, at }, { name: "seven_day_overage_included", used: 0, resets: due, at }]));
+      return reserve();
+    };
+    const reserve = async () => {
       const r = await s.ask("account.list", {});
       expect(r).toMatchObject({ ok: true });
       return (r.result as { accounts: Array<{ limits: Array<{ name: string; reserve?: number }> }> }).accounts[0]!.limits.find((l) => l.name === "seven_day")!.reserve;
@@ -223,8 +222,33 @@ describe("запас Fable после сброса недели посреди �
     expect(await said(0.3, T - HOUR)).toBeCloseTo((0.5 * 49) / 168);
     expect(await said(0.29, T - HOUR / 2)).toBeCloseTo((0.5 * 48.5) / 168);
     expect(await said(0, T)).toBeCloseTo(0.5);
+    // простаивает на нуле — запас тает так же
+    expect(await said(0, T + 6 * HOUR)).toBeCloseTo(0.4375);
     expect(await said(0.1, T + 12 * HOUR)).toBeCloseTo(0.375);
     expect(await said(0.09, T + 24 * HOUR)).toBeCloseTo(0.25);
+    // запись переехала на новое имя — час нуля с ней
+    expect(await s.ask("keys.set", { name: A, protocol: "claude", rename: "claude/lynx@example.com" })).toMatchObject({ ok: true });
+    expect(await reserve()).toBeCloseTo(0.25);
+  });
+
+  // чьё: совет prod65 — счётчик недели у каждого тарифа свой, а час нуля оставался от прежнего
+  it("тариф сменён посреди недели: запас тратится от часа смены, назвал ли провайдер новый счётчик нулём или начатым", async () => {
+    clock();
+    const s = stand(), due = T + 48 * HOUR;
+    await accounts(s, [A]);
+    await s.ask("keys.set", { name: A, protocol: "claude", keep: true, tier: "5x" });
+    const said = async (week: number, at: number) => {
+      vi.setSystemTime(at);
+      const l = good(await limits(s, A, [{ name: "seven_day", used: week, resets: due, at }, { name: "seven_day_overage_included", used: 0, resets: due, at }]));
+      return 1 - week - (of(l, A).channels.other!.pressure * Math.max(1, (due - at) / HOUR)) / 168;
+    };
+    // неделя прежнего тарифа обнулена провайдером за 48 ч до срока
+    await said(0.6, T - HOUR);
+    expect(await said(0, T)).toBeCloseTo(0.5);
+    vi.setSystemTime(T + 12 * HOUR);
+    expect(await s.ask("keys.set", { name: A, protocol: "claude", tier: "10x" })).toMatchObject({ ok: true });
+    expect(await said(0, T + 12 * HOUR + 1)).toBeCloseTo(0.5);
+    expect(await said(0.31, T + 30 * HOUR)).toBeCloseTo(0.25);
   });
 });
 

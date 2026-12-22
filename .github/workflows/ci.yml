@@ -1,8 +1,9 @@
-# Проверка на каждый push в PR и в main: весь список tools/test/run.mjs, каждая часть — своей работой, и живой список на флоте в коробке; все разом.
+# Проверка на каждый push в PR и в main: части tools/test/run.mjs, каждая — своей работой, и живой список на флоте в коробке; все разом.
+# Запрос гоняет то, что тронул (tools/test/changed.mjs), и новый его коммит снимает прогон прежнего; на main идут все части и коробка.
 # Окружения проверке не нужно: ни флота, ни машин, ни ключей, ни аккаунтов — всё поднимается на раннере.
 # На Linux идут все части; на Windows — те, чей код зависит от системы: Host, посредник и служба машины; на macOS — служба машины,
-# и только когда изменение трогает то, что эта работа проверяет. Раннеров macOS GitHub порой не выдаёт: работа, которую раннер
-# не взял, «проверку» не красит — в итоге прогона остаётся предупреждение.
+# только у запроса, который трогает то, что эта работа проверяет, и пройти она обязана. Раннера macOS GitHub порой не даёт: «проверка»
+# тогда красная и называет причину и команду перезапуска.
 # Сессии у себя список не гоняют: main принимает только PR с зелёной работой «проверка».
 name: ci
 on:
@@ -10,44 +11,38 @@ on:
     branches: [main]
   pull_request:
 
+# раннеров на всех не хватает: прогон устаревшего коммита запроса занимал бы их зря. На main идёт один прогон и ждёт один, самый свежий:
+# идущий доходит до конца, а ждавшего прежде GitHub снимает — его слияния проверит свежий: части там не выбираются
+concurrency:
+  group: ci-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # что тронуло изменение: в PR — весь PR против его основы, на push в main — против прежней вершины
+  # что гонять: запросу — тронутое им против основы (первый родитель слияния, которое GitHub даёт проверить), main — все части и коробка.
+  # Решает tools/test/changed.mjs
   changes:
     name: изменённое
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
-      keeper-macos: ${{ steps.filter.outputs.keeper-macos }}
+      parts: ${{ steps.pick.outputs.parts }}
+      box: ${{ steps.pick.outputs.box }}
+      keeper-macos: ${{ steps.pick.outputs.keeper-macos }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-      - uses: dorny/paths-filter@v3
-        id: filter
         with:
-          # всё, что читает работа «keeper · macos»: код Keeper, эталон кадров протокола в его тестах, запуск тестов и сама работа
-          filters: |
-            keeper-macos:
-              - 'keeper/**'
-              - 'protocol/golden/**'
-              - 'tools/test/**'
-              - '.github/workflows/ci.yml'
+          fetch-depth: 2
+      - id: pick
+        run: node tools/test/changed.mjs ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   part:
     name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        part: [protocol, platform, services, host, proxy, web, memory, tools, keeper]
-        include:
-          - { os: windows-latest, part: host }
-          - { os: windows-latest, part: proxy }
-          - { os: windows-latest, part: keeper }
-          # Host на Windows зовёт пакет git памяти с настоящим git
-          - { os: windows-latest, part: memory }
+        # пустой не бывает: часть tools идёт всегда
+        include: ${{ fromJSON(needs.changes.outputs.parts) }}
     runs-on: ${{ matrix.os }}
     # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
     # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки
@@ -92,7 +87,7 @@ jobs:
         if: matrix.part == 'keeper' && runner.os == 'Linux'
 
   # macOS (Apple Silicon): машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
-  # Идёт только на изменении из списка работы «изменённое»; раннера не дали — GitHub отменяет работу без шагов, «проверка» это отличает
+  # Идёт только у запроса, который тронул то, что она проверяет (работа «изменённое»): раннера ждут до 20 минут
   keeper-macos:
     name: keeper · macos
     needs: changes
@@ -113,6 +108,8 @@ jobs:
   # флот в коробке: весь Switchboard на раннере — платформа и службы, страница, две машины с Host и claude, поддельная модель; на нём идёт живой список
   box:
     name: коробка ${{ matrix.shard }}
+    needs: changes
+    if: needs.changes.outputs.box == 'true'
     # список делится на доли: каждая доля — на своей коробке и своём раннере, проверкам с браузерами не тесно.
     # Долей три: на двух доля открывала 42 сессии на одной машине разом, раннер вставал на секунды, и запросы служб шли по 8–18 с
     strategy:
@@ -280,41 +277,47 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-  # одна обязательная проверка ветки main: зелёная, когда зелёные все части и коробка; работа macOS — зелёная, не шла по своему условию
-  # или отменена GitHub до первого шага: раннера не нашлось. Наличие раннера — внешний мир, ворота слияния он не держит
+  # одна обязательная проверка ветки main: зелёная, когда зелёные все работы, которые выбрало «изменённое», а остальные не шли;
+  # пропуск по другой причине — красный
   check:
     name: проверка
     needs: [changes, part, keeper-macos, box]
-    if: always()
+    # прогон снят новым коммитом — судить нечего, и слова «упали» мастерской он не шлёт. Работа, которую снял её предел, прогон не снимает:
+    # условие остаётся истинным, и ворота красные (опыт 22 дек., прогон 51056807044)
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    permissions:
-      actions: read
     env:
       # адрес с секретом роли мастерской (hook_url): на него уходит исход проверок запроса. Секрета нет — шаг отправки не идёт
       FLEET_PR_HOOK: ${{ secrets.FLEET_PR_HOOK }}
     steps:
-      - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "success"
-      # отменённую работу macOS судят по её записи в этом прогоне: раннера и шагов нет — её не брали, это предупреждение;
-      # раннер был или шаги шли — отмена посреди тестов, красное. Запись не прочлась — красное
+      - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "${{ needs.changes.outputs.box == 'true' && 'success' || 'skipped' }}"
+      # раннера не дали — GitHub кончает работу словом cancelled или abandoned. Предел самой работы дал бы то же слово, но до него зависшие тесты
+      # кончает предел команды (tools/test/run.mjs) — это failure
       - name: keeper · macos
+        id: macos
         env:
+          WANTED: ${{ needs.changes.outputs.keeper-macos }}
           RESULT: ${{ needs.keeper-macos.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          case "$RESULT" in success | skipped) exit 0 ;; cancelled) ;; *) exit 1 ;; esac
-          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
-          test "$(jq '[.jobs[] | select(.name == "keeper · macos")] | length == 1 and all(.runner_id == 0 and (.steps | length) == 0)' <<<"$jobs")" = "true"
-          echo "::warning title=keeper · macos::раннер macOS работу не взял, GitHub её отменил: тесты Keeper на macOS в этом прогоне не шли"
-          echo "⚠ keeper · macos: раннер работу не взял, тесты Keeper на macOS не шли" >> "$GITHUB_STEP_SUMMARY"
+          case "$WANTED $RESULT" in "true success" | "false skipped") exit 0 ;; esac
+          case "$RESULT" in
+            cancelled | abandoned) why="раннер macOS не дали, тесты Keeper на macOS не шли — перезапусти: gh run rerun $GITHUB_RUN_ID --failed" ;;
+            *) why="работа keeper · macos: $RESULT" ;;
+          esac
+          echo "why=$why" >> "$GITHUB_OUTPUT"
+          echo "::error title=keeper · macos::$why"
+          echo "✗ $why" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       # исход проверок запроса — флоту: мастерская пишет его строкой в тикет со ссылкой на этот запрос и будит держателя.
       # Отправка не удалась — проверку это не красит: исход виден и в GitHub
       - name: исход проверок — флоту
-        if: always() && github.event_name == 'pull_request' && env.FLEET_PR_HOOK != ''
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.FLEET_PR_HOOK != '' }}
         env:
           PR: ${{ github.repository }}#${{ github.event.pull_request.number }}
           OUTCOME: ${{ job.status }}
+          WHY: ${{ steps.macos.outputs.why }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          node -e 'const { PR, OUTCOME, RUN } = process.env; process.stdout.write(JSON.stringify({ text: `проверки запроса ${PR} ${OUTCOME === "success" ? "прошли" : "упали"}: ${RUN}`, links: [PR] }))' \
+          node -e 'const { PR, OUTCOME, WHY, RUN } = process.env; process.stdout.write(JSON.stringify({ text: `проверки запроса ${PR} ${OUTCOME === "success" ? "прошли" : "упали"}${WHY && ` — ${WHY}`}: ${RUN}`, links: [PR] }))' \
             | curl -sS --max-time 20 -o /dev/null -H 'content-type: application/json' --data-binary @- "$FLEET_PR_HOOK" || true
