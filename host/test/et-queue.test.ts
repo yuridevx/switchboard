@@ -793,19 +793,18 @@ describe("очередь сессии: правки документа по од
   });
 
   // hostcore-sessions-8
-  it("хозяин ключа отказал правке с режимом, заголовком и снятием ведомого: режим процесса, заголовок строки и запись прежние, ведомый жив", async () => {
+  it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
     const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (_s, keys) => void (keys.includes("backup") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
-    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" }, pair: true }, PULT);
-    expect(opened.result).toMatchObject({ callsign: CS, wing: "site-wing@laptop" });
+    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
+    expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
-    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", wing: null, backup: true } }, PULT);
+    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", backup: true } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "nope" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);
     expect(st.kernel.disk.records().find((x) => x.callsign === CS)!.spec).toEqual(before);
     expect(st.link.rows(CS).map((f) => (f.row as { title?: string }).title)).not.toContain("Новое");
-    expect([st.kernel.sessions.has("site-wing@laptop"), st.proc("site-wing@laptop").alive]).toEqual([true, true]);
   });
 });

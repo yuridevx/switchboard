@@ -55,7 +55,7 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
 /** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
-export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; autoFocus?: boolean; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, autoFocus, values, acts, onModel, top }, handle) {
+export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, onModel, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
   const [files, setFiles] = useState<File[]>([]);
   const [picks, setPicks] = useState<Pick[]>([]);
@@ -161,7 +161,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
           </Tooltip>
         )}
         <Textarea
-          ref={ref} id={"composer-" + s.callsign} autosize minRows={1} maxRows={10} style={{ flex: 1 }} autoFocus={autoFocus} disabled={dead}
+          ref={ref} id={"composer-" + s.callsign} autosize minRows={1} maxRows={10} style={{ flex: 1 }} disabled={dead}
           placeholder={dead ? "Сессия не работает" : voice.state === "speaking" ? "Говорит" : on ? "Слушаю" : "Сообщение сессии"} aria-label="Сообщение сессии"
           value={heard ? [text.trim(), heard].filter(Boolean).join(" ") : text} readOnly={!!heard} data-heard={heard ? "" : undefined} onChange={(e) => setText(e.currentTarget.value)}
           onPaste={(e) => {

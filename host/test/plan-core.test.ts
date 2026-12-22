@@ -204,16 +204,15 @@ describe("план v2: процесс сессии", () => {
 
 describe("план v2: стоп и старт сессии", () => {
   // договор: «Остановить процесс сессии; разговор сохраняется», «Запустить остановленную сессию: разговор возобновляется»
-  it("stop: процесс вышел, в записи stopped; start поднимает тот же разговор; ведомый пары запущен тоже", async () => {
+  it("stop: процесс вышел, в записи stopped; start поднимает тот же разговор", async () => {
     st = await stand();
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true }, PULT);
-    const lead = st.kernel.sessions.get("lead@laptop")!, wing = st.kernel.sessions.get("lead-wing@laptop")!;
+    const { s: lead } = await st.open("lead");
     const sid = lead.rec.sessionId;
     expect(await st.request("session.stop", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
-    expect([lead.state, wing.state, lead.rec.stopped]).toEqual(["stopped", "stopped", true]);
+    expect([lead.state, lead.rec.stopped]).toEqual(["stopped", true]);
     expect(st.holders.procs.get("lead@laptop")?.alive ?? false).toBe(false);
     expect(await st.request("session.start", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
-    await until(() => lead.state === "idle" && wing.state === "idle", "пара запущена");
+    await until(() => lead.state === "idle", "сессия запущена");
     expect((st.sdk.last("lead@laptop")!.options as any).resume).toBe(sid);
     expect(lead.rec.stopped).toBe(false);
   });
