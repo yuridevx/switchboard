@@ -296,8 +296,11 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
   const got = tab === "" || tab === "boards" ? onBoards : tab === "panel" ? onPanel : tab === "book" ? onBook : defRead;
   const def = defRead.data?.def, name = projects.find((p) => p.id === project)?.name ?? project;
   const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
+  // определения ещё нет — тем же отказом отвечает каждое чтение экрана: причина стоит строкой, полоса её не повторяет
   const noDef = bare(got.error);
-  useShown(noDef);
+  useShown(bare(onBoards.error));
+  useShown(bare(onPanel.error));
+  useShown(bare(onBook.error));
   useShown(bare(defRead.error));
   // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
   useShown(tab === "setup" ? onBook.error : null);

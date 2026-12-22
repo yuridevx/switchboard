@@ -35,7 +35,7 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const day = (t: number) => new Date(t).toLocaleDateString("ru", { day: "numeric", month: "short" });
 
-export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
+export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
   // документы Switchboard, которых мало, несут общий тег проекта
   const bot = botRows(c.T), sb = sbRows(c.T).map((r) => (r.kind === "test" ? r : { ...r, tags: [...(r.tags ?? []), "проект"] }));
   // сайт документов зовётся как их проект

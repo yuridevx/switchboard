@@ -1107,7 +1107,7 @@ export function createMock(o: MockOptions = {}) {
   // наблюдение первого класса и сводка архива в формах службы — поверх: iter4.ts
   Object.assign(H, iter4Handlers(screenCtx, { ...H }));
   // «Документы»: документы проектов и их суть, сайты документов и рабочие сессии, которые рисуют страницы, — docs.ts
-  const docs = docsMock(screenCtx, () => H);
+  const docs = docsMock(screenCtx);
   turnOf = docs.turn;
   // память проекта в git: записи, слово человека и страница записи — memory.ts
   const memory = memoryMock(screenCtx, { down: o.noMemory });

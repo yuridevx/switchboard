@@ -17,6 +17,7 @@ import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { setLocal } from "../lib/local.ts";
 import { FailedBar } from "../shell/FailedBar.tsx";
 import { Workshop, WorkshopTicket } from "./Workshop.tsx";
 
@@ -134,11 +135,13 @@ describe("«Мастерская»", () => {
 
   // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git; проекты без папки в выборе не стоят
   it("раздел без проекта в адресе открывает последний открытый проект, без него — первый, у которого названа папка в git", async () => {
+    // последний открытый проект помнит устройство: соседние проверки его уже назвали
+    setLocal("workshop.project", "");
     open("/workshop");
     expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Switchboard");
     expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
-    localStorage.setItem("workshop.project", JSON.stringify("arena"));
+    setLocal("workshop.project", "arena");
     open("/workshop");
     expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Арена");
   });
@@ -162,6 +165,12 @@ describe("«Мастерская»", () => {
     expect(document.querySelector(".hole")).toBeNull();
     expect(screen.queryAllByRole("alert")).toHaveLength(0);
     panel.unmount();
+    // «Обзор» складывается из трёх чтений: отказ у всех один, полосы нет ни у одного
+    const all = open("/workshop/arena");
+    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
+    await waitFor(() => expect(reads.getQueryCache().findAll({ predicate: (q) => q.state.status === "error" }).map((q) => q.queryKey[0]).sort()).toEqual(expect.arrayContaining(["board.get", "book.get", "panel.get"])));
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    all.unmount();
     // книга и устройство такого проекта — та же строка: число и роль без определения показать нечем
     for (const tab of ["book", "setup"]) {
       const page = open(`/workshop/arena/${tab}`);
