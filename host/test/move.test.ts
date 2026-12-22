@@ -566,7 +566,7 @@ describe("суть перед сменой: последний ход прежн
     await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
     expect(recordsOf(s.rec.talk).findLast((r) => r.kind === "end")).toMatchObject({ stop: "error" });
     await toldAgy("Продолжай", 1);
-    const text = historyOf(st!.agy(CS).prompts[0]!.prompt as any[]);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
     expect(text.startsWith(`${VIEW_HEAD}\n\n[${PULT}] Почини меню. Правило: без восклицаний\n`)).toBe(true);
     expect(text).not.toContain("gist");
     expect(marksOf(s.rec.talk)).toMatchObject([{ carried: { records: 5, of: 5 } }]);
