@@ -1131,6 +1131,19 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "tool", "in", "in", "in", "end", "in", "end"]);
   });
 
+  // чьё: проба 22 дек. (agy 1.6.1) — модель видит у шага не больше предела; дизайн «Память проекта», «Память приходит сообщением»: память доходит целиком
+  it("вложение длиннее шага agy: в prompt — только слова сообщения, вложение — шагами начала хода, целиком и один раз", async () => {
+    const { s, hook, agy } = await pointed({});
+    const memory = "строка памяти\n".repeat(16_000);
+    s.input(memory, { attach: "memory", uuid: "memo" });
+    await say("начало", 1);
+    expect(agy.prompts[0]!.prompt.filter((b: { type: string }) => b.type !== "resource_link")).toEqual([{ type: "text", text: "начало" }]);
+    const start = async () => ((await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps?: { userMessage: string }[] }).injectSteps?.map((x) => x.userMessage);
+    const steps = (await start())!;
+    expect([steps.slice(0, -1).join("") === memory, steps.every((x) => Buffer.byteLength(x) <= 190_000), steps.length]).toEqual([true, true, 4]);
+    expect(await start()).toBeUndefined();
+  });
+
   // чьё: код — у начала хода точек модулей нет: первое обращение без вложений и обращение без ввода отвечают пусто
   it("начало хода и обращение внутри хода без вложений и ввода — пустой ответ, точки не позваны", async () => {
     const { seen, hook } = await pointed({ before: "запрет", end: "слова" });
