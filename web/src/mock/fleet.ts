@@ -10,6 +10,7 @@ import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
+import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { screenHandlers } from "./screens.ts";
@@ -35,7 +36,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -189,6 +190,10 @@ export function createMock(o: MockOptions = {}) {
   sessions["poe2-judge-build-opus@server"]!.spec.parent = "poe2-cto-chat@server";
   }
 
+  if (o.persist) for (const { name, term, ...r } of persistSeats(T)) {
+    const s = add(row(`${name}@server`, r.state!, "site", r));
+    s.spec = { ...s.spec, persist: term };
+  }
   if (o.stock) for (const { name, under, ...r } of stockSeats(T, ME)) {
     const s = add(row(`${name}@server`, r.state!, STOCK_PROJECT, { ...r, cwd: "~/stock", model: /judge/.test(name) ? "claude-sonnet-5-5" : /job|delo/.test(name) ? "claude-opus-5-5" : M }));
     if (under) s.spec.parent = under;
@@ -271,6 +276,7 @@ export function createMock(o: MockOptions = {}) {
     trouble("error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted. Your usage window resets at 12:52.", T - 3 * MIN),
     { kind: "end", stop: "error", why: "API Error: Request rejected (429)", ms: 626, at: T - 3 * MIN },
   ]);
+  if (o.persist) emit("shop-deploy@server", persistTalk(T));
   emit("hotfix@laptop", [say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN)]);
   emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN),
     // вызов, о котором спрашивают разрешение: номер вопроса — номер вызова
@@ -784,6 +790,7 @@ export function createMock(o: MockOptions = {}) {
       }, 1200);
       return { callsign: c };
     },
+    "session.sheet": (f) => sheetOf(sess(f).c),
     "session.update": (f) => {
       const { c, s } = sess(f);
       const patch = { ...f.patch };
@@ -812,11 +819,12 @@ export function createMock(o: MockOptions = {}) {
         if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
       }
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
-      const gone = (["parent", "project", "style", "title", "effort"] as const).filter((key) => patch[key] === null);
+      const gone = (["parent", "project", "style", "title", "effort", "persist"] as const).filter((key) => patch[key] === null);
+      const mode = persistPatch(s, patch.persist as number | null | undefined, now());
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота
       if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);
-      setRow(c, { spec: { ...s.spec, ...patch } });
+      setRow(c, { spec: { ...s.spec, ...patch }, ...mode });
       if (gone.length) {
         const spec = { ...sessions[c]!.spec };
         for (const key of gone) delete spec[key];

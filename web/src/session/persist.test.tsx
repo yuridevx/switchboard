@@ -1,0 +1,179 @@
+/// <reference types="node" />
+// Непрерывный режим на странице: знак ∞ со сроком, строка и сводка над вводом, отдых в ленте, лампа, поле формы.
+// чьё: дизайн «Непрерывный режим», закреплён словом владельца 22 дек. 2026.
+import { sessionOpen, sessionSheet, sessionUpdate } from "@sb/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes, useParams } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
+import { resetWord as till } from "../lib/time.ts";
+import { NewForm } from "../shell/NewSession.tsx";
+import { useFleet } from "../store/fleet.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { deedOf, Sum } from "../screens/WorkTop.tsx";
+import { cellOf, CELLS, handsOf } from "../lib/worklist.ts";
+import { Conversation } from "./Conversation.tsx";
+import "./Markdown.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&persist");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+const RESTS = "shop-deploy@server", WORKS = "bench@server", CUT = "crawl@server", PLAIN = "docs@laptop", HOUR = 3_600_000;
+let calls: Array<{ def: unknown; input: any }>;
+beforeEach(async () => {
+  await fleetUp("sample");
+  calls = [];
+  const real = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o: any) => (calls.push({ def, input }), real(def, input, o))) as never);
+});
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
+
+const Talk = () => <Conversation callsign={useParams().c!} />;
+const open = (c: string) => page(<Routes><Route path="/work/:c" element={<Talk />} /></Routes>, `/work/${c}`);
+const asked = (def: unknown) => calls.filter((c) => c.def === def).map((c) => c.input);
+const row = (c: string) => useFleet.getState().sessions[c];
+const bar = () => screen.queryByRole("group", { name: "Непрерывный режим" });
+/** Кадр картины: у сессии сменилось названное. */
+const set = (c: string, o: object) => act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, [c]: { ...f.sessions[c], ...o } } })));
+const pick = async (word: RegExp) => { fireEvent.click(screen.getByRole("button", { name: "Непрерывно" })); fireEvent.click(await screen.findByRole("menuitem", { name: word })); };
+
+describe("знак ∞", () => {
+  it("включается только со сроком: «8 часов» ставит час конца; «Выключить» снимает; выключить выключенное нельзя", async () => {
+    open(PLAIN);
+    await screen.findByRole("button", { name: "Непрерывно" });
+    expect(bar()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Непрерывно" }));
+    expect((await screen.findAllByRole("menuitem")).map((x) => x.textContent)).toEqual(["8 часов", "сутки", "трое суток", "неделя"]);
+    const from = Date.now();
+    fireEvent.click(screen.getByRole("menuitem", { name: "8 часов" }));
+    await waitFor(() => expect(bar()).toBeTruthy());
+    const { persist } = asked(sessionUpdate)[0].patch;
+    expect(persist).toBeGreaterThanOrEqual(from + 8 * HOUR);
+    expect(persist).toBeLessThanOrEqual(Date.now() + 8 * HOUR);
+    expect(screen.getByRole("button", { name: "Непрерывно" }).textContent).toBe(`до ${till(persist)}`);
+    await pick(/^Выключить · стоит до /);
+    await waitFor(() => expect(bar()).toBeNull());
+    expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
+  });
+  it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
+    const send = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Открыть|открыть$/ });
+    await waitFor(() => expect(send().disabled).toBe(false));
+    fireEvent.click(screen.getByRole("combobox", { name: "Непрерывно" }));
+    fireEvent.click(await screen.findByRole("option", { name: "сутки" }));
+    const from = Date.now();
+    fireEvent.click(send());
+    await waitFor(() => expect(asked(sessionOpen).filter((x) => !x.dry)).toHaveLength(1));
+    expect(asked(sessionOpen).find((x) => !x.dry).spec.persist).toBeGreaterThanOrEqual(from + 24 * HOUR);
+  });
+});
+
+describe("строка над вводом", () => {
+  // чьё: стык двух дизайнов — смена модели ждёт тишины, а отдых переживает смену: час и причина прежние
+  it("у отдыхающей меняют модель: обе строки говорят одно — ждут фона, час отдыха тот же; сменилась — ушла только строка смены", async () => {
+    open(RESTS);
+    const hour = till(row(RESTS).rest!.until), switching = () => screen.queryByRole("group", { name: "Ждёт смены модели" });
+    await waitFor(() => expect(bar()!.textContent).toContain(`до ${hour}`));
+    expect(switching()).toBeNull();
+    set(RESTS, { background: true, next: { key: "chatgpt", model: "gpt-6.3-astra" } });
+    await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фоновых работ/i));
+    expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${hour}`);
+    set(RESTS, { background: undefined, next: undefined });
+    await waitFor(() => expect(switching()).toBeNull());
+    expect(bar()!.textContent).toContain(`до ${hour}`);
+    expect(bar()!.textContent).not.toContain("фоновая");
+  });
+  it("отдыхает — до какого часа и зачем проснётся; сколько ушло токенов; лампа и шапка говорят «отдыхает»", async () => {
+    open(RESTS);
+    await waitFor(() => expect(bar()).toBeTruthy());
+    const until = till(row(RESTS).rest!.until);
+    expect(bar()!.textContent).toBe(`отдыхает до ${until} · держится ли правка4,1 млн`);
+    const head = document.querySelector<HTMLElement>(".conv-head")!;
+    expect(within(head).getByRole("img", { name: "отдыхает" })).toBeTruthy();
+    expect(head.textContent).toContain(`отдыхает до ${until}`);
+  });
+  it("работает — её фраза «сейчас»; прервана человеком — так и сказано, а не «работает»", async () => {
+    const { unmount } = open(WORKS);
+    await waitFor(() => expect(bar()!.textContent).toContain("круг 12: три правила срока сводит к одному"));
+    unmount();
+    open(CUT);
+    await waitFor(() => expect(bar()!.textContent).toContain("прервана · ждёт сообщения"));
+  });
+  it("упёрлась в лимит — час сброса, а не отдых и не «прервана»: продолжит она с ним", async () => {
+    open(RESTS);
+    await waitFor(() => expect(bar()!.textContent).toContain("отдыхает до"));
+    const wait = Date.now() + HOUR / 2, limited = (o: object) => set(RESTS, { wait, ...o });
+    limited({});
+    expect(bar()!.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
+    // шапка и лампа говорят то же, в счёт отдыхающих она не идёт
+    const head = document.querySelector<HTMLElement>(".conv-head")!;
+    expect(head.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
+    expect(within(head).queryByRole("img", { name: "отдыхает" })).toBeNull();
+    expect(cellOf(row(RESTS), "~me@x.y")).toBe("free");
+    limited({ rest: undefined });
+    expect(bar()!.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
+  });
+  // чьё: слово хозяйки доски 22 дек. — порядок один на все места: сброс лимита, работа, отдых
+  it("ход кончен, а фон идёт — «работает» везде: лампа, шапка, строка, список; час отдыха стоит в строке рядом", async () => {
+    open(RESTS);
+    await waitFor(() => expect(bar()!.textContent).toContain("отдыхает до"));
+    set(RESTS, { background: true });
+    expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${till(row(RESTS).rest!.until)}`);
+    const head = document.querySelector<HTMLElement>(".conv-head")!;
+    expect(head.textContent).toContain("идёт фоновая работа");
+    expect(head.textContent).not.toContain("отдыха");
+    expect(within(head).getByRole("img", { name: "работает" })).toBeTruthy();
+    expect([cellOf(row(RESTS), "~me@x.y"), deedOf(row(RESTS), "~me@x.y")]).toEqual(["run", "идёт фоновая работа"]);
+  });
+  it("ждёт ответа человека — строка говорит о вопросе; фраза «сейчас» стоит со своим возрастом", async () => {
+    open(WORKS);
+    await waitFor(() => expect(bar()!.textContent).toContain("круг 12: три правила срока сводит к одному · 9 мин"));
+    set(WORKS, { state: "waiting", ask: { id: "q", kind: "question", text: "Удалять ли старый разбор?", at: Date.now() } });
+    expect(bar()!.textContent).toContain("ждёт ответа: Удалять ли старый разбор?");
+  });
+  it("условие отдыха названо рядом с часом", async () => {
+    open(RESTS);
+    await waitFor(() => expect(bar()).toBeTruthy());
+    set(RESTS, { rest: { ...row(RESTS).rest!, when: "ошибок больше нуля" } });
+    expect(bar()!.textContent).toContain(`отдыхает до ${till(row(RESTS).rest!.until)} или ошибок больше нуля · держится ли правка`);
+  });
+  it("сводка читается, только когда раскрыта, и перечитывается с концом хода; сводки ещё нет — так и сказано", async () => {
+    const { unmount } = open(WORKS);
+    await waitFor(() => expect(bar()).toBeTruthy());
+    expect(asked(sessionSheet)).toEqual([]);
+    fireEvent.click(within(bar()!).getByRole("button"));
+    await waitFor(() => expect(bar()!.textContent).toContain("31 → 19"));
+    expect(asked(sessionSheet)).toEqual([{ to: WORKS }]);
+    set(WORKS, { last: row(WORKS).last! + 1 });
+    await waitFor(() => expect(asked(sessionSheet)).toHaveLength(2));
+    unmount();
+    // раскрытое помнит устройство
+    open(CUT);
+    await waitFor(() => expect(bar()!.textContent).toContain("Сводки ещё нет"));
+  });
+});
+
+it("лента: названный отдых — строкой «отдых 1 ч · зачем»; отказанный — обычной строкой вызова", async () => {
+  open(RESTS);
+  const naps = () => [...document.querySelectorAll(".feed .sysline")].map((x) => x.textContent.trim()).filter((x) => x.startsWith("отдых"));
+  await waitFor(() => expect(naps()).toEqual(["отдых 2 мин · все три машины встали?", "отдых 1 ч · держится ли правка"]));
+  expect([...document.querySelectorAll(".feed .tool")].map((x) => x.textContent)).toEqual([expect.stringContaining("fleet · session_rest")]);
+});
+
+// чьё: слово хозяйки доски 22 дек. — отдыхающая не под складкой, но и не «работает»; отдых стоящего тикета не оправдывает («Не встаёт молча»)
+it("в списке «Работы» отдыхающая — свой вид после работающих, со словами отдыха; взятый тикет у неё стоит, как у всех", () => {
+  const s = row(RESTS), me = "~me@x.y", ticket = { id: "t", board: "b", title: "t", state: "taken" as const, since: 1, moved: 1, holder: RESTS };
+  const hands = (waits?: string[]) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...(waits ? { waits } : {}) }] }], { [RESTS]: s }).get(RESTS);
+  expect([cellOf(s, me), cellOf(s, me, hands(["x#1"])), cellOf(s, me, hands())]).toEqual(["rest", "rest", "stuck"]);
+  expect(CELLS.indexOf("rest")).toBe(CELLS.indexOf("run") + 1);
+  expect(deedOf(s, me)).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
+  // прерванная сама не продолжит — свободна
+  expect(cellOf(row(CUT), me)).toBe("free");
+});
+it("счёт и карта: отдыхающие — своим числом и своей клеткой, среди работающих их нет", () => {
+  page(<Sum project="site" rows={[RESTS, WORKS, CUT].map(row)} hands={new Map()} me="~me@x.y" tickets={[]} onPick={() => {}} />);
+  expect(document.querySelector(".pcount")!.textContent).toBe("работают 1отдыхают 1свободны 1");
+  expect(document.querySelector(`.pmap [data-of="${RESTS}"]`)!.getAttribute("data-cell")).toBe("rest");
+});
