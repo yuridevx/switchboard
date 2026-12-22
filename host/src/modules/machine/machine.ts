@@ -116,8 +116,6 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let host: HostApi;
   /** закрыть окно счётчиков Host: даёт ядро перед start */
   let take: () => Window;
-  /** окно счётчиков, отданное последним */
-  let last: Window = { counts: {}, times: {} };
   let timer: unknown;
   /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, записи хранилища, сбои и возобновления — за окно. */
   const numbers = (w: Window): HostMetrics => {
@@ -137,8 +135,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   };
   /** Такт: закрыть окно и отдать числа службе; служба не ответила — строка журнала, следующее окно уйдёт своим тактом. */
   const tick = async () => {
-    last = take();
-    await host.call(obsMetrics, numbers(last)).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
+    await host.call(obsMetrics, numbers(take())).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
   };
   let stopped = false;
   let shipTimer: unknown;
@@ -278,7 +275,6 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         }
       },
       "machine.journal": (q: JournalQuery, ctx: Ctx) => journal(host.journalDir, q, ctx.signal),
-      "machine.metrics": () => numbers(last),
     },
     on: {
       // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки

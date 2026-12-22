@@ -1055,7 +1055,7 @@ export const obsHealth = request("obs.health", {
 export const obsMetrics = request("obs.metrics", { owner: "obs", target: "service", machineOnly: true, input: HostMetrics, output: Done });
 /** Ряд чисел Host одной машины за период (хранится 7 дней), старые первыми. */
 export const obsSeries = request("obs.series", {
-  owner: "obs", target: "service", tool: "Ряд чисел Host машины по минутам за период: сессии, очередь ввода, время провайдера, сбои процессов. Хранится 7 дней.", example: {"machine":"laptop"}, reads: true,
+  owner: "obs", target: "service", tool: "Ряд чисел Host машины по минутам за период: сессии, очередь ввода, время провайдера, сбои процессов. Хранится 7 дней; limit: 1 — последняя минута.", example: {"machine":"laptop"}, reads: true,
   input: z.object({ machine: Name, since: z.number().optional(), until: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(HostMetrics) }),
 });
