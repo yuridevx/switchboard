@@ -141,13 +141,16 @@ h2 em, .folder em, .chips em { font: 400 13px/1 var(--tight); color: var(--soft)
 .fields { display: flex; gap: 6px; }
 .fields select:first-child { flex: 1; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.feed { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* место ленты держит страница (place.ts): второй держатель — браузерный — сдвигал бы её как рука */
+.feed { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .page { max-width: 780px; margin: 0 auto; padding: 24px 28px 36px; display: flex; flex-direction: column; gap: 20px; }
 .word { position: relative; padding: 11px 15px; border-radius: 10px; background: var(--well); display: grid; gap: 4px; justify-items: start; }
 .word[data-mine] { background: var(--press); align-self: flex-start; max-width: 100%; }
 .word[data-wait=on] { opacity: .65; }
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .word footer:empty { display: none; }
+.page > [data-key] { display: contents; }
+.rewind { display: grid; gap: 8px; padding-top: 6px; }
 .hover { display: flex; gap: 14px; align-items: baseline; white-space: nowrap; }
 @media (hover: hover) { .word .hover { position: absolute; top: calc(100% + 1px); left: 15px; } .hover { opacity: 0; } section:hover > .hover, section:hover .hover, .hover:focus-within { opacity: 1; } }
 .turn { display: grid; gap: 10px; min-width: 0; }

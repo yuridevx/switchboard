@@ -112,6 +112,8 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
       // сайт выложен в том же ходе ещё раз — адрес прежний, карточка одна
       if (tool === "site_publish" && str(got.url)) t.sent = [...t.sent.filter((x) => !("url" in x && x.url === got.url)), { title, url: str(got.url) }];
     } else if (r.kind === "end") {
+      // очистка и откат к первому слову кончаются записью конца без хода — показывать нечего
+      if (!turn && !r.text && r.stop === "done") continue;
       const t = begin(`r${r.seq}`, r.at);
       Object.assign(t, { ms: r.ms ?? r.at - t.from, stop: r.stop, why: r.why, seq: r.seq, text: t.text || (r.text ?? "") });
       t.steps.forEach((s) => (s.open = false));

@@ -70,7 +70,7 @@ function Call({ callsign }: { callsign: string }) {
   const s = useFleet().sessions[callsign], r = useRoute();
   return s ? <a href={href({ at: "session", id: callsign, in: r.in })} title={titleOf(s)}>{callsign}</a> : <>{callsign}</>;
 }
-const CALL = /([a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_-]*)(?![.\w])/g;
+const CALL = /([a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_-]*)(?![\w-]|\.\w)/g;
 const linked = (kids: ReactNode): ReactNode => Children.map(kids, (k) => (typeof k === "string" ? k.split(CALL).map((x, i) => (i % 2 ? <Call key={i} callsign={x} /> : x)) : k));
 
 function Pre({ children }: { children?: ReactNode }) {
