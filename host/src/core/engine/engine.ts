@@ -56,11 +56,11 @@ export function lineOwners(): { expect(sign: string, id: string): void; of(line:
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
-/** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
- *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
+/** Действие над живым разговором, которое исполняет движок: действия договора session.call, кроме restart (процесс
+ *  перезапускает само ядро), и два действия ядра — clear (харнес начинает разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
  *  Как действие дать харнесу — методом процесса (Wire.act) или приказом во вводе (Input.order), — знает движок.
  *  У compact и clear args[0] — когда (When): не назван — compact за идущим ходом, clear сейчас. */
-export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+export type CallMethod = Exclude<SdkMethod, "restart"> | "clear" | "restoreFiles";
 /** Действия, которые идут харнесу приказом через очередь ввода сессии, а не живому процессу: сжать разговор и начать его заново.
  *  Очередь переживает перезапуск процесса и держит порядок (When). */
 export type Order = "compact" | "clear";
@@ -170,9 +170,8 @@ export interface Engine {
   readonly secrets?: readonly string[];
   /** Что харнес умеет из действий над разговором и настроек; чего нет — с причиной. */
   readonly able: Able;
-  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. Дверь закрывается при остановке Host. */
+  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. */
   open?(): Promise<void>;
-  close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */

@@ -105,8 +105,6 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
   let compacted: { size?: number } | null = kept?.compacted ?? null;
   let refused: string | null = kept?.refused ?? null;
-  /** память, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
-  let stored = kept ? JSON.stringify(kept) : "";
   /** фоновые работы, о которых сказано зрителям: по набору от SDK видно, какая кончилась молча */
   const background = new Set<string>();
   const known = new Set<string>();
@@ -261,16 +259,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   }
 
   return {
-    /** Память переводчика, если она изменилась с прошлого раза: undefined — прежняя; null — памяти больше нет. Зовут после сообщения,
-     *  которое могло её тронуть: кусок ленты (delta) её не меняет. */
-    keep(): Kept | null | undefined {
-      const empty = !held.size && !kinds.size && !compacted && refused === null;
-      const now: Kept = { v: 1, held: [...held], kinds: [...kinds], compacted, refused };
-      const text = empty ? "" : JSON.stringify(now);
-      if (text === stored) return undefined;
-      stored = text;
-      return empty ? null : (JSON.parse(text) as Kept);
-    },
+    /** Память переводчика сейчас; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
+    keep: (): Kept | null => (held.size || kinds.size || compacted || refused !== null ? { v: 1, held: [...held], kinds: [...kinds], compacted, refused } : null),
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
      *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
     step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string } {

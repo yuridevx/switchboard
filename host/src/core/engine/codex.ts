@@ -143,7 +143,6 @@ const OUTPUT_TAIL = 30_000;
 const ABLE: Able = {
   acts: {
     interrupt: true, clear: true, compact: true, contextUsage: true, mcpStatus: true, hooks: true, sideQuestion: true, taskStop: true, taskOutput: true,
-    restart: "перезапуск ведёт ядро Host",
     // скилы сессия Codex получает сообщением памяти, а не папкой скилов харнеса: перечитывать у процесса нечего
     reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего",
     restoreFiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет",
