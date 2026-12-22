@@ -13,7 +13,7 @@ import { reply, say, seated, text } from "../mock/convo.ts";
 import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
-import { placed, useTalk } from "./talk.ts";
+import { insert, placed, useTalk } from "./talk.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -504,7 +504,7 @@ describe("история отказала", () => {
     down = false;
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByText("весть 12")).toBeTruthy();
-    expect(screen.queryByText(DOWN)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(DOWN)).toBeNull());
     expect(document.querySelector('[data-edge="start"]')).toBeTruthy();
   });
 
@@ -522,6 +522,74 @@ describe("история отказала", () => {
     await waitFor(() => expect(result.current.view.rows.length).toBeGreaterThan(3));
     expect(asked("session.history").filter((i) => i.talk)).toHaveLength(1);
     expect(result.current.error).toBeNull();
+  });
+
+  it("отрезок истории снимает своё сообщение страницы, запись которого он принёс, и живые записи до своего конца", () => {
+    const [a, b, c] = seated([say("раз", 1), say("два", 2), say("три", 3)], C, 0) as TalkRecord[];
+    const mine = { local: "local-1", id: (b as { id: string }).id, text: "два", state: "sent" } as Event, lost = { local: "local-2", text: "не ушло", state: "lost" } as Event;
+    expect(insert([mine, lost, b, c], [a, b], 0)).toEqual([a, b, lost, c]);
+  });
+
+  // чьё: факт — чтение w743: второй разрыв во время перечитывания оставил дыру 12…14 без слов. Случай здесь — любой порядок: машина, история и
+  // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно
+  it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; всё починилось — лента целая, свои сообщения по разу", async () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      let x = seed;
+      const pick = (n: number) => ((x = (x * 48271) % 2147483647), x % n);
+      let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, up = true, on = false;
+      const link: { onFrame?: (f: any) => void; onState?: (s: any) => void } = {};
+      const pend: Array<() => void> = [], steps: string[] = [];
+      const add = (id = `r${recs.length}`) => {
+        const seq = recs.length + 1, r = { ...(seated([say("весть", seq)], C, seq - 1) as TalkRecord[])[0], id } as TalkRecord;
+        recs = [...recs, r];
+        if (up && on) link.onFrame?.({ type: "session.events", callsign: C, seq, events: [r] });
+      };
+      for (let i = 0; i < 10; i++) add();
+      told = 10;
+      vi.spyOn(mock.transport, "open").mockImplementation(((_role: string, o: any) => (Object.assign(link, o), { close() {} })) as never);
+      stub = (name, input) => new Promise((ok, no) => {
+        const seq = recs.length, all = recs.filter((r) => r.seq <= told && r.seq > (input.after ?? 0));
+        if (name === "session.history") pend.push(down ? () => no(new Error(DOWN)) : () => ok({ talk: "t", records: all, cut: false }));
+        else if (name === "session.watch") {
+          if (up) on = true;
+          const r = input.after === undefined ? { seq } : input.after < kept ? { seq, gap: true } : { seq, events: recs.slice(input.after) };
+          pend.push(up ? () => ok(r) : () => no(new Error("нет связи")));
+        } else if (name === "message") pend.push(() => (ok({ uuid: `m${seq}` }), add(`m${seq}`)));
+        else ok({});
+      });
+      const { result, unmount } = renderHook(() => useTalk(C));
+      const whole = () => { const p = places(result.current.events); return p.every((seq, i) => !i || seq === p[i - 1] + 1); };
+      const step = async (name: string, go: () => void) => {
+        steps.push(name);
+        await act(async () => (go(), void (await vi.advanceTimersByTimeAsync(0))));
+        if (!result.current.error) expect(whole(), `зерно ${seed}: ${steps.join(" · ")} → ${places(result.current.events)}`).toBe(true);
+      };
+      const answer = () => step("ответ", () => pend.splice(pick(pend.length || 1), 1)[0]?.());
+      const back = () => step("связь", () => up || ((up = true), link.onState!("open")));
+      const moves = [
+        () => step("запись", () => add()), answer, answer, answer, back,
+        () => step("обрыв", () => void (up = on = false)),
+        () => step("история догнала", () => void (told = Math.min(recs.length, told + 1 + pick(5)))),
+        () => step("история лежит или встала", () => void (down = !down)),
+        () => step("машина забыла", () => void (kept = Math.max(kept, recs.length - pick(4)))),
+        () => step("повторить", () => result.current.reread()),
+        () => step("пишу", () => void result.current.send("моё")),
+      ];
+      await step("открыта", () => link.onState!("open"));
+      for (let i = 0; i < 16; i++) await moves[pick(moves.length)]();
+      down = false;
+      await back();
+      for (let n = 0; n < 3; n++) {
+        while (pend.length) (await answer(), (told = recs.length));
+        await step("запись", () => add());
+      }
+      while (pend.length) (told = recs.length, await answer());
+      const end = `зерно ${seed}: ${steps.join(" · ")}`;
+      expect(places(result.current.events), end).toEqual(range(1, recs.length));
+      expect(result.current.error, end).toBeNull();
+      expect(result.current.events.filter((e) => "local" in e && recs.some((r) => "id" in r && r.id === e.id)), end).toEqual([]);
+      unmount();
+    }
   });
 
   // чьё: факт — дев-флот, выкладка 47438433851: страница ушла с сессии, пока шла её история, и через 2 с подписалась на неё — уже с экрана другой
