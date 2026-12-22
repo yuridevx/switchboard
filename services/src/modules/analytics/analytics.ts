@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, wordOf, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
@@ -95,15 +95,14 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
   return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), cut: rows.length > limit };
 }
 
-/** Сообщение человека в разговоре сессии по его номеру: кто и что сказал — из самой записи истории, её пишет ядро Host, когда ход берёт сообщение.
- *  Записи нет или отправитель не человек — null. */
+/** Слово человека в разговоре сессии по номеру его сообщения или вопроса, на который он ответил: кто и что сказал — из самой записи истории, её
+ *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. */
 export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND kind = 'in' AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
   const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
   if (!row) return null;
-  const r = JSON.parse(row.data) as { from?: string; text: string };
-  const who = personOf(r.from ?? "");
-  return who ? { who, words: r.text } : null;
+  const word = wordOf(JSON.parse(row.data) as TalkRecord);
+  return word ? { who: personOf(word.who)!, words: word.words } : null;
 }
 
 /** Что делать при отказе сверки слова тому, кто нёс его закреплённому — документу или записи памяти. */
@@ -113,7 +112,7 @@ export const FIXED_HINT = "Закреплённое меняет его слов
 export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }, /** что делать спросившему при отказе — у каждого своё: документу — предложить замену, тикету — своя строка */ hint: string): Promise<{ who: string; words: string }> {
   if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. ${hint}`);
   const said = await spoken(c.env, c.fetch, c.fleet, at);
-  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} в разговоре сессии ${at.session}. ${hint}`);
+  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} и его ответа на вопрос с этим номером в разговоре сессии ${at.session}. ${hint}`);
   return said;
 }
 
