@@ -647,8 +647,10 @@ export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}):
 
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. over — окно названо выбранным в ответе, которым провайдер
  *  не отказал по лимиту: аккаунт отвечает сверх окна (ChatGPT на кредитах сверх подписки). Такое окно — измерение для человека: аккаунт оно не закрывает
- *  и канал не закрывает, а в счёте лестницы остаток такого окна — 0; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED). */
-export type LimitWindow = { used: number; resets: number; at: number; over?: true };
+ *  и канал не закрывает, а в счёте лестницы остаток такого окна — 0; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED).
+ *  zero — час последнего ответа, назвавшего окно нетронутым (used 0), мс: его помнит служба ключей. Провайдер обнуляет неделю и посреди цикла,
+ *  час сброса при этом прежний. */
+export type LimitWindow = { used: number; resets: number; at: number; over?: true; zero?: number };
 /** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
  *  channels — режимы каналов. paid — до какого часа оплачена подписка аккаунта Claude: к нему тратится лимит последней недели, после него аккаунт
  *  закрыт, пока план не назовёт новый. keep — метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable. */
@@ -695,13 +697,20 @@ export function channelDue(a: AccountSeen, channel: Channel, now: number): numbe
 const keptCap = (a: AccountSeen, channel: Channel) =>
   a.keep && !WINDOWS[channel].cap ? kindChannels(a).map((ch) => WINDOWS[ch]).find((x) => x.cap && x.week === WINDOWS[channel].week)?.cap : undefined;
 
+/** Длина ровной траты запаса — от начала недели до срока канала. Начало — час, когда неделя последний раз была нетронутой: после сброса посреди
+ *  цикла (22 дек.: 93 % → 0 за 48 ч до срока) целому окну Fable нужен весь его потолок, а не доля прошедшей недели. Флот этого часа не видел — срок минус неделя. */
+function keptSpan(a: AccountSeen, channel: Channel, now: number): number {
+  const zero = liveWindow(a, WINDOWS[channel].week, now)?.zero ?? 0;
+  return Math.min(WEEK_MS, channelDue(a, channel, now) - Math.min(now, zero));
+}
+
 /** Запас Fable — доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable»: не больше остатка недели, остатка окна Fable
- *  в долях недели и ровной траты его потолка до срока (доля потолка × доля оставшегося времени недели) — запас сжимается к сроку, и остаток,
- *  который Fable уже не успеет взять, достаётся обычным. У канала со своим потолком и у аккаунта без метки запаса нет. */
+ *  в долях недели и ровной траты его потолка от начала недели до срока — запас сжимается к сроку, и остаток, который Fable уже не успеет взять,
+ *  достаётся обычным. У канала со своим потолком и у аккаунта без метки запаса нет. */
 export function channelReserve(a: AccountSeen, channel: Channel, now: number): number {
   const w = WINDOWS[channel], cap = keptCap(a, channel);
   if (!cap) return 0;
-  return Math.min(1 - usedOf(a, w.week, now), cap.share * (1 - usedOf(a, cap.name, now)), (cap.share * Math.max(0, channelDue(a, channel, now) - now)) / WEEK_MS);
+  return Math.min(1 - usedOf(a, w.week, now), cap.share * (1 - usedOf(a, cap.name, now)), (cap.share * Math.max(0, channelDue(a, channel, now) - now)) / keptSpan(a, channel, now));
 }
 
 /** Остаток аккаунта для канала: доля недели канала, которую сессия может потратить. Канал со своим потолком ограничен ещё и его окном;
@@ -729,12 +738,12 @@ export function channelKept(a: AccountSeen, channel: Channel, now: number): bool
 }
 
 /** Когда аккаунт снова открыт каналу, без новых ответов провайдера: самый поздний сброс окон, которые его держат; закрыт только запасом Fable —
- *  час, когда сжимающийся запас станет меньше остатка недели: срок − остаток недели × неделя ÷ доля потолка. Сброс недели — только когда выбрана
+ *  час, когда сжимающийся запас станет меньше остатка недели: срок − остаток недели × длина ровной траты ÷ доля потолка. Сброс недели — только когда выбрана
  *  сама неделя. 0 — открыт, канал выключен, вход не принят или сброс неизвестен. */
 export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
   if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
   const w = WINDOWS[channel];
-  if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.week, now)) * WEEK_MS) / keptCap(a, channel)!.share;
+  if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.week, now)) * keptSpan(a, channel, now)) / keptCap(a, channel)!.share;
   const at = (name: string) => (shut(a, name, now) ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
   return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
 }
