@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { headAt, outside, parse } from "../fleet/turn.mjs";
+import { headAt, outside, parse, PUZZLE } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -73,6 +73,10 @@ const GIST = '<fleet kind="gist">';
  *  тоже его прошлое. */
 const gist = (msgs) => ["Суть разговора.", ...msgs.filter((m) => m.role === "user").flatMap((m) => blocks(m).flatMap((b) => (b.type === "text" && !/<(fleet|system-reminder)\b/.test(b.text ?? "") ? outside(b.text ?? "").filter((l) => l.trim()).slice(0, 60) : [])))].map((l) => l.slice(0, 300)).join("\n");
 
+/** Размышление двойника: просят ответить на задачу PUZZLE — модель размышляет. Число токенов называют все три языка, текст — каждый по-своему. */
+const THOUGHT = { text: "Перебираю наборы из четырёх разных цифр с суммой 17.", tokens: 7 };
+const thinks = (body) => { const last = (body.messages ?? []).findLast((m) => m.role === "user"); return !!last && textOf(last).includes(PUZZLE); };
+
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
@@ -110,7 +114,10 @@ function reply(res, body, account) {
   const a = answer(body);
   // расход — по размеру запроса: кольцу контекста страницы нужен процент окна
   const size = Math.ceil(JSON.stringify(body.messages ?? []).length / 4);
-  const usage = { input_tokens: size, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  // размышление Claude: блок с подписью есть всегда, когда оно включено; пересказ в нём — только по просьбе (thinking.display)
+  const thought = thinks(body) && body.thinking && body.thinking.type !== "disabled" ? { type: "thinking", thinking: body.thinking.display === "summarized" ? THOUGHT.text : "", signature: "box" } : null;
+  if (thought) a.content = [thought, ...a.content];
+  const usage = { input_tokens: size, output_tokens: 5 + (thought ? THOUGHT.tokens : 0), cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens_details: { thinking_tokens: thought ? THOUGHT.tokens : 0 } };
   // аккаунту Claude называет, на какой срок записал кэш: час — если час просили
   if (account) Object.assign(usage, { cache_creation_input_tokens: size, cache_creation: hourCache(body) ? { ephemeral_1h_input_tokens: size, ephemeral_5m_input_tokens: 0 } : { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: size } });
   const message = { id: "msg_box_" + Date.now().toString(36), type: "message", role: "assistant", model: body.model, content: a.content, stop_reason: a.stop, stop_sequence: null, usage };
@@ -118,9 +125,14 @@ function reply(res, body, account) {
   if (!body.stream) return void res.writeHead(200, { ...head, "content-type": "application/json" }).end(JSON.stringify(message));
   res.writeHead(200, { ...head, "content-type": "text/event-stream", "cache-control": "no-cache" });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  ev("message_start", { message: { ...message, content: [], stop_reason: null } });
+  // счёт размышления называет только итог вызова: в начале ответа он ноль
+  ev("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens_details: { thinking_tokens: 0 } } } });
   a.content.forEach((b, index) => {
-    if (b.type === "text") {
+    if (b.type === "thinking") {
+      ev("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } });
+      if (b.thinking) ev("content_block_delta", { index, delta: { type: "thinking_delta", thinking: b.thinking } });
+      ev("content_block_delta", { index, delta: { type: "signature_delta", signature: b.signature } });
+    } else if (b.type === "text") {
       ev("content_block_start", { index, content_block: { type: "text", text: "" } });
       ev("content_block_delta", { index, delta: { type: "text_delta", text: b.text } });
     } else {
@@ -129,7 +141,7 @@ function reply(res, body, account) {
     }
     ev("content_block_stop", { index });
   });
-  ev("message_delta", { delta: { stop_reason: a.stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } });
+  ev("message_delta", { delta: { stop_reason: a.stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens, output_tokens_details: usage.output_tokens_details } });
   ev("message_stop", {});
   res.end();
 }
@@ -171,7 +183,7 @@ function stepOf(it) {
 }
 /** Ответ потоком OpenAI Responses: один элемент — сообщение или вызов инструмента. */
 function replyResponses(res, body) {
-  const b = answer(fromResponses(body)).content[0];
+  const asked = fromResponses(body), b = answer(asked).content[0], thought = thinks(asked);
   const id = "resp_box_" + Date.now().toString(36);
   const size = Math.ceil(JSON.stringify(body.input ?? []).length / 4);
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
@@ -192,11 +204,19 @@ function replyResponses(res, body) {
     // инструмент свободной формы (apply_patch у моделей без режима кода) зовут его же формой: вход — текст, не поля
     : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
+  // размышление OpenAI: число токенов — в расходе, сводка — своим элементом и только по просьбе (reasoning.summary); само размышление зашифровано
+  if (thought) {
+    const summary = body.reasoning?.summary ? [{ type: "summary_text", text: THOUGHT.text }] : [], head = { type: "reasoning", id: "rs_box_" + Date.now().toString(36) };
+    ev("response.output_item.added", { output_index: 0, item: { ...head, summary: [] } });
+    for (const part of summary) ev("response.reasoning_summary_text.delta", { item_id: head.id, output_index: 0, summary_index: 0, delta: part.text });
+    ev("response.output_item.done", { output_index: 0, item: { ...head, summary, encrypted_content: "box-reasoning" } });
+  }
+  const out = 5 + (thought ? THOUGHT.tokens : 0);
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
   else if (item.type === "function_call") ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
   ev("response.output_item.done", { output_index: 0, item });
-  ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: 5, total_tokens: size + 5 } } });
+  ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: out, output_tokens_details: { reasoning_tokens: out - 5 }, total_tokens: size + out } } });
   res.end();
   return b;
 }
@@ -276,13 +296,15 @@ function fromGemini(body) {
 function replyGemini(res, body) {
   // просьба agy о сводке сжатия — тем же служебным видом, что и заголовок: узнаётся по словам. Ответ — в обёртке, которую просит agy
   const sum = body.requestType !== "agent" && JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("continuation summary");
-  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
+  const asks = body.requestType === "agent" ? fromGemini(body) : null, thought = !!asks && thinks(asks);
+  const b = asks ? answer(asks).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
   // ответ «занято N» называет расходом N токенов: по нему agy решает, что окно полно, и сжимает разговор перед следующим обращением
   // (проба 22 дек. 2026, agy 1.6.1) — набивать разговор до порога не нужно. Просьба дошла пересказом в сводке — разговор только что сжат, окно пусто
   const asked = JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("<CONTEXT_SUMMARY>") ? undefined : /^занято (\d+)$/.exec(b.text ?? "")?.[1];
   const size = Number(asked) || Math.ceil(JSON.stringify(body.request?.contents ?? []).length / 4);
-  const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, totalTokenCount: size + 5, cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
+  const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, ...(thought ? { thoughtsTokenCount: THOUGHT.tokens } : {}), totalTokenCount: size + 5 + (thought ? THOUGHT.tokens : 0), cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
   res.writeHead(200, { "content-type": "text/event-stream" });
+  if (thought) res.write(chunk({ text: THOUGHT.text, thought: true }));
   if (b.type === "text") res.write(chunk({ text: b.text }, true));
   else res.write(chunk({ functionCall: { name: b.name, args: b.input, id: b.id } }) + chunk({ text: "" }, true));
   res.end();
