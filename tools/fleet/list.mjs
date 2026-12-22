@@ -48,13 +48,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["разделы страницы", "live-bar.mjs", [fleet, device, machine], {}, "коробка прод", QUIET],
   // шов со службой пушей браузера: она приняла пуш настоящей подписке; показ уведомления — пушем от самого браузера
   ["уведомления", "live-alert.mjs", [fleet, device], {}, "флот", QUIET, ["push"]],
-  ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка", QUIET],
-  ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка", QUIET],
   // длинные проверки идут частями (SB2_PART): у каждой части свои сессии, части идут разом
   ["откат разговора", "live-rewind.ts", [fleet, device, machine], {}, "коробка", QUIET],
-  ["разговор на странице: ходы", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка", QUIET],
-  ["разговор на странице: живое", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "live" }, "коробка", QUIET],
-  ["разговор на странице: экран", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "screen" }, "коробка", QUIET],
+  ["разговор на странице", "live-talk.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["аккаунты и модели", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "rest" }, "коробка флот", QUIET, ["claude"]],
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
   // история разговоров идёт в ClickHouse путём журнала машины: без него проверке нечего читать. ClickHouse в коробке настоящий — шва с флотом у проверки нет
@@ -124,7 +120,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["план подписок: срок оплаты Claude", "live-strategy.ts", [fleet, device, machine], {}, "коробка", ALONE, ["claude"]],
   // меняет состав проекта: платформа при этом рвёт соединения всех страниц человека — идёт до всех. Место строки — доля без «установки службы»:
   // вместе с ней строки «одна» занимали 78 с, у соседних долей — по 20
-  ["флоу: галочка проекта", "live-flows.mjs", [fleet, device], { SB2_PART: "people" }, "коробка руками", ALONE],
+  ["галочка проекта в «Людях»", "live-people.mjs", [fleet, device], {}, "коробка руками", ALONE],
   // машина для скриптов коробки — служба без Host (её имя называет коробка: SB2_SCRIPTS); на живом флоте такой машины у проверки нет.
   // Идёт одна, до остальных: «выкладка сборки» подменяет службу каждой машины, и этой тоже. Строка — последняя: долей прежних строк не сдвигает
   ["машина для скриптов", "live-scripts.mjs", [fleet, device, process.env.SB2_SCRIPTS ?? ""], {}, "коробка", ALONE],
