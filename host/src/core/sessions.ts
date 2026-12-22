@@ -197,7 +197,7 @@ export function coreModule(k: Kernel): CoreModule {
       s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
-    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto };
+    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу. Ведомый уходит ниже,
     // вместе со своей сессией — после согласия хозяев ключей
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
@@ -217,10 +217,8 @@ export function coreModule(k: Kernel): CoreModule {
     // процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
     const launched = moved
       ? quiet(s.renew(ctx.from, () => {
+          s.turnTo(randomUUID());
           put();
-          s.rec.sessionId = randomUUID();
-          s.rec.fork = undefined;
-          s.rec.upto = undefined;
           if (moved.text) s.remember(moved.text, history);
         }, "spawn"))
       : undefined;

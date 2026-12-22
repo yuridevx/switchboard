@@ -17,6 +17,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openPort } from "@sb/protocol";
 import { buildPage } from "../build/page.mjs";
 import * as docs from "./docs.mjs";
 import * as github from "./github.mjs";
@@ -52,17 +53,12 @@ const t0 = Date.now();
 const say = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} с · ${what}`);
 if (swept.length) say(`убраны папки прежних прогонов: ${swept.join(", ")}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// порт части — случайный из 20000–29999 и проверенный: ниже диапазона, из которого ОС раздаёт временные порты.
-// Порт, взятый у ОС (listen 0), до старта части успевал занять соседний процесс — сам из того же диапазона.
-const taken = new Set();
-const freePort = () => new Promise((done) => {
-  const port = 20000 + Math.floor(Math.random() * 10000);
-  if (taken.has(port)) return void done(freePort());
-  taken.add(port);
-  const s = net.createServer();
-  s.once("error", () => done(freePort()));
-  s.listen(port, "127.0.0.1", () => s.close(() => done(port)));
-});
+/** Порты частям коробки — тем же правилом, что у дверей машины; заняты разом, поэтому разные, и отпущены перед стартом частей. */
+const freePorts = async (n) => {
+  const held = await Promise.all(Array.from({ length: n }, async () => { const s = net.createServer(); return { s, port: await openPort(s, 0) }; }));
+  await Promise.all(held.map(({ s }) => new Promise((done) => s.close(done))));
+  return held.map((h) => h.port);
+};
 async function until(what, fn, ms = UP_MS) {
   const end = Date.now() + ms;
   for (;;) {
@@ -109,7 +105,7 @@ let model, socksApi, githubApi, telegramApi, human, shared;
 async function up() {
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(freePort));
+  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await freePorts(8);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));

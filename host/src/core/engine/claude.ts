@@ -7,7 +7,7 @@ import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionStat
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
+import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
@@ -522,7 +522,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: memoryPlace },
+    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));

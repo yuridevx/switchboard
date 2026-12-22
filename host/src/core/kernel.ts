@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
+import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -25,7 +25,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
-import { Disk, StoreError, type After, type CoreRecord } from "./store.ts";
+import { Disk, GONE, StoreError, type After, type CoreRecord, type Gone } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -191,6 +191,10 @@ export class Kernel {
   private api: Api;
   /** имена сессий и номера разговоров харнеса, которые открываются прямо сейчас */
   private opening = new Set<string>();
+  /** разговоры убранных сессий, чья память ещё на диске; owing — есть что пробовать: сессию убрали или Host только встал; cleaning — проход идёт */
+  private readonly gone: Store<Gone[]>;
+  private owing = true;
+  private cleaning = false;
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -216,6 +220,7 @@ export class Kernel {
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
       throw e instanceof StoreError ? new StartError([e.message]) : e;
     }
+    this.gone = this.disk.section<Gone[]>(GONE);
     this.talk = new TalkLog(o.journal ?? join(o.home, "journal"), this.disk);
     this.core = coreModule(this);
     this.mods = [this.core, ...o.modules];
@@ -906,7 +911,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
-    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
@@ -963,17 +968,64 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     this.core.after(s, op);
   }
 
-  /** Процесса у сессии нет — уходят строки базы. Записи разговора у харнеса остаются на диске навсегда (слово пользователя 6 дек.:
-   *  «переписка хранилась всегда»): харнес берёт разговор только по номеру, а номер убранной сессии никто не называет. */
+  /** Процесса у сессии нет — уходят строки базы, а разговоры харнеса, которые она вела, встают в список на удаление с диска
+   *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. */
   private erase(rec: CoreRecord, why?: string): void {
-    this.disk.dropSession(rec.serial);
+    const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
+    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].map(gone);
+    this.disk.tx(() => {
+      this.disk.dropSession(rec.serial);
+      this.gone.update((was = []) => {
+        const rest = was.filter((g) => !own.some((o) => o.id === g.id));
+        // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
+        return [...rest, ...own, ...(rec.base && !rest.some((g) => g.id === rec.base) ? [gone({ id: rec.base, key: rec.spec.key })] : [])];
+      });
+    });
+    this.owing = true;
     this.log.info("remove", { callsign: rec.callsign, ...(why ? { why } : {}) });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
     quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   }
 
-  /** Сессия убрана: записи и разделов нет, из картины снята. Записи разговора у харнеса остаются. */
+  /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (нужно живой копии, история
+   *  не полна, удаление не вышло), пробует следующий. */
+  private async clean(): Promise<void> {
+    if (!this.owing || this.cleaning) return;
+    this.owing = false;
+    this.cleaning = true;
+    for (const g of this.gone.get() ?? []) {
+      if (this.shutting) break;
+      try {
+        if (!(await this.wipe(g))) continue;
+        this.gone.update((was = []) => was.filter((x) => x.id !== g.id));
+        this.log.info("memory_drop", { callsign: g.callsign, why: `память разговора ${g.id} убрана с диска` });
+      } catch (e) {
+        this.log.warn("memory_drop", { callsign: g.callsign, word: "memory_kept", why: `память разговора ${g.id} осталась на диске: ${errFields(e).why}` });
+      }
+    }
+    this.cleaning = false;
+  }
+
+  /** Убрать память одного разговора; false — её называет живая сессия: ведёт этот разговор или она его копия. */
+  private async wipe(g: Gone): Promise<boolean> {
+    if (g.talk && g.seq) {
+      const { records } = await within(this.call(sessionHistory, { talk: g.talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.clock);
+      const at = records.at(-1)?.seq ?? 0;
+      if (at < g.seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${g.seq}`);
+    }
+    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return false;
+    // пока память уходит, разговор занят: открыть его нельзя
+    this.opening.add(g.id);
+    try {
+      await this.engine({ key: g.key }).memory.drop(g.id);
+    } finally {
+      this.opening.delete(g.id);
+    }
+    return true;
+  }
+
+  /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
     this.erase(s.rec);
     this.sessions.delete(s.callsign);
@@ -1012,7 +1064,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
         // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
+        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), clean: () => quiet(this.clean()) },
         clock: this.clock,
         meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
       };
