@@ -267,6 +267,25 @@ describe("запись разговора", () => {
     expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
   });
 
+  // чьё: слово владельца 16 дек. — «Число делай»; закреплено: число размышления — часть выхода, ноль — «не размышляла», не названо — числа нет.
+  // Начало ответа несёт ноль у любого ответа: число берётся только из итога вызова
+  it.each([
+    ["итог назвал 25", { output_tokens: 40, output_tokens_details: { thinking_tokens: 25 } }, 25],
+    ["итог назвал ноль", { output_tokens: 40, output_tokens_details: { thinking_tokens: 0 } }, 0],
+    ["итог числа не назвал", { output_tokens: 40 }, undefined],
+    ["итог не пришёл", undefined, undefined],
+  ])("число размышления в счёте ответа: %s", async (_, end, think) => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1, output_tokens_details: { thinking_tokens: 0 } }, content: [{ type: "text", text: "готово" }] } });
+    if (end) proc.send(callEnd(end));
+    proc.send({ type: "result", subtype: "success", uuid: "r1", result: "готово", usage: { input_tokens: 100, output_tokens: 40, output_tokens_details: { thinking_tokens: 0 } } });
+    await proc.settle();
+    const got = talk(st).find((r) => r.kind === "out")!;
+    expect(got).toMatchObject({ usage: { in: 100, out: end ? 40 : 1 } });
+    expect((got as { usage: { think?: number } }).usage.think).toBe(think);
+  });
+
   // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
   // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
   it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
