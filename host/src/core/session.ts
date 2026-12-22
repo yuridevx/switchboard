@@ -17,6 +17,8 @@ const INIT_MS = 60_000; // предел готовности процесса: �
 const STEP_MS = 30_000;
 /** предел ожидания «после хода»: считается от времени постановки операции */
 const AFTER_MS = 6 * 3_600_000;
+/** Сколько прежняя модель пишет суть перед сменой: замер 22 дек. — 7–14 с. */
+const GIST_MS = 120_000;
 /** предел запроса, который ждёт своего перехода: все ступени снятия и запас */
 const MOVE_MS = 4 * STEP_MS;
 const isBusy = (s: unknown) => s === "busy" || s === "waiting";
@@ -57,7 +59,7 @@ type Ev = (
   | { t: "state"; n: number; state: SessionState }
   | { t: "ended"; n: number }
   | { t: "exit"; n: number; x: Exit }
-  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "told" | "after" }
+  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "told" | "after" | "brief" }
 ) & { no?: (e: Refusal) => void; yes?: () => void };
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "late";
@@ -652,6 +654,10 @@ export class Session {
       if (ev.what === "calm") return asIs();
       const run = this.run;
       if (!run || run.n !== ev.n) return;
+      if (ev.what === "brief") {
+        k.log.warn("gist_late", { callsign, why: `суть разговора не дописана за ${GIST_MS / 1000} с — смена идёт без неё` });
+        return void run.wire.interrupt().catch(() => {});
+      }
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
       if (ev.what === "ready") {
         if (run.ready || run.closing) return;
@@ -870,6 +876,7 @@ export class Session {
     this.rec.after = undefined;
     this.disarm("after");
     this.disarm("calm");
+    this.disarm("brief");
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: пара, проверка окна, хозяева ключей
@@ -1297,6 +1304,17 @@ export class Session {
   pause(on: boolean): void {
     this.paused = on;
     if (!on) this.wake();
+  }
+
+  /** Последний ход прежней модели перед сменой: просьба записать суть разговора. Пока она пишет, ввод придержан: пришедшее сообщение — уже
+   *  новой модели; отпускает его тот, кто меняет. Не дописала за предел — ход прерывается. false — ход не начался, просьба снята. */
+  async brief(text: string): Promise<boolean> {
+    const id = randomUUID();
+    this.input(text, { uuid: id, from: `@${this.k.machine}`, words: text, tag: { kind: GIST } });
+    if (!(await this.began())) return await this.unsay(id), false;
+    this.pause(true);
+    this.arm("brief", GIST_MS, { t: "late", n: this.run?.n ?? 0, what: "brief" });
+    return true;
   }
 
   /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени.

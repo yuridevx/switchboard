@@ -11,8 +11,13 @@ const RESULT_MAX = 2000;
 /** Место под строку о пропущенном: она входит в предел. */
 const NOTE_MAX = 300;
 
-/** text — вид с заголовком и концом; пусто — давать нечего. records — сколько записей в нём дословно, of — сколько их в разговоре. */
-export type View = { text: string; records: number; of: number };
+/** Просьба к прежней модели: последним своим ходом записать суть разговора. Дословно — проба 22 дек.: 10 фактов из 10 на шести парах моделей. */
+export const GIST_ASK = "Разговор продолжит другая модель: она не видела ни одного его слова и получит от тебя только этот текст и последний ход. Без инструментов напиши ей суть, чтобы она продолжила с того же места: чего хочет человек (его правила и запреты — дословно), что решено и почему, что пробовали и отвергли, что сделано, что осталось и что дальше; имена файлов, числа, адреса и имена — точно. Пустого не пиши.";
+
+/** text — вид с заголовком и концом; пусто — давать нечего. records — сколько записей в нём дословно, of — сколько их в разговоре. gist — вид
+ *  начинается с сути, которую записала прежняя модель. untold — сколько записей до последнего хода ни одна сводка не пересказала: они пришли
+ *  бы дословно или не вошли; ноль — просить суть незачем. */
+export type View = { text: string; records: number; of: number; gist: boolean; untold: number };
 
 /** Заголовок: по нему модель понимает, что это её прошлое, а не просьба. */
 const headOf = (what: string) => `Это твой разговор до этого места: ${what}. Ты его продолжаешь; сделанное в нём сделано. Ответа он не ждёт.`;
@@ -52,7 +57,7 @@ function turnsOf(records: TalkRecord[]): Turn[] {
 }
 
 /** Самая свежая сводка: суть, которую записала прежняя модель, либо текст сжатия, — и место, до которого она сказана. */
-function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: number } | undefined {
+function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: number; gist: boolean } | undefined {
   const pressed = records.findLastIndex((r) => r.kind === "mark" && r.what === "compact" && !!r.text);
   const mark = records[pressed];
   for (const t of turns.toReversed()) {
@@ -60,9 +65,9 @@ function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: numb
     const own = records.slice(t.from, t.to), end = own.at(-1)!;
     const text = own.flatMap((r) => (r.kind === "out" && !r.under ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : [])).join("\n").trim();
     // ход о сути прерван или кончился сбоем: сути нет, и половина за неё не идёт
-    if (end.kind === "end" && end.stop === "done" && text) return { text, at: t.to };
+    if (end.kind === "end" && end.stop === "done" && text) return { text, at: t.to, gist: true };
   }
-  return mark?.kind === "mark" && mark.what === "compact" ? { text: mark.text!, at: pressed + 1 } : undefined;
+  return mark?.kind === "mark" && mark.what === "compact" ? { text: mark.text!, at: pressed + 1, gist: false } : undefined;
 }
 
 /** Вид разговора: свежая сводка, последний ход и всё, что после сводки; сводки нет — весь разговор. Не вошло в room знаков — начало (первое
@@ -74,13 +79,14 @@ export function transcript(records: TalkRecord[], room = ROOM, has: (path: strin
   const start = brief ? Math.min(brief.at, last?.from ?? brief.at) : 0;
   const items = records.flatMap((r, i) => {
     const text = asked.has(r) ? "" : lineOf(r, has);
-    return text ? [{ r, text, in: i >= start }] : [];
+    return text ? [{ r, text, i, in: i >= start }] : [];
   });
   const body = items.filter((x) => x.in), of = items.length;
-  if (!body.length && !brief) return { text: "", records: 0, of };
+  const past = { of, gist: !!brief?.gist, untold: items.filter((x) => x.i >= (brief?.at ?? 0) && x.i < (last?.from ?? 0)).length };
+  if (!body.length && !brief) return { text: "", records: 0, ...past };
   const left = body.length < of ? (body[0]?.r ?? records.at(-1)!) : undefined;
   const top = [brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), brief.text, ""] : [])];
-  const view = (lines: string[], count: number): View => ({ text: [...top, ...lines, "", VIEW_TAIL].join("\n"), records: count, of });
+  const view = (lines: string[], count: number): View => ({ text: [...top, ...lines, "", VIEW_TAIL].join("\n"), records: count, ...past });
   const size = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
   const space = room - size(top) - size(["", VIEW_TAIL]);
   if (size(body.map((x) => x.text)) <= space) return view(body.map((x) => x.text), body.length);
