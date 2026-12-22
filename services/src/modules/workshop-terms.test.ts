@@ -47,7 +47,7 @@ describe("ожидания тикета", () => {
     // держатель сделал своё и ждёт снимка — называет час; число в цели закрывает тикет раньше него
     expect(refused(await act(s, "coder@laptop", { do: "add", ticket: id, in: "3h", or: "снять замер руками" }))).toBe("ok");
     expect(pileOf((await rows(s)).get(id)!)).toBe("wait");
-    s.state.answer = (f) => (f.id && f.type === "shell.run" ? { type: "reply", id: f.id, ok: true, result: { state: "done", code: 0, out: "5" } } : answer!(f));
+    s.state.answer = (f) => (f.id && f.type === "shell.run" ? { type: "reply", id: f.id, ok: true, result: { state: "done", code: 0, out: "5" } } : answer(f));
     await tick(s, t0 + HOUR + 1);
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: expect.stringMatching(/^число в цели/) });
   });
