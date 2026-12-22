@@ -44,7 +44,7 @@ type Place = { repo: string; roots: string[] };
 type Whole = { text: string; made: { records: number; instructions: string[] } };
 type Given = Place & {
   at: string; whole?: string;
-  /** слово человека, названное сессией: действует на записи хода, который шёл, когда оно названо (turn — место начала хода) */
+  /** слово человека, названное сессией: действует только на записи хода, который шёл, когда оно названо (turn — место начала хода) */
   word?: Said & { turn: number };
   /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
   held?: "refused" | "race";
@@ -297,8 +297,8 @@ export function make(o: { /** адрес репозитория для git; те
   }
   const reload = (s: SessionApi) => void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
 
-  /** Слово человека, которое действует на запись сейчас: названо в идущем ходе; ход кончился — на его последнюю запись. */
-  const wordOf = (s: SessionApi, g: Given): Said | undefined => (g.word && (!s.info.turn || s.info.turn.since === g.word.turn) ? { who: g.word.who, words: g.word.words, ...(g.word.at ? { at: g.word.at } : {}) } : undefined);
+  /** Слово человека, которое действует на запись хода turn: названо в этом же ходе. */
+  const wordOf = (g: Given, turn: number | undefined): Said | undefined => (g.word && g.word.turn === turn ? { who: g.word.who, words: g.word.words, ...(g.word.at ? { at: g.word.at } : {}) } : undefined);
 
   /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
@@ -354,17 +354,18 @@ export function make(o: { /** адрес репозитория для git; те
     };
   }
 
-  /** Запись копии сессии в ветку — в очередь клона. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
+  /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
   function wrote(s: SessionApi, again = false): void {
     const g = s.store<Given>().get();
     if (!s.spec.memory || !g || (writing.has(s.callsign) && !again)) return;
     writing.add(s.callsign);
-    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again))).catch(warn(s, "запись копии в ветку не прошла"));
+    const turn = s.info.turn?.since;
+    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again, turn))).catch(warn(s, "запись копии в ветку не прошла"));
   }
-  async function save(s: SessionApi, again: boolean): Promise<void> {
+  async function save(s: SessionApi, again: boolean, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
-    const t0 = host.clock.now(), word = wordOf(s, g);
+    const t0 = host.clock.now(), word = wordOf(g, turn);
     let git = 0, put: Put = { paths: [], records: [], sites: [] };
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
     const r = await write(c, {

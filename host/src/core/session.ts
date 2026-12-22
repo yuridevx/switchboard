@@ -1167,7 +1167,6 @@ export class Session {
       this.disarm("told");
       this.disarm("calm");
     }
-    if (step.ended) this.post({ t: "ended", n: run.n });
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
@@ -1188,6 +1187,8 @@ export class Session {
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
+    // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
+    if (step.ended) this.post({ t: "ended", n: run.n });
     if (step.state) this.post({ t: "state", n: run.n, state: step.state });
   }
 
