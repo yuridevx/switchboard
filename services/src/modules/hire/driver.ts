@@ -23,7 +23,7 @@ async function post(c: Net, def: HireDriver, body: { do: "create" | "list" | "de
     r = await c.fetch(def.url, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ ...body, fleet: c.fleet }), signal: AbortSignal.timeout(ms) });
     text = await r.text();
   } catch (e) {
-    throw new Refusal("provider", `провайдер компьютеров не ответил: ${(e as Error).message}`);
+    throw new Refusal("timeout", `провайдер компьютеров не ответил: ${(e as Error).message}`);
   }
   if (!r.ok) throw new Refusal("provider", `провайдер компьютеров отказал, HTTP ${r.status}: ${text.slice(0, 300)}`);
   return text ? JSON.parse(text) : {};
