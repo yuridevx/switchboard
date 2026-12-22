@@ -8,7 +8,7 @@ type Talk = { records: TalkRecord[]; watchers: Set<(f: Frame) => void> };
 
 export function mockWire(): Transport {
   const sessions = new Map<string, SessionRow>(), talks = new Map<string, Talk>(), pages = new Set<(f: Frame) => void>(), tickets = new Map<string, WsTicket>();
-  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], system: h.boards ? "workshop" : "factory" }));
+  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME] }) as Project);
   let rev = 1, wsNo = 40;
   const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }));
 
@@ -187,6 +187,7 @@ export function mockWire(): Transport {
     "role.knock": (f) => ({ to: `${f.role}@${HOUSES.find((h) => h.id === f.project)!.machine}` }),
     "workshop.get": (f) => {
       const h = HOUSES.find((x) => x.id === f.project)!;
+      if (!h.boards) refuse("no_workshop");
       return { project: h.id, repo: "acme/profiles/" + h.id, commit: "0".repeat(40), at: T0, paused: false, def: { project: h.id, checks: { after: { at: "@" + h.machine, run: "", title: "число после правки" } }, connections: {}, kinds: [], places: [], tags: [], asks: [], writers: [], numbers: Object.fromEntries((h.numbers ?? []).map((n) => [n.name, n])),
         boards: Object.fromEntries((h.boards ?? []).map((b) => [b.name, { title: b.title, about: "", owner: b.owner }])),
         roles: Object.fromEntries(Object.entries(h.roles ?? {}).map(([k, r]) => [k, { boards: [], at: "@" + h.machine, cwd: h.cwd, ...r }])) } };

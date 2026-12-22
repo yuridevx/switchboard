@@ -90,7 +90,7 @@ function Piles({ boards, shop, room, named }: { boards: WsBoard[]; shop: Shop; r
     const mine = all.filter((t) => paces.includes(shop.pace(t)));
     const row = (t: Ticket) => <TicketRow key={t.id} t={t} shop={shop} room={room} named={named} />;
     // ждущие — по тому, чего ждут: причина одна строкой на всех, а не у каждого тикета
-    const why = Object.entries(Object.groupBy(mine, (t: Ticket) => t.waits?.[0] ?? "")).map(([key, list]) => [key, list!] as const).sort((a, b) => b[1].length - a[1].length);
+    const why = [...Map.groupBy(mine, (t: Ticket) => t.waits?.[0] ?? "")].sort((a, b) => b[1].length - a[1].length);
     return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "waits" ? why.map(([key, list]) => <div key={key} className="why"><h3>{shop.word(key)}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
   })}</div>;
 }

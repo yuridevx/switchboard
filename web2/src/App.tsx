@@ -14,7 +14,13 @@ import { Toast, useKey } from "./ui.tsx";
 export function App() {
   const [inside, setInside] = useState(() => isMock || !!pass.get());
   useEffect(() => void (inside && openFleet()), [inside]);
-  return <>{inside ? <Desk /> : <Enter onDone={() => setInside(true)} />}<Toast /></>;
+  return <>{inside ? <Desk /> : <Enter onDone={() => setInside(true)} />}<Stale /><Toast /></>;
+}
+
+/** Форма кадров сменилась — страница об этом говорит, а не молчит с прежней картиной. */
+function Stale() {
+  const f = useFleet();
+  return f.stale || f.why === "proto" ? <p className="stale" role="alert">Вышла новая версия<button onClick={() => location.reload()}>Обновить</button></p> : null;
 }
 
 function Desk() {
@@ -27,7 +33,7 @@ function Desk() {
   useKey("/", (e) => (e.preventDefault(), document.getElementById("find")?.focus()));
   useKey("j", () => step(rooms, r.id, 1));
   useKey("k", () => step(rooms, r.id, -1));
-  if (f.why) return <Enter onDone={() => location.reload()} why={f.why} />;
+  if (f.why && f.why !== "proto") return <Enter onDone={() => location.reload()} why={f.why} />;
   if (!f.you) return <p className="boot">{f.link === "closed" ? "Нет связи с флотом" : "Подключаюсь"}</p>;
   const pane = q ? "list" : r.at === "rooms" ? "rooms" : r.at === "today" || r.at === "room" ? "list" : "main";
   return (
@@ -51,7 +57,7 @@ function step(rooms: Parameters<typeof waitingOf>[0], id: string, d: 1 | -1): vo
   if (next) go({ at: "session", id: next });
 }
 
-const STOP: Record<string, string> = { revoked: "Пропуск отозван", bad_key: "Пропуск не принят", proto: "Страница устарела — обновите её" };
+const STOP: Record<string, string> = { revoked: "Пропуск отозван", bad_key: "Пропуск не принят" };
 function Enter({ onDone, why }: { onDone(): void; why?: string }) {
   const [text, setText] = useState(() => /invite=([^&]+)/.exec(location.hash + location.search)?.[1] ?? ""), [bad, setBad] = useState("");
   const run = () => void enter(text).then(() => (go({ at: "today" }), onDone()), (e) => setBad(sayError(e)));

@@ -1,9 +1,10 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, boardGet, emptyPicture, found, HUMAN, type Link, type LinkState, peopleList, type Picture, type Project, type SessionRow, type WsRow } from "@sb/protocol";
+import { applyFrame, boardGet, emptyPicture, found, HUMAN, type Link, type LinkState, peopleList, type Picture, type SessionRow, workshopGet, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
-type State = Picture & { link: LinkState; why?: string };
+/** stale — у флота форма новее, чем знает эта страница: кадр картины не по договору либо её куска сборки на адресе уже нет. */
+type State = Picture & { link: LinkState; why?: string; stale?: true };
 let state: State = { ...emptyPicture, link: "connecting" };
 const subs = new Set<() => void>();
 const set = (next: Partial<State>) => ((state = { ...state, ...next }), subs.forEach((f) => f()));
@@ -12,13 +13,15 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const useFleet = (): State => useSyncExternalStore(subscribe, () => state);
 export const useSession = (callsign: string): SessionRow | undefined => useSyncExternalStore(subscribe, () => state.sessions[callsign]);
 
+addEventListener("vite:preloadError", () => set({ stale: true }));
+
 let link: Link | null = null;
 export function openFleet(): void {
   link?.close();
   link = api.transport.open("page", {
     onFrame: (f) => {
       const r = applyFrame(state, f);
-      if (r.error) console.error(r.error, r.why);
+      if (r.error) (console.error(r.error, r.why));
       else set(r.picture);
     },
     onState: (s, why) => set({ link: s, why }),
@@ -48,23 +51,19 @@ export function lampOf(p: Picture, s: SessionRow): Lamp {
 /** Без человека не двинется: вопрос или сбой. Законченное и непрочитанное (new) — не зов, а итог. */
 export const calls = (l: Lamp) => l === "ask" || l === "fail";
 
-/** Проекты, у которых есть хоть одна сессия, — по имени: место проекта на табло не меняется от его занятости. */
+/** Проекты, у которых есть хоть одна сессия, — по имени: место проекта на табло не меняется от его занятости. workshop — определение мастерской
+ *  применено: служба его отдала; отказ значит, что досок у проекта нет. */
 export type Room = { id: string; name: string; workshop: boolean; sessions: Array<{ s: SessionRow; lamp: Lamp }> };
 export function useRooms(): Room[] {
   const p = useFleet();
   const projects = useRead(peopleList, {}).data?.projects;
-  return useMemo(() => {
-    const by = new Map<string, Room>();
-    const known = new Map<string, Project>((projects ?? []).map((x) => [x.id, x]));
-    for (const s of Object.values(p.sessions)) {
-      const id = projectOf(p, s), k = known.get(id);
-      let room = by.get(id);
-      if (!room) by.set(id, (room = { id, name: k?.name ?? (id || "Без проекта"), workshop: k?.system === "workshop", sessions: [] }));
-      room.sessions.push({ s, lamp: lampOf(p, s) });
-    }
-    for (const r of by.values()) r.sessions.sort((a, b) => a.s.callsign.localeCompare(b.s.callsign));
-    return [...by.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name, "ru"));
-  }, [p, projects]);
+  const seats = useMemo(() => Map.groupBy(Object.values(p.sessions), (s) => projectOf(p, s)), [p]);
+  const ids = [...seats.keys()].filter(Boolean).sort(), defs = useReads(workshopGet, ids.map((project) => ({ project })));
+  const shops = ids.filter((_, i) => defs[i]?.data).join(" ");
+  return useMemo(() => [...seats].map(([id, list]): Room => ({
+    id, name: projects?.find((x) => x.id === id)?.name ?? (id || "Без проекта"), workshop: shops.split(" ").includes(id) && !!id,
+    sessions: list.map((s) => ({ s, lamp: lampOf(p, s) })).sort((a, b) => a.s.callsign.localeCompare(b.s.callsign)),
+  })).sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name, "ru")), [p, seats, projects, shops]);
 }
 
 /** Тикеты досок «Ждёт вас» всех проектов-мастерских. */
