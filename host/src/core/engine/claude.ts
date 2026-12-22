@@ -290,20 +290,18 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         denied.delete(id);
         return no;
       }, foreign ? undefined : kept?.t);
-      /** память движка между кусками, как её в последний раз отдали хранить */
-      let deniedStored = JSON.stringify([...denied]);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = foreign ? "" : (kept?.summary ?? "");
-      let summaryStored = summary;
-      let translated: Translated | null = foreign ? null : (kept?.t ?? null);
+      /** память движка между кусками, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
+      let stored = foreign || !kept ? "" : JSON.stringify(kept);
+      /** Память движка, если она изменилась: undefined — прежняя, null — хранить больше нечего. */
       const keep = (): Kept | null | undefined => {
-        const now = t.keep(), no = JSON.stringify([...denied]);
-        if (now === undefined && no === deniedStored && summary === summaryStored) return undefined;
-        if (now !== undefined) translated = now;
-        deniedStored = no;
-        summaryStored = summary;
-        return translated || denied.size || summary ? { v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } : null;
+        const translated = t.keep();
+        const text = translated || denied.size || summary ? JSON.stringify({ v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } satisfies Kept) : "";
+        if (text === stored) return undefined;
+        stored = text;
+        return text ? (JSON.parse(text) as Kept) : null;
       };
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
