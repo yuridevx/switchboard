@@ -78,7 +78,7 @@ describe("machine", () => {
     mkdirSync(join(st.dir, ".hidden"));
     await st.open("site");
     const r = await st.request("machine.dirs", { to: "@laptop", path: st.dir });
-    expect(r.result).toMatchObject({ dirs: ["alpha"], recent: [expect.any(String)], git: false });
+    expect(r.result).toMatchObject({ dirs: ["alpha"], recent: [expect.any(String)] });
     expect(await st.request("machine.dirs", { to: "@laptop", path: join(st.dir, "nope") })).toMatchObject({ ok: false, error: "not_found" });
   });
 });

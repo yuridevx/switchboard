@@ -17,9 +17,6 @@ const SILENT_MS = 2 * PING_MS;
 /** Как часто будильник сверяет молчание, пока у машины есть соединение Host или Keeper: к мёртвой машине могут не обращаться часами. */
 const SWEEP_MS = 60_000;
 
-/** Запросы, которые зритель шлёт своим соединением: уходят Host с адресом зрителя. */
-const WATCHER_ASKS = new Set(["session.watch", "session.unwatch", "session.read"]);
-
 export class MachineObject extends DurableObject<Env> {
   /** кто ждёт ответ Host или Keeper по id запроса */
   private pending = new Map<string, Waiting>();
@@ -240,22 +237,10 @@ export class MachineObject extends DurableObject<Env> {
       this.entering.set(ws, p);
       return p;
     }
-    if (!f || c.role === "page") return;
-    if (c.role === "watch") return this.fromWatcher(ws, c, f);
+    // страница и зритель соединением только слушают: их запросы идут входом служб
+    if (!f || c.role === "page" || c.role === "watch") return;
     if (isReply(f)) return this.settle(f);
     if (c.role === "host") return this.fromHost(ws, c, f);
-  }
-
-  private async fromWatcher(ws: WebSocket, c: Live, f: Frame): Promise<void> {
-    if (!f.id) return;
-    if (!WATCHER_ASKS.has(f.type) || typeof f.to !== "string" || kindOf(f.to) !== "session" || machineOf(f.to) !== c.machine) {
-      return send(ws, { ...fail(f.id, "unknown_request", "этим соединением идут только session.watch, session.unwatch и session.read сессиям этой машины"), trace: f.trace });
-    }
-    const host = this.reach(c.fleet, c.machine, "host");
-    if (!host) return send(ws, { ...fail(f.id, "offline", "Host машины " + c.machine + " не на связи"), trace: f.trace });
-    const t0 = Date.now();
-    const r = await this.ask(host, "host", { ...f, from: c.addr });
-    send(ws, spanned(r, f, t0));
   }
 
   private async fromHost(ws: WebSocket, c: Live, f: Frame): Promise<void> {
