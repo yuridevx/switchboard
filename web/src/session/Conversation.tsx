@@ -21,7 +21,7 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
@@ -315,7 +315,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
           <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
-      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов Claude нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
+      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
       {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );

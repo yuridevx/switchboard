@@ -1,6 +1,6 @@
 // Выбор модели: один список на всю страницу — каталог Claude и каталоги провайдеров флота, как их отдала служба ключей.
 // Поиск — правило «слова → модели» из договора; закреплённые — сверху. Выбор называет сразу провайдера и точную модель: имя каталога — оно же имя в документе сессии.
-import { accountOff, CLAUDE, effortCarry, effortsOf, findModels, GEMINI, isProvider, keysList, keysModels, KINDS, type Model, type Offer as Found } from "@sb/protocol";
+import { accountOff, CLAUDE, effortCarry, effortsOf, findModels, isAccount, isProvider, keysList, keysModels, KIND_WORD, KINDS, modelName, type Model, type Offer as Found } from "@sb/protocol";
 import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
@@ -17,7 +17,8 @@ export type Offer = Found & { group: string; label: string; window?: number; eff
 export const offerId = (o: { key: string; model: string }) => `${o.key}/${o.model}`;
 /** Закреплённые модели — личная настройка: одна на всех устройствах человека. */
 export const PINS = "models.pins";
-const providerWord = (key: string) => (key === CLAUDE ? "Claude" : key === GEMINI ? "Gemini" : key);
+/** Провайдер модели словом: вид аккаунтов флота либо имя ключа. */
+export const providerWord = (key: string): string => (isAccount(key) ? KIND_WORD[key] : key);
 
 /** Каталоги → список: порядок — как отдали провайдеры; группа — провайдер и семейство модели на странице. */
 export function offersOf(catalogs: Array<{ key: string; models: Model[] }>): Offer[] {
@@ -53,8 +54,8 @@ export function useOffers(): Offer[] {
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }
 
-/** Имя модели для человека: название из каталога, иначе имя каталога. model — имя из документа сессии или из ответа модели. */
-export const offerWord = (offers: Offer[], model?: string) => (model ? (offers.find((o) => o.model === model)?.label ?? model) : "модель не выбрана");
+/** Имя модели для человека: название из каталога; в каталоге её нет — по правилу имён. model — имя из документа сессии или из ответа модели. */
+export const offerWord = (offers: Offer[], model?: string) => (model ? (offers.find((o) => o.model === model)?.label ?? modelName(model)) : "модель не выбрана");
 /** То же — по прочитанным каталогам флота: имя встаёт, когда каталог ответил. */
 export function useModelWord(): (model?: string) => string {
   const offers = useOffers();

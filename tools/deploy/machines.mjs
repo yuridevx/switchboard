@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { failWord, httpTransport, newId, partOf } from "@sb/protocol";
+import { failWord, MACHINE_PART_WORD, httpTransport, newId, partOf } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { nextBuild } from "./plan.mjs";
 
@@ -57,8 +57,8 @@ export function behind(state, row, want) {
   // части, которые служба ведёт процессом: все части назначения, кроме неё самой
   for (const name of partsOf(want).filter((n) => n !== "keeper")) {
     const p = part(name);
-    if (p?.print !== want[name].print) return `${title(name)} — не та, что в сборке`;
-    if (p.state !== "ready") return `${title(name)} ${p.state}`;
+    if (p?.print !== want[name].print) return `${MACHINE_PART_WORD[name]} — не та, что в сборке`;
+    if (p.state !== "ready") return `${MACHINE_PART_WORD[name]} ${p.state}`;
   }
   const host = part("host");
   if (!row?.online || row.build !== host.build) return `Host сборки ${host.build} не на связи`;
@@ -67,8 +67,6 @@ export function behind(state, row, want) {
 
 /** Части назначения по имени: всё, что оно называет, кроме ревизии. */
 const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
-/** Часть словами причины. */
-const title = (name) => (name === "host" ? "Host" : "часть " + name);
 
 /** Части сборки каталога под систему машин этого флота: имя части → отпечаток кода и сборка, где собран файл. Какой файл — чья часть,
  *  говорит договор каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
