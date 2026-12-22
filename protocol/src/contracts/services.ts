@@ -261,6 +261,8 @@ export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "ch
 export const DATABASE = "clickhouse";
 export const Protocol = z.enum(PROTOCOLS);
 export type Protocol = z.infer<typeof Protocol>;
+/** Адрес провайдера с версией API: назван с ней — как есть, без неё — /v1. */
+export const versioned = (base: string): string => { const root = base.replace(/\/+$/, ""); return /\/v\d+$/.test(root) ? root : `${root}/v1`; };
 /** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
  *  cache — сколько минут живёт кэш разговора у этого провайдера: сам он срока не называет (нет или 0 — срок неизвестен). */
 const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z.record(z.string(), z.string()).optional(), cache: z.number().nonnegative().optional() };
