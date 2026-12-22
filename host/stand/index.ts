@@ -1,10 +1,11 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
 import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { testPort } from "@sb/protocol/testing";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, launchPrint, StartError } from "../src/core/kernel.ts";
@@ -355,6 +356,9 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const home = o.home ?? realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
   const dir = join(home, "work");
   mkdirSync(dir, { recursive: true });
+  // дверь событий хуков: порт первого Host называет стенд, дальше его хранит сама дверь — новый Host той же папки садится на прежний
+  const doorFile = join(home, "hook-door.port");
+  if (!existsSync(doorFile)) writeFileSync(doorFile, String(await testPort()));
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
     const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, applied: EMPTY_PRINT, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
