@@ -9,14 +9,14 @@
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 // Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
 import fs from "node:fs";
-import { channelOf, CLAUDE, GEMINI, isAccount, modelFamily, modelFits } from "@sb/protocol";
+import { channelOf, CLAUDE, GEMINI, isAccount, modelFamily, modelFits, KIND_WORD } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
 const PROMPT = "Ответь одним словом: ok";
 /** Вид аккаунтов проверки. */
 const KIND = isAccount(process.env.SB2_KEY) ? process.env.SB2_KEY : CLAUDE;
-const WHO = KIND === GEMINI ? "Antigravity" : "Claude";
+const WHO = KIND_WORD[KIND];
 /** Значение ключа аккаунта с токеном token: у Claude — сам токен, у Antigravity — вход agy, refresh-токен которого двойник отдаёт токеном доступа. */
 const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `sk-ant-oat01-${token}`);
 /** Слова отказа аккаунту, которых в разговоре сессии быть не должно: лимит Claude и квота Antigravity. */

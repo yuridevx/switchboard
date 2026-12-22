@@ -6,6 +6,7 @@ import { Note } from "./note.ts";
 import { ProxyRule, RuleScope } from "./rewrite.ts";
 import { type KeeperState, Plan, ProgramName, Serial } from "../wire.ts";
 import type { MachineRow } from "./fleet.ts";
+import { MACHINE_PART_WORD } from "../words.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -33,7 +34,6 @@ export const assignedParts = (want: Assigned): string[] => Object.keys(want).fil
 export function behind(state: KeeperState | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
   if (!state) return "служба машины не отвечает";
   const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
-  const title = (name: string) => (name === "host" ? "Host" : "часть " + name);
   const keeper = part("keeper");
   // Keeper прежнего вида частей не называет, и план по частям ему не прочесть: сборку на такую машину ставят руками
   if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
@@ -43,9 +43,9 @@ export function behind(state: KeeperState | null, row: Pick<MachineRow, "online"
   // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
   if (row?.kind === "scripts") return "";
   for (const name of assignedParts(want).filter((n) => n !== "keeper")) {
-    const p = part(name);
-    if (p?.print !== print(name)) return `${title(name)} — не та, что в сборке`;
-    if (p!.state !== "ready") return `${title(name)} ${p!.state}`;
+    const p = part(name), word = MACHINE_PART_WORD[name as keyof typeof MACHINE_PART_WORD];
+    if (p?.print !== print(name)) return `${word} — не та, что в сборке`;
+    if (p!.state !== "ready") return `${word} ${p!.state}`;
   }
   const host = part("host");
   return row?.online && row.build === host?.build ? "" : `Host сборки ${host?.build} не на связи`;
@@ -282,8 +282,8 @@ export const Channel = z.enum(CHANNELS);
 export type Channel = z.infer<typeof Channel>;
 /** Вид аккаунта — таблица: его каналы. Режимы каналов, «все сюда» и подключение проектов от вида не зависят. */
 export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS };
-/** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. */
-export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Antigravity" };
+/** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. Antigravity — не аккаунт, а харнес его сессий. */
+export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
 /** Пробует ли посредник машины аккаунт вида сам, не тратя лимит: Claude — разовым запуском, Antigravity — запросом квоты. ChatGPT называет окна
  *  только в ответе на вызов модели, а вызов тратит лимит: пробы нет. У вида без пробы запись «окно выбрано» поправить некому — её пишет только
  *  отказ 429 (посредник) и снимает слово человека «лимиты сброшены» (служба ключей). */
@@ -463,7 +463,7 @@ export const keysLimits = request("keys.limits", {
   output: Ladder,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Antigravity (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф, proxy — адрес его прокси без пароля. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. У пароля базы (protocol clickhouse) — project: чей он. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Gemini (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф, proxy — адрес его прокси без пароля. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. У пароля базы (protocol clickhouse) — project: чей он. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   input: Empty, output: z.object({ keys: z.array(KeyRow), /** что дано проектам */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
@@ -480,7 +480,7 @@ export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
   // значение ключа и адрес прокси с паролем — секреты: в записи разговора о вызове инструмента их нет
   secret: ["value", "proxy"],
-  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
   input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
@@ -519,7 +519,7 @@ export function effortCarry(models: Model[], to: string, was: string | undefined
 }
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Gemini). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Предложение списка моделей: провайдер и модель каталога. */
@@ -887,7 +887,7 @@ export type PlanStep = z.infer<typeof PlanStep>;
  *  у аккаунта на 5x — один шаг «10x» (конец 10x у него — начало оплаченного периода: paid минус месяц). Окна такого аккаунта: 10x до конца 10x,
  *  от него до шага «10x» — окна с tier 5x, от шага «10x» на месяц — прогноз 10x; разрыва между ними нет. Шаги считаются из тарифа ресурса и paid:
  *  тарифа, срока или часа сброса недели нет — шагов нет.
- *  У ChatGPT и Antigravity paid — день продления: подписка продлевается сама, окна идут без разрыва, шагов нет. */
+ *  У ChatGPT и Gemini paid — день продления: подписка продлевается сама, окна идут без разрыва, шагов нет. */
 export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional(), /** платежи Claude на отрезке, записанные часом: час и что куплено, суммы у них нет; счёт того же дня и тарифа — тот же платёж, он стоит в bills */ pays: z.array(PlanStep).optional() });
 export type PlanAccount = z.infer<typeof PlanAccount>;
 /** Запись подписки ресурса — из счёта или записанная руками (границы подписки); файл и текст счёта нигде не хранятся. invoice — номер счёта или
@@ -900,13 +900,13 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** План на отрезке: по каждому ресурсу флота — его полосы, оплата и запись подписки. Считается на каждый запрос из часов сброса окон ресурса. */
 export const strategyGet = request("strategy.get", {
   owner: "strategy", target: "service", reads: true, example: {"from":1796256000000,"to":1796860800000}, uses: ["keys"],
-  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Antigravity paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже; pays — платежи, записанные часом и ещё без счёта: {at — час, tier — что куплено}, суммы у них нет.",
+  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Gemini paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже; pays — платежи, записанные часом и ещё без счёта: {at — час, tier — что куплено}, суммы у них нет.",
   input: z.object({ from: z.number(), to: z.number() }), output: z.object({ accounts: z.array(PlanAccount) }),
 });
 /** Границы подписки ресурса руками либо час платежа аккаунта Claude с купленным тарифом — одним вызовом что-то одно. */
 export const strategySet = request("strategy.set", {
   owner: "strategy", target: "service", admin: true, example: {"account":"chatgpt/a@b.c","start":"2026-11-17","end":"2026-12-17","tier":"ChatGPT Pro","amount":200,"currency":"USD"},
-  tool: "Границы подписки ресурса любого вида: account — имя ресурса («вид/почта»), start и end — первый и последний день оплаченного периода (ГГГГ-ММ-ДД), tier — тариф строкой (у Claude — 5x или 10x: он записывается в ресурс), amount и currency — сумма платежа; все пять полей называются вместе. Так записывают оплату, о которой сказал человек или которая видна в счёте, который флот не распознал. Запись действует, если её период начинается не раньше действующей записи ресурса (из счёта или ручной); иначе отказ stale. В журнал аккаунтов идёт строка, кто записал. Запись границ аккаунта Claude, чей период ещё идёт, называет и срок «оплачено до» — конец периода, если срока нет или он раньше. Другая форма — час платежа аккаунта Claude: account, since — час последнего платежа, мс (человек заплатил и сразу нажал кенсел) и tier — что куплено, 5x или 10x (записывается в ресурс; без него отказ bad_input): оплачено до того же часа того же числа следующего месяца; из тарифа и срока план считает шаги цикла; после этого часа аккаунт не берут, пока не записан новый платёж или счёт. У ChatGPT и Antigravity такой формы нет: их подписка продлевается сама.",
+  tool: "Границы подписки ресурса любого вида: account — имя ресурса («вид/почта»), start и end — первый и последний день оплаченного периода (ГГГГ-ММ-ДД), tier — тариф строкой (у Claude — 5x или 10x: он записывается в ресурс), amount и currency — сумма платежа; все пять полей называются вместе. Так записывают оплату, о которой сказал человек или которая видна в счёте, который флот не распознал. Запись действует, если её период начинается не раньше действующей записи ресурса (из счёта или ручной); иначе отказ stale. В журнал аккаунтов идёт строка, кто записал. Запись границ аккаунта Claude, чей период ещё идёт, называет и срок «оплачено до» — конец периода, если срока нет или он раньше. Другая форма — час платежа аккаунта Claude: account, since — час последнего платежа, мс (человек заплатил и сразу нажал кенсел) и tier — что куплено, 5x или 10x (записывается в ресурс; без него отказ bad_input): оплачено до того же часа того же числа следующего месяца; из тарифа и срока план считает шаги цикла; после этого часа аккаунт не берут, пока не записан новый платёж или счёт. У ChatGPT и Gemini такой формы нет: их подписка продлевается сама.",
   input: z.object({ account: z.string(), since: z.number().optional(), start: Day.optional(), end: Day.optional(), tier: z.string().min(1).optional(), amount: z.number().optional(), currency: z.string().min(1).optional() }), output: Done,
 });
 
@@ -915,7 +915,7 @@ export const strategySet = request("strategy.set", {
  *  которым кончается её период: часа в счёте нет; срок, записанный часом платежа в тот же день или позже, остаётся. */
 export const strategyBill = request("strategy.bill", {
   owner: "strategy", target: "service", admin: true, example: {"text":"Invoice number ABCD1234-0001\nDate of issue December 2, 2026\n…"},
-  tool: "Загрузить счёт подписки ресурса: text — весь текст счёта из PDF как есть. Продавец в тексте называет вид ресурса: Anthropic — Claude, OpenAI — ChatGPT (счёт Stripe: строки Invoice number, Date of issue, почта, название плана, период, Amount due), Google Play — Antigravity (квитанция: Your account, Order number, Order date, «automatically renew on», Total). Счёт ложится на ресурс этого вида с почтой из счёта. План распознаёт поля и записывает их действующей записью подписки ресурса; файл и текст не хранятся. У Claude тариф 5x или 10x записывается в ресурс; счёт, чей период ещё идёт, называет, до какого дня оплачена подписка (paid — конец дня, которым кончается период). У ChatGPT и Antigravity конец периода — день продления. Не распознано — отказ bad_bill называет ненайденные поля; счёт с периодом раньше действующей записи — отказ stale.",
+  tool: "Загрузить счёт подписки ресурса: text — весь текст счёта из PDF как есть. Продавец в тексте называет вид ресурса: Anthropic — Claude, OpenAI — ChatGPT (счёт Stripe: строки Invoice number, Date of issue, почта, название плана, период, Amount due), Google Play — Gemini (квитанция: Your account, Order number, Order date, «automatically renew on», Total). Счёт ложится на ресурс этого вида с почтой из счёта. План распознаёт поля и записывает их действующей записью подписки ресурса; файл и текст не хранятся. У Claude тариф 5x или 10x записывается в ресурс; счёт, чей период ещё идёт, называет, до какого дня оплачена подписка (paid — конец дня, которым кончается период). У ChatGPT и Gemini конец периода — день продления. Не распознано — отказ bad_bill называет ненайденные поля; счёт с периодом раньше действующей записи — отказ stale.",
   input: z.object({ text: z.string() }), output: z.object({ bill: Bill, paid: z.number().optional() }),
 });
 
