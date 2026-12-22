@@ -45,6 +45,8 @@ export function testWire() {
       state.machine.push(...events.filter(isRecord));
       to("watch", { type: "session.events", callsign: C, seq: state.machine.at(-1)?.seq ?? 0, events });
     },
+    /** соединение картины сменило состояние */
+    link: (s: LinkState) => seats.forEach((x) => x.role === "page" && x.onState?.(s)),
     /** кадр картины как есть */
     raw: (f: unknown) => to("page", f),
     /** картина флота: одна машина и одна сессия; sessions — свои сессии вместо неё */

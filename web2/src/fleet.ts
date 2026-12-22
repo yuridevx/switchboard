@@ -13,7 +13,8 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const useFleet = (): State => useSyncExternalStore(subscribe, () => state);
 export const useSession = (callsign: string): SessionRow | undefined => useSyncExternalStore(subscribe, () => state.sessions[callsign]);
 
-addEventListener("vite:preloadError", () => set({ stale: true }));
+// без связи кусок не грузится и у нынешней сборки: тогда говорит строка связи
+addEventListener("vite:preloadError", () => state.link === "open" && set({ stale: true }));
 
 let link: Link | null = null;
 export function openFleet(): void {
