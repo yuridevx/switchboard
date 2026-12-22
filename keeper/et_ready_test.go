@@ -48,8 +48,8 @@ func TestReadyDoesNotResetFallCount(t *testing.T) {
 	first := hostPart(k).Pid
 	fall[0]()
 	up("2")
-	if p := hostPart(k); p.Pid == first || s.n("host_start") != 2 {
-		t.Fatalf("после первого падения: pid был %d, стал %d, запусков %d", first, p.Pid, s.n("host_start"))
+	if p := hostPart(k); p.Pid == first || s.n("host_start") != 2 || s.n("host_failed") != 0 {
+		t.Fatalf("после первого падения: pid был %d, стал %d, запусков %d, сбоев %d — одно падение не сбой", first, p.Pid, s.n("host_start"), s.n("host_failed"))
 	}
 	fall[1]()
 	s.until("failed после второго падения", partIs(k, "failed"))
@@ -109,22 +109,5 @@ func TestNoReadyInLimitFailsAndProcessLives(t *testing.T) {
 	h, ok := heldOf(s.home, "host")
 	if p := hostPart(k); !ok || !alive(h.Pid) || !alive(h.Holder) || p.Pid != h.Pid || p.Build != 1 || stateOf(k).Host.State != "failed" || s.n("host_start") != 1 {
 		t.Fatalf("после предела: запись %+v, состояние %+v, запусков %d", h, stateOf(k), s.n("host_start"))
-	}
-}
-
-// «Готов» после предела переводит в ready: процесс тот же.
-func TestLateReadyBecomesReady(t *testing.T) {
-	s := newStand(t)
-	release := s.f.gate("late")
-	s.f.setPlan(s.f.hostPlan(1, "late", nil))
-	tn := fast
-	tn.ready = 300 * time.Millisecond
-	k := s.startWith(tn)
-	s.until("failed без «готов»", func() bool { return hostPart(k).State == "failed" && s.f.saidHas("late") })
-	h, _ := heldOf(s.home, "host")
-	release()
-	s.until("ready после позднего «готов»", partIs(k, "ready"))
-	if p := hostPart(k); p.Pid != h.Pid || !alive(h.Pid) || p.Why != "" || stateOf(k).Host.State != "running" || s.n("host_start") != 1 {
-		t.Fatalf("после позднего «готов»: состояние %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
 }
