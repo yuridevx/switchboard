@@ -41,7 +41,7 @@ function parse(type: string, raw: string): Body {
   if (!o || typeof o !== "object" || Array.isArray(o) || (o.text !== undefined && typeof o.text !== "string") || (o.key !== undefined && typeof o.key !== "string") || !Array.isArray(files) || !files.every(isFile)
     || (o.links !== undefined && !(Array.isArray(o.links) && o.links.every((l) => typeof l === "string"))))
     throw new Refusal("bad_frame", "тело JSON — объект: text и key — строки, files — список { name, base64 }, links — список строк");
-  return { key: o.key as string | undefined, text: (o.text as string | undefined) ?? "", files: files as Body["files"], ...(o.links ? { links: o.links as string[] } : {}) };
+  return { key: o.key, text: (o.text) ?? "", files: files as Body["files"], ...(o.links ? { links: o.links } : {}) };
 }
 
 /** Запрос на адрес с секретом: POST /h/<флот>/<секрет>. Чужой адрес — 404, отозванный — 410, правила больше нет — 404; принято — 202 с номером тикета.

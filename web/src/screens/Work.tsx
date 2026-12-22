@@ -38,7 +38,7 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
     return (
       <Stack gap="sm">
         <TextInput label="Название" value={edit.name} onChange={(e) => set({ name: e.currentTarget.value })} autoFocus />
-        <SegmentedControl value={edit.who} onChange={(who) => set({ who: who as Filter["who"] })} data={[{ value: "mine", label: "Мои" }, { value: "all", label: "Все" }]} aria-label="Чьи сессии" />
+        <SegmentedControl value={edit.who} onChange={(who) => set({ who: who })} data={[{ value: "mine", label: "Мои" }, { value: "all", label: "Все" }]} aria-label="Чьи сессии" />
         <Chip.Group multiple value={edit.states ?? []} onChange={(states) => set({ states })}>
           <Group gap={6}>{STATE_GROUPS.map(([id, word]) => <Chip key={id} value={id} size="xs">{word}</Chip>)}</Group>
         </Chip.Group>
@@ -117,12 +117,12 @@ export function Work() {
   const custom = (prefs.values.filters as Filter[] | undefined) ?? [];
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
   const filters = [...BUILTIN, ...custom];
-  const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0]!;
+  const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
   // доска раскладывает по состояниям; найденное идёт одним списком и на ней
   const board = wide && !callsign && view === "board" && !asked;
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
-  const all = useMemo(() => rowsOf(picture, BUILTIN[1]!, pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => rowsOf(picture, BUILTIN[1], pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
   // найденное идёт одним списком: без проектов, машин, папок и отступов
@@ -133,9 +133,9 @@ export function Work() {
   const layouts = useMemo(() => new Map(groups.map((g) => {
     const blocks: TreeRow[][] = [];
     for (const r of trees.get(g.project)!) r.depth ? blocks.at(-1)!.push(r) : blocks.push([r]);
-    const top = blocks.filter((b) => pins.includes(b[0]!.s.callsign));
+    const top = blocks.filter((b) => pins.includes(b[0].s.callsign));
     // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
-    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0]!.s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
+    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0].s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
     // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
     type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со ведомыми пар и свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
     const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], held: [], over: [] }];
@@ -239,8 +239,8 @@ export function Work() {
             <Popover.Target><Tooltip label="Вид списка"><ActionIcon variant="default" size="md" aria-label="Вид списка"><IconAdjustmentsHorizontal size={15} /></ActionIcon></Tooltip></Popover.Target>
             <Popover.Dropdown>
               <Stack gap="xs">
-                {wide && <SegmentedControl size="xs" fullWidth value={view} onChange={(v) => (setView(v as "list" | "board"), callsign && v === "board" && go("/work"))} data={[{ value: "list", label: "Список" }, { value: "board", label: "Доска" }]} aria-label="Вид" />}
-                <SegmentedControl size="xs" fullWidth value={groupBy} onChange={(v) => setGroupBy(v as "project" | "machine")} data={[{ value: "project", label: "По проектам" }, { value: "machine", label: "По машинам" }]} aria-label="Группы" />
+                {wide && <SegmentedControl size="xs" fullWidth value={view} onChange={(v) => (setView(v), callsign && v === "board" && go("/work"))} data={[{ value: "list", label: "Список" }, { value: "board", label: "Доска" }]} aria-label="Вид" />}
+                <SegmentedControl size="xs" fullWidth value={groupBy} onChange={(v) => setGroupBy(v)} data={[{ value: "project", label: "По проектам" }, { value: "machine", label: "По машинам" }]} aria-label="Группы" />
                 <Switch size="xs" label="Неймспейсы" checked={spaced} onChange={(e) => setSpaced(e.currentTarget.checked)} />
                 <Switch size="xs" label="Дочерние под родителем" checked={nested} onChange={(e) => setNested(e.currentTarget.checked)} />
                 <Switch size="xs" label="Позывной и владелец" checked={parts.call} onChange={(e) => setParts({ ...parts, call: e.currentTarget.checked })} />

@@ -98,7 +98,7 @@ for (const script of scripts) {
     const rows = new Map();
     for (const c of got.calculations ?? []) for (const a of c.aggregates ?? []) {
       const name = (a.groups ?? []).map((g) => g.value).join("/");
-      rows.set(name, { ...(rows.get(name) ?? {}), [`${c.calculation}${c.alias ?? ""}`]: a.value });
+      rows.set(name, { ...rows.get(name), [`${c.calculation}${c.alias ?? ""}`]: a.value });
     }
     const list = [...rows].map(([name, v]) => { const vals = Object.values(v); return { name, read: vals[0] ?? 0, written: vals[1] ?? 0, n: vals[2] ?? 0 }; }).sort((a, b) => b.read - a.read).slice(0, 5);
     console.log(`\n${script} · «${msg}» по чтению строк за ${num(days)} сут. · прочитано · записано · раз`);

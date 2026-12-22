@@ -74,7 +74,7 @@ const OPAQUE = /^[A-Za-z0-9+/_=-]{200,}$/;
 const SERVICE = new Set(["signature", "usage", "modelUsage", "stop_details", "stop_sequence", "stop_reason", "session_id", "parent_agent_id", "parent_tool_use_id", "iterations", "requestId", "context_management", "container", "caller"]);
 const EVENT_TYPES = new Set(["assistant", "user", "result", "system"]);
 const isEvent = (v: Record<string, unknown>) => typeof v.type === "string" && EVENT_TYPES.has(v.type) && ("message" in v || "subtype" in v || "uuid" in v);
-const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) ? !v.length : typeof v === "object" && !Object.keys(v as object).length);
+const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) ? !v.length : typeof v === "object" && !Object.keys(v).length);
 
 /** Ответ инструмента — только нужное модели. Одна чистка на любой инструмент; страница ходит мимо сервера инструментов и получает ответ целиком.
  *  Везде: непрозрачные строки (кроме файлов, которые скрипт вернул сам, — поле base64). В событиях разговора: служебные поля, пустое и блоки размышлений без текста.

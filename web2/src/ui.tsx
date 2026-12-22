@@ -14,7 +14,7 @@ export const LampDot = ({ lamp }: { lamp: Lamp }) => <i className="lamp" data-la
 export function modelWord(model?: string): string {
   if (!model) return "";
   const words = modelFamily(model.split("/").at(-1)!).split("-").filter((w, i, all) => all.length === 1 || !["claude", "gpt", "gemini"].includes(w));
-  return [...words.map((w) => w[0]!.toUpperCase() + w.slice(1)), modelVersion(model).join(".")].filter(Boolean).join(" ");
+  return [...words.map((w) => w[0].toUpperCase() + w.slice(1)), modelVersion(model).join(".")].filter(Boolean).join(" ");
 }
 
 /** Время идёт раз в полминуты — одним таймером на страницу. */

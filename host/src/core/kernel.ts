@@ -430,8 +430,8 @@ export class Kernel {
         if (!p[name]) continue;
         const r = await this.guard(m, `points.${name}`, s, () => call(p));
         if (r === undefined) continue;
-        got.push(r as T);
-        if (enough(r as T)) break;
+        got.push(r);
+        if (enough(r)) break;
       }
       return got;
     };
@@ -683,7 +683,7 @@ export class Kernel {
     const handler = owner?.frames?.[f.type];
     if (!handler) return void this.log.warn("frame", { type: f.type, from: f.from, word: "unknown_request", why: `кадр ${f.type}: хозяина нет` });
     if (this.shutting) return;
-    this.guard(owner!, `frames.${f.type}`, undefined, () => handler(f, this.ctx(owner!, f)));
+    this.guard(owner, `frames.${f.type}`, undefined, () => handler(f, this.ctx(owner, f)));
   }
 
   /** Кадр посредника — хозяину кадра на этой машине: итог вызова, место сессии, просьба о пробе. */
@@ -693,7 +693,7 @@ export class Kernel {
     const parsed = def.payload.safeParse(f);
     if (!parsed.success) return void this.log.warn("frame", { type: f.type, from: `${PROXY}@${this.machine}`, word: "bad_input", why: `кадр посредника ${f.type}: ${parsed.error.issues[0]?.path.join(".")} — ${parsed.error.issues[0]?.message}` });
     if (this.shutting) return;
-    this.guard(owner!, `frames.${f.type}`, undefined, () => handler({ ...(parsed.data as object), type: f.type }, this.ctx(owner!, { ...f, from: `${PROXY}@${this.machine}` })));
+    this.guard(owner, `frames.${f.type}`, undefined, () => handler({ ...(parsed.data as object), type: f.type }, this.ctx(owner, { ...f, from: `${PROXY}@${this.machine}` })));
   }
 
   /** Снимок живых сессий посреднику: сессии, у которых есть или поднимается процесс и известна пара. Обещание — посредник применил снимок,
@@ -775,7 +775,7 @@ export class Kernel {
   /** Запрос договора от ядра и модулей: службе и объекту флота — POST, сессии и машине — у себя или через соединение. */
   async call<I, O>(def: RequestDef<I, O>, input: I, opts: { from?: string; trace?: string } = {}): Promise<O> {
     const trace = opts.trace ?? newId("t");
-    if (def.target === "service" || def.target === "fleet") return this.api.call(def, input as never, { trace }) as Promise<O>;
+    if (def.target === "service" || def.target === "fleet") return this.api.call(def, input, { trace });
     if (def.target === "proxy") {
       if (!this.via) throw new Refusal("no_proxy", `${def.name}: посредник машины не на связи`);
       return this.via.call(def, input);
@@ -925,7 +925,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
-      await this.checkSpec(spec as Record<string, unknown>, null);
+      await this.checkSpec(spec, null);
       parts = await this.parts(s);
       if (parts.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
