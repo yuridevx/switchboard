@@ -24,7 +24,7 @@ type Note = { id: number; page: string; block: string; el: string; label: string
 type Put = { doc: string; place: string; kind: string; title: string; about: string; page: string; free?: string; why: string; tags?: string[]; state?: Entity["state"]; quality?: number; note?: string; made?: Entity["made"]; offers?: Array<{ id: string; text: string; held?: Part["held"]; whole?: boolean }> };
 /** Откуда: слова человека и разговор, в котором они сказаны. */
 type Talk = { words?: string; session?: string };
-/** Проект в модуле docs и сайт его фабрики: rows — документы; places — места из устава; parts — закреплённые и предложенные
+/** Проект в модуле docs и сайт его документов: rows — документы; places — места из устава; parts — закреплённые и предложенные
  *  части; said — свободная часть документов, написанная агентами; refs — что показывают страницы; log — журнал; vers — версии:
  *  страница и текст каждой; thens — что скажет проверка о части
  *  (мок играет и за неё); kinds — виды из устава; notes — база сайта: комментарии (страница → блок →
@@ -35,10 +35,10 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const day = (t: number) => new Date(t).toLocaleDateString("ru", { day: "numeric", month: "short" });
 
-export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
+export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
   // документы Switchboard, которых мало, несут общий тег проекта
   const bot = botRows(c.T), sb = sbRows(c.T).map((r) => (r.kind === "test" ? r : { ...r, tags: [...(r.tags ?? []), "проект"] }));
-  // сайт фабрики зовётся как её проект
+  // сайт документов зовётся как их проект
   const fresh = () => ({ log: [], vers: {}, thens: {}, notes: [], pics: new Set<string>() });
   const sites: Record<string, Site> = {
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
@@ -103,7 +103,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   };
   /** Оглавление места для агента — то, что сессия получает в память на старте работы. Служба складывает его сама из реестра:
    *  что здесь действует (своё и сверху) — дословно; что ждёт слова; документы места — по строке, из имени и описания; места
-   *  внутри — со всем закреплённым в них, тоже дословно. Отбор — по виду документа из устава фабрики: вид, которого сотни (many), —
+   *  внутри — со всем закреплённым в них, тоже дословно. Отбор — по виду документа из словаря проекта: вид, которого сотни (many), —
    *  числом; одноразовый вид (once: срез, разбор) — строкой, только пока в документе есть закреплённое или предложение;
    *  остальные — всегда. Что в оглавление не пошло, названо числом: найти его можно списком и поиском. */
   const indexOf = (s: Site, name: string, at: string): string => {
@@ -216,7 +216,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     const a = uid("t"), t = c.T - 3 * HOUR - 4 * MIN;
     open("show@server", "bot", "Срезы и страницы", [
       said("[Бот]\nПокажи, как баг идёт от входа до ревью", t),
-      reply([text("Соберу путь из устава фабрики и тикетов за неделю."), use(a, "Bash", "command", { command: "node tools/draw-flow.mjs bug --days 7", description: "Путь бага по уставу и тикетам" })], t + 5_000),
+      reply([text("Соберу путь из устава проекта и тикетов за неделю."), use(a, "Bash", "command", { command: "node tools/draw-flow.mjs bug --days 7", description: "Путь бага по уставу и тикетам" })], t + 5_000),
       got(a, "pages/flow-bug.html  9,4 КБ\nшагов 5 · тикетов 41", t + 21_000),
       reply([text("Нарисовал срез «Как баг идёт от входа до ревью» — `page/flow-bug`, он в корне проекта (at/).\n\nНа нём видно закреплённое из устава и из самого среза. Одно предлагаю вписать в устав: **баг без места в коде к кодерам не идёт**. Сейчас груминг такие пропускает.")], t + 26_000),
       done(t + 27_000, 27_000),
@@ -240,7 +240,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     reply([text("Сверил: импортов мимо контракта нет, объявленные зависимости совпадают с настоящими.")], c.T - 30 * HOUR + 40_000),
     done(c.T - 30 * HOUR + 41_000, 41_000),
   ]);
-  /** Рабочей сессией может быть любая сессия проекта: её фабрика — фабрика её проекта. */
+  /** Рабочей сессией может быть любая сессия проекта: её проект — её. */
   const siteOf = (callsign: string) => { const p = c.sessions[callsign]?.spec.project; return p && sites[p] ? p : undefined; };
 
   /** Какую страницу «нарисует» сессия: мок выбирает образец по словам просьбы. */
@@ -268,10 +268,10 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       const id = `said-${uid("s")}`, offer = { id, text: cap(fix.replace(/[.!]+$/, "")) };
       const doc = row ?? s.rows.find((r) => r.id === rulesId(place));
       const target = doc ? asPut(doc, "на странице — новое предложение") : asPut(rulesRow(name, place, where, now()), "документ");
-      // проверки у сказанного словами ещё нет: её напишет фабрика
-      s.thens[id] = { note: "проверку напишет фабрика" };
+      // проверки у сказанного словами ещё нет: её напишет роль проекта
+      s.thens[id] = { note: "проверку напишет роль проекта" };
       put(s, { ...target, offers: [...offersOf(s, target.doc), offer] }, callsign, talk);
-      return [reply([text(`Нарисовал в документе «${target.title}»: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а фабрика получит тикет её написать.`)], now()), done(now(), 4_000)];
+      return [reply([text(`Нарисовал в документе «${target.title}»: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а роль проекта получит тикет её написать.`)], now()), done(now(), 4_000)];
     }];
     // слова к документу, который мок умеет перерисовать: новая версия страницы и предложения на ней
     const again = row ? s.redraw[row.id] : undefined;
@@ -312,9 +312,9 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     // просьба показать: новый срез на месте, о котором речь; в нём ничего не закреплено — он одноразовый
     const a = uid("t"), id = `view-${++views}`, title = cap(words.replace(/^(покажи|нарисуй|покажите)[,:]?\s+/i, "").replace(/[.?!]+$/, "")) || "Срез", page = draw(name, id, title, place), code = /deps/.test(page);
     return [
-      () => [reply([text(code ? `Соберу срез из графа импортов — только «${where}» и его соседи.` : "Соберу срез из устава фабрики и тикетов за неделю."), use(a, "Bash", "command", { command: code ? `node tools/draw-deps.mjs ${place.split("/")[0] || "."}` : "node tools/draw-flow.mjs --days 7", description: code ? "Соседи системы по графу импортов" : "Путь работы по уставу и тикетам" })], now())],
+      () => [reply([text(code ? `Соберу срез из графа импортов — только «${where}» и его соседи.` : "Соберу срез из устава проекта и тикетов за неделю."), use(a, "Bash", "command", { command: code ? `node tools/draw-deps.mjs ${place.split("/")[0] || "."}` : "node tools/draw-flow.mjs --days 7", description: code ? "Соседи системы по графу импортов" : "Путь работы по уставу и тикетам" })], now())],
       () => {
-        put(s, { doc: id, place, kind: VIEW, title, about: `Показывает: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, page, why: "документ", made: { from: code ? "код" : "устав фабрики · тикеты за 7 дней", by: callsign, commit: s.commit } }, callsign, talk);
+        put(s, { doc: id, place, kind: VIEW, title, about: `Показывает: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, page, why: "документ", made: { from: code ? "код" : "устав проекта · тикеты за 7 дней", by: callsign, commit: s.commit } }, callsign, talk);
         return [got(a, `pages/${id}.html  8,7 КБ`, now())];
       },
       () => [reply([text(`Нарисовал срез «${title}» — он лежит на месте «${where}». В нём ничего не закреплено: он одноразовый.\n\nСкажите на нём, что должно быть иначе, — перерисую и предложу, что закрепить.`)], now()), done(now(), 8_000)],
@@ -356,16 +356,9 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       } else if (word === "drop") drop(st);
       else if (st.state === "ask") accept(st);
     }
-    let ticket: string | undefined;
-    if (fix.length) {
-      // кто сводит и к какому сроку — у правила устава; открытый тикет правила копит такие события
-      try { ticket = (fleet()["ticket.new"]!({ project: name, on: "fixed", text: fix.map((x, i) => `${i + 1}. ${x.text}${x.held ? "" : " — написать проверку"}`).join("\n") }) as { id: string }).id; }
-      catch (e) { if (!(e instanceof Refusal)) throw e; }
-      if (ticket) for (const x of fix) x.ticket = ticket;
-      // мок играет и за проверку: та, что уже есть, отвечает сразу
-      for (const x of fix) if (x.then?.state) check(s, x.id, x.then.state, x.then.note);
-    }
-    return { ...(ticket ? { ticket } : {}) };
+    // мок играет и за проверку: та, что уже есть, отвечает сразу
+    for (const x of fix) if (x.then?.state) check(s, x.id, x.then.state, x.then.note);
+    return {};
   };
 
   /** База сайта: комментарии страницы — те запросы, что шлёт панель сайта. */
@@ -398,7 +391,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
         const s = site(f.name);
         return { url: `/mock-site/${f.name}/`, by: s.by, commit: "9f3c2ab" };
       },
-      // комментарии — таблица в базе сайта фабрики: пульт читает черновики, убирает лишний и помечает отправленные
+      // комментарии — таблица в базе сайта документов: пульт читает черновики, убирает лишний и помечает отправленные
       "site.db": (f) => {
         const s = site(f.name);
         if (/^DELETE FROM sb_comments/i.test(f.sql)) return c.changed("sites"), (s.notes = s.notes.filter((n) => !(n.id === f.params?.[0] && !n.ticket))), { rows: [] };

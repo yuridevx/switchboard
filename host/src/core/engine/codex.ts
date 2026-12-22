@@ -687,8 +687,7 @@ export function codexEngine(a: CodexOpts): Engine {
             return added(texts);
           }
           if (name === "Stop") {
-            const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : last;
-            const words = await p.end?.({ again: !!event.stop_hook_active, ...(text ? { last: text } : {}), pending: running.size > 0 });
+            const words = await p.end?.();
             return words ? { decision: "block", reason: words } : {};
           }
           return {};

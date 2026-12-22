@@ -126,6 +126,23 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(await write(s, records, 0, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
+  // чьё: приёмка удаления фабрики 22 дек. — прежних записей с видом ticket в истории десятки тысяч, и машина, бывшая не на связи, ещё пришлёт свои
+  it("прежнее входящее вида ticket с полями тега ticket, on, key: досланное машиной ложится в историю, session.history отдаёт его среди соседних", async () => {
+    const s = stand(undefined, { env: CH });
+    const { talk } = clickhouse(s);
+    s.state.sessions = [{ callsign: "site@laptop", serial: "s-1", state: "idle", spec: { name: "site", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
+    const old = { ...base("t-1", 1), kind: "in", id: "m1", from: ".factory", text: "Тикет site-7: место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } };
+    expect((await write(s, [old, ...turn("t-1", 2, "раз")])).ok).toBe(true);
+    expect(talk.size).toBe(5);
+    // строка, которая уже лежит в истории, несёт тег целиком — чтение её не разбирает и не режет
+    talk.set([s.fleet, "t-1", 1].join("|"), { ...talk.get([s.fleet, "t-1", 1].join("|"))!, data: JSON.stringify(old) });
+    const got = await s.ask("session.history", { to: "site@laptop", limit: 10 }, "kyura1");
+    expect(got).toMatchObject({ ok: true });
+    const { records } = got.result as { records: TalkRecord[] };
+    expect(records.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(records[0]).toEqual(old);
+  });
+
   // эталон 5 дизайна: «чтение истории: отрезок с конца; машина не на связи — ответ тот же» — чьё: слово пользователя 2 дек. — «история в ClickHouse»
   it("отрезок с конца и раньше него — записи по порядку мест; разговор по сессии — её последний; связь с машиной не нужна", async () => {
     const s = stand(undefined, { env: CH });
