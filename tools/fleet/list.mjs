@@ -36,8 +36,8 @@ const moves = (name, args, env, where, needs) => [["", "talk"], [": ждёт", "
 const errands = (name, args, env, needs = []) => [["дочь", "child"], ["три дочери", "three"], ["кто ушёл", "gone"]].map(([word, part]) => [`поручение${name}: ${word}`, "live-errand.mjs", args, { ...env, SB2_PART: part }, "коробка руками", HEAVY, needs]);
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
- *  bigMb — размер большого файла «файлов сессии». */
-export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" }) => [
+ *  foreign — «ключ/модель» чужого провайдера, не названа — строки о нём нет; bigMb — размер большого файла «файлов сессии». */
+export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "", bigMb = "10" }) => [
   ["запросы", "smoke.ts", [fleet, device], {}, "коробка флот прод", QUIET],
   // шов с хранилищем и двумя ОС: копия и перенос поднимаются на второй машине
   ["архив: копия и перенос на вторую машину", "live-archive.ts", [fleet, device, machine, second], {}, "коробка руками", NOISY, ["r2"]],
@@ -176,6 +176,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
   ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
   ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
+  // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
+  // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят
+  ...(foreign ? [["смена модели: чужой провайдер", "live-switch.mjs", [fleet, device, machine, "claude/claude-haiku-5-5", foreign], { SB2_OUTER: "1" }, "руками", HEAVY, ["claude"]]] : []),
 ];
 
 /** Дорожка строки на этом месте. */

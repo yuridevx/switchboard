@@ -70,6 +70,16 @@ test("действия над разговором: в коробке по од�
   assert.deepEqual(lanes(FLEET), [HEAVY, HEAVY, HEAVY]);
 });
 
+// чьё: решение хозяйки проверок и code-dev 22 дек. 2026 — имя бесплатной модели с датой: её называет переменная, а не код
+test("чужой провайдер: строка есть, только когда модель названа, и только в полном списке флота; доли остальных она не сдвигает", () => {
+  const FOREIGN = "смена модели: чужой провайдер", given = rows({ fleet: "test", device: "ci", machine: "первая", second: SECOND, foreign: "orcarouter/deepseek/x-free" });
+  assert.ok(!names(rows({ fleet: "test", device: "ci", machine: "первая", second: SECOND, foreign: "" })).includes(FOREIGN));
+  assert.equal(names(given).at(-1), FOREIGN);
+  assert.ok(names(select(given, { place: FLEET, all: true })).includes(FOREIGN));
+  for (const place of [BOX, FLEET, PROD]) assert.ok(!names(select(given, { place })).includes(FOREIGN), place);
+  assert.equal(given.at(-1)[2].at(-1), "orcarouter/deepseek/x-free");
+});
+
 // чьё: код — работа CI делит список между коробками (SB2_SHARD)
 test("доли: каждая выбранная строка попадает ровно в одну долю", () => {
   for (const [place, all] of [[BOX, false], [FLEET, false], [FLEET, true]]) {
