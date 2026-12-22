@@ -263,7 +263,7 @@ describe("непрерывный режим", () => {
     await st!.clock.due(5 * MIN);
     const late = await until(() => asked()[1], "команда спрошена");
     await say(claude, "как дела?");
-    st!.link.deliver(ok(late.id!, { run: "r2", state: "done", code: 0, out: "", files: [] }) as never);
+    st!.link.deliver(ok(late.id!, { run: "r2", state: "done", code: 0, out: "", files: [] }));
     await rest("3h", "в");
     await claude.answer("хорошо");
     await quiet(claude, 2 * HOUR);
