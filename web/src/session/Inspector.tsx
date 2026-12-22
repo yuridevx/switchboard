@@ -179,7 +179,7 @@ function Points({ s }: { s: SessionRow }) {
   const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
   if (own.error) return <Failed error={own.error} retry={own.refetch} />;
   const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
-  const head = pointsHead(points, s as { archiveError?: string; archiveRetryAt?: number });
+  const head = pointsHead(points, s);
   return (
     <Stack gap="xs" p="md">
       <Text size="sm">{head.word}</Text>

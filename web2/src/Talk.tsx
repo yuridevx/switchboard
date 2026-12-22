@@ -53,7 +53,7 @@ export function ModelSelect({ value, onChange }: { value: { key?: string; model?
   const shelves = useModels(), own = `${value.key} ${value.model}`;
   const known = shelves.some((x) => x.key === value.key && x.models.some((m) => m.id === value.model));
   return (
-    <select aria-label="Модель" value={own} onChange={(e) => { const [key, model] = e.target.value.split(" "); onChange(key!, model!); }}>
+    <select aria-label="Модель" value={own} onChange={(e) => { const [key, model] = e.target.value.split(" "); onChange(key, model); }}>
       {!known && <option value={own}>{modelWord(value.model)}</option>}
       {shelves.map((x) => <optgroup key={x.key} label={x.word}>{x.models.map((m) => <option key={m.id} value={`${x.key} ${m.id}`}>{m.line && !m.name ? modelWord(m.id) : (m.name ?? modelWord(m.id))}</option>)}</optgroup>)}
     </select>
@@ -216,8 +216,8 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
   const qs: Q[] = ask.kind === "question" && raw?.length ? raw : [{ question: ask.text, multiSelect: ask.multi, options: ask.options?.map((o) => ({ label: o.label, description: o.about })) }];
   const [picked, setPicked] = useState<string[][]>(() => qs.map(() => [])), [own, setOwn] = useState<string[]>(() => qs.map(() => "")), [why, setWhy] = useState("");
   const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
-  const all = (p = picked) => qs.map((_, i) => [...p[i]!, ...(own[i]!.trim() ? [own[i]!.trim()] : [])]);
-  const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i]!.join(", ")])) });
+  const all = (p = picked) => qs.map((_, i) => [...p[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
+  const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i].join(", ")])) });
   if (ask.kind === "url") return <div className="ask"><p>{ask.text}</p><div className="acts"><a className="solid" href={ask.url} target="_blank" rel="noreferrer" onClick={() => say({ action: "accept" })}>Открыть</a><button onClick={() => say({ action: "decline" })}>Не нужно</button></div></div>;
   if (ask.kind !== "question") return (
     <div className="ask">
@@ -227,23 +227,23 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
       <div className="acts"><button className="solid" onClick={() => say({ action: "allow" })}>{ask.kind === "plan" ? "Одобрить" : "Разрешить"}</button>{ask.kind === "permission" && <button onClick={() => say({ action: "allow_always" })}>Разрешать всегда</button>}<button onClick={() => say({ action: "deny", ...(why.trim() ? { message: why.trim() } : {}) })}>{ask.kind === "plan" ? "Доработать" : "Отклонить"}</button></div>
     </div>
   );
-  const single = qs.length === 1 && !qs[0]!.multiSelect;
+  const single = qs.length === 1 && !qs[0].multiSelect;
   return (
     <div className="ask">
       {qs.map((q, i) => (
         <fieldset key={q.question}>
           <legend>{q.question}</legend>
           {q.options?.map((o) => (
-            <button key={o.label} className="option" aria-pressed={picked[i]!.includes(o.label)} onClick={() => {
-              const has = picked[i]!.includes(o.label), next = picked.map((p, k) => (k !== i ? p : q.multiSelect ? (has ? p.filter((l) => l !== o.label) : [...p, o.label]) : [o.label]));
+            <button key={o.label} className="option" aria-pressed={picked[i].includes(o.label)} onClick={() => {
+              const has = picked[i].includes(o.label), next = picked.map((p, k) => (k !== i ? p : q.multiSelect ? (has ? p.filter((l) => l !== o.label) : [...p, o.label]) : [o.label]));
               setPicked(next);
               if (single) void submit(next);
             }}><b>{o.label}</b>{o.description && <span>{o.description}</span>}</button>
           ))}
-          <Field value={own[i]!} onChange={(v) => setOwn(own.map((x, k) => (k === i ? v : x)))} onSend={() => all().every((p) => p.length) && void submit()} label="Свой ответ" />
+          <Field value={own[i]} onChange={(v) => setOwn(own.map((x, k) => (k === i ? v : x)))} onSend={() => all().every((p) => p.length) && void submit()} label="Свой ответ" />
         </fieldset>
       ))}
-      {(!single || own[0]!.trim()) && <button className="solid" disabled={!all().every((p) => p.length)} onClick={() => submit()}>Ответить</button>}
+      {(!single || own[0].trim()) && <button className="solid" disabled={!all().every((p) => p.length)} onClick={() => submit()}>Ответить</button>}
     </div>
   );
 }

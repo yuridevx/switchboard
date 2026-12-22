@@ -56,5 +56,5 @@ export function useSplit(o: Split, on = true, shared?: RefObject<HTMLDivElement 
       onDoubleClick={() => set(o.initial)}
       onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0; if (d) save(fit(w + (o.right ? -d : d))); }} />
   ) : null;
-  return { box, style: on ? ({ [o.cssVar]: `${w}px` } as CSSProperties) : undefined, pulling: pull !== null, edge };
+  return { box, style: on ? ({ [o.cssVar]: `${w}px` }) : undefined, pulling: pull !== null, edge };
 }

@@ -157,7 +157,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const parts = url.pathname.split("/").filter(Boolean);
     if (url.pathname === ROUTES.health) return health(env);
     if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2) return known(env, parts[1]!, () => fleetStub(env, parts[1]!).fetch(request));
-    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request), parts[2]!);
+    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request), parts[2]);
     if (url.pathname === ROUTES.boot && request.method === "POST") {
       if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return json({ ok: false, error: "forbidden" }, 403);
       const body = (await request.json().catch(() => null)) as { fleet?: unknown; person?: unknown } | null;

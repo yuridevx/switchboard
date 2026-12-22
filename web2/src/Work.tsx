@@ -158,7 +158,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
     if (await act(boardDo, { ...x, ticket: id, ...(line.trim() ? { line: line.trim() } : {}) }, done)) (setLine(""), again(boardGet));
   };
   if (!t) return <p className="mark" data-bad={!!got.error}>{got.error}</p>;
-  const who = (by: string) => (f.sessions[by] ? <a href={href({ at: "session", id: by, in: r.in })}>{titleOf(f.sessions[by]!)}</a> : by === f.you?.person ? "вы" : by.replace(/^[.~]/, "").split("@")[0]);
+  const who = (by: string) => (f.sessions[by] ? <a href={href({ at: "session", id: by, in: r.in })}>{titleOf(f.sessions[by])}</a> : by === f.you?.person ? "вы" : by.replace(/^[.~]/, "").split("@")[0]);
   const board = shop.boards.find((b) => b.name === t.board), own: Ticket = { ...t, boardTitle: board?.title ?? "" }, behind = waitingFor(shop.tickets, id);
   const knock = async () => { if (await act(roleKnock, { project: room!.id, role: board!.owner, text: line.trim() || t.title, ticket: id }, "Постучали")) setLine(""); };
   return (

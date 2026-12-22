@@ -39,19 +39,19 @@ export function FactoryMap({ f, tickets, open }: { f: FactoryState; tickets: Tic
   const W = narrow ? 280 : 250, COL = narrow ? [0, 0, 0] : [0, 360, 720];
   // дуга возврата тем шире, чем дальше этап возврата: дуги разной длины не ложатся друг на друга
   const bend = (span: number) => (narrow ? 10 + 6 * span : 14 + 10 * span);
-  const FULL = COL[2]! + W + bend(Math.max(1, ...cycles.map(([, c]) => c.stages.length - 1))) + 6;
+  const FULL = COL[2] + W + bend(Math.max(1, ...cycles.map(([, c]) => c.stages.length - 1))) + 6;
   const postNames = Object.keys(def.posts), column = (n: number) => TOP + n * (H + GAP) + 14;
 
   // места узлов: столбец и строка
   const postsTop = narrow ? column(def.on.length) : 0, cyclesTop = narrow ? postsTop + column(postNames.length) : 0;
-  const ruleAt = new Map<string, Box>(def.on.map((r, i) => [r.name, { x: COL[0]!, y: TOP + i * (H + GAP) }]));
-  const postAt = new Map<string, Box>(postNames.map((n, i) => [n, { x: COL[1]!, y: postsTop + TOP + i * (H + GAP) }]));
+  const ruleAt = new Map<string, Box>(def.on.map((r, i) => [r.name, { x: COL[0], y: TOP + i * (H + GAP) }]));
+  const postAt = new Map<string, Box>(postNames.map((n, i) => [n, { x: COL[1], y: postsTop + TOP + i * (H + GAP) }]));
   const stageAt = new Map<string, Box>(), cycleAt = new Map<string, number>();
   let y = cyclesTop + TOP;
   for (const [name, c] of cycles) {
     cycleAt.set(name, y);
     y += 26;
-    for (const s of c.stages) { stageAt.set(stageId(name, s.name), { x: COL[2]!, y }); y += STEP; }
+    for (const s of c.stages) { stageAt.set(stageId(name, s.name), { x: COL[2], y }); y += STEP; }
     y += 14;
   }
   const height = Math.max(column(def.on.length), postsTop + column(postNames.length), y) + 8;
@@ -62,26 +62,26 @@ export function FactoryMap({ f, tickets, open }: { f: FactoryState; tickets: Tic
   const lanes = [TOP - 7, ...postNames.map((_, i) => TOP + i * (H + GAP) + H + GAP / 2)];
   const across = (y1: number, y2: number, shift: number) => {
     const want = (y1 + y2) / 2, ly = lanes.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)) + shift;
-    const a = COL[1]!, b = a + W, c = COL[2]!, k = (a - W) / 2;
+    const a = COL[1], b = a + W, c = COL[2], k = (a - W) / 2;
     return `M${W},${y1} C${W + k},${y1} ${a - k},${ly} ${a},${ly} L${b},${ly} C${b + k},${ly} ${c - k},${y2} ${c},${y2}`;
   };
 
   const edges: Edge[] = [];
   for (const r of def.on) {
     const me = ruleAt.get(r.name)!, id = `rule:${r.name}`;
-    if (r.to !== undefined && postAt.has(r.to)) edges.push({ d: narrow ? "" : curve(W, mid(me), COL[1]!, mid(postAt.get(r.to)!)), ends: [id, `post:${r.to}`], kind: "give" });
+    if (r.to !== undefined && postAt.has(r.to)) edges.push({ d: narrow ? "" : curve(W, mid(me), COL[1], mid(postAt.get(r.to)!)), ends: [id, `post:${r.to}`], kind: "give" });
     const cycle = r.cycle !== undefined ? def.cycles?.[r.cycle] : undefined;
     if (!cycle) continue;
     const entry = cycleEntry(cycle);
     for (const way of ["name", "schedule"] as const) {
       if (way === "schedule" && !r.every && !r.cron) continue;
       const to = stageAt.get(stageId(r.cycle!, entry[way].name))!, up = way === "name" ? -1 : 1, y2 = mid(to) + up * 9;
-      edges.push({ d: narrow ? "" : across(mid(me), y2, up * 2.5), ends: [id, `stage:${stageId(r.cycle!, entry[way].name)}`], kind: way, word: { x: COL[2]! - 8, y: y2 + (up < 0 ? -4 : 12), text: WAY[way] } });
+      edges.push({ d: narrow ? "" : across(mid(me), y2, up * 2.5), ends: [id, `stage:${stageId(r.cycle!, entry[way].name)}`], kind: way, word: { x: COL[2] - 8, y: y2 + (up < 0 ? -4 : 12), text: WAY[way] } });
     }
   }
   for (const [cn, c] of cycles) c.stages.forEach((s, i) => {
     const me = stageAt.get(stageId(cn, s.name))!, id = `stage:${stageId(cn, s.name)}`;
-    for (const p of stagePosts(s)) if (postAt.has(p)) edges.push({ d: narrow ? "" : curve(me.x, mid(me), COL[1]! + W, mid(postAt.get(p)!)), ends: [id, `post:${p}`], kind: "lead" });
+    for (const p of stagePosts(s)) if (postAt.has(p)) edges.push({ d: narrow ? "" : curve(me.x, mid(me), COL[1] + W, mid(postAt.get(p)!)), ends: [id, `post:${p}`], kind: "lead" });
     const nx = c.stages[i + 1];
     if (nx) edges.push({ d: `M${me.x + W / 2},${me.y + H} L${me.x + W / 2},${me.y + STEP}`, ends: [id, `stage:${stageId(cn, nx.name)}`], kind: "next" });
     // возврат: дуга по правому краю к этапу возврата; первому этапу возвращать некуда
@@ -138,7 +138,7 @@ export function FactoryMap({ f, tickets, open }: { f: FactoryState; tickets: Tic
           })}
 
           {postNames.map((n) => {
-            const p = def.posts[n]!, l = f.load[n];
+            const p = def.posts[n], l = f.load[n];
             return (
               <button type="button" key={n} {...node("post", n, postAt.get(n)!)}>
                 <span className="fm-title">{p.title ?? n}{(p.size ?? 1) > 1 ? ` ×${p.size}` : ""}</span>

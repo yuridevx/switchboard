@@ -146,7 +146,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                 })}
                 {/* шаги цикла: шаг в отрезке стоит в своём часе; прошедший — «пора» — у левого края, пока его не закрыла запись покупки;
                     пришёл и час следующего шага — «пора» только у него: 5x перед самым повышением не покупают */}
-                {p?.steps?.filter((st, i, all) => st.at < to && (st.at >= from || (st.at <= now && seen)) && !(all[i + 1] && all[i + 1]!.at <= now)).map((st) => {
+                {p?.steps?.filter((st, i, all) => st.at < to && (st.at >= from || (st.at <= now && seen)) && !(all[i + 1] && all[i + 1].at <= now)).map((st) => {
                   const late = st.at <= now, word = `${who} · ${STEP[st.tier]}${st.tier === "10x" ? sum : ""}\n${late ? "пора" : whenWord(st.at)}\nкенсел сразу`;
                   return <i key={st.tier} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark={st.tier} className={`gl-mark step t${st.tier}${late ? " late" : ""}${picked(c.name, st.at, "step") ? " sel" : ""}`} style={{ left: pct(x(Math.max(st.at, from))) }}
                     onClick={() => pick({ account: c.name, kind: "step", from: st.at, to: st.at, tier: st.tier })}><b>{st.tier}</b></i>;

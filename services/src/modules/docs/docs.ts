@@ -428,7 +428,7 @@ export const docs: Module = {
       // сообщение хода — доказательство слова, а рядом с цитатой в нём бывают указания, которые к слову не относятся
       const one = (s: string) => s.replace(/\s+/g, " ").trim(), quote = one(i.words ?? "").replace(/^[«"“„]+|[»"”]+$/g, "");
       // слово сказано другой сессии: доказательство — запись её разговора в истории флота; кто и что сказал — из записи, а не из вызова
-      const cited = i.word ? await wordAt(ctx, sessions, project!, i.word, FIXED_HINT) : null;
+      const cited = i.word ? await wordAt(ctx, sessions, project, i.word, FIXED_HINT) : null;
       const spoke = cited ?? i.said;
       const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
       const by = i.callsign, now = Date.now(), rev = last + 1;
@@ -490,7 +490,7 @@ export const docs: Module = {
         }
         // часть, которую в этой же версии заменили, уже снята заменой
         for (const x of lost.filter((l) => !born.some((n) => n.instead === l.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id], ["DELETE FROM refs WHERE part = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "drop", text: titleOf(x.text), words: said.words, session, rev }));
-        if (moved) ops.push(line(now, { doc: i.doc, part: whole!.id, who: said.who, what: "yes", text: "Документ целиком: слова страницы изменены", words: said.words, session, rev }));
+        if (moved) ops.push(line(now, { doc: i.doc, part: whole.id, who: said.who, what: "yes", text: "Документ целиком: слова страницы изменены", words: said.words, session, rev }));
       } else {
         for (const x of born) ops.push(
           ["INSERT INTO parts (id, doc, text, state, held, whole, instead, who, at, words, session) VALUES (?, ?, ?, 'ask', ?, 0, ?, ?, ?, ?, ?)", x.id, i.doc, x.words, x.held ?? null, x.instead ?? null, by, now, i.words ?? null, session],

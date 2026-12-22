@@ -12,7 +12,7 @@ export function nudge(ids: string[], id: string, d: -1 | 1): string[] {
   const i = ids.indexOf(id), j = i + d;
   if (i < 0 || j < 0 || j >= ids.length) return ids;
   const next = [...ids];
-  [next[i], next[j]] = [next[j]!, next[i]!];
+  [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
 

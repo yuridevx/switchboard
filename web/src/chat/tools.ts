@@ -25,7 +25,7 @@ export function toolState(tool: Tool, task: Task | undefined, waiting: boolean):
 export function editsOf(input: Record<string, unknown>): Array<{ before: string | null; after: string }> {
   if (Array.isArray(input.edits)) return (input.edits as Array<Record<string, unknown>>).map((e) => ({ before: String(e.old ?? ""), after: String(e.new ?? "") }));
   if (typeof input.old === "string") return [{ before: input.old, after: String(input.new ?? "") }];
-  for (const key of ["new", "content"]) if (typeof input[key] === "string") return [{ before: null, after: input[key] as string }];
+  for (const key of ["new", "content"]) if (typeof input[key] === "string") return [{ before: null, after: input[key] }];
   return [];
 }
 
