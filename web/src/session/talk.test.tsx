@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
+import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { placed, useTalk } from "./talk.ts";
@@ -19,6 +20,10 @@ vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
+
+/** Чем рисовали инспектор: строка сессии на каждую отрисовку. */
+const drawn = vi.hoisted(() => [] as unknown[]);
+vi.mock("./Inspector.tsx", () => ({ Inspector: ({ s }: { s: unknown }) => (drawn.push(s), <div data-testid="insp" />) }));
 
 const C = "arch@laptop";
 let mock: Mock;
@@ -83,6 +88,19 @@ describe("лента страницы по местам записей", () => {
     await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 48" })));
     expect(places(result.current.events)).toEqual(range(1, 48));
     expect(result.current.view.rows.at(-1)).toMatchObject({ k: "in", text: "весть 48", key: "48:0" });
+  });
+
+  // чьё: разбор первой страницы (w585, w632) — экран разговора рисовался на каждом событии ленты ради данных, которых инспектор не читает
+  it("событие ленты рисует ленту, а не инспектор рядом: он рисуется только на новую строку сессии", async () => {
+    useUi.setState({ inspector: true });
+    render(<MantineProvider env="test"><QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[`/work/${C}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={C} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    await screen.findByTestId("insp");
+    // часы кэша в ряду тикают без конца: время идёт шагами, а не «до последнего таймера»
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    drawn.length = 0;
+    for (const n of [1, 2, 3]) await act(async () => (void apiModule.api.call(notice, { to: C, kind: "news", text: `весть ${n}` }), await vi.advanceTimersByTimeAsync(1000)));
+    expect(screen.getByText("весть 3")).toBeTruthy();
+    expect(drawn).toHaveLength(new Set(drawn).size);
   });
 
   // чьё: договор — «gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место»

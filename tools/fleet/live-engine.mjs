@@ -314,6 +314,33 @@ await check(async (t) => {
     return "запись под новым тегом названа в том же ходе";
   });
 
+  // чьё: слово владельца 22 дек. — «система не дает закончить ход без решения»; правила — договор «Поручение»
+  await partPoints("поручение: ход без решения возвращён один раз, второй конец отдаёт его поручившей; назвала срок — держит; остановили — вернулось с причиной", async () => {
+    const giver = await t.session({ name: "eng-give", project: DOCS }), taker = await t.session({ name: "eng-take", project: DOCS });
+    const act = async (fields) => {
+      const done = answerOf((await giver.turn(script(H.fleet("board_do", fields), say("поручено")))).records, "board_do");
+      if (done.refused) throw new Failed(`board_do ${fields.do}: ${short(done.text, 200)}`);
+      return JSON.parse(done.text);
+    };
+    const back = (id, line) => t.wait(`поручение ${id} вернулось: ${line}`, async () => {
+      const { ticket } = await t.must("board.get", { ticket: id });
+      return ticket.holder === giver.callsign && ticket.lines.some((l) => l.text.includes(line)) && ticket;
+    });
+    // двойник о поручении не решает: отвечает «ок» и на задачу, и на возвращённый ход
+    const { id } = await act({ do: "post", to: taker.callsign, title: `Проба поручения ${tag}`, gist: "Ответить на задачу", ready: "ответ на задачу" });
+    await back(id, "ход дважды кончился без решения");
+    const bounced = (await t.must("machine.journal", { to: "@" + machine, session: taker.callsign, limit: 200 })).lines.filter((l) => l.msg === "work" && l.kind === "errand");
+    if (bounced.length !== 1) throw new Failed(`ход возвращён раз: ${bounced.length}, а должен один`);
+    await t.wait("ответ на поручение во вводе поручившей", async () => (await giver.records()).some((r) => r.kind === "in" && r.tag?.kind === "result" && r.tag.ticket === id));
+    // второй круг: держатель называет срок — ход кончается, поручение у него; его остановили — вернулось с причиной
+    await act({ do: "give", ticket: id, to: taker.callsign, line: "ещё раз", machine: script(H.fleet("board_do", { do: "add", ticket: id, in: "1h", or: "верну как есть" }), say("жду")) });
+    await t.wait("срок назван, поручение у держателя", async () => { const { ticket } = await t.must("board.get", { ticket: id }); return ticket.holder === taker.callsign && ticket.term; });
+    await taker.idle();
+    await t.must("session.stop", { to: taker.callsign });
+    await back(id, "сессия остановлена");
+    await t.must("board.do", { do: "close", ticket: id, outcome: "dropped", line: "проба кончена" });
+    return `${id}: возвращён ход 1 раз · ушла держательница — поручение у ${giver.callsign}`;
+  });
   await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
     // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих
     let listed, piece;

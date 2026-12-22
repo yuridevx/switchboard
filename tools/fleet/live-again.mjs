@@ -6,11 +6,12 @@
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { killHolders, killTree } from "../box/holders.mjs";
 import { place } from "../box/programs.mjs";
 import { dev, fleetEnv } from "../dev.mjs";
-import { check, Failed, local, root } from "./harness.mjs";
+import { check, Failed, local } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
 const KILLS = Number(process.env.SB2_KILLS ?? 1);
@@ -20,8 +21,11 @@ const WHERE = ["после хода", "после снимка", "посреди
 await check(async (t) => {
   if (!local()) throw new Failed("проверка убивает компьютер: только флот в коробке");
   const win = process.platform === "win32", machine = "again" + t.tag, home = path.join(path.dirname(dev), machine);
-  const build = (await t.must("builds.list", {})).stable;
-  let child = null, down = false;
+  /** Папка сессии: погибает вместе с компьютером. */
+  const work = path.join(os.tmpdir(), `sb2-${machine}`).replaceAll("\\", "/");
+  // файл службы — тот, что флот отдаёт человеку: каталог знает, в какой сборке он менялся последний раз
+  const keeper = Buffer.from(await (await fetch((await t.must("builds.keeper", { os: win ? "windows" : "linux", arch: "amd64" })).url)).arrayBuffer());
+  let child = null, down = false, s, serial, talk;
   /** Поставить компьютер под именем машины; again — прежний погиб. */
   const install = async (again) => {
     const { invite } = await t.must("invite", { addr: "@" + machine, ...(again ? { again: true } : {}) });
@@ -30,7 +34,7 @@ await check(async (t) => {
     fs.writeFileSync(path.join(home, "machine.key"), (await t.must("redeem", { invite })).key + "\n");
     fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base: fleetEnv.SB2_BASE, machine }));
     const bin = path.join(home, win ? "keeper.exe" : "keeper");
-    fs.copyFileSync(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), bin);
+    fs.writeFileSync(bin, keeper);
     if (!win) fs.chmodSync(bin, 0o755);
     const run = () => {
       const p = (child = spawn(bin, ["run"], { cwd: home, detached: !win, stdio: "ignore", env: { ...process.env, SB_HOME: home } }));
@@ -48,17 +52,19 @@ await check(async (t) => {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   t.defer(`машина ${machine}`, async (go) => {
+    // сессию убирает её Host: он уходит после неё
+    if (s) await go("session.remove", { to: s.callsign });
     kill();
+    fs.rmSync(work, { recursive: true, force: true });
     const kid = (await t.must("passes", { kind: "machine" })).passes.find((p) => p.addr === "@" + machine)?.kid;
     return kid ? go("revoke", { kid }) : { ok: true };
   });
   const online = () => t.wait(`${machine} на связи, Host запущен`, async () => (await t.must("fleet.list", { machine })).machines[0]?.online);
 
-  let s, serial, talk;
   await t.step("машина поставлена, сессия на ней отвечает", async () => {
     await install(false);
     await online();
-    s = await t.session({ machine, name: "again" });
+    s = await t.session({ machine, name: "again", cwd: work });
     await s.turn(turn(say("готово")));
     ({ serial } = await s.row());
     ({ talk } = (await s.records())[0]);
@@ -78,7 +84,7 @@ await check(async (t) => {
       if (where === "посреди хода") await s.hold();
       else await s.history(end.seq);
       kill();
-      fs.rmSync(s.cwd, { recursive: true, force: true });
+      fs.rmSync(work, { recursive: true, force: true });
       const had = (await t.must("session.history", { talk, limit: 200 })).records;
       // чего нет ни в истории, ни в снимке, погибло вместе с компьютером: такое слово не в счёт
       if (where === "после снимка" || JSON.stringify(had).includes(word)) words.push(word);

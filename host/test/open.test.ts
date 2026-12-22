@@ -11,6 +11,7 @@ import { sha256 } from "../src/modules/files/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
@@ -295,20 +296,44 @@ describe("открытие из точки архива", () => {
     expect(asked).toEqual(["start docs@server"]);
   });
 
-  it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один", async () => {
+  it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один, об уходе мастерской не сказано", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", store = await blobs();
-    st = await stand({ modules: [chat(), points()] });
-    const asked: string[] = [], files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, text });
+    st = await stand({ modules: [chat(), points(), work()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st.services.handlers["board.turn"] = () => ({});
+    const asked: string[] = [], files = await pointOf(store, { spec: { name: "docs", cwd: st.dir, project: "site" }, text });
     st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9" });
     st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), ok(f.id!, {}));
     st.services.handlers["points.get"] = () => ({
-      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir, project: "site" } },
       point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
       files,
     });
     (st.sdk as any).query = () => { throw new Error("программа не поднялась"); };
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("программа не поднялась") });
     expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
+    expect(st.services.of("board.turn")).toEqual([]);
+  });
+
+  // чьё: приёмка w658, 22 дек. — прежняя машина сессию уже остановила: чем бы перенос ни кончился, она запускает её снова
+  it.each([
+    ["архив не отдал свежую точку", { get: true }, { error: "no_memory", why: expect.stringContaining("архив молчит") }, ["start docs@server"]],
+    ["прежняя машина не уложилась в срок", { save: "timeout" }, { error: "timeout", why: expect.stringContaining("запускается там снова") }, ["start docs@server"]],
+    ["прежняя машина не сохранила точку", { save: "r2_failed" }, { error: "r2_failed" }, ["start docs@server"]],
+    ["прежняя машина не на связи — запускать некому", { save: "offline" }, { error: "offline", why: expect.stringContaining("осталась за ней") }, []],
+  ] as Array<[string, { get?: true; save?: string }, object, string[]]>)("перенос не удался до посадки: %s", async (_what, broken, answer, calls) => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const asked: string[] = [], files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    st.link.answers["points.save"] = (f) => (broken.save ? { type: "reply", id: f.id!, ok: false, error: broken.save, why: "нет" } : ok(f.id!, { point: "p9" }));
+    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
+    st.services.handlers["points.get"] = (f) => {
+      if (f.point && broken.get) throw { word: "offline", message: "архив молчит" };
+      return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 7 }, files };
+    };
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, ...answer });
+    expect(asked).toEqual(calls);
+    expect(st.kernel.sessions.size).toBe(0);
   });
 
   // чьё: тикет pmx6r0757-w713 — память сессии короче разговора: новая модель ещё не взяла того, что было без неё
