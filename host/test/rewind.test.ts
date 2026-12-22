@@ -235,7 +235,6 @@ describe("родитель и дочь", () => {
     await st.open("kid", {}, LEAD);
     return st;
   };
-  const news = (s: Stand) => s.proc(LEAD).inputs.map((i) => String(i.message.content)).filter((t) => t.startsWith(`<fleet from="${KID}" kind="news">`));
 
   it("session.call инструментом: метод из закрытого списка исполнен у дочери; метод вне списка — отказ словом; странице доступен весь список", async () => {
     const s = await family();
@@ -247,33 +246,6 @@ describe("родитель и дочь", () => {
     await until(() => s.proc(KID).inputs.some((i) => i.message.content === "/compact"), "ввод /compact");
     expect(await s.request("session.call", { to: KID, method: "permissionRules" }, LEAD)).toMatchObject({ ok: false, error: "forbidden" });
     expect((await s.request("session.call", { to: KID, method: "permissionRules" }, PULT)).ok).toBe(true);
-  });
-
-  // чьё: слово пользователя 15 нояб. — «пересмотреть управление контекста»: весть — только о том, что требует решения родителя
-  it("дочь откатил человек — родителю одна весть; откатил или сжал сам родитель — вести нет", async () => {
-    const s = await family();
-    withTalk(s, SIX);
-    await s.request("session.rewind", { to: KID, upto: "h2" }, PULT);
-    await until(() => news(s).some((t) => t.includes("откачен")), "весть об откате");
-    expect(news(s).find((t) => t.includes("откачен"))).toContain("ушло ходов — 2");
-    withTalk(s, SIX);
-    await until(() => s.kernel.sessions.get(KID)!.state === "idle", "дочь после отката");
-    await s.request("session.rewind", { to: KID, upto: "h2" }, LEAD);
-    s.proc(KID).send({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 68_000, post_tokens: 12_000 } });
-    await s.proc(KID).settle();
-    await s.settle(LEAD);
-    expect(news(s)).toHaveLength(1);
-  });
-
-  it("дочь ждёт человека — разрешение: родителю одна весть на вопрос", async () => {
-    const s = await family();
-    await s.request("session.update", { to: KID, patch: { mode: "ask" } }, PULT);
-    await until(() => s.kernel.sessions.get(KID)!.state === "idle", "дочь после смены режима");
-    void s.proc(KID).ask("Bash", { command: "rm -rf dist" }, "toolu_w1");
-    await until(() => news(s).some((t) => t.includes("Ждёт ответа человека")), "весть");
-    s.kernel.sessions.get(KID)!.sync();
-    await s.settle(LEAD);
-    expect(news(s).filter((t) => t.includes("Ждёт ответа человека"))).toHaveLength(1);
   });
 });
 

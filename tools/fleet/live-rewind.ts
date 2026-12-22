@@ -1,5 +1,5 @@
 // Живая проверка отката разговора: node tools/fleet/live-rewind.ts [флот] [устройство] [машина]
-// Одна сессия на ключе флота: три хода правят файл; откат «разговор и файлы» дважды подряд, затем «только разговор», показ, очистка;
+// Одна сессия на ключе флота: три хода правят файл; откат «разговор и файлы» дважды подряд, затем «только разговор», показ, очистка; Затем одна сессия сжимает и очищает другую инструментами.
 import type { InRecord, TalkRecord } from "@sb/protocol";
 import { check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
@@ -113,5 +113,19 @@ await check(async (t: any) => {
     if ((await humans(s)).length) throw new Failed("в очищенном разговоре остались сообщения человека");
     await s.idle();
     return `записей ${(await records(s)).length}`;
+  });
+
+  // чьё: стык дизайнов — инструмент session_call держали только пары, которых больше нет: другую сессию сжимают и очищают им
+  await t.step("одна сессия инструментами сжимает и очищает другую — видно в записях той", async () => {
+    const lead = await t.session({ name: "rw-lead" }), other = await t.session({ name: "rw-other" });
+    await other.turn(script(say("ready-" + t.tag)));
+    await lead.turn(script(tool("mcp__fleet__session_call", { to: other.callsign, method: "compact" }), say("сжата")));
+    await t.wait(`${other.callsign} сжата`, async () => (await records(other)).some((r) => r.kind === "mark" && r.what === "compact"));
+    await other.idle();
+    await lead.turn(script(tool("mcp__fleet__session_rewind", { to: other.callsign }), say("очищена")));
+    await cleared(other);
+    const back = (await records(lead)).filter((r) => r.kind === "in" && r.from === other.callsign).length;
+    if (back) throw new Failed(`просившей пришло входящих от другой сессии: ${back}`);
+    return "сжатие и очистка — отметками; просившей ничего не пришло";
   });
 });
