@@ -125,9 +125,11 @@ export function mockWire(): Transport {
   const on: Record<string, (f: In) => unknown> = {
     "people.list": () => ({ people: [{ person: ME, admin: true, projects: projects.map((p) => p.id), at: T0 }], projects }),
     "session.history": (f) => {
-      history(f.to);
-      const all = talk(f.to).records.filter((r) => f.before === undefined || r.seq < f.before), records = all.slice(-(f.limit ?? 80));
-      return { talk: "t-" + f.to, records, cut: records.length < all.length };
+      // разговор называют позывным или своим номером: по номеру копия читает прошлое у источника
+      const c = f.talk ? (f.talk as string).slice(2) : f.to;
+      history(c);
+      const all = talk(c).records.filter((r) => f.before === undefined || r.seq < f.before), records = all.slice(-(f.limit ?? 80));
+      return { talk: "t-" + c, records, cut: records.length < all.length };
     },
     "session.watch": (f) => ({ seq: talk(f.to).records.length, events: talk(f.to).records.filter((r) => r.seq > (f.after ?? 0)) }),
     "session.unwatch": () => ({}), "session.read": (f) => (patch(f.to, { unread: undefined }), {}),
@@ -135,8 +137,9 @@ export function mockWire(): Transport {
       const uuid = newId("m"), s = sessions.get(f.to) ?? refuse("unknown_session");
       if (s.state === "stopped") refuse("stopped");
       const take = () => (say(f.to, { kind: "in", id: uuid, from: MY, text: f.text, files: f.files }), void turn(f.to, f.text));
-      if (s.state === "idle") return take(), { uuid };
+      // через очередь идёт каждое сообщение, и у свободной сессии: так у машины
       tell(f.to, [{ t: "queue", id: uuid, status: "queued", from: MY, text: f.text, files: f.files, at: Date.now() }]);
+      if (s.state === "idle") return take(), { uuid };
       const later = setInterval(() => sessions.get(f.to)?.state === "idle" && (clearInterval(later), take()), 400);
       if (f.priority === "now") (say(f.to, { kind: "end", stop: "interrupted" }), patch(f.to, { state: "idle" }));
       return { uuid, queued: true };
@@ -144,7 +147,7 @@ export function mockWire(): Transport {
     answer: (f) => {
       const s = sessions.get(f.to)!, q = s.ask ?? refuse("already_answered"), words = f.answer.answers ? Object.values(f.answer.answers).join("; ") : f.answer.action === "deny" ? "отклонено" : "разрешено";
       history(f.to);
-      say(f.to, { kind: "mark", what: "answer", id: q.id, by: MY, asked: { q, answer: { answers: { q: words } } } } as unknown as Bare);
+      say(f.to, { kind: "mark", what: "answer", id: q.id, by: MY, asked: { q, answer: f.answer } } as unknown as Bare);
       patch(f.to, { ask: null });
       void turn(f.to, words);
       return {};
@@ -165,10 +168,12 @@ export function mockWire(): Transport {
     },
     "session.open": (f) => {
       const from = f.source && sessions.get(f.source.session), base = f.spec.name as string;
-      let name = base;
+      // как у машины: просили номер — он стоит у имени всегда, с первого свободного
+      let name = f.number ? `${base}-1` : base;
       for (let n = 2; sessions.has(name + f.to); n++) name = `${base}-${n}`;
       const callsign = name + f.to;
-      if (from) (history(from.callsign), (talk(callsign).records = talk(from.callsign).records.filter((r) => r.seq <= (f.source.upto ?? Infinity)).map((r) => ({ ...r, session: callsign }))));
+      // в разговоре копии — только отметка, откуда она: прошлое остаётся у источника
+      if (from) (history(from.callsign), write(callsign, { kind: "mark", what: "open", harness: "claude", way: "own", from: "t-" + from.callsign, upto: f.source.upto ?? talk(from.callsign).records.length }));
       show({ callsign, state: "idle", by: MY, since: Date.now(), last: Date.now(), spec: { cwd: "~", ...(from?.spec ?? {}), ...f.spec, parent: undefined, name } as SessionRow["spec"] });
       if (f.prompt) (say(callsign, { kind: "in", id: newId("m"), from: MY, text: f.prompt }), void turn(callsign, f.prompt));
       return { callsign };
