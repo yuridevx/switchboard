@@ -186,7 +186,6 @@ describe("архив: разговор и точки", () => {
     expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
   });
 
-  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без точек; поднимают из точки архива — без неё поднимать не из чего
   // чьё: факт — git точки машина кладёт сводкой JSON (host/src/modules/points/points.ts), и на экране стояло её начало: «git {"state»
   it("у раскрытой точки — ветка и короткий номер коммита; у точки без git о нём ни слова", async () => {
     const real = mock.transport.call.bind(mock.transport);
@@ -208,6 +207,7 @@ describe("архив: разговор и точки", () => {
     expect(words.at(-1)).not.toMatch(/main|git|state/);
   });
 
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без точек; поднимают из точки архива — без неё поднимать не из чего
   it("у разговора с точками — линия точек и подъём; без точек — только чтение, и отказа чтения на экране нет", async () => {
     page(`/archive/${BILLING}`);
     await waitFor(() => expect(screen.getByRole("button", { name: "Поднять…" })).toBeTruthy());
