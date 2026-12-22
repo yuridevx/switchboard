@@ -6,7 +6,6 @@
 // SB2_READER_KEY и SB2_READER_MODEL, — сессия другого харнеса (agy). Запись каждого прогона — новый файл папки проекта: читателю идут новые записи,
 // правка описания прежней — нет. Тем же вызовом инструмента пишущая сессия убирает файл прошлого прогона — коммит один, память проверок не растёт.
 // Определение проекта и его память — в репозитории проектов флота, как у проверки «память проекта» (tools/fleet/live-memory-git.mjs).
-import { harnessOf } from "@sb/protocol";
 import { FOLDER, KIND, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed, HARNESS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
@@ -70,8 +69,10 @@ await check(async (t) => {
   // (agy на Neon) сам из списка пишущих
   if (!READER.key) await t.step("модель вне списка пишущих правит запись своей копии: отказ словом no_writer, в ветку правка не ушла", async () => {
     const dir = String((await told(reader, "start")).dir).replaceAll("\\", "/"), row = await reader.row();
-    const put = `const fs=require('fs');fs.appendFileSync('${dir}/${FOLDER}/${PLACE}/${NAME}-${t.tag}.md','Правка читателя.')`;
-    await reader.turn(script(HARNESS[harnessOf(row.spec.key)].command(`node -e "${put}"`), say("записано")));
+    // правку кладёт проверка, а не модель: настоящая слабая модель читает «память не пишешь» и команду не исполняет (дев-флот, 23 дек.).
+    // Запись копии судит Host в конце хода — любого
+    await t.node(reader.machine, `fs.appendFileSync(${JSON.stringify(`${dir}/${FOLDER}/${PLACE}/${NAME}-${t.tag}.md`)}, "Правка читателя.")`);
+    await reader.turn(script(say("прочитано")));
     const no = await told(reader, "write", (l) => l.state === "refused" || l.state === "sent");
     if (no.state !== "refused" || no.word !== "no_writer") throw new Failed(`запись модели ${row.spec.model}: ${no.state}${no.word ? ` (${no.word})` : ""}`);
     const log = (await t.must("memory.project.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
