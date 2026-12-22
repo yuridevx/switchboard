@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { VIEW_HEAD, ok, visible, type TalkRecord } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
@@ -495,6 +495,28 @@ describe("открытие из точки архива", () => {
     const mark = recordsOf(st, T).at(-1)!;
     expect(mark).toMatchObject({ kind: "mark", what: "open", way: "memory", upto: 3, by: PULT, text: "Откат к точке «до подвала»" });
     expect(visible(recordsOf(st, T)).map((x) => x.seq)).toEqual([1, 2, 3, mark.seq]);
+  });
+
+  // чьё: договор «Машины и места», раздел 1, и стыки со сменой модели и непрерывным режимом — сессия встаёт на другой машине из этих строк
+  it("session.json точки: запись сессии с местом вида и прежними разговорами, разделы модулей с отдыхом и сроком, сообщение, которого ход не взял; своей отметки архива нет", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points(), persist()] });
+    const { s } = await st.open("site");
+    expect((await st.request("session.update", { to: CS, patch: { persist: st.clock.now() + 3_600_000 } }, PULT)).ok).toBe(true);
+    s.edit(() => Object.assign(s.rec, { view: { after: 7 }, old: [{ id: "sid-was", key: "gemini", seq: 5 }] }));
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    st.kernel.disk.putInput(s.rec.serial, "m9", { at: 1, content: "и подвал" });
+    let put: any;
+    st.services.handlers["points.put"] = (f) => ((put = f), f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false });
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    const file = put.files.at(-1);
+    expect(file.path).toBe("session.json");
+    const rows = JSON.parse(gunzipSync(Buffer.from(await (await fetch(`${store.url}/b/${file.blocks[0]}`)).arrayBuffer())).toString("utf8"));
+    expect(rows.session).toMatchObject({ serial: s.rec.serial, callsign: CS, view: { after: 7 }, old: [{ id: "sid-was", key: "gemini", seq: 5 }], spec: { persist: expect.any(Number) } });
+    expect(rows.section["host-persist"]).toEqual(st.kernel.disk.section("host-persist", s.rec.serial).get());
+    expect(rows.section["host-persist"]).toBeTruthy();
+    expect(rows.section).not.toHaveProperty("host-points");
+    expect(rows.input).toContainEqual(["m9", { at: 1, content: "и подвал" }]);
   });
 
   // чьё: код — точка несёт место в разговоре флота; points.save с move отвечает им новой машине (points.ts, snap и saveNow)
