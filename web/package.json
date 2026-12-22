@@ -11,6 +11,8 @@
     "shots:compare": "node shots/compare.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/onest": "^5.3.2",
     "@mantine/charts": "9.9.1",
     "@mantine/code-highlight": "9.9.1",
     "@mantine/core": "9.9.1",

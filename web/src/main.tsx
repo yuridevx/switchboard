@@ -1,5 +1,7 @@
 // Вход страницы: провод (мок или настоящий флот), вход по приглашению, картина флота, маршруты.
 import { browserLacks } from "./lib/browser.ts";
+import "@fontsource-variable/onest/index.css";
+import "@fontsource-variable/jetbrains-mono/index.css";
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
 import "@mantine/charts/styles.css";
