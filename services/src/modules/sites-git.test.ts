@@ -204,6 +204,31 @@ describe("сайт из папки проекта в git", () => {
     const down = await get(s, url, "/");
     expect([down.status, await down.text()]).toEqual([502, "файл из git не прочитан: GitHub ответил 500\n"]);
   });
+  // Источник свойств — закреплённое: «коммит обновляет сайт» (дизайн «Память проекта — папка в git»); что источник один и выкладка папкой
+  // такого сайта — отказ: решение тикета pmx6r0757-w507
+  it("эталон 13 · сайт выложен папкой, затем его папка появилась в git: коммит переводит его на git — виден файл из git, прежних файлов нет; выложить его папкой снова — отказ с адресом", async () => {
+    const files: Record<string, string> = { "site/sites/report/index.html": "<h1>Из git</h1>" };
+    const { s } = await fleet(files);
+    s.state.sessions = [{ callsign: "a@laptop", machine: "laptop", spec: { name: "a", cwd: "/w", project: "site" } } as never];
+    const [A, B] = ["a".repeat(64), "b".repeat(64)];
+    await s.env.FILES.put(`files/${s.fleet}/${A}`, "<h1>Выложено папкой</h1>");
+    await s.env.FILES.put(`files/${s.fleet}/${B}`, "h1 {}");
+    const publish = () => s.ask("sites.put", { name: "report", callsign: "a@laptop", commit: "c0ffee1", feedback: "lead", marks: true, files: [{ path: "index.html", hash: A, size: 24 }, { path: "old.css", hash: B, size: 5 }] }, "klaptop");
+    const { url } = (await publish()).result as { url: string };
+    expect(await (await get(s, url, "/")).text()).toContain("Выложено папкой");
+
+    expect(await address(s, { name: "report", project: "site" })).toBe(url);
+    expect(await (await get(s, url, "/")).text()).toContain("Из git");
+    expect((await get(s, url, "/old.css")).status).toBe(404);
+    files["site/sites/report/index.html"] = "<h1>Новый</h1>";
+    expect(await (await get(s, url, "/")).text()).toContain("Новый");
+    // коммит выкладки к файлам из git не относится; кому идут комментарии — остаётся
+    expect((await s.ask("site.get", { name: "report" })).result).toEqual({ url, by: "a@laptop", feedback: "lead" });
+
+    expect(await publish()).toMatchObject({ ok: false, error: "taken", why: `сайт report идёт из git: папка sites/report проекта site. Правь файлы в ней — коммит и есть выкладка, адрес прежний: ${url}` });
+    expect(await (await get(s, url, "/")).text()).toContain("Новый");
+  });
+
   // Источник свойств — находка совета о выкладке на прод (GPT Astra), сверена по коду: имя сайта общее на флот, а запрос адреса
   // переводил чужой сайт на проект и источник спросившего
   it("эталон 9 · сигнал о коммите другого проекта не переводит сайт на него: адреса нет, причина словами, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {
