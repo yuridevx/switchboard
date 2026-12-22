@@ -40,7 +40,7 @@ details.work[open] { color: var(--fg); }
 `;
 
 /** Тело секции в HTML: текст — markdown, рисунки — как в файле. */
-const body = (text: string) => pieces(text).map((p) => (typeof p === "string" ? (p.trim() ? (marked.parse(p, { async: false }) as string) : "") : p.src + "\n")).join("");
+const body = (text: string) => pieces(text).map((p) => (typeof p === "string" ? (p.trim() ? marked.parse(p, { async: false }) : "") : p.src + "\n")).join("");
 
 /** Страница записи из текста её файла. Секции со знаком (🟡 ждёт слова, 🔒 закреплена) — блоки страницы по порядку файла; над ними —
  *  начало записи до первой секции, открытым: общая схема стоит сверху. Рабочие секции — ниже и свёрнуты: человек смотрит то, что решает он.

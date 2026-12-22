@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"switchboard/keeper/hold"
 	"testing"
 
 	"switchboard/keeper/wire"
@@ -22,7 +21,7 @@ func programPlan(f *fleet, version string) map[string]any {
 
 // programFile — файл программы claude этой версии в папке флота.
 func programFile(home, version string) string {
-	return filepath.Join(home, "programs", wire.WireProgramNameClaude, version, exe(wire.WireProgramNameClaude))
+	return filepath.Join(home, "programs", wire.WireProgramNameClaude, version, binName(wire.WireProgramNameClaude))
 }
 
 // executed — барьер: план флота исполнен целиком. Первый вопрос берёт план, второй — доказывает, что взятый до него исполнен.
@@ -51,29 +50,31 @@ func TestProgramOfLiveProcessStaysUntilItExits(t *testing.T) {
 	h, exited := sessionNaming(t, s.home, programFile(s.home, "1"))
 	s.f.setPlan(programPlan(s.f, "2"))
 	s.executed()
-	if !fileExists(programFile(s.home, "2")) {
+	if !isFile(programFile(s.home, "2")) {
 		t.Fatal("программа новой версии не встала")
 	}
-	if !fileExists(programFile(s.home, "1")) || !alive(h.Pid) {
+	if !isFile(programFile(s.home, "1")) || !alive(h.Pid) {
 		t.Fatal("папка программы, которую называет запись о живом процессе, удалена")
 	}
 	o, _ := attachHeld(t, h)
-	hold.WriteFrame(o.c, wire.WireHoldFrameClose, nil)
+	writeFrame(o.c, wire.WireHoldFrameClose, nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}
 	o.c.Close()
 	waitChan(t, "держатель сессии вышел", exited)
 	s.executed()
-	if fileExists(filepath.Dir(programFile(s.home, "1"))) {
+	if isFile(filepath.Dir(programFile(s.home, "1"))) {
 		t.Fatal("папка прежней версии программы осталась после выхода процесса и следующего исполнения плана")
 	}
-	if !fileExists(programFile(s.home, "2")) {
+	if !isFile(programFile(s.home, "2")) {
 		t.Fatal("папка версии, названной планом, удалена")
 	}
 }
 
 // Живая запись без programs (её писал прежний держатель): чью папку держит её процесс, неизвестно — не удаляется ничего.
+//
+// Прежняя форма: запись держателя без программ. Уйдёт вместе с кодом перехода.
 func TestLiveRecordWithoutProgramsKeepsAllProgramFolders(t *testing.T) {
 	s, _ := programStand(t)
 	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
@@ -86,10 +87,10 @@ func TestLiveRecordWithoutProgramsKeepsAllProgramFolders(t *testing.T) {
 	os.WriteFile(file, b, 0o600)
 	s.f.setPlan(programPlan(s.f, "2"))
 	s.executed()
-	if !fileExists(programFile(s.home, "2")) {
+	if !isFile(programFile(s.home, "2")) {
 		t.Fatal("программа новой версии не встала")
 	}
-	if !fileExists(programFile(s.home, "1")) || !alive(h.Pid) {
+	if !isFile(programFile(s.home, "1")) || !alive(h.Pid) {
 		t.Fatal("при живой записи без programs папка программы удалена")
 	}
 }

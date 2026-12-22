@@ -1,6 +1,6 @@
 // Живая проверка отката разговора: node tools/fleet/live-rewind.ts [флот] [устройство] [машина]
 // Одна сессия на ключе флота: три хода правят файл; откат «разговор и файлы» дважды подряд, затем «только разговор», показ, очистка;
-// пара: ведущая читает историю ведомого, сжимает и откатывает его инструментами и получает вести; разговоры папки.
+// пара: ведущая читает историю ведомого, сжимает и откатывает его инструментами и получает вести; снятие пары.
 // Части (SB2_PART): rewind — откат и очистка одной сессии; pair — ведущая и ведомый.
 import type { InRecord, TalkRecord } from "@sb/protocol";
 import { check, Failed } from "./harness.mjs";
@@ -199,5 +199,14 @@ await check(async (t: any) => {
     const r = await t.call("session.call", { to: wing.callsign, method: "permissionRules" });
     if (!r.ok) throw new Failed("человеку отказано: " + r.error);
     return "человеку — ok (отказ сессии закреплён тестом Host)";
+  });
+
+  await stepPair("пара: в строке ведомого — ведущая; пара снята — ведомый убран, ведущая работает", async () => {
+    const row = await wing.row();
+    if (row?.lead !== lead.callsign) throw new Failed(`в строке ведомого ведущая ${row?.lead}`);
+    await t.must("session.update", { to: lead.callsign, patch: { wing: null } });
+    await t.wait("ведомый убран", async () => !(await wing.row()));
+    await lead.idle();
+    return `${lead.callsign} ▸ ${wing.callsign}`;
   });
 });

@@ -1,5 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
@@ -28,8 +28,6 @@ export function ruleOf(suggestions: unknown[] | undefined): string | undefined {
 }
 /** Почему Claude спросил: строка как есть или поле reason. */
 const reasonOf = (r: unknown): string | undefined => (typeof r === "string" && r ? r : typeof (r as { reason?: unknown })?.reason === "string" ? ((r as { reason: string }).reason || undefined) : undefined);
-
-const isHuman = (a: string) => kindOf(a) === "device" || kindOf(a) === "person";
 
 /** Ответы на вопросы: на единственный годится слово или список выбранного; на несколько — только {answers} с ответом на каждый: одно слово
  *  не ложится ответом на вопрос, которого человек не видел. */

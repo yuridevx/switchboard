@@ -19,8 +19,8 @@ import { useCall, useMyPrefs } from "./common.tsx";
 import type { Mock } from "./mock/fleet.ts";
 import { reads, staleBy } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
-import { Factory } from "./screens/Factory.tsx";
 import { People } from "./screens/settings/People.tsx";
+import { Workshop } from "./screens/Workshop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
 import { pageDown, pageUp } from "./test-page.ts";
@@ -88,8 +88,8 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
-  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение ведущей системы — фабрики
-  // или мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
+  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение
+  // мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
   it("чтения документов и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — документы, сайт — нет", async () => {
     const NAMES = ["doc.list", "doc.book", "doc.get", "doc.session", "site.get"];
     const asked: string[] = [];
@@ -110,7 +110,7 @@ describe("кэш чтений слушает кадр «изменилось»",
   });
 
   it.each([
-    ["фабрики", "/factory/infra", <Routes key="f"><Route path="/factory/:project?/:tab?" element={<Factory />} /><Route path="*" element={null} /></Routes>],
+    ["мастерской", "/workshop/arena/boards", <Routes key="f"><Route path="/workshop/:project?/:tab?" element={<Workshop />} /><Route path="*" element={null} /></Routes>],
     ["документов", "/docs/bot", <Routes key="d"><Route path="/docs/:project?" element={<Docs />} /><Route path="*" element={null} /></Routes>],
   ])("минута простоя — 0: экран %s открыт, кадров нет, сессия закончила ход — запросов нет", async (_name, to, ui) => {
     show(ui, to);
@@ -123,7 +123,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     // рабочая сессия проекта закончила ход: картина сказала «работает», потом «свободна»
     const s = useFleet.getState().sessions["show@server"]!;
     for (const state of ["busy", "idle"] as const) {
-      useFleet.getState().apply({ type: "roster.delta", rev: useFleet.getState().rev + 1, sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
+      useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
       await vi.advanceTimersByTimeAsync(1000);
     }
     expect(useFleet.getState().sessions["show@server"]!.state).toBe("idle");
@@ -144,10 +144,9 @@ describe("кэш чтений слушает кадр «изменилось»",
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls.names()).toEqual([]);
     // связь рвалась и вернулась: соединение открыто заново, снимок пришёл второй раз
-    const rev = useFleet.getState().rev;
-    useFleet.setState({ rev: -1 });
+    const was = useFleet.getState().sessions;
     openPage();
-    await waitFor(() => expect(useFleet.getState().rev).toBe(rev));
+    await waitFor(() => expect(useFleet.getState().sessions).not.toBe(was));
     await waitFor(() => expect(calls.names().length).toBe(4));
     await settled();
     expect(calls.names().sort()).toEqual(["doc.book", "keys.list", "prefs.get", "strategy.get"]);

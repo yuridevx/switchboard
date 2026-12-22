@@ -26,7 +26,10 @@ function useGoKeys() {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "g" || k === "п") return void (armed.current = Date.now());
-      if (Date.now() - armed.current < 1200 && GO[k]) (armed.current = 0, e.preventDefault(), go(GO[k]));
+      if (Date.now() - armed.current >= 1200 || !GO[k]) return;
+      armed.current = 0;
+      e.preventDefault();
+      go(GO[k]);
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
@@ -96,7 +99,7 @@ export function Shell() {
         </Tooltip>
       </nav>
       <main className="main">
-        {picture.link !== "open" && picture.rev > 0 && <OfflineBar />}
+        {picture.link !== "open" && picture.you && <OfflineBar />}
         {picture.link === "open" && <PushBar />}
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}

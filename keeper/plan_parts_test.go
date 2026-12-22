@@ -30,7 +30,7 @@ func (s *stand) done() {
 
 // keeperFile — файл, который Keeper стенда считает своим: его он сверяет с планом и подменяет.
 func keeperFile(t *testing.T, body []byte) (string, tuning) {
-	target := filepath.Join(t.TempDir(), exe("keeper"))
+	target := filepath.Join(t.TempDir(), binName("keeper"))
 	os.WriteFile(target, body, 0o755)
 	tn := fast
 	tn.self = func() (string, error) { return target, nil }
@@ -114,24 +114,26 @@ func TestOnlyNodeVersionChangedHostRestartsOnNewNode(t *testing.T) {
 	s := newStand(t)
 	me, _ := os.ReadFile(self())
 	keeper := s.f.keeperPart("k1", 0, me)
-	claude, agy := s.f.program("claude", "2.3.1"), s.f.program("agy", "1.0.2")
+	claude, agy, codex := s.f.program("claude", "2.3.1"), s.f.program("agy", "1.0.2"), s.f.program("codex", "0.1.7")
 	node1, node2 := s.f.program("node", "24.1.0"), s.f.program("node", "24.2.0")
-	s.f.setPlan(s.f.partsPlan(1, keeper, s.f.hostPart("h1", 1, "ok", node1, claude, agy), node1, claude, agy))
+	s.f.setPlan(s.f.partsPlan(1, keeper, s.f.hostPart("h1", 1, "ok", node1, claude, agy, codex), node1, claude, agy, codex))
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
-	at := func(name, version string) string { return filepath.Join(s.home, "programs", name, version, exe(name)) }
+	at := func(name, version string) string {
+		return filepath.Join(s.home, "programs", name, version, binName(name))
+	}
 	env := hostEnv(s.home)
-	if !strings.HasSuffix(env["node"], at("node", "24.1.0")[len(s.home):]) || env["SB_CLAUDE"] != at("claude", "2.3.1") || env["SB_AGY"] != at("agy", "1.0.2") || env["SB_BUILD"] != "1" || env["SB_BOOT"] == "" {
+	if !strings.HasSuffix(env["node"], at("node", "24.1.0")[len(s.home):]) || env["SB_CLAUDE"] != at("claude", "2.3.1") || env["SB_AGY"] != at("agy", "1.0.2") || env["SB_CODEX"] != at("codex", "0.1.7") || env["SB_BUILD"] != "1" || env["SB_BOOT"] == "" {
 		t.Fatalf("окружение Host: %v", env)
 	}
 	h, _ := heldOf(s.home, "host")
 
-	first := s.f.hostPart("h1", 1, "ok", node1, claude, agy)
-	host := s.f.hostPart("h1", 1, "ok", node2, claude, agy)
+	first := s.f.hostPart("h1", 1, "ok", node1, claude, agy, codex)
+	host := s.f.hostPart("h1", 1, "ok", node2, claude, agy, codex)
 	if first["sha256"] != host["sha256"] {
 		t.Fatal("тот же код Host дал другой архив: вход теста не тот")
 	}
-	s.f.setPlan(s.f.partsPlan(2, keeper, host, node2, claude, agy))
+	s.f.setPlan(s.f.partsPlan(2, keeper, host, node2, claude, agy, codex))
 	s.done()
 	now, _ := heldOf(s.home, "host")
 	if now.Pid == h.Pid || s.n("host_start") != 2 || stateOf(k).Rev != 2 || !running(k, 1)() {
@@ -178,7 +180,7 @@ func TestAlienProgramLeavesPartAndNoVersionDir(t *testing.T) {
 	h, _ := heldOf(s.home, "host")
 
 	alien := s.f.program("claude", "2.4.0")
-	s.f.locked(func() { s.f.files[alien["sha256"].(string)] = tgz(map[string]string{exe("claude"): "чужое"}) })
+	s.f.locked(func() { s.f.files[alien["sha256"].(string)] = tgz(map[string]string{binName("claude"): "чужое"}) })
 	s.f.setPlan(s.f.partsPlan(2, keeper, s.f.hostPart("h1", 1, "ok", alien), alien))
 	s.planned()
 	s.until("отказ в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "sha256") })

@@ -133,3 +133,7 @@ test("сессия, открытая ходом, названа у него; о�
   const [t] = turns(fold([out(1, open("a"), open("b")), tool(2, "a", '{"callsign": "kid@box"}'), tool(3, "b", '{"callsign": "no@box"}', { error: true }), end(4)], false));
   expect(t!.opened).toEqual(["kid@box"]);
 });
+
+test("конец без хода и без слов — после очистки — пустого хода не даёт", () => {
+  expect(lines(fold([rec(1, { kind: "mark", what: "clear" }), end(2)], false))).toEqual(["отметка: разговор начат заново"]);
+});

@@ -99,12 +99,12 @@ export function SessionPage() {
       <section className="lgroup" data-layer="prompt">
         <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}<span className="grow" /><SourceToggle /></span>
         {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
-          const mine = prompt.filter((p) => p.doc === doc), by = mine[0]!.tag;
+          const mine = prompt.filter((p) => p.doc === doc), by = mine[0].tag;
           return (
             <div key={doc} className="spage" data-prompt={doc}>
               <div className="lrow sdoc" role="button" tabIndex={0} onClick={() => t.toPage(doc)} onKeyDown={onKey(() => t.toPage(doc))}>
                 <span className="lrow-t">{titleOf(doc)}</span>
-                <span className="muted lrow-by">{by ?? t.pathOf(mine[0]!.place)}</span>
+                <span className="muted lrow-by">{by ?? t.pathOf(mine[0].place)}</span>
               </div>
               {mine.map((p) => <div key={p.part} className="sfix" data-part={p.part}><span className="tlock" /><MdText md={p.text ? `**${p.title}**\n${p.text}` : `**${p.title}**`} /></div>)}
             </div>
@@ -179,8 +179,8 @@ export function MapPage({ row }: { row: Entity }) {
     return o;
   });
   // корень стоит у верха: длинная карта читается сверху вниз
-  const H = Math.max(y, 96), cy = items.length ? Math.min((items[0]!.y + items[items.length - 1]!.y) / 2, 150) : H / 2;
-  const link = (c: 0 | 1, y1: number, y2: number) => { const x1 = X[c] + W[c], x2 = X[c + 1]!, m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; };
+  const H = Math.max(y, 96), cy = items.length ? Math.min((items[0].y + items[items.length - 1].y) / 2, 150) : H / 2;
+  const link = (c: 0 | 1, y1: number, y2: number) => { const x1 = X[c] + W[c], x2 = X[c + 1], m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; };
   // погружение: место, в котором есть ещё места, становится корнем карты; последнее место открывается своей страницей
   const dive = (place: string) => (kidsOf(place).length ? setAt(place) : t.toPlace(place));
   const node = (c: 0 | 1 | 2, place: string, title: string, ny: number, run: () => void) => {

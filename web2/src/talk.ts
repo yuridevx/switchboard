@@ -1,5 +1,5 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, isRecord, type Live, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { upload } from "./files.ts";
@@ -24,7 +24,7 @@ const tail = (path: string) => path.split("/").slice(-2).join("/");
 /** Шаг словами: что сделано и над чем. */
 function labelOf(p: Extract<OutPart, { t: "call" }>): string {
   const i = p.input;
-  if (p.kind === "command") return str(i.description) || str(i.command).split("\n")[0]!;
+  if (p.kind === "command") return str(i.description) || str(i.command).split("\n")[0];
   if (p.kind === "edit" || p.kind === "read") return tail(str(i.path));
   if (p.kind === "search") return str(i.query);
   if (p.kind === "fetch") return str(i.url);
@@ -112,6 +112,8 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
       // сайт выложен в том же ходе ещё раз — адрес прежний, карточка одна
       if (tool === "site_publish" && str(got.url)) t.sent = [...t.sent.filter((x) => !("url" in x && x.url === got.url)), { title, url: str(got.url) }];
     } else if (r.kind === "end") {
+      // очистка и откат к первому слову кончаются записью конца без хода — показывать нечего
+      if (!turn && !r.text && r.stop === "done") continue;
       const t = begin(`r${r.seq}`, r.at);
       Object.assign(t, { ms: r.ms ?? r.at - t.from, stop: r.stop, why: r.why, seq: r.seq, text: t.text || (r.text ?? "") });
       t.steps.forEach((s) => (s.open = false));
@@ -264,7 +266,7 @@ export function useTalk(callsign: string): Talk {
 
   const items = useMemo(() => {
     // о сообщении уже сказала машина — своя строка лишняя
-    const told = new Set(events.map((e) => (isRecord(e) ? e.kind === "in" && e.id : (e as Live).t === "queue" && (e as { id: string }).id)).filter(Boolean));
+    const told = new Set(events.map((e) => (isRecord(e) ? e.kind === "in" && e.id : (e).t === "queue" && (e as { id: string }).id)).filter(Boolean));
     const was = past.flatMap((p) => fold(p.records, false).map((x) => ({ ...x, key: p.talk + x.key, past: true })));
     return [...was, ...fold(events, busy), ...locals.filter((l) => !l.id || !told.has(l.id)).map((l): Item => ({ t: "in", key: l.key, from: "", text: l.text, files: l.files?.map((x) => ({ name: x.name })), wait: l.bad ?? "sending" }))];
   }, [events, past, locals, busy]);

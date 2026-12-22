@@ -3,6 +3,7 @@
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
 import { MEMORY_WRITERS, type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -17,6 +18,12 @@ export const ARENA_WORDS: Dictionary = {
   tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
   asks: ["Какое число за это отвечает"],
   writers: MEMORY_WRITERS,
+};
+/** Словари документов по проектам: экран «Документы» у «Бота» и Switchboard — на настоящем размере словаря. */
+export const DICTIONARIES: Record<string, Dictionary> = {
+  [WORKSHOP_PROJECT]: ARENA_WORDS,
+  bot: { kinds: BOT_KINDS, places: BOT_PLACES, tags: BOT_TAG_DEFS, asks: ["Кто от этого зависит", "Как сюда приходит работа"], writers: MEMORY_WRITERS },
+  sb: { kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"], writers: MEMORY_WRITERS },
 };
 
 export function workshopHandlers(c: MockCtx): H {
@@ -141,7 +148,7 @@ export function workshopHandlers(c: MockCtx): H {
   const rounds: Record<string, number> = { [`${WORKSHOP_PROJECT}-w60`]: 2 };
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });
   const shop = (project?: string) => {
-    if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
+    if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   };
   /** как у служб: тикеты работника — взятые им с досок */
   const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ ...row(x), waits: waits[x.id] ?? [] }));

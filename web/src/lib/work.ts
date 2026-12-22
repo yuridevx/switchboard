@@ -58,14 +58,14 @@ export function reorder(list: string[], moved: string, before: string | null): s
 export function shift<T>(list: T[], item: T, d: -1 | 1): T[] {
   const next = [...list], i = next.indexOf(item), j = i + d;
   if (i < 0 || j < 0 || j >= next.length) return next;
-  [next[i], next[j]] = [next[j]!, next[i]!];
+  [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
 
 /** Куда упала строка: над какой строкой (или в конец) и в какой группе. rects — видимые строки сверху вниз, y — координата указателя. */
 export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number): { before: string | null; group: string; lineY: number } | null {
   if (!groups.length) return null;
-  const g = groups.find((x) => y >= x.top && y <= x.bottom) ?? (y < groups[0]!.top ? groups[0]! : groups.at(-1)!);
+  const g = groups.find((x) => y >= x.top && y <= x.bottom) ?? (y < groups[0].top ? groups[0] : groups.at(-1)!);
   const rows = rects.filter((r) => r.group === g.group);
   for (const r of rows) if (y < (r.top + r.bottom) / 2) return { before: r.id, group: g.group, lineY: r.top };
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
