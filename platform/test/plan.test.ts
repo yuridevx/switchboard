@@ -106,6 +106,43 @@ describe("приглашения и пропуска", () => {
     const d = await p.next((f) => f.type === "roster.delta" && !!f.machines);
     expect((d.machines as MachineRow[])[0]).toMatchObject({ name: "laptop", owner: YURI, online: false });
   });
+
+  // чьё: договор «Машины и места», раздел 2 — «двойников нет»: под одним именем один компьютер, и прежний со старым пропуском не пущен
+  it("новый компьютер под прежним именем: строки сессий остаются, прежний пропуск действует до приёма нового, а с приёмом закрыт вместе с соединением", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    const h = await host(fleet, "laptop", laptop);
+    h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
+    const p = await page(fleet, yuri);
+    await p.next((f) => (f.sessions as unknown[] | undefined)?.length === 1);
+    expect(await ask(fleet, yuri, { type: "invite", addr: "@laptop" })).toMatchObject({ ok: false, error: "name_taken" });
+    const { invite } = (await ask(fleet, yuri, { type: "invite", addr: "@laptop", again: true })).result as { invite: string };
+    expect(await api.who(laptop)).toMatchObject({ addr: "@laptop" });
+    expect(await h.sync()).toBe("pong");
+    const got = await api.fleetCall("", null, { type: "redeem", id: "r", invite });
+    expect(got).toMatchObject({ ok: true, result: { addr: "@laptop" } });
+    expect(await api.who(laptop)).toMatchObject({ error: "bad_key" });
+    await p.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.online === false);
+    const list = async () => (await ask(fleet, yuri, { type: "fleet.list" })).result as { machines: MachineRow[]; sessions: Array<{ callsign: string }> };
+    expect((await list()).sessions.map((s) => s.callsign)).toEqual(["site@laptop"]);
+    // новый компьютер видит строки своего имени: по ним Host забирает сессии
+    const key = (got.result as { key: string }).key;
+    expect(((await ask(fleet, key, { type: "fleet.list", machine: "laptop", full: true })).result as { sessions: unknown[] }).sessions).toHaveLength(1);
+    (await host(fleet, "laptop", key)).send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
+    await p.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.online === true);
+  });
+
+  // чьё: договор «Машины и места», раздел 2 — права: владелец машины и админ; вид прежний, если не назван
+  it("новый компьютер под именем чужой машины — отказ, и назвавшись её владельцем тоже; админ ставит — владелец и вид прежние; имени во флоте нет — машина встаёт без связи до приёма", async () => {
+    const t = await trio();
+    expect(await ask(t.fleet, t.oleg, { type: "invite", addr: "@anya-pc", again: true })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await ask(t.fleet, t.oleg, { type: "invite", addr: "@anya-pc", owner: OLEG, again: true })).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await ask(t.fleet, t.yuri, { type: "invite", addr: "@anya-pc", again: true })).toMatchObject({ ok: true });
+    expect(await ask(t.fleet, t.yuri, { type: "invite", addr: "@fresh", again: true, kind: "scripts" })).toMatchObject({ ok: true });
+    const machines = ((await ask(t.fleet, t.yuri, { type: "fleet.list" })).result as { machines: MachineRow[] }).machines;
+    expect(machines.find((m) => m.name === "anya-pc")).toMatchObject({ owner: ANYA });
+    expect(machines.find((m) => m.name === "fresh")).toMatchObject({ online: false, kind: "scripts" });
+    expect(await ask(t.fleet, t.yuri, { type: "invite", addr: "phone" + YURI, again: true })).toMatchObject({ ok: false, error: "bad_input" });
+  });
 });
 
 describe("люди и проекты: кто что видит после правки", () => {
