@@ -456,6 +456,19 @@ describe("новый процесс прежнего разговора: пам�
     expect(content[0]!.text).toContain("site/memory/base.md");
   });
 
+  // чьё: приёмка w646 (code-trim, 22 дек.) — метка называет, из чего собрано целое: без раздела скилов оно другое
+  it("прежнее целое собрано из других разделов — целиком, один раз; следующий запуск — снова разницей", async () => {
+    await begun();
+    const mine = () => st!.kernel.disk.section("host-memory", session().rec.serial);
+    await restart(() => mine().update((g: any) => ({ ...g, full: JSON.stringify(JSON.parse(g.full).slice(0, 3)) })));
+    const content = await said("ещё");
+    expect(heads(content)).toEqual([FULL, undefined]);
+    expect(content[0]!.text).toContain("## Скилы\n- report — ");
+    await st!.turn(CS);
+    await restart();
+    expect(heads(await said("и ещё"))).toEqual([undefined]);
+  });
+
   it("откат к сообщению — целиком: он мог унести и память, и её правки; следующий запуск — снова разницей", async () => {
     await begun();
     const talk = [["h1", "user", "привет"], ["a1", "assistant", "да"], ["h2", "user", "дальше"], ["a2", "assistant", "сделал"]].map(([uuid, role, text]) => ({ type: role, uuid, message: { role, content: [{ type: "text", text }] } }));

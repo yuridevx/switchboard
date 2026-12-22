@@ -29,6 +29,8 @@ import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/con
 const BRANCH = "main";
 /** Имя вложения памяти в очереди ввода. */
 const ATTACH = "memory";
+/** Разделы памяти целиком: по этому перечню она собирается, он же — в метке целого (fullOf). */
+const SECTIONS = ["instructions", "records", "skills"] as const;
 
 
 /** Где память проекта: репозиторий владелец/имя и папки сессии в нём — общая, затем проекта. */
@@ -236,14 +238,11 @@ export function make(o: { /** адрес репозитория для git; те
   async function whole(s: SessionApi, g: Given, writes: boolean, signal = host.signal, cost?: Cost): Promise<Whole> {
     const dir = dirOf(s);
     const folders = await readCopy({ ...local(g.repo, cost), dir, roots: g.roots }, signal);
-    const all = (kind: "records" | "skills" | "instructions") => folders.flatMap((f) => from(f.root, f[kind]));
-    const instructions = all("instructions");
-    const records = all("records");
+    const { instructions, records, skills } = Object.fromEntries(SECTIONS.map((k) => [k, folders.flatMap((f) => from(f.root, f[k]))])) as Record<(typeof SECTIONS)[number], Entry[]>;
     const text = memoryMessage({
-      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes, records,
+      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes, records, skills,
       ...(instructions.length ? { instructions } : {}),
       ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
-      skills: all("skills"),
     });
     return { text, can: writes, made: { records: records.length, instructions: instructions.map((f) => f.path) } };
   }
@@ -258,7 +257,7 @@ export function make(o: { /** адрес репозитория для git; те
     if (full) s.store<Given>().set({ ...g, whole: uuid, full: fullOf(s, full.can) });
   }
   /** Из чего собрано целое: другое — продолженному разговору память придёт целиком заново. */
-  const fullOf = (s: SessionApi, can: boolean): string => JSON.stringify([s.info.sessionId, s.spec.tags ?? [], can]);
+  const fullOf = (s: SessionApi, can: boolean): string => JSON.stringify([s.info.sessionId, s.spec.tags ?? [], can, SECTIONS]);
 
   /** Память целиком живой сессии заново: контекст модели начат с нуля или у сессии сменили теги. */
   function again(s: SessionApi, why: string): void {
