@@ -89,7 +89,8 @@ describe("ядро: открытие и документ", () => {
     expect(s.row().title).toBe("Новый заголовок");
     // папка встаёт с новым процессом: его просят отдельно
     await s.restart(PULT);
-    expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
+    // пересказ размышления просят всегда (слово владельца 22 дек.) — рядом с настройками сессии, а не вместо них
+    expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false, showThinkingSummaries: true } });
   });
 
   // чьё: находка совета prod58 (21 дек.) — снятый уровень оставался у живого процесса; SDK: effortLevel: null возвращает уровень модели по умолчанию

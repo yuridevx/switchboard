@@ -123,7 +123,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     if (!h) return [];
     held.delete(key);
     const usage = usageOf(final ? { ...h.first, ...given(final) } : h.first);
-    return [usage ? { ...h.rec, usage } : h.rec, ...h.after];
+    // размышление называет только итог вызова: в начале ответа его счёт — ноль у любого ответа
+    const think = final?.output_tokens_details?.thinking_tokens;
+    return [usage ? { ...h.rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } } : h.rec, ...h.after];
   };
   const releaseAll = (): EngineRecord[] => [...held.keys()].flatMap((k) => release(k));
 
