@@ -214,17 +214,19 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, history.reached ? events.length : 0);
-  const list = points.data?.points ?? [];
-  const last = list.at(-1)?.point;
+  // точки — новые первыми, как их отдаёт архив; line — по времени: её читают ветки и лента
+  const list = points.data?.points ?? [], last = list[0]?.point;
+  const line = useMemo(() => [...(points.data?.points ?? [])].reverse(), [points.data]);
   const selected = point ?? last;
   const pointOf = (id?: string) => list.find((p) => p.point === id);
   // в ленте стоят точки этого разговора; у сессии архива могут быть точки и прежнего её разговора — они только в линии
-  const parts = useMemo(() => cutByPoints(view.rows, list.filter((p) => p.talk === talk)), [view.rows, list, talk]);
+  const parts = useMemo(() => cutByPoints(view.rows, line.filter((p) => p.talk === talk)), [view.rows, line, talk]);
   const selSeq = pointOf(selected)?.talk === talk ? pointOf(selected)?.seq : undefined;
   const selAt = selSeq === undefined ? -1 : parts.findIndex((p) => p.point !== undefined && pointOf(p.point)?.seq === selSeq);
-  const canDelete = !!s && !live && !row && (you?.admin || !s.owner || s.owner === you?.person);
-  const days = byDay([...list].reverse(), (p) => p.at);
-  const tree = branches(list);
+  // удаляет владелец машины и админ — правило архива; владелец не назван — только админ
+  const canDelete = !!s && !live && !row && !!you && (you.admin || s.owner === you.person);
+  const days = byDay(list, (p) => p.at);
+  const tree = branches(line);
   const pointRow = (p: ArchPoint) => {
     const isOpen = open === p.point;
     const br = tree[p.point];

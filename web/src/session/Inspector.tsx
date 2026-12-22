@@ -151,14 +151,15 @@ function Context({ s }: { s: SessionRow }) {
   );
 }
 
-/** Заголовок вкладки «Точки»: сколько точек, когда последняя и сколько она весит; сбой последней точки — словами и когда повтор. */
+/** Заголовок вкладки «Точки» по точкам, новые первыми: сколько их, когда последняя и сколько она весит; сбой последней точки — словами и когда повтор. */
 export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: { archiveError?: string; archiveRetryAt?: number }): { word: string; error?: string } {
-  const last = points.at(-1);
+  const last = points[0];
   const word = last ? `${nPoints(points.length)} · последняя ${day(last.at)}, ${hhmm(last.at)}${last.bytes ? ` · ${bytesWord(last.bytes)}` : ""}` : "Точек пока нет";
   return row.archiveError ? { word, error: `Последняя точка не сохранилась: ${row.archiveError}${row.archiveRetryAt ? ` · повтор в ${hhmm(row.archiveRetryAt)}` : ""}` } : { word };
 }
 
-/** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. */
+/** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. Записи сессии находит архив по её
+ *  постоянному номеру: позывной мог раньше носить кто-то другой. */
 export function stopBackup(s: SessionRow) {
   const name = s.callsign.slice(0, s.callsign.indexOf("@"));
   openStep({
@@ -167,8 +168,7 @@ export function stopBackup(s: SessionRow) {
       <DeleteTyped name={name} body="Точки этой сессии в архиве будут удалены сразу, без отмены. Поднять её на другой машине станет не из чего."
         onDelete={async () => {
           if (!(await patchDoc(s, { backup: false }))) return;
-          const mine = (await act(pointsList, { machine: machineOfCall(s.callsign) }))?.sessions.find((a) => a.callsign === s.callsign);
-          if (mine) await act(pointsDelete, { sid: mine.sid }, "Точки удалены из архива");
+          await act(pointsDelete, { serial: s.serial }, "Точки удалены из архива");
           close();
         }} />
     ),
@@ -176,21 +176,20 @@ export function stopBackup(s: SessionRow) {
 }
 
 function Points({ s }: { s: SessionRow }) {
-  const list = useCall(pointsList, { machine: machineOfCall(s.callsign) });
-  const mine = list.data?.sessions.find((a) => a.callsign === s.callsign);
-  const points = useCall(pointsList, mine ? { sid: mine.sid } : null);
-  if (list.error) return <Failed error={list.error} retry={list.refetch} />;
-  const head = pointsHead(points.data?.points ?? [], s);
+  const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
+  if (own.error) return <Failed error={own.error} retry={own.refetch} />;
+  const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
+  const head = pointsHead(points, s);
   return (
     <Stack gap="xs" p="md">
       <Text size="sm">{head.word}</Text>
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
       <Group gap="xs">
         <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
-        {mine?.talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(mine.talk)}`}>Открыть в архиве</Button>}
+        {talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(talk)}`}>Открыть в архиве</Button>}
       </Group>
       <div className="timeline">
-        {[...(points.data?.points ?? [])].reverse().map((p) => (
+        {points.map((p) => (
           <div key={p.point} className="pt" style={{ cursor: "default" }}>
             <i />
             <span className="trunc">{p.label ?? "точка"}</span>
