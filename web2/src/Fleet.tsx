@@ -2,9 +2,13 @@
 import { type Account, accountList, barsOf, isAccount, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
 import { useState } from "react";
 import { useRead } from "./api.ts";
-import { machineOf, useFleet } from "./fleet.ts";
+import { machineOf, titleOf, useFleet } from "./fleet.ts";
 import { Ago, day, LampDot, span, useNow } from "./ui.tsx";
 
+/** Прототип: временная машина в строке картины. asleep — машины у провайдера нет, сессия в облаке; until — конец оплаченного часа. */
+export type Temp = { price: number; spent: number; until: number; asleep?: true; rising?: true };
+export const tempOf = (m: object) => (m as { temp?: Temp }).temp;
+const eur = (v: number) => `€${v.toFixed(2).replace(".", ",")}`;
 const WEEK = 7 * 86_400_000;
 export function FleetPage() {
   const now = useNow(), [from] = useState(() => now - 86_400_000), f = useFleet();
@@ -18,9 +22,17 @@ export function FleetPage() {
       })}
       <section>
         <h2>Машины</h2>
-        {machines.map((m) => {
+        {machines.filter((m) => !tempOf(m)).map((m) => {
           const seats = Object.values(f.sessions).filter((s) => machineOf(s.callsign) === m.name), busy = seats.filter((s) => s.state === "busy").length;
           return <div key={m.name} className="machine"><LampDot lamp={m.online ? "busy" : "off"} /><b>{m.name}</b><span className="meta">{[m.os, m.build && `сборка ${m.build}`, seats.length && `сессий ${seats.length}`, busy && `работают ${busy}`].filter(Boolean).join(" · ")}</span>{!m.online && <Ago at={m.since} />}</div>;
+        })}
+      </section>
+      <section>
+        <h2>Временные машины</h2>
+        <div className="resource"><b>Месяц</b><div className="bars"><div className="bar" style={{ "--used": 3.4 / 50, "--pace": 0.68 } as React.CSSProperties}><span>предел €50</span><i role="meter" aria-label="Потрачено за месяц" aria-valuenow={7} aria-valuemin={0} aria-valuemax={100} /><b>€3,40</b><span className="meta">магазин €2,10 · карты €1,30</span></div></div></div>
+        {machines.filter(tempOf).map((m) => {
+          const t = tempOf(m)!, s = Object.values(f.sessions).find((x) => machineOf(x.callsign) === m.name);
+          return <div key={m.name} className="machine"><LampDot lamp={t.asleep ? "off" : t.rising ? "idle" : "busy"} /><b>{s ? titleOf(s) : m.name}</b><span className="meta">{[m.name, t.asleep ? "спит, сессия в облаке" : t.rising ? "поднимается" : `работает · оплачена ещё ${span(t.until - now)}`, `всего ${eur(t.spent)}`].join(" · ")}</span></div>;
         })}
       </section>
     </div>

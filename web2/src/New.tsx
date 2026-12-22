@@ -5,12 +5,13 @@ import { act, useRead } from "./api.ts";
 import { machineOf, type Room, useFleet } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { EffortSelect, ModelSelect } from "./Talk.tsx";
+import { tempOf } from "./Fleet.tsx";
 import { toast } from "./toast.ts";
 import { Field } from "./ui.tsx";
 
 export function NewSession({ rooms }: { rooms: Room[] }) {
   const f = useFleet(), r = useRoute();
-  const machines = Object.values(f.machines).filter((m) => m.online && m.kind !== "scripts");
+  const machines = Object.values(f.machines).filter((m) => m.online && m.kind !== "scripts" && !tempOf(m));
   const like = (id: string) => rooms.find((x) => x.id === id)?.sessions.map((x) => x.s).sort((a, b) => b.since - a.since)[0];
   const first = (id: string) => { const s = like(id); return { project: id, machine: s ? machineOf(s.callsign) : (machines[0]?.name ?? ""), cwd: s?.spec.cwd ?? "~", key: s?.spec.key, model: s?.spec.model, effort: s?.spec.effort }; };
   /** Имя по умолчанию — первое слово имён проекта: свободный номер к нему ставит машина. */
@@ -36,7 +37,7 @@ export function NewSession({ rooms }: { rooms: Room[] }) {
       <Field value={task} onChange={setTask} onSend={open} label="Что сделать" autoFocus />
       <label>Имя<input value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"))} autoCapitalize="none" spellCheck={false} /></label>
       <label>Проект<select value={spec.project} onChange={(e) => (setSpec(first(e.target.value)), setName(wordOf(e.target.value)))}>{!chosen && <option value={spec.project} />}{[...rooms, ...fresh].map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-      <label>Машина<select value={spec.machine} onChange={(e) => put({ machine: e.target.value })}>{machines.map((m) => <option key={m.name}>{m.name}</option>)}</select></label>
+      <label>Машина<select value={spec.machine} onChange={(e) => put({ machine: e.target.value })}>{machines.map((m) => <option key={m.name}>{m.name}</option>)}<option value="temp">временная · €0,02 в час</option></select></label>
       <label>Папка<input value={spec.cwd} onChange={(e) => put({ cwd: e.target.value })} autoCapitalize="none" spellCheck={false} /></label>
       <label>Модель<span className="fields"><ModelSelect value={spec} onChange={(key, model) => put({ key, model, effort: undefined })} /><EffortSelect value={spec} onChange={put} /></span></label>
       <button className="solid" disabled={!ok || busy}>Открыть</button>

@@ -1,5 +1,5 @@
 // Мок флота: провод договора в памяти страницы. Форма — как у живого флота (полторы сотни сессий, занятых десяток), содержание вымышлено.
-import { type Account, type Ask, type Frame, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type Account, type Ask, type Frame, type InRecord, type MachineRow, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
 import { type Beat, HOUSES, type House, MODELS, STORE, TALKS } from "./data.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.now();
@@ -10,7 +10,10 @@ export function mockWire(): Transport {
   const sessions = new Map<string, SessionRow>(), talks = new Map<string, Talk>(), pages = new Set<(f: Frame) => void>(), tickets = new Map<string, WsTicket>();
   const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], ...(h.boards ? { repo: "acme/profiles/" + h.id } : {}) }) as Project);
   let rev = 1, wsNo = 40;
-  const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }));
+  const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }) as MachineRow);
+  // прототип временных машин: одна работает, одна спит — её сессия в облаке
+  const temp = (name: string, o: object) => ({ name, os: "linux", online: true, owner: ME, since: T0 - 40 * MIN, build: 132, keeper: true, temp: { price: 0.024, spent: 0.05, until: T0 + 23 * MIN, ...o } }) as unknown as MachineRow;
+  machines.push(temp("t-7k2p", {}), temp("t-m4xc", { asleep: true, spent: 0.41 }));
 
   /** Хранилище: содержимое под хэшем. Страница ходит к нему по ссылке тем же fetch, что и к настоящему. */
   const store = new Map(Object.values(STORE).map((text, i) => [String(i).padStart(64, "0"), new Blob([text])]));
@@ -51,6 +54,12 @@ export function mockWire(): Transport {
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };
     });
     for (const [prefix, n] of h.crowd ?? []) for (let i = 0; i < n; i++) seat(h, `${prefix}-${i + 1}`, `${prefix.split("-").at(-1)} ${i + 1}`, i + 3, h.asleep ? { state: "stopped" } : {});
+  }
+  {
+    const shop = HOUSES[0]!, was = shop.machine;
+    shop.machine = "t-7k2p", seat(shop, "shop-import", "Импорт: разбор прайса", 1, { state: "busy", now: { text: "разбираю прайс поставщика, 3 листа из 8", at: T0 - 6 * MIN } });
+    shop.machine = "t-m4xc", seat(shop, "shop-audit", "Аудит: права доступа", 2, { result: "Лишних прав 4: список в тикете." });
+    shop.machine = was;
   }
   const boards = (project: string): WsBoard[] => (HOUSES.find((h) => h.id === project)?.boards ?? []).map((b) => ({ name: b.name, title: b.title, about: "", owner: b.owner, closed: b.owner === "human" ? { done: 9 } : { done: 40 + b.tickets.length * 7, dropped: 5, dup: 4, false: 2 }, tickets: [...tickets.values()].filter((t) => t.board === b.name && t.id.startsWith(project) && t.state !== "closed").map(({ gist: _g, ready: _r, lines: _l, machine: _m, links: _k, by: _b, ...row }) => row).sort((a, b2) => Number(!!b2.urgent) - Number(!!a.urgent) || a.since - b2.since) }));
   for (const h of HOUSES) for (const b of h.boards ?? []) for (const t of b.tickets) {
@@ -169,6 +178,13 @@ export function mockWire(): Transport {
       return { gone, text: was.text };
     },
     "session.open": (f) => {
+      if (f.to === "@temp") {
+        const m = temp(`t-${Math.random().toString(36).slice(2, 6)}`, { spent: 0, until: Date.now() + HOUR, rising: true });
+        machines.push(m);
+        const row = () => pages.forEach((x) => x({ type: "roster.delta", rev: ++rev, machines: [{ ...m }] } as unknown as Frame));
+        row(), setTimeout(() => (delete (m as unknown as { temp: { rising?: true } }).temp.rising, row()), 5000);
+        f = { ...f, to: "@" + m.name };
+      }
       const from = f.source && sessions.get(f.source.session), base = f.spec.name as string;
       // как у машины: просили номер — он стоит у имени всегда, с первого свободного
       let name = f.number ? `${base}-1` : base;
