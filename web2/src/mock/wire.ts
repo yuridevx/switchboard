@@ -8,7 +8,7 @@ type Talk = { records: TalkRecord[]; watchers: Set<(f: Frame) => void> };
 
 export function mockWire(): Transport {
   const sessions = new Map<string, SessionRow>(), talks = new Map<string, Talk>(), pages = new Set<(f: Frame) => void>(), tickets = new Map<string, WsTicket>();
-  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], system: h.boards ? "workshop" : "factory" }));
+  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], ...(h.boards ? { repo: "acme/profiles/" + h.id } : {}) }) as Project);
   let rev = 1, wsNo = 40;
   const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }));
 
@@ -52,12 +52,14 @@ export function mockWire(): Transport {
     });
     for (const [prefix, n] of h.crowd ?? []) for (let i = 0; i < n; i++) seat(h, `${prefix}-${i + 1}`, `${prefix.split("-").at(-1)} ${i + 1}`, i + 3, h.asleep ? { state: "stopped" } : {});
   }
-  const boards = (project: string): WsBoard[] => (HOUSES.find((h) => h.id === project)?.boards ?? []).map((b) => ({ name: b.name, title: b.title, about: "", owner: b.owner, closed: { done: 12 }, tickets: [...tickets.values()].filter((t) => t.board === b.name && t.id.startsWith(project) && t.state !== "closed").map(({ gist: _g, ready: _r, lines: _l, machine: _m, links: _k, by: _b, ...row }) => row).sort((a, b2) => Number(!!b2.urgent) - Number(!!a.urgent) || a.since - b2.since) }));
+  const boards = (project: string): WsBoard[] => (HOUSES.find((h) => h.id === project)?.boards ?? []).map((b) => ({ name: b.name, title: b.title, about: "", owner: b.owner, closed: b.owner === "human" ? { done: 9 } : { done: 40 + b.tickets.length * 7, dropped: 5, dup: 4, false: 2 }, tickets: [...tickets.values()].filter((t) => t.board === b.name && t.id.startsWith(project) && t.state !== "closed").map(({ gist: _g, ready: _r, lines: _l, machine: _m, links: _k, by: _b, ...row }) => row).sort((a, b2) => Number(!!b2.urgent) - Number(!!a.urgent) || a.since - b2.since) }));
   for (const h of HOUSES) for (const b of h.boards ?? []) for (const t of b.tickets) {
     const id = `${h.id}-w${wsNo++}`, since = T0 - t.age * HOUR, holder = t.holder && `${t.holder}@${h.machine}`;
     tickets.set(id, { id, board: b.name, title: t.title, state: holder ? "taken" : "free", ...(holder ? { holder } : {}), ...(t.urgent ? { urgent: true } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.round ? { round: t.round } : {}), since, moved: since, by: `${h.seats[0]!.name}@${h.machine}`, gist: t.gist ?? t.title, ready: t.ready ?? "число вернулось в цель", machine: "", links: t.waits ?? [],
       lines: [{ at: since, by: `${h.seats[0]!.name}@${h.machine}`, text: t.gist ? "Завела по находке ночного прогона." : "Завела." }, ...(holder ? [{ at: since + HOUR, by: holder, text: "взял", sys: true }] : []), ...(t.round ? [{ at: since + 5 * HOUR, by: ".workshop", text: `круг ${t.round} не держит: 0,95 → 0,90`, sys: true }] : [])] });
   }
+  // ссылки на тикеты названы в содержании заголовком: номер им даёт мок
+  for (const t of tickets.values()) if (t.waits) t.links = t.waits = t.waits.map((w) => (w.startsWith("=") ? [...tickets.values()].find((x) => x.title === w.slice(1) && x.id.split("-w")[0] === t.id.split("-w")[0])!.id : w));
 
   /* ===== Разговоры ===== */
   const history = (c: string) => {
@@ -181,6 +183,14 @@ export function mockWire(): Transport {
       if (f.do === "close") ((t.state = "closed"), (t.outcome = f.outcome), line("закрыл", true));
       tickets.set(t.id, { ...t, lines: [...t.lines], moved: Date.now() });
       return { id: t.id, state: t.state, board: t.board };
+    },
+    "role.knock": (f) => ({ to: `${f.role}@${HOUSES.find((h) => h.id === f.project)!.machine}` }),
+    "workshop.get": (f) => {
+      const h = HOUSES.find((x) => x.id === f.project)!;
+      if (!h.boards) refuse("no_workshop");
+      return { project: h.id, repo: "acme/profiles/" + h.id, commit: "0".repeat(40), at: T0, paused: false, def: { project: h.id, checks: { after: { at: "@" + h.machine, run: "", title: "число после правки" } }, connections: {}, kinds: [], places: [], tags: [], asks: [], writers: [], numbers: Object.fromEntries((h.numbers ?? []).map((n) => [n.name, n])),
+        boards: Object.fromEntries((h.boards ?? []).map((b) => [b.name, { title: b.title, about: "", owner: b.owner }])),
+        roles: Object.fromEntries(Object.entries(h.roles ?? {}).map(([k, r]) => [k, { boards: [], at: "@" + h.machine, cwd: h.cwd, ...r }])) } };
     },
     "book.get": (f) => ({ now: Date.now(), connections: [], numbers: HOUSES.find((h) => h.id === f.project)?.numbers ?? [] }),
     "account.list": () => ({ accounts }),

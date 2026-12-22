@@ -136,7 +136,7 @@ function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow;
   );
 }
 
-const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", ticket: "тикет", wake: "побудка" };
+const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", wake: "побудка" };
 function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me: string; s?: SessionRow; onDraft(text: string): void; again(): void }) {
   const f = useFleet(), [full, setFull] = useState(false);
   if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;
@@ -268,20 +268,28 @@ function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[]
   const some = !!text.trim() || files.length > 0;
   const busy = isBusy(s) || s.state === "waiting", off = s.state === "stopped" || s.state === "failed";
   useEffect(() => void setDraft(s.callsign, text), [text, s.callsign]);
-  const push = (now = false) => {
-    if (!some) return;
-    void (off ? act(sessionStart, { to: s.callsign }).then((r) => r && send(text.trim(), files, now)) : send(text.trim(), files, now));
-    setText(""), setFiles([]);
+  const [rising, setRising] = useState(false);
+  const push = async (now = false) => {
+    if (!some || rising) return;
+    if (off) {
+      setRising(true);
+      const up = await act(sessionStart, { to: s.callsign });
+      setRising(false);
+      if (!up) return; // не запустилась — слово и файлы остаются в поле
+    }
+    void send(text.trim(), files, now);
+    // пока сессия вставала, человек мог дописать: уходит из поля только отправленное
+    setText((was) => (was === text ? "" : was)), setFiles((was) => was.filter((x) => !files.includes(x)));
   };
   return (
-    <form className="composer" data-over={over || undefined} onSubmit={(e) => (e.preventDefault(), push())}>
+    <form className="composer" data-over={over || undefined} onSubmit={(e) => (e.preventDefault(), void push())}>
       {files.length > 0 && <ul className="files">{files.map((file, i) => <Attached key={i} file={file} onDrop={() => setFiles(files.filter((x) => x !== file))} />)}</ul>}
       <input ref={pick} type="file" multiple hidden onChange={(e) => (add(e.target.files!), (e.target.value = ""))} />
       <button type="button" className="clip" aria-label="Приложить файл" onClick={() => pick.current!.click()}><svg viewBox="0 0 20 20" aria-hidden><path d="m16.5 9-6.8 6.8a4 4 0 0 1-5.7-5.7l7-7a2.7 2.7 0 0 1 3.8 3.8l-7 7a1.3 1.3 0 0 1-1.9-1.9l6.3-6.3" /></svg></button>
       <Field value={text} onChange={setText} onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), add(e.clipboardData.files))} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
       {isBusy(s) && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
       {busy && some && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
-      {some && <button className="solid">{busy ? "В очередь" : "Отправить"}</button>}
+      {some && <button className="solid" disabled={rising}>{busy ? "В очередь" : "Отправить"}</button>}
     </form>
   );
 }
