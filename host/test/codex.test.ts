@@ -840,6 +840,15 @@ describe("движок Codex: вопросы человеку", () => {
     await until(() => s.state === "idle", "ход кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
   });
+
+  // чьё: живая проверка поручений 22 дек. — отказ встроенному вопросу доходил пустым ответом, и дочь не знала, как спросить
+  it("задачу дала сессия: на встроенный вопрос Codex получает слова отказа ответом — кого и как спросить", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    expect((await st!.request("notice", { to: CS, kind: "task", ticket: "site-w7", text: "проверь трафик" }, "lead@laptop")).ok).toBe(true);
+    const answer = await st!.codex(CS).askUser("ask-1", [{ id: "city", header: "Город", question: "Город?", options: [{ label: "Рига", description: "" }] }]);
+    expect(answer).toEqual({ answers: { city: { answers: [expect.stringMatching(/^спроси lead@laptop сам: верни поручение со словами вопроса/)] } } });
+  });
 });
 
 describe("движок Codex: вызов инструмента сервера", () => {
@@ -872,13 +881,13 @@ describe("движок Codex: точки хода хуками Codex", () => {
   // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code
   it("запуск пишет хуки Codex в папку данных; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
     let why: string | undefined = "нельзя", again: string | undefined = "доделай";
-    const p = probe("probe", { before: () => why, after: ["ПОСЛЕ"], end: () => again });
+    const p = probe("probe", { before: () => why, end: () => again });
     const seen = p.seen;
     await fleet(p.module);
     await st!.open("site", CHATGPT);
     const cx = st!.codex(CS);
     const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PreToolUse", "Stop"]);
     expect(String(hooks.Stop[0].hooks[0].command)).toContain(process.execPath);
     // чьё: факт пробы на Windows-машине дев-флота 16 дек. 2026 — в PowerShell строка в кавычках без оператора вызова не исполняется: хук кончался кодом 1
     expect([hookCommand("C:\\Program Files\\nodejs\\node.exe", "D:\\data\\fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "win32"), hookCommand("/usr/bin/node", "/data/fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "linux")])
@@ -891,7 +900,6 @@ describe("движок Codex: точки хода хуками Codex", () => {
     why = undefined;
     expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c2" })).body).toEqual({});
     expect(seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
-    expect((await hook({ ...base, hook_event_name: "PostToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_response: "a", tool_use_id: "c2" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ПОСЛЕ" } });
     expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: false, last_assistant_message: "готово" })).body).toEqual({ decision: "block", reason: "доделай" });
     expect(seen.at(-1)).toEqual(["end"]);
     again = undefined;
@@ -1135,9 +1143,9 @@ describe("движок Codex: действия над разговором", () 
     expect(cx.of("thread/sample")).toEqual([{ threadId: cx.sid, expectedTurnId: cx.mem(cx.sid)[0]!.id, prompt: "что дальше?" }]);
     expect([st!.talk().length, cx.turns.length]).toEqual([records, 1]);
     // чьё: слово ведущей 16 дек. — причины отказа видны до вызова: строка сессии называет их по записи движка; умеемого и перезапуска в ней нет
-    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "reload", "status", "tasks"]);
+    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "status", "tasks"]);
     expect(row().unable.tasks).toContain("уводит сама модель");
-    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
+    for (const [method, word] of [["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
       const r = await call(method, ["x"]);
       expect(r).toMatchObject({ ok: false, error: "not_supported" });
       expect(String((r as { why?: string }).why)).toContain(word);

@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fixed, layout, type Entry, type Section } from "@memory/core";
+import { fixed, inRoot, keyOf, layout, placed, type Entry, type Section } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
 export type { Entry } from "@memory/core";
@@ -43,8 +43,8 @@ export type Folder = { records: Entry[]; skills: Entry[]; instructions: Entry[] 
 /** Папка памяти в записи: состояние на ветке и итог автора после сведения, перед отправкой; paths — все изменённые между ними
  *  пути папки, и те, что в состояние не идут (вне раскладки, картинки сайта); removed — из них убранные. Пути — от корня папки. */
 export type Judged = { root: string; was: Entry[]; now: Entry[]; paths: string[]; removed: string[] };
-/** Что судье дано: папки копии одной записью; base и head — коммиты ветки и итога. */
-export type Writing = { folders: Judged[]; base: string; head: string };
+/** Что судье дано: папки копии одной записью. */
+export type Writing = { folders: Judged[] };
 /** Судья записи: его вердикт пакет не толкует — читает только ok и отдаёт вердикт вызывающему как есть. */
 export type Judge<V extends { ok: boolean }> = (w: Writing) => V | Promise<V>;
 
@@ -96,28 +96,37 @@ export function folder(entries: Entry[]): Folder {
 
 /** Вся ли это копия репозитория: среди папок есть его корень. */
 const whole = (roots: string[]) => roots.includes("");
+/** Хвост команды git: только эти папки; среди них корень — весь репозиторий. */
+const only = (roots: string[]) => (whole(roots) ? [] : ["--", ...roots]);
 /** Пути папки root из путей репозитория — от корня папки. */
-const under = (root: string, paths: string[]) => (root ? paths.filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)) : paths);
+const under = (root: string, paths: string[]) => paths.flatMap((p) => placed([root], p)?.path ?? []);
+
+/** Тексты объектов git одной командой: what — хэш или «коммит:путь». Объекта нет или это не файл — undefined. */
+async function blobs(g: Run, what: string[]): Promise<(string | undefined)[]> {
+  if (!what.length) return [];
+  const { raw } = await g.ok(["cat-file", "--batch"], what.join("\n") + "\n");
+  let at = 0;
+  return what.map(() => {
+    // «хэш тип размер», байты объекта и «\n»; иначе строка «… missing» без байтов. Текст — только у файла (blob): у папки (tree) байты пропускаются
+    const eol = raw.indexOf(10, at), found = /^[0-9a-f]+ (\w+) (\d+)$/.exec(raw.subarray(at, eol).toString());
+    if (!found) return void (at = eol + 1);
+    const end = eol + 1 + Number(found[2]), text = found[1] === "blob" ? raw.subarray(eol + 1, end).toString("utf8") : undefined;
+    at = end + 1;
+    return text;
+  });
+}
 
 /** Состояния папок на коммите: файлы раскладки с текстом, по папкам. Диска копии не читает — только git: две команды на коммит,
  *  сколько бы папок ни было. */
 async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][]> {
   // строка дерева: «режим тип хэш<TAB>путь»
-  const blobs = names((await g.ok(["ls-tree", "-r", "-z", END, commit, ...(whole(roots) ? [] : ["--", ...roots])])).out)
-    .map((l) => ({ sha: l.slice(0, l.indexOf("\t")).split(" ")[2]!, type: l.split(" ")[1], path: l.slice(l.indexOf("\t") + 1) }))
-    .filter((f) => f.type === "blob");
-  const files = roots.map((root) => under(root, blobs.map((b) => b.path)).filter(kept).map((path) => ({ path, sha: blobs.find((b) => b.path === (root ? `${root}/${path}` : path))!.sha })));
-  const all = files.flat();
-  if (!all.length) return roots.map(() => []);
-  // ответ на каждый хэш: «хэш тип размер\n», байты файла, «\n»
-  const { raw } = await g.ok(["cat-file", "--batch"], all.map((f) => f.sha).join("\n") + "\n");
-  let at = 0;
-  return files.map((list) => list.map((f) => {
-    const eol = raw.indexOf(10, at), size = Number(raw.subarray(at, eol).toString().split(" ")[2]);
-    const text = raw.subarray(eol + 1, eol + 1 + size).toString("utf8");
-    at = eol + 1 + size + 1;
-    return { path: f.path, text };
-  }));
+  const shas = new Map(names((await g.ok(["ls-tree", "-r", "-z", END, commit, ...only(roots)])).out)
+    .map((l) => [l.slice(l.indexOf("\t") + 1), l.slice(0, l.indexOf("\t")).split(" ")] as const)
+    .flatMap(([path, [, type, sha]]) => (type === "blob" ? [[path, sha!] as const] : [])));
+  const files = roots.map((root) => under(root, [...shas.keys()]).filter(kept));
+  const got = await blobs(g, files.flatMap((list, i) => list.map((path) => shas.get(inRoot(roots[i]!, path))!)));
+  let n = 0;
+  return files.map((list) => list.map((path) => ({ path, text: got[n++]! })));
 }
 
 /** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях.
@@ -157,7 +166,7 @@ export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: Abo
 
 /** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
 export async function readCopy(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<(Folder & { root: string })[]> {
-  const all = names((await git(c, c.dir, signal).ok(["ls-files", "-co", "--exclude-standard", "-z", ...(whole(c.roots) ? [] : ["--", ...c.roots])])).out);
+  const all = names((await git(c, c.dir, signal).ok(["ls-files", "-co", "--exclude-standard", "-z", ...only(c.roots)])).out);
   return Promise.all(c.roots.map(async (root) => {
     // файл, убранный читателем, git ещё называет — на диске его нет
     const entries = await Promise.all(under(root, all).filter(kept).map(async (path) => ({ path, text: await readFile(join(c.dir, root, path), "utf8").catch(() => null) })));
@@ -175,13 +184,13 @@ export async function changed(r: Repo, roots: string[], from: string, to: string
 /** Папки в записи: состояния на двух коммитах и все изменённые между ними пути. */
 export async function judged(g: Run, roots: string[], base: string, head: string): Promise<Judged[]> {
   // строки: «знак\0путь\0»; без поиска переименований — убранный и новый файл названы оба
-  const diff = names((await g.ok(["diff", "--name-status", "--no-renames", "-z", END, base, head, ...(whole(roots) ? [] : ["--", ...roots])])).out);
+  const diff = names((await g.ok(["diff", "--name-status", "--no-renames", "-z", END, base, head, ...only(roots)])).out);
   const was = await states(g, base, roots), now = await states(g, head, roots);
   return roots.map((root, i) => ({ root, was: was[i]!, now: now[i]!, paths: under(root, diff.filter((_, j) => j % 2)), removed: under(root, diff.filter((_, j) => j % 2 && diff[j - 1] === "D")) }));
 }
 
 /** Что в папках копии изменено против её коммита: строки «XY путь» (у несведённого файла знак U). Одна команда: пусто — писать нечего. */
-const dirty = async (g: Run, roots: string[]) => names((await g.ok(["status", "--porcelain", "-z", "--untracked-files=all", ...(whole(roots) ? [] : ["--", ...roots])])).out);
+const dirty = async (g: Run, roots: string[]) => names((await g.ok(["status", "--porcelain", "-z", "--untracked-files=all", ...only(roots)])).out);
 
 /** В индекс — всё изменённое в папках копии; что читатель положил мимо них, в запись не идёт. changed — строки dirty:
  *  папку, в которой нет ни файла, git путём не признаёт — в команду идут только папки с изменённым. */
@@ -199,7 +208,7 @@ const SAID = "Сказано: ", SAID_AT = /^(\S+), сообщение (\S+)$/;
  *  слова дословно и разговор, где они сказаны. paths — пути репозитория. */
 export function message(o: { by: string; paths: string[]; roots: string[]; word?: { who: string; words: string; at?: { session: string; id: string } } }): string {
   const name = (path: string) => {
-    const root = o.roots.find((r) => r && path.startsWith(`${r}/`)), p = layout(root ? path.slice(root.length + 1) : path);
+    const p = layout(placed(o.roots, path)?.path ?? path);
     return p.kind === "record" ? p.name : path;
   };
   const all = [...new Set(o.paths.map(name))], shown = all.slice(0, 6);
@@ -224,56 +233,39 @@ export async function branch(r: Repo, roots: string[], signal?: AbortSignal): Pr
   return { commit, folders: roots.map((root, i) => ({ root, entries: all[i]! })) };
 }
 
-/** Нынешний коммит ветки в клоне. */
-export const head = (r: Repo, signal?: AbortSignal): Promise<string> => rev(git(r, r.clone, signal), tip(r));
+/** Коммит истории ветки: кто (имя автора), когда (мс), слова целиком и изменённые им пути репозитория; gone — файл убран. */
+export type Commit = { commit: string; at: number; name: string; words: string; files: { path: string; gone: boolean }[] };
 
-/** Коммит истории ветки: кто (автор), когда (мс), слова целиком и изменённые им пути репозитория; gone — файл убран. */
-export type Commit = { commit: string; at: number; name: string; email: string; words: string; files: { path: string; gone: boolean }[] };
-
-/** История путей репозитория на ветке клона, новое первым, — один проход git log. after — коммит, который вызывающий уже видел:
- *  только то, что новее (что бы в нём ни стояло, git читает его коммитом, не опцией); limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
-export async function history(r: Repo, paths: string[], o: { after?: string; limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
-  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), END, o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
+/** История путей репозитория на ветке клона, новое первым, — один проход git log. limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
+export async function history(r: Repo, paths: string[], o: { limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), END, tip(r), "--", ...paths.map((p) => p || ".")])).out;
   return out.split("\x01").slice(1).map((c) => {
-    const [commit, at, name, email, words, rest] = c.split("\x02") as [string, string, string, string, string, string];
+    const [commit, at, name, words, rest] = c.split("\x02") as [string, string, string, string, string];
     // за словами коммита: «знак\0путь\0» на файл
     const pairs = rest.split("\0").map((x) => x.trim()).filter(Boolean);
-    return { commit, at: Number(at) * 1000, name, email, words: words.trim(), files: pairs.flatMap((x, i) => (i % 2 ? [{ path: x, gone: pairs[i - 1] === "D" }] : [])) };
+    return { commit, at: Number(at) * 1000, name, words: words.trim(), files: pairs.flatMap((x, i) => (i % 2 ? [{ path: x, gone: pairs[i - 1] === "D" }] : [])) };
   });
 }
 
-/** Сколько коммитов ветки клона трогали эти пути; after — только те, что новее этого коммита. */
-export async function count(r: Repo, paths: string[], o: { after?: string } = {}, signal?: AbortSignal): Promise<number> {
-  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", END, o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
+/** Сколько коммитов ветки клона трогали эти пути. */
+export async function count(r: Repo, paths: string[], signal?: AbortSignal): Promise<number> {
+  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", END, tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
 }
 
 /** Тексты файлов на коммитах — одной командой: at — «коммит:путь» (у коммита «^» — его родитель). Файла там нет — undefined. */
-export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promise<(string | undefined)[]> {
-  if (!at.length) return [];
-  const { raw } = await git(r, r.clone, signal).ok(["cat-file", "--batch"], at.join("\n") + "\n");
-  let i = 0;
-  return at.map(() => {
-    const eol = raw.indexOf(10, i), head = raw.subarray(i, eol).toString();
-    // «хэш тип размер» и байты объекта; иначе строка «… missing» без байтов. Текст — только у файла (blob): у папки (tree) байты пропускаются
-    const found = /^[0-9a-f]+ (\w+) (\d+)$/.exec(head);
-    if (!found) return void (i = eol + 1);
-    const size = Number(found[2]), text = found[1] === "blob" ? raw.subarray(eol + 1, eol + 1 + size).toString("utf8") : undefined;
-    i = eol + 1 + size + 1;
-    return text;
-  });
-}
+export const texts = (r: Repo, at: string[], signal?: AbortSignal): Promise<(string | undefined)[]> => blobs(git(r, r.clone, signal), at);
 
 /** Сколько секций человек закрепил своим словом с часа since (мс) в папках roots — по клону, сети не трогает. Счёт — в секциях, а не
  *  в коммитах: «да» записи с четырьмя ждущими секциями — четыре. Секция идёт в счёт, когда после коммита со словом она закреплена, а до
  *  него закреплённой с тем же текстом не была. */
 export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
-  const out = (await git(r, r.clone, signal).ok(["log", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, "--format=%x01%H", "--name-status", "--no-renames", "-z", END, tip(r), ...(whole(roots) ? [] : ["--", ...roots])])).out;
-  const record = (path: string) => { const root = roots.find((x) => x && path.startsWith(`${x}/`)); return layout(root ? path.slice(root.length + 1) : path).kind === "record"; };
+  const out = (await git(r, r.clone, signal).ok(["log", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, "--format=%x01%H", "--name-status", "--no-renames", "-z", END, tip(r), ...only(roots)])).out;
+  const record = (path: string) => layout(placed(roots, path)?.path ?? path).kind === "record";
   const at = out.split("\x01").slice(1).flatMap((c) => {
     const [commit, ...pairs] = c.split("\0").map((x) => x.trim()).filter(Boolean) as [string, ...string[]];
     return pairs.flatMap((path, i) => (i % 2 && pairs[i - 1] !== "D" && record(path) ? [`${commit}:${path}`, `${commit}^:${path}`] : []));
   });
-  const got = await texts(r, at, signal), key = (s: Section) => `${s.name || s.title}\n${s.held}\n${s.body}`;
+  const got = await texts(r, at, signal), key = (s: Section) => `${keyOf(s)}\n${s.held}\n${s.body}`;
   let n = 0;
   for (let i = 0; i < got.length; i += 2) {
     const was = new Set(fixed(got[i + 1] ?? "").map(key));
@@ -335,7 +327,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
     const [tipNow, head] = (await g.ok(["rev-parse", tip(c), "HEAD"])).out.trim().split("\n") as [string, string];
     base = tipNow;
     if (head === base) return { state: "clean", base };
-    const verdict = await w.judge({ folders: await judged(g, c.roots, base, head), base, head });
+    const verdict = await w.judge({ folders: await judged(g, c.roots, base, head) });
     if (!verdict.ok) return { state: "refused", base, verdict };
     const push = await g(["push", "--porcelain", "origin", `HEAD:refs/heads/${c.branch}`]);
     if (push.code === 0) return { state: "sent", commit: head, base, verdict };
@@ -356,7 +348,7 @@ export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: bool
     const ahead = (await g.ok(["rev-list", "--count", `${tip(c)}..HEAD`])).out.trim() !== "0";
     // файл, убранный в копии и ещё не записанный, git правкой не считает и вернул бы его молча вместе с чужой правкой: такое удаление —
     // правка шага, как текст, и копия ждёт его записи (сведение с коммитом удаления git без чистой копии не начнёт сам)
-    const gone = ahead ? [] : names((await g.ok(["ls-files", "-d", "-z", ...(whole(c.roots) ? [] : ["--", ...c.roots])])).out);
+    const gone = ahead ? [] : names((await g.ok(["ls-files", "-d", "-z", ...only(c.roots)])).out);
     const waits = gone.length > 0 && names((await g.ok(["diff", "--name-only", "-z", "HEAD", tip(c), "--", ...gone])).out).length > 0;
     const r = waits ? { code: 0, out: "" } : await g(ahead ? ["rebase", tip(c)] : ["merge", "--ff-only", tip(c)]);
     if (r.code !== 0) {

@@ -1,8 +1,9 @@
-// Новая сессия: форма одного уровня, папка, кусочки.
-import type { SessionRow } from "@sb/protocol";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+// Новая сессия: форма одного уровня, папка.
+import { sessionOpen } from "@sb/protocol";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { byUse, NewForm, tabInto } from "../shell/NewSession.tsx";
+import * as apiModule from "../api.ts";
+import { NewForm, tabInto } from "../shell/NewSession.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -12,7 +13,7 @@ vi.hoisted(() => {
 
 describe("форма", () => {
   beforeEach(() => fleetUp());
-  afterEach(fleetDown);
+  afterEach(() => (fleetDown(), vi.restoreAllMocks()));
   it("форма одного уровня: поля видны сразу, раскрывать нечего; размышления включены", async () => {
     page(<NewForm />);
     expect(screen.queryByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ })).toBeNull();
@@ -20,16 +21,25 @@ describe("форма", () => {
     // «Усилие» — когда каталог модели формы пришёл: уровни у неё есть
     expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
     expect(screen.getByLabelText<HTMLInputElement>("Размышлять перед ответом").checked).toBe(true);
-    await waitFor(() => expect(screen.getByText("Кусочки")).toBeTruthy());
   });
-});
 
-describe("кусочки", () => {
-  afterEach(cleanup);
-  const row = (callsign: string, spec: Partial<SessionRow["spec"]> = {}, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...spec }, by: "~a@b.c", since: 0, ...o });
-  it("кусочки в выборе: чаще стоящие у сессий — раньше", () => {
-    const sessions = { a: row("a@m", { pieces: ["web", "ops"] }), b: row("b@m", { pieces: ["web"] }) };
-    expect(byUse([{ id: "base" }, { id: "ops" }, { id: "web" }], sessions).map((p) => p.id)).toEqual(["web", "ops", "base"]);
+  // чьё: слово code-front 22 дек. — просьба уходит один раз, пока ответа нет
+  it("Enter дважды подряд и ещё нажатие — сессия одна; отказали — просить можно снова", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), waits: Array<(e: Error) => void> = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? new Promise((_, no) => waits.push(no)) : real(def, input))) as never);
+    page(<NewForm />);
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i }), task = screen.getByLabelText("Первое сообщение");
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.change(task, { target: { value: "Собери" } });
+    fireEvent.keyDown(task, { key: "Enter" });
+    fireEvent.keyDown(task, { key: "Enter" });
+    fireEvent.keyDown(screen.getByLabelText("Имя"), { key: "Enter" });
+    fireEvent.click(go);
+    expect(waits).toHaveLength(1);
+    waits[0](new Error("нет связи"));
+    await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
+    fireEvent.keyDown(task, { key: "Enter" });
+    expect(waits).toHaveLength(2);
   });
 });
 

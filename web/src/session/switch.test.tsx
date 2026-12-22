@@ -38,7 +38,7 @@ it("чего ждёт смена, говорит состояние сессии
   expect(await now()).toBeNull();
   // после подмены Host номера работы у ленты нет, а признак в строке есть: ждём её, снять нечем
   await put("docs@laptop", { state: "idle", background: true });
-  expect([(await wait()).textContent?.includes("после фоновых работ"), await now()]).toEqual([true, null]);
+  expect([(await wait()).textContent?.includes("после фона"), await now()]).toEqual([true, null]);
   await put("docs@laptop", { state: "busy", background: undefined, wait: Date.now() + 3_600_000 });
   expect((await wait()).textContent).toContain("после сброса лимита");
   expect(await now()).toBeTruthy();
@@ -51,7 +51,7 @@ it("«сейчас» снимает фоновую работу и ход; у с
   await screen.findByRole("group", { name: "Идут сейчас" });
   for (const [state, want] of [["busy", [["taskStop", ["bg1"]], ["interrupt", undefined]]], ["idle", [["taskStop", ["bg1"]]]]] as const) {
     await put("ingest@server", { state, next });
-    if (state === "idle") expect((await wait()).textContent).toContain("после фоновых работ");
+    if (state === "idle") expect((await wait()).textContent).toContain("после фона");
     const calls = vi.spyOn(apiModule.api, "call").mockImplementation((async () => ({})) as never);
     fireEvent.click(within(await wait()).getByRole("button", { name: "сейчас" }));
     await waitFor(() => expect(sent(calls)).toEqual(want));

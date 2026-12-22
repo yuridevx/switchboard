@@ -211,7 +211,7 @@ describe("мастерская: доски и тикет", () => {
     repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
-    // папка названа — папкой кусочка: файл читается из неё, в записи «откуда применено» — она и commit
+    // названа папка репозитория: файл читается из неё, в записи «откуда применено» — она и commit
     const net = s.state.net;
     s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);
     s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/shop" }));
@@ -310,6 +310,21 @@ describe("мастерская: доски и тикет", () => {
     expect((await ticket(s, id)).lines.at(-1)).toMatchObject({ text: "переписал: суть", sys: true });
     await act(s, null, { do: "close", ticket: id, outcome: "done" });
     expect(refused(await act(s, null, { do: "edit", ticket: id, title: "Ещё раз" }))).toBe("closed");
+  });
+
+  // чьё: слово владельца — закреплено у тикета: взятый правят держатель, хозяйка доски и человек
+  it("чужой взятый тикет перенести, сделать срочным и снять срочность — отказ с именем держателя; держателю, хозяйке доски и человеку можно, свободный — любому", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "Бот стоит у двери арены"), all = [{ do: "urgent" }, { do: "urgent", urgent: false }, { do: "move", board: "human", line: "решает человек" }, { do: "move", board: "problems", line: "назад" }];
+    const tried = async (who: string | null, some = all) => { const r: unknown[] = []; for (const f of some) r.push(refused(await act(s, who, { ticket: id, ...f }))); return r; };
+    expect(await tried("coder-2@laptop", all.slice(0, 2))).toEqual(["ok", "ok"]);
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const was = await ticket(s, id);
+    for (const f of all.slice(0, 3)) expect(await act(s, "coder-2@laptop", { ticket: id, ...f })).toMatchObject({ ok: false, error: "not_yours", why: expect.stringContaining("coder@laptop") });
+    expect(await ticket(s, id)).toEqual(was);
+    for (const who of ["coder@laptop", null]) expect(await tried(who), String(who)).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(await tried("move-owner@laptop", all.slice(0, 3))).toEqual(["ok", "ok", "ok"]);
   });
 
   // чьё: слово владельца — закреплённые «три стопки»: ждущий тикет не в «можно брать»; мера «старший свободный» читает стопку из события

@@ -40,7 +40,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     const page = await ctx.newPage();
     const tag = `${w} ${scheme}`;
     page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
-    page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
+    page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
     try {
       if (size === "wide") {
         await page.goto(`${base}#/docs/sb/at`);

@@ -333,7 +333,7 @@ describe("квота Antigravity", () => {
     expect(q.closed).toBe(false);
     s.clock.advance(READ_MS);
     await until(() => lines(s, "probe").length, "отказ пробы в журнале");
-    expect(lines(s, "probe")).toMatchObject([{ level: "warn", account: G, why: expect.stringMatching(/Antigravity не ответил о квоте за \d+ с/) }]);
+    expect(lines(s, "probe")).toMatchObject([{ level: "warn", account: G, why: expect.stringMatching(/Gemini не ответил о квоте за \d+ с/) }]);
     await until(() => q.closed, "соединение запроса квоты оборвано");
     expect(asked(s, "keys.limits")).toHaveLength(0);
   });

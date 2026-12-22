@@ -91,6 +91,13 @@ export function formed(method: SdkMethod, value: unknown): unknown {
   const at = r.error.issues[0]!;
   throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
 }
+/** Ответы на вопросы модели словами: вопрос → ответ. Отказ со словами — тот же ответ на каждый: иначе модель узнает только, что вопрос снят, а
+ *  что делать вместо него — нет. Снят без слов — ответа нет. */
+export function answersTo(questions: Array<{ question: string }>, r: PermissionResult): Record<string, string> | undefined {
+  if (r.behavior === "allow") return (r.updatedInput?.answers ?? {}) as Record<string, string>;
+  return "message" in r ? Object.fromEntries(questions.map((q) => [q.question, r.message])) : undefined;
+}
+
 /** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
 export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
   if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
@@ -123,7 +130,7 @@ export type Wire = {
  *  model — имя модели для процесса; window — её окно, токены;
  *  mode — режим разрешений документа;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
- *  points — точки хода сессии, сведённые ядром из точек модулей в одну тройку: как дать точку харнесу, знает движок. */
+ *  points — точки хода сессии, сведённые ядром из точек модулей в одну пару: как дать точку харнесу, знает движок. */
 export type Launching = {
   env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; mode: Mode;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
@@ -142,7 +149,7 @@ export type StartOpts = Launching & {
   busy?: boolean;
   /** fork — чья память копируется; upto — до какого сообщения харнеса она берётся; title — заголовок нового разговора */
   fork?: string; upto?: string; title?: string;
-  /** вклады модулей в форме опций Claude Code (плагины, настройки): их понимает только его движок */
+  /** вклады модулей в форме опций Claude Code (настройки): их понимает только его движок */
   options: Record<string, unknown>;
   /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;
@@ -171,6 +178,8 @@ export interface Engine {
   readonly version: string;
   /** Берёт ли харнес ввод между шагами из потока input; иначе он сам запрашивает его через stepInput. */
   readonly steps: boolean;
+  /** Сколько знаков прошлого разговора харнес донесёт модели одним разом, когда это меньше окна модели; не назван — сколько вместит окно. */
+  readonly room?: number;
   /** Чьи секреты посредника, кроме секрета самой сессии, нужны запуску этого харнеса (договор SecretId): ядро спрашивает их перед запуском. */
   readonly secrets?: readonly string[];
   /** Что харнес умеет из действий над разговором и настроек; чего нет — с причиной. */
