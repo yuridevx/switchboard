@@ -1,7 +1,7 @@
 // Эталоны списка живых проверок: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, BOX, FLEET, HAND, HEAVY, NOISY, PLACES, PROD, QUIET, rows, select } from "./list.mjs";
+import { ALONE, BOX, FLEET, HAND, HEAVY, NOISY, PLACES, PROD, QUIET, rows, select, skipped } from "./list.mjs";
 
 const SECOND = "вторая-машина";
 const list = rows({ fleet: "test", device: "ci", machine: "первая", second: SECOND, pairs: ["box/m1", "box-openai/m2"] });
@@ -102,4 +102,17 @@ test("модель движка agy: из SB2_AGY_MODEL; пустая строк
   const byDefault = models("");
   assert.equal(byDefault.length, 1);
   assert.ok(byDefault[0].length > 0, "пустая строка стала именем модели");
+});
+
+// чьё: условие code-tests, 23 дек. — строка, которой нет места на этом компьютере, не пропадает молча и не выглядит зелёной
+test("коробка без контейнеров: строка о месте — непроверенная, с причиной; есть они — она идёт, непроверенных нет", () => {
+  const without = (w) => boxLacks(w) || w === "podman", title = "отдельное место: контейнер";
+  assert.ok(!names(select(list, { place: BOX, lacks: without })).includes(title));
+  const [x, ...rest] = skipped(list, { place: BOX, lacks: without });
+  assert.deepEqual([x.title, rest], [title, []]);
+  assert.match(x.cause, /^окружение \(podman: .*счёта памяти/);
+  assert.ok(names(select(list, { place: BOX, lacks: boxLacks })).includes(title));
+  assert.deepEqual(skipped(list, { place: BOX, lacks: boxLacks }), []);
+  // чего у места нет по его роду — не «непроверенное»: в коробке нет модели, а на живом флоте — самой строки
+  assert.deepEqual(skipped(list, { place: FLEET, lacks: without }), []);
 });

@@ -197,3 +197,11 @@ export function select(list, { place, shard = 1, shards = 1, only = "", lacks = 
   };
   return list.filter(goes).filter((r, i) => (only ? r[0] === only : i % shards === shard - 1)).map((r) => r.with(5, laneAt(r[5], place)));
 }
+
+/** Чего у флота в коробке может не оказаться из-за самого компьютера, и почему: такая строка не пропадает молча, а стоит в итоге непроверенной. */
+export const PROBED = { podman: "у Podman нет счёта памяти от systemd, либо нет его самого или pasta" };
+/** Строки, которые прошли бы на этом месте, будь у компьютера всё из PROBED: название и причина. */
+export function skipped(list, { lacks, ...at }) {
+  const gone = (needs = []) => needs.find((n) => n in PROBED && lacks(n));
+  return select(list, { ...at, shard: 1, shards: 1, lacks: (what) => !(what in PROBED) && lacks(what) }).filter((r) => gone(r[6])).map((r) => ({ title: r[0], cause: `окружение (${gone(r[6])}: ${PROBED[gone(r[6])]})` }));
+}
