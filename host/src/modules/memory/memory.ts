@@ -18,7 +18,7 @@ import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
-import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
+import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { ANSWER_MAX, CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
@@ -33,8 +33,6 @@ const CLAUDE_HARNESS = "claude";
 /** Имя вложения памяти в очереди ввода. */
 const ATTACH = "memory";
 
-/** За сколько считается, сколько человек закрепил: по этому числу растёт предел очереди на его слово. */
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Где память проекта: репозиторий владелец/имя и папки сессии в нём — общая, затем проекта. */
 type Place = { repo: string; roots: string[] };
@@ -350,6 +348,9 @@ export function make(o: { /** адрес репозитория для git; те
     }
   };
 
+  /** Сколько секций папки root человек закрепил за QUEUE_DAYS суток. Счёт один: от него предел очереди и у судьи записи, и у срока
+   *  очереди в службе — она берёт его из реестра. */
+  const approved = (r: Repo, root: string) => agreed(r, [root], host.clock.now() - QUEUE_DAYS * 86_400_000, host.signal);
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,
    *  тегов и мест — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
    *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
@@ -357,11 +358,11 @@ export function make(o: { /** адрес репозитория для git; те
     const dict = await within(host.call(workDictionary, { project: by.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
     const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name), places = dict.places.map((p) => p.path);
     // кто пишет — список того же словаря: строки-семейства определения мастерской; слово человека пишет всегда
-    const writes = by.writes ?? writesMemory(dict.writers, by.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
+    const writes = by.writes ?? writesMemory(dict.writers, by.model);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {
       const project = f.root === g.roots.at(-1);
-      const v = check({ was: f.was, now: f.now, paths: f.paths, removed: f.removed, writes, agreed: yes, ...(word ? { word } : {}), ...(project && types.length ? { types } : {}), ...(project && tags.length ? { tags } : {}), ...(project && places.length ? { places } : {}), ...(project ? {} : { shared: true }) });
+      const v = check({ was: f.was, now: f.now, paths: f.paths, removed: f.removed, writes, agreed: f.paths.length ? await approved(c, f.root) : 0, ...(word ? { word } : {}), ...(project && types.length ? { types } : {}), ...(project && tags.length ? { tags } : {}), ...(project && places.length ? { places } : {}), ...(project ? {} : { shared: true }) });
       if (!v.ok) return { ok: false, refusal: { word: v.refusal.word, why: f.root ? `папка ${f.root}: ${v.refusal.why}` : v.refusal.why } };
       const at = <T extends { path: string }>(x: T): T => ({ ...x, path: f.root ? `${f.root}/${x.path}` : x.path });
       all.notes.push(...v.notes.map(at)); all.fixed.push(...v.fixed.map(at)); all.dropped.push(...v.dropped.map(at)); all.asked.push(...v.asked.map(at)); all.broken.push(...v.broken.map(at));
@@ -474,7 +475,7 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Реестр памяти на ветке: записи и секции со знаком; откуда секция — коммит, с которого она несёт нынешние состояние и слова.
    *  История — один проход git log по папкам записей и одна команда на тексты прежних версий записей со знаком. */
-  async function book(p: Place, r: Repo): Promise<{ commit: string; docs: MemoryDoc[]; parts: MemoryPart[]; refs: (Ref & { shared?: boolean })[] }> {
+  async function book(p: Place, r: Repo): Promise<{ commit: string; docs: MemoryDoc[]; parts: MemoryPart[]; refs: (Ref & { shared?: boolean })[]; agreed: number }> {
     const { commit, folders } = await branch(r, p.roots, host.signal);
     const past = new Map<string, Commit[]>();
     for (const c of await history(r, p.roots.map((root) => inRoot(root, "memory")), {}, host.signal)) for (const f of c.files) past.set(f.path, [...(past.get(f.path) ?? []), c]);
@@ -513,7 +514,7 @@ export function make(o: { /** адрес репозитория для git; те
       });
       for (const to of new Set([...x.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: x.at.name, to, ...mark });
     }
-    return { commit, docs, parts, refs };
+    return { commit, docs, parts, refs, agreed: await approved(r, rootOf(p)) };
   }
 
   /** Журнал памяти — история git путей: что каждый коммит сделал с записью, называет проверка ядра по её тексту до и после. */
