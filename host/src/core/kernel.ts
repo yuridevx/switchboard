@@ -100,42 +100,25 @@ const stable = (v: unknown): string =>
 /** Отпечаток набора запуска по вкладам модулей: с ним сверяется набор, с которым поднят процесс, переживший подмену Host. */
 export const launchPrint = (parts: Record<string, unknown>): string => createHash("sha256").update(stable(parts)).digest("hex").slice(0, 16);
 
-/** У имени запроса, кадра, ключа документа и решения — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
+/** Дела, которые ведёт один модуль набора, словами отказа. */
+const SOLE = { decide: "решения", window: "окно счётчиков", source: "прошлое разговора", proxied: "строка снимка посреднику", elicit: "формы" } as const;
+
+/** У имени запроса, кадра, ключа документа и каждого дела — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, window: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, proxied: undefined as Module | undefined, why: [] as string[] };
-const why = o.why;
-  const claim = (map: Map<string, Module>, what: string, name: string, m: Module) => {
+  const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), sole: new Map<string, Module>(), why: [] as string[] };
+  const claim = (map: Map<string, Module>, name: string, what: string, m: Module) => {
     const first = map.get(name);
-    if (first) why.push(`${what} ${name}: два хозяина — ${first.name} и ${m.name}`);
+    if (first) o.why.push(`${what}: два хозяина — ${first.name} и ${m.name}`);
     else map.set(name, m);
   };
   for (const m of mods) {
     for (const name of Object.keys(m.requests ?? {})) {
-      claim(o.requests, "запрос", name, m);
-      if (!contract.request(name)) why.push(`запрос ${name} (${m.name}): нет в договоре`);
+      claim(o.requests, name, `запрос ${name}`, m);
+      if (!contract.request(name)) o.why.push(`запрос ${name} (${m.name}): нет в договоре`);
     }
-    for (const name of Object.keys(m.frames ?? {})) claim(o.frames, "кадр", name, m);
-    for (const name of Object.keys(m.spec ?? {})) claim(o.specs, "ключ документа", name, m);
-    if (m.decide) {
-      if (o.decider) why.push(`решения: два хозяина — ${o.decider.name} и ${m.name}`);
-      o.decider = m;
-    }
-    if (m.window) {
-      if (o.window) why.push(`окно счётчиков: два хозяина — ${o.window.name} и ${m.name}`);
-      o.window = m;
-    }
-    if (m.source) {
-      if (o.source) why.push(`прошлое разговора: два хозяина — ${o.source.name} и ${m.name}`);
-      o.source = m;
-    }
-    if (m.proxied) {
-      if (o.proxied) why.push(`строка снимка посреднику: два хозяина — ${o.proxied.name} и ${m.name}`);
-      o.proxied = m;
-    }
-    if (m.elicit) {
-      if (o.eliciter) why.push(`формы: два хозяина — ${o.eliciter.name} и ${m.name}`);
-      o.eliciter = m;
-    }
+    for (const name of Object.keys(m.frames ?? {})) claim(o.frames, name, `кадр ${name}`, m);
+    for (const name of Object.keys(m.spec ?? {})) claim(o.specs, name, `ключ документа ${name}`, m);
+    for (const [name, what] of Object.entries(SOLE)) if (m[name as keyof typeof SOLE]) claim(o.sole, name, what, m);
   }
   return o;
 }
@@ -167,15 +150,8 @@ export class Kernel {
   private lane: Promise<void> = Promise.resolve();
   readonly o: KernelOptions;
   shutting: Promise<void> | undefined;
-  private requestOwners = new Map<string, Module>();
-  private frameOwners = new Map<string, Module>();
-  private specOwners = new Map<string, Module>();
-  private decider: Module | undefined;
-  /** модуль, который берёт прошлое разговора из своего хранилища */
-  sourceOwner: Module | undefined;
-  private eliciter: Module | undefined;
-  /** хозяин пары «провайдер · модель»: его строка сессии идёт в снимок посреднику */
-  private pairOwner: Module | undefined;
+  /** хозяева имён и дел набора */
+  private readonly own: ReturnType<typeof owners>;
   /** канал с посредником машины */
   private via: ProxyLink | null = null;
   /** снимок сессий посреднику: идущий и следующий за ним */
@@ -224,6 +200,7 @@ export class Kernel {
     this.talk = new TalkLog(o.journal ?? join(o.home, "journal"), this.disk);
     this.core = coreModule(this);
     this.mods = [this.core, ...o.modules];
+    this.own = owners(this.mods);
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
   }
 
@@ -244,12 +221,9 @@ export class Kernel {
 
   // ───────────────────────── реестр и вызов модулей ─────────────────────────
 
-  /** Хозяева имён набора — в ядро; ответ — чем набор негоден. */
-  private gate(): string[] {
-    const o = owners(this.mods);
-    this.requestOwners = o.requests, this.frameOwners = o.frames, this.specOwners = o.specs;
-    this.decider = o.decider, this.sourceOwner = o.source, this.eliciter = o.eliciter, this.pairOwner = o.proxied;
-    return o.why;
+  /** Модуль, который берёт прошлое разговора из своего хранилища. */
+  get sourceOwner(): Module | undefined {
+    return this.own.sole.get("source");
   }
 
   /** Ошибка модуля в сессии (не отказ словом) выключает его в ней, пока жив Host: запросам этой сессии он отказывает, его точки, события и поля
@@ -313,11 +287,11 @@ export class Kernel {
 
   /** Есть ли на этой машине хозяин запроса. */
   owns(request: string): boolean {
-    return this.requestOwners.has(request);
+    return this.own.requests.has(request);
   }
 
   specOwner(key: string): Module | undefined {
-    return this.specOwners.get(key);
+    return this.own.specs.get(key);
   }
 
   // ───────────────────────── опции запуска ─────────────────────────
@@ -468,14 +442,14 @@ export class Kernel {
   }
 
   private async decide(s: Session, tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult> {
-    const m = this.decider;
+    const m = this.own.sole.get("decide");
     if (!m) return (s.rec.spec.mode ?? "all") === "all" ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "нет модуля вопросов" };
     const answer = await this.guard(m, "decide", s, () => m.decide!(s.facade(m), input, { ...opts, tool } as DecideOpts));
     return answer ?? { behavior: "deny", message: "module_failed" };
   }
 
   private async elicit(s: Session, request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown> {
-    const m = this.eliciter;
+    const m = this.own.sole.get("elicit");
     const answer = m ? await this.guard(m, "elicit", s, () => m.elicit!(s.facade(m), request, opts)) : undefined;
     return answer ?? { action: "decline" };
   }
@@ -507,7 +481,7 @@ export class Kernel {
   async start(): Promise<void> {
     this.log.info("host_start", { build: this.o.build, sdk: this.version, modules: this.mods.map((m) => m.name) });
     this.ownEnv();
-    this.refuseStart(this.gate());
+    this.refuseStart(this.own.why);
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
     // протокола (Host вернули на прежнюю сборку) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего
     // не запускается
@@ -682,7 +656,7 @@ export class Kernel {
       void work.finally(() => this.inflight.delete(work));
       return;
     }
-    const owner = this.frameOwners.get(f.type);
+    const owner = this.own.frames.get(f.type);
     const handler = owner?.frames?.[f.type];
     if (!handler) return void this.log.warn("frame", { type: f.type, from: f.from, word: "unknown_request", why: `кадр ${f.type}: хозяина нет` });
     if (this.shutting) return;
@@ -691,7 +665,7 @@ export class Kernel {
 
   /** Кадр посредника — хозяину кадра на этой машине: итог вызова, место сессии, просьба о пробе. */
   private proxyFrame(f: Frame): void {
-    const owner = this.frameOwners.get(f.type), handler = owner?.frames?.[f.type], def = PROXY_FRAMES.get(f.type);
+    const owner = this.own.frames.get(f.type), handler = owner?.frames?.[f.type], def = PROXY_FRAMES.get(f.type);
     if (!handler || !def) return void this.log.warn("frame", { type: f.type, from: `${PROXY}@${this.machine}`, word: "unknown_request", why: `кадр посредника ${f.type}: хозяина нет` });
     const parsed = def.payload.safeParse(f);
     if (!parsed.success) return void this.log.warn("frame", { type: f.type, from: `${PROXY}@${this.machine}`, word: "bad_input", why: `кадр посредника ${f.type}: ${parsed.error.issues[0]?.path.join(".")} — ${parsed.error.issues[0]?.message}` });
@@ -709,7 +683,7 @@ export class Kernel {
 
   private async snap(): Promise<void> {
     if (!this.via) throw new Refusal("no_proxy", "посредник машины не на связи");
-    const m = this.pairOwner;
+    const m = this.own.sole.get("proxied");
     const sessions: ProxySession[] = [...this.sessions.values()].filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => {
       const line = m && this.guard(m, "proxied", s, () => m.proxied!(s.facade(m)));
       return line ? [{ serial: s.rec.serial, callsign: s.callsign, ...(s.rec.spec.project ? { project: s.rec.spec.project } : {}), harness: s.harness, pair: line.pair, ...(line.seat ? { seat: line.seat } : {}), ...(line.wait !== undefined ? { wait: line.wait } : {}) }] : [];
@@ -751,7 +725,7 @@ export class Kernel {
     };
     if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
     const def = contract.request(f.type);
-    const m = this.requestOwners.get(f.type);
+    const m = this.own.requests.get(f.type);
     const handler = m?.requests?.[f.type];
     if (!def || !m || !handler) return done(fail(id, "unknown_request", `${f.type}: такого запроса на этой машине нет`));
     const parsed = def.input.safeParse(f);
@@ -810,7 +784,7 @@ export class Kernel {
   async checkSpec(patch: Record<string, unknown>, s: Session | null, dropped: string[] = []): Promise<{ window?: number }> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
-      const owner = this.specOwners.get(key);
+      const owner = this.own.specs.get(key);
       if (!owner) throw new Refusal("bad_spec", `ключ ${key}: хозяина нет на этой машине`);
       await this.bounded(owner, `spec.${key}`, () => owner.spec![key]!(value, s ? s.facade(owner) : null));
     }
@@ -925,7 +899,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
       // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
       // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
       let parent: Promise<Spec | undefined> | undefined;
-      for (const [key, owner] of this.specOwners) {
+      for (const [key, owner] of this.own.specs) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
         const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
