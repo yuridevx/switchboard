@@ -337,9 +337,9 @@ function proxyOf(name: string, value: string): string {
   }
   return value;
 }
-/** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
 /** Ключ — не провайдер модели: чем он назван в отказе. */
 const NOT_MODEL: Partial<Record<Protocol, string>> = { [DATABASE]: "пароль базы", [CLOUD]: "ключ провайдера компьютеров" };
+/** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
 const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
 /** Куда и как машина ходит этим значением: адрес провайдера и прокси. */
 const away = (s: Stored) => ({ ...(s.base ? { base: s.base } : {}), ...egress(s) });
