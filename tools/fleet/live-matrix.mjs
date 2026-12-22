@@ -10,9 +10,9 @@ import { mark as latin, say, tool, turn as script } from "./turn.mjs";
 
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
 const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
-/** Куски дела: какой чинит ячейку. */
+/** Кусок дела, который чинит ячейку. */
 const START = "один запуск (w621)";
-const DUE = { "очистка сразу после смены": START, "откат к первому сообщению после смены": START, "копия": START, "возврат: открытое до ухода": START };
+const DUE = { "откат к первому сообщению после смены": START, "копия": START, "возврат: открытое до ухода": START, "очистка сразу после смены": START };
 
 /** Картинка с числом: цифры 3×5 точек, точка — 24 пикселя. */
 function digits(n) {
