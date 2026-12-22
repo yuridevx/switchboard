@@ -451,3 +451,37 @@ describe("непрерывный режим", () => {
     expect(claude.inputs().at(-1)).toContain("Непрерывный режим снят");
   });
 });
+
+// чьё: стык дизайнов, проход 2 — ход о сути отдыха не меняет; приёмка 22 дек. — прерванный снимал его, и сессия стояла до срока режима
+describe("смена харнеса у отдыхающей сессии", () => {
+  it.each(["дописан", "прерван"])("ход о сути %s: час пробуждения прежний, новая модель получает текст режима и в этот час просыпается", async (how) => {
+    await going();
+    await claude.answer("раз");
+    await say(claude, "ещё");
+    await rest("3h", "мерка");
+    await claude.answer("отдыхаю");
+    const was = row().rest, proc = st!.proc(CS);
+    expect(was).toMatchObject({ text: "мерка" });
+    const asked = st!.request("session.update", { to: CS, patch: { key: "gemini", model: NEON } }, PULT);
+    await until(() => String(proc.inputs.at(-1)?.message.content).startsWith('<fleet kind="gist">'), "просьба о сути");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await asked;
+    if (how === "прерван") {
+      st!.clock.advance(120_000);
+      await until(() => st!.sdk.last(CS)!.calls.some((c) => c.name === "interrupt"), "прерывание");
+      proc.play("interrupt", (m) => m.type === "result");
+      proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    } else {
+      proc.send({ type: "assistant", uuid: "g1", message: { id: "mg1", role: "assistant", content: [{ type: "text", text: "СУТЬ" }] } });
+      proc.send({ type: "result", subtype: "success", result: "СУТЬ", session_id: "s" });
+      proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    }
+    await until(() => !!st!.agy(CS) && s().state === "idle", "смена");
+    expect(st!.talk().findLast((r) => r.kind === "end")).toMatchObject({ stop: how === "прерван" ? "interrupted" : "done" });
+    expect(row().rest).toEqual(was);
+    st!.clock.advance(was!.until - st!.clock.now());
+    await until(() => st!.agy(CS).prompts.length === 1, "пробуждение новой модели");
+    const got = JSON.stringify(st!.agy(CS).prompts[0]!.prompt);
+    expect([got.includes("Проверить: мерка"), got.includes('kind=\\"persist\\"')]).toEqual([true, true]);
+  });
+});

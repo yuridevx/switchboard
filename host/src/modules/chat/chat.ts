@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, GIST, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; /** идущий ход — просьба о сути перед сменой модели: он служебный */ gist?: boolean; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
+type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -184,11 +184,10 @@ export function make(): Module {
     const watching = new Set([...(viewers.get(cs) ?? [])].map((a) => personOf(a)));
     const { people = [], unread = [], ended: whole = "" } = part(s);
     const result = whole.slice(0, RESULT_MAX);
-    const service = part(s).gist;
-    if (part(s).ended !== undefined || service) merge(s, { ended: undefined, gist: undefined });
+    if (part(s).ended !== undefined) merge(s, { ended: undefined });
     // ход без ответа модели (сжатие, очистка, команда) и просьба о сути перед сменой модели: непрочитанного нет, человека не зовём,
     // родителю итога нет — работу сессия не заканчивала
-    if (!s.info.answered || service) return;
+    if (!s.info.answered) return;
     report(s, whole);
     // непрерывный режим: ход кончился отдыхом, а не делом — человека зовёт сама сессия или конец её срока
     const goes = s.spec.persist !== undefined;
@@ -237,9 +236,6 @@ export function make(): Module {
     const id = r.id ?? "";
     const who = personOf(r.from ?? "") ?? undefined;
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
-    // к просьбе о сути присоединилось чьё-то сообщение — ход уже не служебный
-    const gist = r.tag?.kind === GIST;
-    if (gist !== !!part(s).gist) merge(s, { gist: gist || undefined });
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);

@@ -110,14 +110,14 @@ const skillsOf = (files: Entry[]) => files.map((k) => ({ path: k.path, text: k.t
  *  закреплённое с другими словами, названное нарушенным или снова держащееся, снятое; новые записи, записи с другой строкой индекса
  *  и убранные. Закреплённое и индекс у читателя — копия: всё, что делает её устаревшей, приходит строкой. Правка текста записи при
  *  прежней строке индекса копию не меняет — о ней сообщения нет. Перерисованный рисунок с теми же словами изменением не считается.
- *  skills — файлы скилов «было» и «стало» читателю, чей харнес сам списка скилов не даёт: новый и изменённый скил идут строкой. "" — сообщать нечего. */
-export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; skills?: { was: Entry[]; now: Entry[] } }): string {
+ *  writes — у читателя сменилось право писать память: какое оно теперь. skills — файлы скилов «было» и «стало» читателю, чей харнес сам списка скилов не даёт: новый и изменённый скил идут строкой. "" — сообщать нечего. */
+export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; writes?: boolean; skills?: { was: Entry[]; now: Entry[] } }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
   const now = listed(c.now, c.tags), mine = listed(c.was, c.tags);
   const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
   const had = new Map(listed(c.was, undefined).map((r) => [r.path, line(r)])), has = new Set(now.map((r) => r.path));
   const holds = new Set(fixedOf(now).map(key));
-  const lines: string[] = [];
+  const lines: string[] = c.writes === undefined ? [] : [`- ${c.writes ? WRITES : READS}`];
   for (const p of fixedOf(now)) {
     const before = old.get(key(p));
     const fresh = p.s.broken.filter((b) => !before?.broken.includes(b));

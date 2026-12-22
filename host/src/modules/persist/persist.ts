@@ -172,13 +172,13 @@ export function make(): Module {
   }
 
   /** Ход кончился: расход — в счёт, отдых — названный или час. Прерванный ход оставляет сессию стоять до ввода; ход без слов модели
-   *  (сжатие, очистка, команда) отдыха не меняет, если она его не назвала. */
+   *  (сжатие, очистка, команда) отдыха не меняет, если она его не назвала; служебный ход Host — чем бы он ни кончился. */
   function ended(s: SessionApi, r: Extract<TalkRecord, { kind: "end" }>): void {
     const p = part(s);
     if (!p) return;
     const spent = (s.tail(p.seen) ?? []).reduce((n, x) => (x.kind === "out" && x.usage ? n + tokens(x.usage) : n), p.spent);
     const count = { spent, seen: r.seq };
-    if (r.stop === "done" && !s.info.answered && !p.next) return void merge(s, count);
+    if (s.info.service || (r.stop === "done" && !s.info.answered && !p.next)) return void merge(s, count);
     const rest = r.stop === "interrupted" ? undefined : (p.next ?? { until: host.clock.now() + REST_MS });
     merge(s, { ...count, rest, next: undefined });
     if (rest) host.log.info("persist", { callsign: s.callsign, kind: "rest", named: !!p.next, until: rest.until });
