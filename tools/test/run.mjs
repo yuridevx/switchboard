@@ -1,6 +1,6 @@
-// Проверка частей — один список: node tools/test/run.mjs [части: protocol platform services host proxy web memory tools keeper]
+// Проверка частей — один список: node tools/test/run.mjs [части: protocol platform services host proxy web web2 memory tools keeper]
 // Весь список гонит CI на каждый push: каждая часть — своей работой, все разом. Сессия у себя запускает одну свою проверку — файл теста.
-// Внутри части — по порядку: типы, тесты, у web — ещё сборка страницы.
+// Внутри части — по порядку: типы, тесты, у web и web2 — ещё сборка страницы.
 // memory — проект памяти (memory/): типы каждого его пакета своим tsconfig и его тесты; файлов Switchboard он не читает.
 // tools — правило импортов, линтер (.oxlintrc.json) и эталоны инструментов выкладки; keeper — go vet и go test.
 // Части не названы — идут все, одна за другой: на одной машине чувствительные ко времени тесты страницы под общей нагрузкой падают.
@@ -18,11 +18,11 @@ const root = fs.realpathSync.native(path.resolve(path.dirname(fileURLToPath(impo
 const LIMIT_MS = 4 * 60_000; // предел одной команды
 // срок тестов Go — на минуту раньше предела команды: зависший тест называет себя сам (имя, стеки, «не дождался: …»), а не молчит до снятия
 const GO_LIMIT = `${LIMIT_MS / 1000 - 60}s`;
-const PARTS = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "tools", "keeper"];
+const PARTS = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory", "tools", "keeper"];
 const named = process.argv.slice(2);
-const unknown = named.filter((n) => !PARTS.some((p) => p.includes(n)));
+const unknown = named.filter((n) => !PARTS.includes(n));
 if (unknown.length) throw new Error(`нет такой части: ${unknown.join(", ")}; есть: ${PARTS.join(", ")}`);
-const parts = PARTS.filter((p) => !named.length || named.some((n) => p.includes(n)));
+const parts = PARTS.filter((p) => !named.length || named.includes(p));
 
 const report = [];
 let failed = 0;
@@ -90,7 +90,7 @@ async function part(p) {
   if (!(await check(p, "типы", "npx", ["tsc", "--noEmit"], dir, { tail: 30 }))) return;
   await check(p, "тестов", "npm", ["test", "--silent", "--"], dir, { count: /Tests\s+(\d+) passed/, slow: slowest(p) });
   // страница собирается так же, как для выкладки
-  if (p === "web") await check(p, "сборка страницы", "npx", ["vite", "build"], dir, { env: { VITE_FLEET: "origin" } });
+  if (p === "web" || p === "web2") await check(p, "сборка страницы", "npx", ["vite", "build"], dir, { env: { VITE_FLEET: "origin" } });
 }
 
 const t0 = Date.now();
