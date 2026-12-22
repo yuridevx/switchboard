@@ -52,18 +52,14 @@ func refusedWith(t *testing.T, r map[string]any, word string) {
 
 const person, session = "~a@b.c", "site@laptop"
 
-// Запуск с ожиданием: ответ несёт код выхода, вывод вместе и раздельно, ввод скрипта дошёл, файл из $SB_OUT вернулся, скрипт шёл в названной папке.
+// Запуск с ожиданием: ответ несёт код выхода, вывод обоих потоков по порядку и одним полем, ввод скрипта дошёл, файл из $SB_OUT вернулся, скрипт шёл в названной папке.
 func TestShellRunWaitsAndReturnsCodeOutputAndFiles(t *testing.T) {
 	s, _ := shellStand(t)
 	cwd := t.TempDir()
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "cwd": cwd, "stdin": "ввод", "wait": 600,
 		"script": "echo out\ncat\necho err >&2\nprintf data > \"$SB_OUT/a.txt\"\necho x > here.txt\nexit 3\n"}))
-	if r["state"] != "failed" || r["code"] != float64(3) || r["stdout"] != "out\nввод" || r["stderr"] != "err\n" {
+	if r["state"] != "failed" || r["code"] != float64(3) || r["out"] != "out\nвводerr\n" || r["stdout"] != nil || r["stderr"] != nil {
 		t.Fatalf("снимок запуска: %v", r)
-	}
-	// общий вывод — оба потока по порядку прихода: порядок между потоками задаёт ОС
-	if out := fmt.Sprint(r["out"]); !strings.Contains(out, "out\n") || !strings.Contains(out, "ввод") || !strings.Contains(out, "err\n") {
-		t.Fatalf("общий вывод: %q", out)
 	}
 	files, _ := r["files"].([]any)
 	if f, _ := files[0].(map[string]any); len(files) != 1 || f["name"] != "a.txt" || f["size"] != float64(4) || f["base64"] != base64.StdEncoding.EncodeToString([]byte("data")) {
@@ -83,6 +79,21 @@ func TestShellRunWaitsAndReturnsCodeOutputAndFiles(t *testing.T) {
 	}
 }
 
+// Порядок вывода — тот, в котором скрипт писал, и между потоками тоже: ошибка стоит рядом с тем, что было перед ней. Поток, открытый заново
+// («>/dev/stderr»), написанного не стирает.
+func TestShellOutputKeepsOrderOfBothStreams(t *testing.T) {
+	s, _ := shellStand(t)
+	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "wait": 600,
+		"script": "for i in $(seq 200); do echo o$i; echo e$i >&2; done\necho снова >/dev/stderr\necho конец\n"}))
+	want := ""
+	for i := 1; i <= 200; i++ {
+		want += fmt.Sprintf("o%d\ne%d\n", i, i)
+	}
+	if r["out"] != want+"снова\nконец\n" {
+		t.Fatalf("порядок вывода: %q", r["out"])
+	}
+}
+
 // Фон: запуск без ожидания отвечает сразу номером; shell.wait ждёт конца и отдаёт итог; сессии, которая конца не дождалась, уходит сообщение.
 func TestShellBackgroundRunWaitAndNotice(t *testing.T) {
 	s, _ := shellStand(t)
@@ -95,7 +106,7 @@ func TestShellBackgroundRunWaitAndNotice(t *testing.T) {
 	s.f.push(map[string]any{"type": "shell.wait", "id": "w1", "from": session, "run": r["run"], "wait": 600})
 	step()
 	w := ran(t, <-s.f.replies)
-	if w["state"] != "done" || w["stdout"] != "after\n" || w["code"] != float64(0) {
+	if w["state"] != "done" || w["out"] != "after\n" || w["code"] != float64(0) {
 		t.Fatalf("shell.wait: %v", w)
 	}
 	// второй запуск сессия не ждёт: о его конце ей приходит сообщение
@@ -217,8 +228,8 @@ func TestShellConcurrentRunsKeepOutput(t *testing.T) {
 			}
 			res := ran(t, r)
 			out := fmt.Sprint(res["out"])
-			if res["state"] != "done" || !want[out] || res["stdout"] != out {
-				t.Fatalf("круг %d: запуск %v кончился %v с выводом %q (stdout %q) — ждал одно из слов круга", round, res["run"], res["state"], out, res["stdout"])
+			if res["state"] != "done" || !want[out] {
+				t.Fatalf("круг %d: запуск %v кончился %v с выводом %q — ждал одно из слов круга", round, res["run"], res["state"], out)
 			}
 			delete(want, out)
 		}
@@ -233,7 +244,7 @@ func TestShellConcurrentRunsKeepOutput(t *testing.T) {
 func TestShellRunEndsWhileBackgroundChildHoldsOutput(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "wait": 600, "script": me() + " kid 1 false &\necho after\n"}))
-	if r["state"] != "done" || r["stdout"] != "after\n" {
+	if r["state"] != "done" || r["out"] != "after\n" {
 		t.Fatalf("запуск с фоновым потомком: %v", r)
 	}
 	s.until("фоновый потомок назвал себя", func() bool { return len(s.f.kids()) == 1 })

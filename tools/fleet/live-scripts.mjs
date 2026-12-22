@@ -31,7 +31,7 @@ await check(async (t) => {
 
   await t.step("скрипт на машине без Host выполняется, сведения о машине отдаёт её служба", async () => {
     const r = await t.shell(machine, { shell: win ? "powershell" : "bash", script: `echo sb2-${t.tag}` });
-    if (r.state !== "done" || !String(r.out ?? r.stdout ?? "").includes("sb2-" + t.tag)) throw new Failed(`запуск: ${r.state}, вывод: ${String(r.out ?? r.stderr ?? "").slice(0, 120)}`);
+    if (r.state !== "done" || !String(r.out ?? "").includes("sb2-" + t.tag)) throw new Failed(`запуск: ${r.state}, вывод: ${String(r.out ?? "").slice(0, 120)}`);
     const info = await t.must("shell.info", { to: "@" + machine });
     if (!info.shells.length || !info.home) throw new Failed(`shell.info: ${JSON.stringify(info).slice(0, 200)}`);
     return `${info.os}, оболочки: ${info.shells.join(", ")}`;

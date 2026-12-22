@@ -78,10 +78,10 @@ export type Ready = z.infer<typeof Ready>;
 export const RUN_LIFE_MS = 6 * 60 * 60 * 1000;
 
 /** Снимок запуска. state: killed — снят запросом или остановкой исполнителя, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
- *  out — stdout и stderr вместе, по порядку; stdout и stderr — они же раздельно; files — файлы, которые скрипт положил в папку $SB_OUT. */
+ *  out — всё, что запуск напечатал в оба потока, в порядке записи; files — файлы, которые скрипт положил в папку $SB_OUT. */
 export const Run = z.object({
   run: z.string(), state: z.enum(["running", "done", "failed", "killed", "timeout", "stopped"]), code: z.int().optional(),
-  out: z.string().optional(), stdout: z.string().optional(), stderr: z.string().optional(), started: z.int(), ended: z.int().optional(), ms: z.int().optional(),
+  out: z.string().optional(), started: z.int(), ended: z.int().optional(), ms: z.int().optional(),
   files: z.array(z.object({ name: z.string(), size: z.int(), base64: z.string().optional() })).optional(),
 });
 /** Что запустить: wait и timeout — секунды, бывают дробными. */

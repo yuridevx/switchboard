@@ -204,8 +204,6 @@ type WireRun struct {
 	State   string             `json:"state"`
 	Code    *int64             `json:"code,omitempty"`
 	Out     string             `json:"out,omitempty"`
-	Stdout  string             `json:"stdout,omitempty"`
-	Stderr  string             `json:"stderr,omitempty"`
 	Started int64              `json:"started"`
 	Ended   int64              `json:"ended,omitempty"`
 	Ms      int64              `json:"ms,omitempty"`
