@@ -69,6 +69,9 @@ jobs:
           key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: matrix.part != 'keeper' && runner.os == 'Linux' && steps.deps.outputs.cache-hit != 'true'
+      # установленное — то, что называет package-lock: пакет, потерянный кэшем, код молча взял бы другой версии
+      - run: npm ls --all > /dev/null
+        if: matrix.part != 'keeper' && runner.os == 'Linux'
       # Windows: только зависимости своей части — распаковка большого кэша там дольше установки; пакеты памяти берут Host и службы
       - run: npm ci ${{ matrix.part == 'memory' && '--workspace memory/core --workspace memory/git' || format('--workspace {0} --workspace protocol --workspace memory/core --workspace memory/git', matrix.part) }} --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'

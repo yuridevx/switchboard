@@ -83,6 +83,8 @@ jobs:
           key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
+      # установленное — то, что называет package-lock: пакет, потерянный кэшем, код молча взял бы другой версии
+      - run: npm ls --all > /dev/null
       - name: настройки флота
         env:
           SB2_BASE: ${{ inputs.fleet == 'prod' && secrets.SB2_PROD_BASE || secrets.SB2_TEST_BASE }}
