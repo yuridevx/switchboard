@@ -277,7 +277,8 @@ export function make(): Module {
         host.log.error("claim", { callsign, word: "no_memory", why: `${callsign}: в архиве нет точки, из которой её поднять, — на новом компьютере её не будет` });
         continue;
       }
-      found.push({ got, land: await landing(got) });
+      const land = await landing(got).catch((e: unknown) => { throw new Refusal((e as Refusal).word ?? "open_failed", `${callsign}: ${(e as Refusal).why ?? (e as Error).message}`); });
+      found.push({ got, land });
     }
     const seated = await host.seat(found.map((f) => f.land));
     for (const [i, s] of seated.entries()) landed(s, found[i]!.got, found[i]!.land.rows, `@${host.machine}`);
@@ -300,24 +301,23 @@ export function make(): Module {
     // перенос ведёт тот же харнес: его память едет файлами. Другой харнес — отказ до того, как прежнюю машину попросят отпустить сессию
     if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
     if (src.move && !src.point && machineOf(origin) !== host.machine) {
-      const fresh = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => {
-        const { word } = e as Refusal;
-        if (word === "offline" || word === "timeout") throw new Refusal("offline", `машина ${machineOf(origin)} не на связи — сессия осталась за ней. Компьютера больше нет — поставьте машину заново под тем же именем: её сессии поднимутся на нём сами`);
-        // сессию там убрали: поднимается копия её последней точки
-        if (word !== "not_found") throw e;
-      });
-      // номер разговора харнеса мог смениться с последней точки архива: свежая ищется по тому же имени
-      if (fresh) return move(await host.call(pointsGet, { ...named, point: fresh.point }), spec, ctx);
+      const moved = await move(origin, named, spec, ctx);
+      // сессию там убрали: поднимается копия её последней точки
+      if (moved) return moved;
     }
     return bringUp(got, { spec, same: !!src.move && machineOf(origin) === host.machine, mkdir, number, title, parent }, ctx);
   }
 
-  /** Прежняя машина сессию отпустила: она садится здесь и поднимается; не вышло — отсюда её убирают, а прежняя машина запускает свою снова:
-   *  постоянный номер у них один. */
-  async function move(got: Got, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string }> {
-    const origin = got.session.callsign, say = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message });
-    let s: SessionApi | undefined;
+  /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
+   *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
+  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string } | undefined> {
+    const say = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin);
+    let s: SessionApi | undefined, freed = false;
     try {
+      const { point } = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace });
+      freed = true;
+      // номер разговора харнеса мог смениться с последней точки архива: свежая ищется по тому же имени
+      const got = await host.call(pointsGet, { ...named, point }).catch((e: unknown) => { throw new Refusal("no_memory", `архив не отдал свежую точку ${origin}: ${(e as Refusal).why ?? (e as Error).message}`); });
       // родитель остаётся на прежнем месте
       const land = await landing(got, { parent: undefined, ...spec }, true);
       [s] = await host.seat([land]).catch((e: unknown) => {
@@ -329,8 +329,13 @@ export function make(): Module {
       landed(s!, got, land.rows, ctx.from);
       await s!.start(undefined, true);
     } catch (e) {
+      // что ответила на просьбу отпустить сама прежняя машина; отказы следующих шагов идут своими словами
+      const word = freed ? undefined : (e as Refusal).word;
+      if (word === "not_found") return undefined;
+      if (word === "offline") throw new Refusal("offline", `машина ${there} не на связи — сессия осталась за ней. Компьютера больше нет — поставьте машину заново под тем же именем: её сессии поднимутся на нём сами`);
       if (s) await host.call(sessionRemove, { to: s.callsign }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));
       await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));
+      if (word === "timeout") throw new Refusal("timeout", `машина ${there} не отпустила ${origin} вовремя — перенос отменён, сессия запускается там снова`);
       throw s ? new Refusal("open_failed", (e as Refusal).why ?? (e as Error).message) : e;
     }
     // отказ — в журнале, сессию там уберёт человек
