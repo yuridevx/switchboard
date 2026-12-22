@@ -45,8 +45,8 @@ const version = async (part) => {
   return /"version_id":\s*"([^"]+)"/.exec(r.stdout ?? "")?.[1] ?? "нет";
 };
 
-// страница — часть служб: её отдаёт тот же Worker, поэтому собирается до отпечатков; режим комментариев к странице — только на тестовом флоте
-buildPage(root, { prod });
+// страница — часть служб: её отдаёт тот же Worker, поэтому собирается до отпечатков
+buildPage(root);
 const tree = await digests(root);
 const catalog = await call("builds.list");
 const stands = { platform: await health(HEALTH.platform), services: await health(HEALTH.services), machines: catalog.builds.find((b) => b.build === catalog.stable)?.digest };
