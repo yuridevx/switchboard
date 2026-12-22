@@ -101,11 +101,13 @@ func (k *Keeper) install(name string, t target) (dir string, progs map[string]st
 // place — архив с отпечатком sha встаёт папкой dir: скачан, сверен, распакован рядом, файл must в нём есть, на место — переименованием;
 // marked — с меткой готовой сборки. Не вышло — прежнее в dir не тронуто, архива и черновика на диске нет.
 func (k *Keeper) place(what, sha, dir, must string, marked bool) error {
-	archive, next := dir+".tgz", dir+".new"
+	archive, next, old := dir+".tgz", dir+".new", dir+".old"
 	os.RemoveAll(next)
+	os.RemoveAll(old)
 	os.MkdirAll(filepath.Dir(dir), 0o700)
 	defer os.Remove(archive)
 	defer os.RemoveAll(next)
+	defer os.RemoveAll(old)
 	if err := k.fetch(what, sha, archive); err != nil {
 		return err
 	}
@@ -116,9 +118,12 @@ func (k *Keeper) place(what, sha, dir, must string, marked bool) error {
 	if err == nil && marked {
 		err = os.WriteFile(filepath.Join(next, stamp), []byte(sha+"\n"), 0o600)
 	}
-	if err == nil {
-		os.RemoveAll(dir)
-		err = os.Rename(next, dir)
+	if err == nil { // прежняя сперва отодвигается: занята живым процессом (Windows) — отказ, и она цела
+		if err = os.Rename(dir, old); err == nil || os.IsNotExist(err) {
+			if err = os.Rename(next, dir); err != nil {
+				os.Rename(old, dir)
+			}
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("download_failed: %s: на диск не встало: %v", what, err)
