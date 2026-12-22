@@ -12,7 +12,7 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool } from "@sb/protocol";
+import { asks, fleetTool, machineOf, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -22,7 +22,7 @@ import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { Md } from "./Md.tsx";
 
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 
 export { Md };
 
@@ -231,7 +231,7 @@ export function EnvAct({ method, id, className = "", children }: { method: "task
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
   const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useFleet((f) => f.machines[machineOfCall(callsign)]?.online === false);
+  const offline = useFleet((f) => f.machines[machineOf(callsign) ?? ""]?.online === false);
   const body = (
     <>
       {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
@@ -328,13 +328,13 @@ function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" |
 function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const env = useContext(Env);
   const { state, uuid } = r;
-  const other = r.from && env.me && !r.from.endsWith(env.me) ? r.from : "";
+  const from = personOf(r.from ?? ""), other = env.me && from !== env.me && from?.slice(1);
   const note = state && ME_NOTE[state];
   const button = (word: string, run?: (id: string) => void) => uuid && run && <button type="button" className="linkbtn" onClick={() => run(uuid)}>{word}</button>;
   const acts = note ? [] : fromHere(env, r);
   return (
     <div className={`me${note ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
-      {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
+      {other && <div className="me-from mono">{other}</div>}
       <Long text={r.text} />
       <Attachments files={r.files} />
       {(r.voice || note || acts.length > 0) && (
