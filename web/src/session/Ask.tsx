@@ -1,12 +1,12 @@
 // Вопрос сессии человеку — карточками в ленте разговора: варианты кнопками, разрешение, план, форма, ссылка.
 // Несколько вопросов — карточка на каждый, все видны сразу и прокручиваются вместе с лентой. Ответ уходит через несколько секунд: до этого его можно отменить.
-import { answer, type Ask } from "@sb/protocol";
+import { answer, type Ask, formAnswer, formFields, formReady } from "@sb/protocol";
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { act } from "../api.ts";
 import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { ACTION_WORD, type Action, actionAnswer, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
+import { ACTION_WORD, type Action, actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
 import { Md } from "./Feed.tsx";
 
 const KIND: Record<Ask["kind"], string> = { question: "Вопрос", permission: "Разрешение", plan: "План", form: "Форма", url: "Ссылка" };

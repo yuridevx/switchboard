@@ -30,29 +30,6 @@ export const ACTION_WORD: Record<"permission" | "plan", Record<Action, string>> 
 /** Ответ на разрешение и план: действие и причина отказа. */
 export const actionAnswer = (action: Action, message?: string): { action: Action; message?: string } => ({ action, ...(action === "deny" && message?.trim() ? { message: message.trim() } : {}) });
 
-export type Field = { key: string; title: string; type: "string" | "number" | "boolean" | "enum"; required: boolean; options?: Array<{ value: string; label: string }>; about?: string; initial: unknown };
-
-/** Поля формы сервера MCP по её схеме: строка, число, флажок, выбор. */
-export function formFields(schema: unknown): Field[] {
-  const s = (schema ?? {}) as { properties?: Record<string, Record<string, any>>; required?: string[] };
-  return Object.entries(s.properties ?? {}).map(([key, p]) => {
-    const choices: string[] | undefined = p.enum ?? p.oneOf?.map((o: { const: string }) => o.const);
-    const names: string[] | undefined = p.enumNames ?? p.oneOf?.map((o: { title?: string; const: string }) => o.title ?? o.const);
-    const type = choices ? "enum" : p.type === "boolean" ? "boolean" : p.type === "number" || p.type === "integer" ? "number" : "string";
-    return {
-      key, title: p.title ?? key, type, required: (s.required ?? []).includes(key), ...(p.description ? { about: p.description } : {}),
-      ...(choices ? { options: choices.map((value, i) => ({ value, label: names?.[i] ?? value })) } : {}),
-      initial: p.default ?? (type === "boolean" ? false : ""),
-    };
-  });
-}
-/** Заполнена ли форма: обязательные поля не пусты. */
-export const formReady = (fields: Field[], values: Record<string, unknown>): boolean => fields.every((f) => !f.required || f.type === "boolean" || (values[f.key] !== "" && values[f.key] != null));
-/** Ответ формы: пустые необязательные поля не уходят. */
-export function formAnswer(fields: Field[], values: Record<string, unknown>): { action: "accept"; content: Record<string, unknown> } {
-  return { action: "accept", content: Object.fromEntries(fields.filter((f) => f.type === "boolean" || (values[f.key] !== "" && values[f.key] != null)).map((f) => [f.key, values[f.key]])) };
-}
-
 /** Как назвать того, кто видит вопрос или ответил: своё устройство — «вы», чужое — его имя, сессия — позывной. */
 const whoWord = (addr: string, me?: string): string => {
   const tilde = addr.indexOf("~");

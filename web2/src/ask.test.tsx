@@ -76,3 +76,24 @@ test("разрешение и план — подписями договора, 
     cleanup();
   }
 });
+
+const schema = { type: "object", required: ["host", "kind"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "integer", title: "Порт", default: 587, description: "обычно 587" }, tls: { type: "boolean", title: "Шифрование" }, kind: { enum: ["smtp", "api"], enumNames: ["SMTP", "API"], title: "Вид" }, note: { type: "string", title: "Заметка" } } };
+test("форма: поля по схеме, обязательные держат кнопку; ответ — accept с заполненным, числа числами; кнопок разрешения нет", async () => {
+  await show({ kind: "form", text: "Куда слать почту?", schema }, "talk");
+  expect(buttons()).not.toContain(ACTION_WORD.permission.allow);
+  const send = screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Сервер"), { target: { value: "mail.example.com" } });
+  expect(send.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Вид"), { target: { value: "api" } });
+  fireEvent.change(screen.getByLabelText(/^Порт/), { target: { value: "25" } });
+  fireEvent.click(screen.getByLabelText("Шифрование"));
+  await press("Отправить");
+  expect(said()).toEqual([{ to: C, ask: "q1", answer: { action: "accept", content: { host: "mail.example.com", port: 25, tls: true, kind: "api" } } }]);
+});
+
+test("от формы можно отказаться, не заполняя", async () => {
+  await show({ kind: "form", text: "Куда слать почту?", schema }, "talk");
+  await press("Отказаться");
+  expect(said()).toEqual([{ to: C, ask: "q1", answer: { action: "decline" } }]);
+});

@@ -212,6 +212,9 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .option b { font-weight: 550; }
 .option span { font-size: 14px; color: var(--soft); }
 .ask > .solid { justify-self: start; }
+.ask label { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.ask label .meta { grid-column: 2; }
+.ask [type=checkbox] { justify-self: start; }
 .composer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: end; width: 100%; max-width: 780px; margin: 0 auto; padding: 10px 28px 16px; }
 .composer textarea { flex: 1 1 260px; background: var(--well); border-color: transparent; padding: 9px 13px; min-height: 42px; border-radius: 10px; }
 .composer textarea:focus { outline: 0; border-color: var(--soft); background: var(--sheet); }

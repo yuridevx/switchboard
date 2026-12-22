@@ -1,5 +1,5 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { ACTION_WORD, answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
@@ -212,13 +212,14 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
 /* ===== Вопрос ===== */
 
 function AskBox({ to, ask }: { to: string; ask: Ask }) {
-  const qs = questionsOf(ask), words = wordsOf(ask.kind) ?? ACTION_WORD.permission;
+  const qs = questionsOf(ask), words = wordsOf(ask.kind);
   const [picked, setPicked] = useState<string[][]>(() => qs.map(() => [])), [own, setOwn] = useState<string[]>(() => qs.map(() => "")), [why, setWhy] = useState("");
   const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
   const all = (p = picked) => qs.map((_, i) => [...p[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
   const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i].join(", ")])) });
   if (ask.kind === "url") return <div className="ask"><p>{ask.text}</p><div className="acts"><a className="solid" href={ask.url} target="_blank" rel="noreferrer" onClick={() => say({ action: "accept" })}>Открыть</a><button onClick={() => say({ action: "decline" })}>Не нужно</button></div></div>;
-  if (ask.kind !== "question") return (
+  if (ask.kind === "form") return <Form ask={ask} say={say} />;
+  if (words) return (
     <div className="ask">
       <Prose text={ask.text} />
       {ask.kind === "permission" && ask.input ? <pre>{str(ask.input)}</pre> : null}
@@ -244,6 +245,30 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
       ))}
       {(!single || own[0].trim()) && <button className="solid" disabled={!all().every((p) => p.length)} onClick={() => submit()}>Ответить</button>}
     </div>
+  );
+}
+
+/** Форма от сервера инструментов: поля — по её схеме, правила заполнения и ответа — из договора. */
+function Form({ ask, say }: { ask: Ask; say(answer: unknown): void }) {
+  const fields = formFields(ask.schema), [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map((f) => [f.key, f.initial])));
+  const ready = formReady(fields, values);
+  return (
+    <form className="ask" onSubmit={(e) => (e.preventDefault(), ready && say(formAnswer(fields, values)))}>
+      <Prose text={ask.text} />
+      {fields.map((f) => {
+        const put = (v: unknown) => setValues({ ...values, [f.key]: v }), v = values[f.key];
+        return (
+          <label key={f.key}>
+            <span>{f.title}</span>
+            {f.type === "boolean" ? <input type="checkbox" checked={!!v} onChange={(e) => put(e.target.checked)} />
+              : f.type === "enum" ? <select required={f.required} value={String(v)} onChange={(e) => put(e.target.value)}>{(!f.required || !v) && <option value="" />}{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+              : <input type={f.type === "number" ? "number" : "text"} step="any" required={f.required} value={String(v)} onChange={(e) => put(f.type === "number" && e.target.value ? Number(e.target.value) : e.target.value)} />}
+            {f.about && <span className="meta">{f.about}</span>}
+          </label>
+        );
+      })}
+      <div className="acts"><button className="solid" disabled={!ready}>Отправить</button><button type="button" onClick={() => say({ action: "decline" })}>Отказаться</button></div>
+    </form>
   );
 }
 const str = (v: unknown) => (typeof v === "object" && v && "command" in v ? String(v.command) : JSON.stringify(v, null, 2));
