@@ -1,93 +1,142 @@
-// История разговора текстом — вложение в первый ход харнеса, которому разговор переведён с другого харнеса.
-// чьё: дизайн «Gemini во флоте» — «история вложением: работает у любого харнеса»
+// Вид разговора текстом — тому, кто его продолжит без своей памяти о нём.
+// чьё: дизайн «Смена модели и харнеса» (принят владельцем 22 дек.), секция «При смене переходит суть и последний ход», договор — «Вид разговора»
 import { describe, expect, it } from "vitest";
-import { HISTORY_MAX, TalkRecord, transcript } from "./index.ts";
+import { GIST, ROOM, TalkRecord, transcript, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL } from "./index.ts";
 
 /** Запись разговора T: место, время и позывной — как их ставит ядро Host. */
 const rec = (seq: number, r: Record<string, unknown>): TalkRecord => ({ talk: "t-1", seq, at: seq, session: "site@laptop", ...r }) as TalkRecord;
+const PULT = "pult~yuri@example.com";
+const said = (seq: number, text: string) => rec(seq, { kind: "out", harness: "claude", parts: [{ t: "text", text }] });
+const asked = (seq: number, text: string, more = {}) => rec(seq, { kind: "in", from: PULT, text, ...more });
+const end = (seq: number, stop = "done") => rec(seq, { kind: "end", stop });
+/** Ход: сообщение человека, ответ, конец. */
+const turn = (seq: number, q: string, a: string) => [asked(seq, q), said(seq + 1, a), end(seq + 2)];
+const gist = (seq: number, text: string, stop = "done") => [rec(seq, { kind: "in", from: ".host@laptop", tag: { kind: GIST }, text: "напиши суть" }), said(seq + 1, text), end(seq + 2, stop)];
+/** Строки вида между заголовком и концом. */
+const inner = (text: string, head = VIEW_HEAD) => {
+  const lines = text.split("\n");
+  expect([lines[0], lines[1], lines.at(-2), lines.at(-1)]).toEqual([head, "", "", VIEW_TAIL]);
+  return lines.slice(2, -2);
+};
+const address = (before: number) => `дословно — session_history {"talk": "t-1", "before": ${before}, "limit": 50}. Спросят о том, чего здесь нет, — сначала прочти]`;
 
-describe("история текстом", () => {
-  it("реплика, ответ с текстом и вызовом, итог инструмента; рассуждение и записи под субагентом не идут; длинный итог обрезан с числом знаков", () => {
-    const long = "x".repeat(2500);
-    const text = transcript([
-      rec(1, { kind: "in", from: "pult~yuri@example.com", text: "Найди кодовое слово" }),
+describe("вид разговора: сводки нет", () => {
+  it("реплика, ответ с текстом и вызовом, итог инструмента; рассуждение и работа субагента не идут; обрезанный итог называет номер записи, где он целиком", () => {
+    const v = transcript([
+      asked(1, "Найди кодовое слово"),
       rec(2, { kind: "out", harness: "claude", parts: [{ t: "think", text: "ТАЙНОЕ рассуждение" }, { t: "text", text: "Ищу" }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "grep слово" } }] }),
       rec(3, { kind: "out", harness: "claude", parts: [{ t: "text", text: "СУБАГЕНТ говорит" }], under: "t1" }),
       rec(4, { kind: "tool", id: "t9", text: "СУБАГЕНТ итог", under: "t1" }),
-      rec(5, { kind: "tool", id: "t1", text: long }),
-      rec(6, { kind: "out", harness: "claude", parts: [{ t: "text", text: "Слово — ГРАНАТ" }] }),
-      rec(7, { kind: "end", stop: "done", text: "Слово — ГРАНАТ" }),
+      rec(5, { kind: "tool", id: "t1", text: "x".repeat(2500) }),
+      said(6, "Слово — ГРАНАТ"),
+      end(7),
     ]);
-    const lines = text.split("\n");
-    expect(lines).toContain("[pult~yuri@example.com] Найди кодовое слово");
-    expect(lines).toContain("[модель] Ищу");
-    expect(lines).toContain(`[вызов Bash · t1] ${JSON.stringify({ command: "grep слово" })}`);
-    expect(lines).toContain(`[итог t1] ${"x".repeat(2000)}… [обрезано, всего 2500 знаков]`);
-    expect(lines).toContain("[модель] Слово — ГРАНАТ");
-    // порядок — как в разговоре
-    expect(lines.indexOf("[модель] Ищу")).toBeLessThan(lines.indexOf("[модель] Слово — ГРАНАТ"));
-    expect(text).not.toContain("ТАЙНОЕ");
-    expect(text).not.toContain("СУБАГЕНТ");
-    expect(text).not.toContain("x".repeat(2001));
+    expect(inner(v.text)).toEqual([
+      `[${PULT}] Найди кодовое слово`,
+      "[ты] Ищу",
+      `[вызов Bash · t1] ${JSON.stringify({ command: "grep слово" })}`,
+      `[итог t1] ${"x".repeat(2000)}… [обрезано, всего 2500 знаков; целиком — запись 5]`,
+      "[ты] Слово — ГРАНАТ",
+    ]);
+    expect([v.records, v.of]).toEqual([4, 4]);
   });
 
-  it("разговор сжимали — текст начинается со сводки последнего сжатия; записей до неё и прежней сводки нет", () => {
-    const text = transcript([
-      rec(1, { kind: "in", from: "pult~yuri@example.com", text: "СТАРОЕ поручение" }),
-      rec(2, { kind: "out", harness: "claude", parts: [{ t: "text", text: "СТАРЫЙ ответ" }] }),
-      rec(3, { kind: "mark", what: "compact", text: "ПЕРВАЯ сводка" }),
-      rec(4, { kind: "in", from: "pult~yuri@example.com", text: "СРЕДНЕЕ поручение" }),
-      rec(5, { kind: "mark", what: "compact", text: "вторая сводка: слово ГРАНАТ", size: 1000 }),
-      rec(6, { kind: "in", from: "pult~yuri@example.com", text: "новое поручение" }),
-      rec(7, { kind: "out", harness: "claude", parts: [{ t: "text", text: "новый ответ" }] }),
+  // чьё: находка «После смены харнеса модель не знает о файлах и картинках разговора», опыт дев-флота 22 дек.
+  it("файл сообщения назван путём от папки сессии; файла на машине нет — так и сказано; запись без пути — именем; картинка в итоге названа", () => {
+    const files = [{ name: "shot.png", path: "uploads/shot.png" }, { name: "план.pdf", path: "uploads/план-2.pdf" }, { name: "старый.txt" }];
+    const v = transcript([asked(1, "Посмотри", { files }), rec(2, { kind: "tool", id: "t1", text: "Read shot.png", pics: [{ name: "p.png" }] })], ROOM, (path) => path === "uploads/shot.png");
+    expect(inner(v.text)).toEqual([
+      `[${PULT}] Посмотри`, "[приложено: uploads/shot.png]", "[приложено: план.pdf — на этой машине файла нет]", "[приложено: старый.txt]",
+      "[итог t1] Read shot.png", "[в итоге была картинка]",
     ]);
-    expect(text.startsWith("[сводка сжатого разговора] вторая сводка: слово ГРАНАТ")).toBe(true);
-    expect(text).toContain("[pult~yuri@example.com] новое поручение");
-    expect(text).toContain("[модель] новый ответ");
-    for (const gone of ["СТАРОЕ", "СТАРЫЙ", "ПЕРВАЯ", "СРЕДНЕЕ"]) expect(text).not.toContain(gone);
   });
 
   // чьё: дизайн «Договор: три формы», блок 3 — пересказ называет отказ человека; сбой инструмента остаётся «ошибкой»
   it("отказ человека — «отклонено человеком» с его причиной; сбой инструмента — «ошибка»", () => {
-    const lines = transcript([
+    const v = transcript([
       rec(1, { kind: "tool", id: "t1", text: "The user doesn't want to proceed with this tool use. Reason: не надо", error: true, denied: true, why: "не надо" }),
       rec(2, { kind: "tool", id: "t2", text: "User rejected", error: true, denied: true }),
       rec(3, { kind: "tool", id: "t3", text: "exit 1", error: true }),
-    ]).split("\n");
-    expect(lines).toEqual([
+    ]);
+    expect(inner(v.text)).toEqual([
       "[итог t1 · отклонено человеком: не надо] The user doesn't want to proceed with this tool use. Reason: не надо",
       "[итог t2 · отклонено человеком] User rejected",
       "[итог t3 · ошибка] exit 1",
     ]);
   });
 
-  // чьё: факт 16 дек., прод — первый ход переведённой на Codex сессии: «Input exceeds the maximum length of 1048576 characters»
-  it("разговор длиннее предела вложения: остаётся его конец по границе записи, первой строкой — что начала нет", () => {
-    const records = Array.from({ length: 400 }, (_, i) => rec(i + 1, { kind: "in", text: `слово-${i + 1} ${"я".repeat(1990)}` }));
-    const text = transcript(records);
-    const lines = text.split("\n");
-    // чьё: совет о сборке 108, находка 1 — строка о пропущенном начале входит в предел
-    expect(text.length).toBeLessThanOrEqual(HISTORY_MAX);
-    expect(lines[0]).toMatch(/^\[начало разговора не вошло: записей — \d+; ниже — его конец\]$/);
-    // последняя запись на месте, каждая оставшаяся — целиком и подряд
-    expect(lines.at(-1)!.startsWith("[человек] слово-400 ")).toBe(true);
-    const kept = lines.slice(1).map((l) => Number(/слово-(\d+)/.exec(l)![1]));
-    expect(kept).toEqual(Array.from({ length: kept.length }, (_, i) => 400 - kept.length + 1 + i));
-    expect(kept.length).toBeGreaterThan(100);
-    expect(lines[0]).toBe(`[начало разговора не вошло: записей — ${400 - kept.length}; ниже — его конец]`);
-    // одна запись длиннее предела: остаётся её конец, строка называет пропущенные записи и что последняя обрезана
-    const one = transcript([rec(1, { kind: "in", text: "первая" }), rec(2, { kind: "in", text: `${"я".repeat(HISTORY_MAX)} КОНЕЦ` })]);
-    expect([one.length <= HISTORY_MAX, one.split("\n")[0], one.endsWith(" КОНЕЦ")]).toEqual([true, "[начало разговора не вошло: записей — 1; последняя обрезана с начала]", true]);
-    // разговор ровно в предел идёт целиком: счёт — как у склейки строк
-    const exact = [rec(1, { kind: "in", text: "а" }), rec(2, { kind: "in", text: "б" })];
-    expect(transcript(exact, transcript(exact, 1000).length)).toBe(transcript(exact, 1000));
-    // короткий разговор идёт целиком, без строки о начале
-    expect(transcript(records.slice(0, 3)).split("\n")).toHaveLength(3);
+  it("длиннее места: первая просьба и ответ на неё, строка с адресом пропущенного, конец по границе записи — всё в пределе; места не названо — предел ROOM", () => {
+    const records = Array.from({ length: 200 }, (_, i) => turn(i * 3 + 1, `просьба-${i + 1} ${"я".repeat(990)}`, `ответ-${i + 1} ${"о".repeat(990)}`)).flat();
+    const v = transcript(records, 50_000), lines = inner(v.text);
+    expect(v.text.length).toBeLessThanOrEqual(50_000);
+    expect(lines.slice(0, 2).map((l) => l.split(" ").slice(0, 2).join(" "))).toEqual([`[${PULT}] просьба-1`, "[ты] ответ-1"]);
+    const tail = lines.slice(3), missed = 400 - 2 - tail.length;
+    const at = records.findIndex((r) => r.kind === "in" ? tail[0]!.endsWith(r.text) : r.kind === "out" && r.parts.some((p) => p.t === "text" && tail[0] === `[ты] ${p.text}`));
+    expect(lines[2]).toBe(`[пропущено записей: ${missed}; ${address(records[at]!.seq)}`);
+    expect(tail.at(-1)!.startsWith("[ты] ответ-200 ")).toBe(true);
+    expect([v.records, v.of, tail.length > 30]).toEqual([2 + tail.length, 400, true]);
+    const own = transcript(records).text.length;
+    expect(own).toBeLessThanOrEqual(ROOM);
+    expect(own).toBeGreaterThan(ROOM * 0.9);
   });
 
-  // чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error
-  it("запись результата с denied без error схему договора не проходит; с error — проходит и несёт причину", () => {
-    expect(TalkRecord.safeParse(rec(1, { kind: "tool", id: "t1", text: "ok", denied: true })).success).toBe(false);
-    expect(TalkRecord.parse(rec(1, { kind: "tool", id: "t1", text: "нет", error: true, denied: true, why: "не надо" }))).toMatchObject({ denied: true, why: "не надо" });
+  it("одна запись длиннее места — её конец; короткий разговор идёт целиком, пустой — ничем", () => {
+    const one = transcript([asked(1, "первая"), asked(2, `${"я".repeat(5000)} КОНЕЦ`)], 2000);
+    expect(one.text.length).toBeLessThanOrEqual(2000);
+    expect(inner(one.text).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
+    expect(transcript([])).toEqual({ text: "", records: 0, of: 0 });
+    expect(transcript([rec(1, { kind: "mark", what: "clear" })]).text).toBe("");
   });
+});
+
+describe("вид разговора: сводка и последний ход", () => {
+  const long = [...turn(1, "СТАРОЕ поручение", "СТАРЫЙ ответ"), ...turn(4, "Почини меню", "Меню готово")];
+
+  // чьё: слово владельца 22 дек. — «надо сжимать и передавать суть разговора»; эталон 5 договора
+  it("суть прежней модели, адрес пропущенного и последний ход дословно; просьбы о сути и записей до последнего хода нет", () => {
+    const v = transcript([...long, ...gist(7, "Человек чинит сайт. Правило: без «!»")]);
+    expect(inner(v.text, VIEW_BRIEF)).toEqual([`[это суть; ${address(4)}`, "Человек чинит сайт. Правило: без «!»", "", `[${PULT}] Почини меню`, "[ты] Меню готово"]);
+    expect([v.records, v.of]).toEqual([2, 4]);
+  });
+
+  it("сжатие разговора — та же форма; свежее то, что позже: суть после сжатия вместо его сводки и наоборот; записи после сводки идут все", () => {
+    const pressed = rec(7, { kind: "mark", what: "compact", text: "сводка сжатия" });
+    expect(inner(transcript([...long, pressed, ...turn(8, "Дальше", "Сделано")]).text, VIEW_BRIEF)).toEqual([`[это суть; ${address(8)}`, "сводка сжатия", "", `[${PULT}] Дальше`, "[ты] Сделано"]);
+    expect(transcript([...long, pressed, ...gist(8, "СУТЬ")]).text).toContain("\nСУТЬ\n");
+    expect(transcript([...long, pressed, ...gist(8, "СУТЬ")]).text).not.toContain("сводка сжатия");
+    const later = transcript([...long, ...gist(7, "СУТЬ"), ...turn(10, "Подвал", "Готов"), rec(13, { kind: "mark", what: "compact", text: "сводка сжатия" }), ...turn(14, "Шапка", "Готова")]).text;
+    expect(later).toContain("\nсводка сжатия\n");
+    for (const gone of ["СУТЬ", "Подвал"]) expect(later).not.toContain(gone);
+    // смена не состоялась, разговор пошёл дальше: после сути — все ходы, а не один последний
+    expect(inner(transcript([...long, ...gist(7, "СУТЬ"), ...turn(10, "Подвал", "Готов"), ...turn(13, "Шапка", "Готова")]).text, VIEW_BRIEF).slice(3)).toEqual([`[${PULT}] Подвал`, "[ты] Готов", `[${PULT}] Шапка`, "[ты] Готова"]);
+  });
+
+  // чьё: договор, эталон 5а — «ход gist кончился лимитом: вид с прежней сводки либо с начала»
+  it("ход о сути прерван или кончился сбоем — его половина за суть не идёт: прежняя сводка либо весь разговор; просьбы о сути в нём нет", () => {
+    for (const stop of ["error", "interrupted", "refused"]) {
+      expect(inner(transcript([...long, ...gist(7, "ПОЛОВИНА", stop)]).text)).toEqual([`[${PULT}] СТАРОЕ поручение`, "[ты] СТАРЫЙ ответ", `[${PULT}] Почини меню`, "[ты] Меню готово"]);
+      expect(transcript([...long, rec(7, { kind: "mark", what: "compact", text: "сводка сжатия" }), ...gist(8, "ПОЛОВИНА", stop)]).text).toContain("\nсводка сжатия\n");
+    }
+  });
+
+  // чьё: код — у работника роли ходы начинает побудка службы, а сообщение приходит и посреди хода
+  it("последний ход — от первого его входящего, кто бы его ни прислал: побудка роли, сообщение посреди хода; ход, на который не ответили, идёт следом", () => {
+    const v = transcript([...long, rec(7, { kind: "in", from: ".workshop", tag: { kind: "wake" }, text: "новое на доске" }), said(8, "Беру"), asked(9, "И проверь подвал"), said(10, "Проверила"), end(11), ...gist(12, "СУТЬ"), asked(15, "Без ответа")]);
+    expect(inner(v.text, VIEW_BRIEF).slice(3)).toEqual(["[.workshop] новое на доске", "[ты] Беру", `[${PULT}] И проверь подвал`, "[ты] Проверила", `[${PULT}] Без ответа`]);
+  });
+
+  it("последний ход длиннее места: просьба, строка с адресом и конец хода — вместе с сутью в пределе", () => {
+    const work = Array.from({ length: 300 }, (_, i) => said(8 + i, `шаг-${i + 1} ${"о".repeat(200)}`));
+    const v = transcript([...long, asked(7, "Большая задача"), ...work, end(308), ...gist(309, "СУТЬ")], 20_000), lines = inner(v.text, VIEW_BRIEF);
+    expect(v.text.length).toBeLessThanOrEqual(20_000);
+    expect(lines.slice(1, 4)).toEqual(["СУТЬ", "", `[${PULT}] Большая задача`]);
+    expect(lines.find((l) => l.startsWith("[пропущено записей: "))).toBeTruthy();
+    expect(lines.at(-1)!.startsWith("[ты] шаг-300 ")).toBe(true);
+  });
+});
+
+// чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error
+it("запись результата с denied без error схему договора не проходит; с error — проходит и несёт причину", () => {
+  expect(TalkRecord.safeParse(rec(1, { kind: "tool", id: "t1", text: "ok", denied: true })).success).toBe(false);
+  expect(TalkRecord.parse(rec(1, { kind: "tool", id: "t1", text: "нет", error: true, denied: true, why: "не надо" }))).toMatchObject({ denied: true, why: "не надо" });
 });

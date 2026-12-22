@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn } from "@sb/protocol";
+import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { clientPath } from "../../core/paths.ts";
 import { fileHash, refuse, sha256, storeInto, storePut } from "./store.ts";
@@ -21,8 +21,9 @@ const GIT_MS = 5000;
 export type FilesApi = {
   /** Содержимое — в хранилище, если его там ещё нет. */
   put(name: string, body: Buffer, signal: AbortSignal): Promise<FileIn>;
-  /** Файлы сообщения — в папку сессии: скачать, сверить хэш, поставить в uploads/. Ответ — текст сообщения со строкой уведомления о них. */
-  attach(s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<string>;
+  /** Файлы сообщения — в папку сессии: скачать, сверить хэш, поставить в uploads/. Ответ — текст сообщения со строкой уведомления о них и сами
+   *  файлы с местом каждого от папки сессии. */
+  attach(s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<{ text: string; files: FileNote[] }>;
   /** Содержимое из хранилища по хэшу — в файл на диске: скачать, сверить хэш, поставить на место целым. */
   take(hash: string, file: string, signal: AbortSignal): Promise<void>;
 };
@@ -141,11 +142,11 @@ export function make(): Module {
     }
   }
 
-  const attach = (s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<string> => limited(signal, (within) => attachWithin(s, text, files, within));
+  const attach = (s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<{ text: string; files: FileNote[] }> => limited(signal, (within) => attachWithin(s, text, files, within));
 
-  async function attachWithin(s: SessionApi, text: string, files: FileIn[], within: AbortSignal): Promise<string> {
+  async function attachWithin(s: SessionApi, text: string, files: FileIn[], within: AbortSignal): Promise<{ text: string; files: FileNote[] }> {
     const dir = join(s.info.cwd, UPLOADS);
-    const lines: string[] = [];
+    const lines: string[] = [], placed: FileNote[] = [];
     for (const f of files) {
       const t0 = host.clock.now();
       const free = () => {
@@ -158,8 +159,9 @@ export function make(): Module {
       const path = relative(s.info.cwd, file).split(sep).join("/");
       host.log.info("file_upload", { callsign: s.callsign, name: path, hash: f.hash, size: f.size, ms: host.clock.now() - t0, ...(have ? { why: "то же содержимое уже в папке" } : {}) });
       lines.push(`- ${path} · ${f.size} байт · sha256 ${f.hash}`);
+      placed.push({ ...f, path });
     }
-    return `${text ? `${text}\n\n` : ""}${NOTE}\n${lines.join("\n")}`;
+    return { text: `${text ? `${text}\n\n` : ""}${NOTE}\n${lines.join("\n")}`, files: placed };
   }
 
   /** Файлы папки сайта по алфавиту путей: путь через «/» от папки. Имена с точки и node_modules в сайт не идут — в такие папки обход и не заходит.

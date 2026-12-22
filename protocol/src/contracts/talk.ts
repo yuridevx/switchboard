@@ -15,8 +15,9 @@ export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
 export type Voice = z.infer<typeof Voice>;
-/** Файл при сообщении: имя, хэш содержимого в хранилище флота и размер. */
-export const FileNote = z.object({ name: z.string(), hash: z.string().optional(), size: z.number().optional() });
+/** Файл при сообщении: имя, хэш содержимого в хранилище флота и размер. path — место файла от папки сессии: его ставит машина, приняв файл, —
+ *  из имени оно не выводится, занятое имя получает номер. */
+export const FileNote = z.object({ name: z.string(), hash: z.string().optional(), size: z.number().optional(), path: z.string().optional() });
 export type FileNote = z.infer<typeof FileNote>;
 
 /** Род действия инструмента — общий для харнесов: по нему страница выбирает карточку, а модуль называет, что запретить.

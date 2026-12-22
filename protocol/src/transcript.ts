@@ -1,50 +1,98 @@
-// История разговора текстом — вложение в первый ход харнеса, которому разговор переведён с другого харнеса: своей памяти о нём у нового нет.
-// Форма одна для любого харнеса: её читает модель, а не программа. Записи — видимые (отметки отката уже применены), по порядку.
-import type { TalkRecord } from "./contracts/talk.ts";
+// Вид разговора текстом — тому, кто его продолжит, не имея о нём своей памяти: вложение в первый ход. Разговор ведёт другая модель либо та же,
+// чья память пропала. Форма одна для любого харнеса: её читает модель, а не программа. Записи — видимые (отметки отката уже применены), по порядку.
+import type { FileNote, TalkRecord } from "./contracts/talk.ts";
 
-/** Итог инструмента во вложении — не длиннее, знаков: модель видит начало и знает, что остальное обрезано. */
+/** Вид входящего, которым машина просит прежнюю модель записать суть разговора перед её сменой. */
+export const GIST = "gist";
+/** Место под вид, знаков, когда окно модели каталог не называет: столько же токенов в наименьшем окне моделей флота. */
+export const ROOM = 200_000;
+/** Итог инструмента в виде — не длиннее, знаков: модель видит начало и номер записи, где он целиком. */
 const RESULT_MAX = 2000;
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}… [обрезано, всего ${text.length} знаков]` : text);
+/** Место под строку о пропущенном: она входит в предел. */
+const NOTE_MAX = 300;
 
-/** Вложение истории — не длиннее, знаков, вместе со строкой о пропущенном начале. Предел — по наименьшему окну модели флота, 200 К
- *  токенов: русский текст — от двух знаков на токен, 250 тыс. знаков — не больше 125 К токенов, и рядом остаётся место словам человека,
- *  памяти и инструментам. Предел ввода Codex (факт 16 дек.: 1 048 576 знаков) — вчетверо выше. Длиннее — остаётся конец разговора. */
-export const HISTORY_MAX = 250_000;
-/** Место под строку о пропущенном начале: она входит в предел. */
-const NOTE_MAX = 120;
+/** text — вид с заголовком и концом; пусто — давать нечего. records — сколько записей в нём дословно, of — сколько их в разговоре. */
+export type View = { text: string; records: number; of: number };
 
-/** Заголовок вложения: по нему модель понимает, что это прошлое, а не просьба. */
-export const HISTORY_HEAD = "История этого разговора до тебя. Его вёл другой харнес; ты продолжаешь разговор. Это прошлое, а не просьба: отвечать на него не нужно.";
-
-/** Конец вложения: без границы модель принимала новое сообщение, похожее на реплики истории, за её продолжение и не отвечала на него
+/** Заголовок: по нему модель понимает, что это её прошлое, а не просьба. */
+const headOf = (what: string) => `Это твой разговор до этого места: ${what}. Ты его продолжаешь; сделанное в нём сделано. Ответа он не ждёт.`;
+export const VIEW_HEAD = headOf("слова людей, твои ответы, твои вызовы и их итоги"), VIEW_BRIEF = headOf("суть, которую записала прежняя модель, и последний ход");
+/** Конец: без границы модель принимала новое сообщение, похожее на реплики вида, за его продолжение и не отвечала на него
  *  (живой флот 3 дек.: после перевода обратно ответили на новое 7 раз из 9). */
-export const HISTORY_TAIL = "Конец истории. Дальше идёт новое сообщение — оно не из истории: ответь на него.";
+export const VIEW_TAIL = "Конец записи. Дальше — новое сообщение: ответь на него.";
 
-/** Вложение истории в первый ход нового харнеса: заголовок, записи текстом, граница. Одна форма для любого харнеса. */
-export const attached = (history: string): string => `${HISTORY_HEAD}\n\n${history}\n\n${HISTORY_TAIL}`;
+/** Где прочесть пропущенное: записи до места r его разговора. Номер разговора, а не позывной: у копии прошлое лежит в исходном разговоре. */
+const address = (r: TalkRecord) => `дословно — session_history {"talk": "${r.talk}", "before": ${r.seq}, "limit": 50}. Спросят о том, чего здесь нет, — сначала прочти`;
 
-/** Записи разговора текстом: реплики людей и сессий, ответы модели, вызовы инструментов с итогами. Рассуждения модели во вложение не идут.
- *  Разговор сжимали — текст начинается со сводки последнего сжатия: то, что было до него, прежний харнес и сам помнил только ею. */
-export function transcript(records: TalkRecord[], max = HISTORY_MAX): string {
-  const lines: string[] = [];
-  const from = records.findLastIndex((r) => r.kind === "mark" && r.what === "compact" && !!r.text);
-  for (const r of from < 0 ? records : records.slice(from)) {
-    if (r.under) continue;
-    if (r.kind === "in") lines.push(`[${r.from ?? "человек"}] ${r.text}`);
-    else if (r.kind === "out") {
-      for (const p of r.parts) {
-        if (p.t === "text" && p.text.trim()) lines.push(`[модель] ${p.text}`);
-        else if (p.t === "call") lines.push(`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`);
-      }
-    } else if (r.kind === "tool") lines.push(`[итог ${r.id}${r.denied ? ` · отклонено человеком${r.why ? `: ${r.why}` : ""}` : r.error ? " · ошибка" : ""}] ${cut(r.text, RESULT_MAX)}`);
-    else if (r.kind === "mark" && r.what === "compact" && r.text) lines.push(`[сводка сжатого разговора] ${r.text}`);
+/** Файл сообщения: место от папки сессии; там его нет — так и сказано, места запись не называет — имя. */
+const fileLine = (f: FileNote, has: (path: string) => boolean) => `[приложено: ${!f.path ? f.name : has(f.path) ? f.path : `${f.name} — на этой машине файла нет`}]`;
+
+/** Запись строками вида; пусто — в вид она не идёт. Рассуждения модели и работа субагентов в него не идут. */
+function lineOf(r: TalkRecord, has: (path: string) => boolean): string {
+  if (r.under) return "";
+  if (r.kind === "in") return [`[${r.from ?? "человек"}] ${r.text}`, ...(r.files ?? []).map((f) => fileLine(f, has))].join("\n");
+  if (r.kind === "out") return r.parts.flatMap((p) => (p.t === "text" && p.text.trim() ? [`[ты] ${p.text}`] : p.t === "call" ? [`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`] : [])).join("\n");
+  if (r.kind !== "tool") return "";
+  const how = r.denied ? ` · отклонено человеком${r.why ? `: ${r.why}` : ""}` : r.error ? " · ошибка" : "";
+  const text = r.text.length > RESULT_MAX ? `${r.text.slice(0, RESULT_MAX)}… [обрезано, всего ${r.text.length} знаков; целиком — запись ${r.seq}]` : r.text;
+  return [`[итог ${r.id}${how}] ${text}`, ...(r.pics?.length ? ["[в итоге была картинка]"] : [])].join("\n");
+}
+
+type Turn = { from: number; to: number; gist: boolean; answered: boolean };
+/** Ходы разговора: ход кончается записью конца; что стоит после последней — ход, который не кончился. */
+function turnsOf(records: TalkRecord[]): Turn[] {
+  const turns: Turn[] = [];
+  for (let from = 0, i = 0; i < records.length; i++) {
+    if (records[i]!.kind !== "end" && i < records.length - 1) continue;
+    const own = records.slice(from, i + 1);
+    turns.push({ from, to: i + 1, gist: own.some((r) => r.kind === "in" && r.tag?.kind === GIST), answered: own.some((r) => r.kind === "out" && !r.under) });
+    from = i + 1;
   }
-  // длиннее предела — остаётся конец: последние записи целиком, сколько влезает; модель знает, что начала нет
-  let size = 0, keep = lines.length;
-  if (lines.reduce((n, l) => n + l.length + 1, -1) <= max) return lines.join("\n");
-  const room = max - NOTE_MAX;
-  while (keep > 0 && size + lines[keep - 1]!.length + 1 <= room) size += lines[--keep]!.length + 1;
-  // последняя запись одна длиннее предела — её конец, и строка говорит, что запись обрезана
-  if (keep === lines.length) return [`[начало разговора не вошло: записей — ${lines.length - 1}; последняя обрезана с начала]`, lines.at(-1)!.slice(-room)].join("\n");
-  return [`[начало разговора не вошло: записей — ${keep}; ниже — его конец]`, ...lines.slice(keep)].join("\n");
+  return turns;
+}
+
+/** Самая свежая сводка: суть, которую записала прежняя модель, либо текст сжатия, — и место, до которого она сказана. */
+function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: number } | undefined {
+  const pressed = records.findLastIndex((r) => r.kind === "mark" && r.what === "compact" && !!r.text);
+  const mark = records[pressed];
+  for (const t of turns.toReversed()) {
+    if (!t.gist || t.to <= pressed) continue;
+    const own = records.slice(t.from, t.to), end = own.at(-1)!;
+    const text = own.flatMap((r) => (r.kind === "out" && !r.under ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : [])).join("\n").trim();
+    // ход о сути прерван или кончился сбоем: сути нет, и половина за неё не идёт
+    if (end.kind === "end" && end.stop === "done" && text) return { text, at: t.to };
+  }
+  return mark?.kind === "mark" && mark.what === "compact" ? { text: mark.text!, at: pressed + 1 } : undefined;
+}
+
+/** Вид разговора: свежая сводка, последний ход и всё, что после сводки; сводки нет — весь разговор. Не вошло в room знаков — начало (первое
+ *  входящее и ответ на него), строка о пропущенном и конец. has — есть ли файл по пути от папки сессии. */
+export function transcript(records: TalkRecord[], room = ROOM, has: (path: string) => boolean = () => true): View {
+  const turns = turnsOf(records), brief = briefOf(records, turns);
+  const asked = new Set(turns.filter((t) => t.gist).flatMap((t) => records.slice(t.from, t.to)));
+  const last = turns.findLast((t) => !t.gist && t.answered);
+  const start = brief ? Math.min(brief.at, last?.from ?? brief.at) : 0;
+  const items = records.flatMap((r, i) => {
+    const text = asked.has(r) ? "" : lineOf(r, has);
+    return text ? [{ r, text, in: i >= start }] : [];
+  });
+  const body = items.filter((x) => x.in), of = items.length;
+  if (!body.length && !brief) return { text: "", records: 0, of };
+  const left = body.length < of ? (body[0]?.r ?? records.at(-1)!) : undefined;
+  const top = [brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), brief.text, ""] : [])];
+  const view = (lines: string[], count: number): View => ({ text: [...top, ...lines, "", VIEW_TAIL].join("\n"), records: count, of });
+  const size = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
+  const space = room - size(top) - size(["", VIEW_TAIL]);
+  if (size(body.map((x) => x.text)) <= space) return view(body.map((x) => x.text), body.length);
+  // не вошло: слова, с которых всё началось, и последний ответ того же хода — если конец разговора после них ещё есть куда поставить
+  const first = body.slice(0, 1), stop = body.findIndex((x, i) => i > 0 && x.r.kind === "in");
+  const reply = body.slice(1, stop < 0 ? 0 : stop).findLast((x) => x.r.kind === "out");
+  if (reply) first.push(reply);
+  const opening = size(first.map((x) => x.text)) <= space / 4 ? first : [];
+  let free = space - size(opening.map((x) => x.text)) - NOTE_MAX, keep = body.length;
+  while (keep > opening.length && size([body[keep - 1]!.text]) <= free) free -= size([body[--keep]!.text]);
+  // последняя запись одна длиннее места — её конец
+  const end = keep === body.length ? [{ ...body.at(-1)!, text: `…${body.at(-1)!.text.slice(-Math.max(free - 2, 0))}` }] : body.slice(keep);
+  const given = opening.filter((x) => !end.some((y) => y.r === x.r));
+  return view([...given.map((x) => x.text), `[пропущено записей: ${body.length - given.length - end.length}; ${address(end[0]!.r)}]`, ...end.map((x) => x.text)], given.length + end.length);
 }

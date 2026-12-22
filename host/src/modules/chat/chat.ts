@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -90,7 +90,7 @@ export function make(): Module {
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; body?: string; files?: FileIn[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
@@ -100,8 +100,9 @@ export function make(): Module {
     return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
-  /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них. */
-  function placed(s: SessionApi, text: string, files: FileIn[], ctx: Ctx): Promise<string> {
+  /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них и файлы с местом
+   *  каждого в папке: в запись разговора они идут с ним. */
+  function placed(s: SessionApi, text: string, files: FileIn[], ctx: Ctx): Promise<{ text: string; files: FileNote[] }> {
     const api = host.module<FilesApi>("host-files");
     if (!api) throw new Refusal("no_files", "модуля файлов нет в этом Host");
     return api.attach(s, text, files, ctx.signal);
@@ -109,7 +110,7 @@ export function make(): Module {
 
   /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
-  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileIn[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
+  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
     return { queued: waits, uuid };
@@ -287,15 +288,15 @@ export function make(): Module {
         if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
-        const body = attached?.length ? await placed(s, text, attached, ctx) : text;
+        const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
         // от сессии или службы — тегом: вид ставит эта машина — отправитель родитель сессии, значит задача; у инструмента поля вида нет
-        if (!isHuman(from)) return accept(s, from, s.spec.parent === from ? "task" : "message", text, { priority, body, files: attached });
+        if (!isHuman(from)) return accept(s, from, s.spec.parent === from ? "task" : "message", text, { priority, body, files });
         const person = personOf(from)!;
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
         merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
         // сказано голосом — тегом: сессия знает, что ответ слушают; молчание до первого слова ответа уйдёт строкой журнала
-        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, randomUUID(), priority, { ...(attached?.length ? { files: attached } : {}), ...(voice ? { voice } : {}) });
+        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
         if (voice) voiced.set(to, { id: r.uuid, at: host.clock.now(), cut: priority === "now" });
         s.sync();
         return r;
