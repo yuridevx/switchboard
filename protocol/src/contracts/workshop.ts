@@ -136,6 +136,12 @@ export function prOf(link: string): string | undefined {
   const m = /^([A-Za-z0-9-]+\/[\w.-]+)#([1-9]\d*)$/.exec(link) ?? /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/.exec(link);
   return m ? `${m[1]}#${m[2]}` : undefined;
 }
+/** Ссылка тикета: вид того, на что она указывает, и его имя — полное имя запроса на слияние, имя числа книги или проверки, метка события;
+ *  остальное — номер тикета, как записан. Ожидание в ответе чтения — та же ссылка, у проверки за именем стоит её последний ответ. */
+export function linkOf(link: string): { kind: "pr" | "number" | "check" | "wait" | "ticket"; name: string } {
+  const pr = prOf(link), m = /^(number|check|wait):(.*)$/s.exec(link);
+  return pr ? { kind: "pr", name: pr } : m ? { kind: m[1] as "number" | "check" | "wait", name: m[2]! } : { kind: "ticket", name: link };
+}
 
 /* ===== Тикет ===== */
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Stand } from "../../test/stand.ts";
 import { appliedShop, REPO, ROLE } from "../../test/workshop.ts";
 import { records } from "../records.ts";
-import { list as timers } from "./clock/contract.ts";
+import { list as timers } from "./clock/clock.ts";
 import { placePage, published } from "./sites/contract.ts";
 
 const YURI = "~yuri@example.com";
