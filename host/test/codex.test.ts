@@ -147,9 +147,40 @@ describe("движок Codex", () => {
     });
     expect(got[2]).toMatchObject({ kind: "tool", id: "c1", text: "1\n" });
     // вход — без прочитанного из кэша: его Codex считает внутри входа
-    expect(got[3]!.kind === "out" && [got[3]!.parts, got[3]!.usage]).toEqual([[], { in: 60, out: 20, cached: 40 }]);
+    expect(got[3]!.kind === "out" && [got[3]!.parts, got[3]!.usage]).toEqual([[], { in: 60, out: 20, cached: 40, think: 0 }]);
     expect(got[4]).toMatchObject({ kind: "out", parts: [{ t: "text", text: "сделано" }], usage: { in: 130, out: 5 } });
     expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+  });
+
+  // чьё: слово владельца 16 дек. — «Число делай»; закреплено: число рассуждения — часть выхода. Факт — живой ход того же дня: 6 из 149
+  it("число рассуждения — в счёте ответа, выход прежний", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("раз", 1);
+    await cx.settle();
+    cx.say("готово");
+    cx.usage({ inputTokens: 100, outputTokens: 40, reasoningOutputTokens: 25 });
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    expect(st!.talk().find((r) => r.kind === "out")).toMatchObject({ usage: { in: 100, out: 40, think: 25 } });
+  });
+
+  // чьё: слово владельца 22 дек. — «Да число и сам контент в истории»; без просьбы Codex пересказа не отдаёт (0 из 18 805 ответов за сутки)
+  it("каждый ход просит пересказ рассуждения — он встаёт в запись ответа", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    for (const n of [1, 2]) {
+      await say(`ход ${n}`, n);
+      await cx.settle();
+      cx.think(`мысль ${n}`);
+      cx.say("готово");
+      cx.usage({ inputTokens: 100, outputTokens: 40 });
+      cx.end();
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n, "ход кончился");
+    }
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? [r.parts[0]] : []))).toEqual([{ t: "think", text: "мысль 1" }, { t: "think", text: "мысль 2" }]);
   });
 
   // чьё: дизайн «Паритет харнесов», решение 8 — ввод посреди хода запросом turn/steer; факт пробы 15 дек. — текст доходит модели вторым запросом
