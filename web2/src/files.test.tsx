@@ -79,6 +79,27 @@ test("слово, сказанное следом, не обгоняет то, �
   expect(wire.asked("message").map((f) => [f.text, f.files?.length])).toEqual([["", 1], ["вот здесь криво", undefined]]);
 });
 
+test("остановленная сессия не запустилась — слово и файлы остаются в поле; запустилась — ушли, и поле чисто", async () => {
+  wire.picture({ state: "stopped" });
+  wire.state.on["session.start"] = () => { throw { error: "no_account" }; };
+  await act(async () => void render(<TalkPage callsign={C} />));
+  const box = () => screen.getByLabelText<HTMLTextAreaElement>("Написать и запустить"), clips = () => screen.queryAllByLabelText("Убрать image.png").length;
+  fireEvent.change(box(), { target: { value: "вот здесь криво" } });
+  await act(async () => void fireEvent.paste(box(), { clipboardData: { files: [hello()] } }));
+  await press("Отправить");
+  expect([box().value, clips(), wire.asked("message").length]).toEqual(["вот здесь криво", 1, 0]);
+
+  // запуск идёт: второе нажатие не запускает и не отправляет второй раз
+  let up = (_: unknown) => {};
+  wire.state.on["session.start"] = () => new Promise((r) => (up = r));
+  await press("Отправить");
+  await act(async () => void fireEvent.submit(box().form!));
+  await act(async () => up({}));
+  await asked(1);
+  expect([box().value, clips(), wire.asked("session.start").length]).toEqual(["", 0, 2]);
+  expect(wire.asked("message")[0]).toMatchObject({ text: "вот здесь криво", files: [{ hash: HELLO }] });
+});
+
 test("содержимое берётся один раз; не взялось — следующий читатель спросит снова", async () => {
   const hash = "a".repeat(64);
   storage = () => new Response("", { status: 404 });
