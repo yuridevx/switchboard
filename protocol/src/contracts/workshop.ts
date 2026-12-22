@@ -155,12 +155,15 @@ export type WsLine = z.infer<typeof WsLine>;
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), round: z.number().optional(),
+  /** root — на ком кончается цепочка ожиданий тикета: номер тикета-корня; behind — сколько тикетов ждут этого, прямо или по цепочке; stands — с какого часа корень
+   *  стоит дольше своего предела; till — час, до которого тикет ждёт; or — что будет без ответа человека к этому часу */
+  root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), till: z.number().optional(), or: z.string().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание — «ждёт» (wait), взят он или нет; иначе взят —
  *  «в работе» (work); иначе — «можно брать» (ready). */
 export type WsPile = "ready" | "work" | "wait";
-export const pileOf = (t: Pick<WsRow, "state" | "waits">): WsPile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
+export const pileOf = (t: Pick<WsRow, "state" | "waits" | "till">): WsPile => (t.waits?.length || t.till ? "wait" : t.state === "taken" ? "work" : "ready");
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({

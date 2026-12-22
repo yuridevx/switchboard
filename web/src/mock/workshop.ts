@@ -40,6 +40,7 @@ export function workshopHandlers(c: MockCtx): H {
       gist: "Герои приходят к Геонору на 4 уровня выше зоны: бой короче, но акт дольше на 39 минут.",
       ready: "ваше слово: оставить, снять или назвать цель добора",
       lines: [{ at: at(95), by: `move-owner${M}`, text: "вопрос владельцу: добор опыта держит акт; число «в акт 2 дошли» — 35 из 50" }],
+      till: T + 26 * 60 * MIN, or: "оставить добор: акт длиннее, но бой живее",
       machine: "Запрос меры: numbers/route-xp.sql\nВыборка: 50 героев, 24 ч до 13:30 UTC\nВарианты: оставить (+39 мин на попытку), снять (смертей у Геонора +9 %), цель «уровень зоны +2».",
     }),
     t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, {
@@ -57,6 +58,7 @@ export function workshopHandlers(c: MockCtx): H {
       machine: "Журнал: route_seg_w, zone G1_8, 14 строк stuck>60s\nПуть: дверь арены помечена непроходимой до события arena_open — событие приходит раньше смены клетки.\nПравка: bot/Falcon.Move/Doors.cs, сцена door-sealed-01.",
     }),
     t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, {
+      behind: 1,
       by: `judge-crowd${M}`, holder: `coder-2${M}`, gist: "2,2 % выстрелов уходят в стену: линия огня считается без дверей арены.", ready: "выстрелов сквозь стену — около 0",
       lines: [{ at: at(70), by: `judge-crowd${M}`, text: "нашёл: ≈140 выстрелов в стену за полчаса" }, { at: at(22), by: `coder-2${M}`, text: "взял", sys: true }],
       machine: "verify/journal/fight/shot-wall.sql — 2,18 %",
@@ -66,6 +68,7 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(12), by: `judge-boss${M}`, text: "нашёл: 7 боёв, 2 смерти, урон 26–55 в секунду" }], machine: "boss_fight: Vargir, 7 строк",
     }),
     t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
+      root: `${WORKSHOP_PROJECT}-w57`,
       by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
       lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"],
     }),
@@ -85,6 +88,17 @@ export function workshopHandlers(c: MockCtx): H {
       by: "книга метрик", count: 2, gist: "Окна фермы играли 68 % времени за два часа.", ready: "окна играют ≥ 95 %",
       lines: [{ at: at(74), by: "книга метрик", text: "число ушло от цели: 97 % → 81 %", sys: true }, { at: at(44), by: "книга метрик", text: "81 % → 68 %", sys: true }],
     }),
+    // цепочка: четыре тикета ждут один, а он лежит свободным
+    t(62, "problems", "Таблицы опасностей собраны на прошлой версии игры", "free", 1090, 1060, {
+      by: `fight-owner${M}`, gist: "Таблицы собраны на 1.0.0.2, игра — 1.0.0.5: части атак боссов в них нет.", ready: "таблицы собраны на версии игры",
+      lines: [{ at: at(1090), by: `fight-owner${M}`, text: "нашёл: 24 умения Зверя без программы" }, { at: at(1000), by: ".workshop", text: "стоит час, за ним 4: сказано хозяину движения", sys: true }], stands: at(1060), behind: 4,
+    }),
+    t(63, "problems", "Карточки боссов: перевод на новые таблицы", "taken", 1080, 1000, { by: `fight-owner${M}`, holder: `fight-owner${M}`, links: [`${WORKSHOP_PROJECT}-w62`], root: `${WORKSHOP_PROJECT}-w62`, behind: 3 }),
+    t(64, "problems", "Пакеты удара: сверить с карточками", "taken", 1070, 980, { by: `fight-owner${M}`, holder: `packets${M}`, links: [`${WORKSHOP_PROJECT}-w63`], root: `${WORKSHOP_PROJECT}-w62`, behind: 2 }),
+    t(65, "problems", "Прогон десяти боссов на новых карточках", "taken", 1060, 960, { by: `fight-owner${M}`, holder: `cards${M}`, links: [`${WORKSHOP_PROJECT}-w64`], root: `${WORKSHOP_PROJECT}-w62`, behind: 1 }),
+    t(66, "problems", "Бой с боссом идёт по плану, а не по реакции", "taken", 1100, 940, { by: `fight-owner${M}`, holder: `design-boss${M}`, links: [`${WORKSHOP_PROJECT}-w65`], root: `${WORKSHOP_PROJECT}-w62` }),
+    t(67, "perf", "Лавка в городе запускается и бросается каждые 3 секунды", "taken", 2 * DAY + 300, 2 * DAY + 40, { by: `judge-town${M}`, holder: `crowd-owner${M}`, gist: "Герой открывает лавку и сразу уходит.", ready: "повторов лавки подряд — 0", stands: at(2 * DAY + 40) }),
+    t(68, "problems", "Замер: держит ли правка дверей сутки игры", "taken", 700, 640, { by: `move-owner${M}`, holder: `move-owner${M}`, till: T + 5 * HOUR }),
     t(49, "problems", "Кувырок в стену у Лахланна", "closed", 410, 160, {
       by: `judge-boss${M}`, outcome: "done", fact: "число: попаданий при кувырке 38 → 9 из 44", gist: "Кувырок «вдоль навстречу» ведёт в стену арены.", ready: "попаданий при кувырке — вдвое меньше",
       lines: [
@@ -143,7 +157,7 @@ export function workshopHandlers(c: MockCtx): H {
   };
   const WHY = "база не ответила за 30 с";
   /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
-  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`], [`${WORKSHOP_PROJECT}-w63`]: [`${WORKSHOP_PROJECT}-w62`], [`${WORKSHOP_PROJECT}-w64`]: [`${WORKSHOP_PROJECT}-w63`], [`${WORKSHOP_PROJECT}-w65`]: [`${WORKSHOP_PROJECT}-w64`], [`${WORKSHOP_PROJECT}-w66`]: [`${WORKSHOP_PROJECT}-w65`], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
   /** как у служб: круг — сколько раз проверка тикета ответила «нет» после «рано» */
   const rounds: Record<string, number> = { [`${WORKSHOP_PROJECT}-w60`]: 2 };
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });
@@ -198,7 +212,7 @@ export function workshopHandlers(c: MockCtx): H {
         const parts = ticket.links.flatMap((l) => tickets.filter((x) => x.id === l)), pieces: WsPieces = {};
         for (const x of parts) { const k = x.outcome ?? pileOf(row(x)); pieces[k] = (pieces[k] ?? 0) + 1; }
         const round = parts.filter((x) => !x.outcome && rounds[x.id]).map((x) => x.id);
-        return { ticket: { ...ticket, ...(parts.length ? { pieces: { ...pieces, ...(round.length ? { round } : {}) } } : {}) } };
+        return { ticket: { ...ticket, ...(waits[ticket.id] ? { waits: waits[ticket.id] } : {}), ...(parts.length ? { pieces: { ...pieces, ...(round.length ? { round } : {}) } } : {}) } };
       }
       // как у служб: доски — в порядке определения, открытые тикеты — срочные впереди, потом старшие
       const open = tickets.filter((x) => x.state !== "closed").sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || a.since - b.since);
