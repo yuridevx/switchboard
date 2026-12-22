@@ -10,21 +10,26 @@ import { unfinished } from "./unfinished.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-test("настоящий vitest снят посреди файла: назван идущий файл с его тестом; конченый не назван", { timeout: 60_000 }, async () => {
+test("настоящий vitest снят посреди файла: назван идущий файл с его тестом; конченый не назван", { timeout: 60_000 }, async (t) => {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sb2-steps-")));
   const steps = path.join(dir, "steps.jsonl");
   fs.writeFileSync(path.join(dir, "quick.test.mjs"), `it("быстрый", () => {});`);
   fs.writeFileSync(path.join(dir, "stuck.test.mjs"), `it("прошёл", () => {});\nit("висит", () => new Promise(() => {}), 0);`);
-  const child = spawn(process.execPath, [path.join(here, "../../node_modules/vitest/vitest.mjs"), "run", "--globals", "--root", dir, `--reporter=${path.join(here, "unfinished.mjs")}`], { cwd: dir, stdio: "ignore", env: { ...process.env, SB2_TESTS_STEPS: steps } });
+  // рабочих процессов два при любом числе ядер: в одном висящий файл встал бы первым, и быстрый не начался бы никогда
+  const child = spawn(process.execPath, [path.join(here, "../../node_modules/vitest/vitest.mjs"), "run", "--globals", "--maxWorkers=2", "--root", dir, `--reporter=${path.join(here, "unfinished.mjs")}`], { cwd: dir, stdio: "ignore", env: { ...process.env, SB2_TESTS_STEPS: steps } });
   const read = () => (fs.existsSync(steps) ? fs.readFileSync(steps, "utf8") : "");
   const gone = new Promise((r) => child.on("exit", r));
+  // тест не дождался своего — процесс снят и прогон не держит, а отчёт, как он есть, виден в журнале
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) (child.kill("SIGKILL"), t.diagnostic(`отчёт: ${read() || "пуст"}`));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   // сигнал — сам отчёт: висящий тест начат, быстрый файл кончен
-  const ready = new Promise((r) => { const t = setInterval(() => /"ev":"case".*"висит"/.test(read()) && /"ev":"end","file":"quick/.test(read()) && (clearInterval(t), r()), 20); void gone.then(() => (clearInterval(t), r())); });
+  const ready = new Promise((r) => { const tick = setInterval(() => /"ev":"case".*"висит"/.test(read()) && /"ev":"end","file":"quick/.test(read()) && (clearInterval(tick), r()), 20); void gone.then(() => (clearInterval(tick), r())); });
   await ready;
   child.kill("SIGKILL");
   await gone;
   assert.match(unfinished(read(), Date.now()), /^не кончились:\n {2}stuck\.test\.mjs · [\d.]+ с · тест «висит»$/);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("не начатые файлы названы отдельно; кончилось всё — пусто", () => {
