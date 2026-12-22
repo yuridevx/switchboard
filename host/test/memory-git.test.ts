@@ -12,6 +12,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
@@ -409,6 +410,30 @@ describe("новый процесс прежнего разговора: пам�
     expect(told("changed")[0]).toMatchObject({ from: given, at: tip, told: true });
     expect(heads(await said("что нового?"))).toEqual([NEWS, undefined]);
     expect(told("start")).toHaveLength(1);
+  });
+
+  // чьё: приёмка #1053 (code-triage, 22 дек.) — память харнеса уже старая, из точки, а раздел помнил, что всё дано: правка после точки терялась
+  it("возврат к точке на той же машине — целиком: правка памяти, пришедшая после точки, из разговора ушла; следующий запуск — снова разницей", async () => {
+    await fleet({ modules: [chat(), model(), profiles(), docs(), points(), memory({ url: () => remote })] });
+    await open(CLAUDE);
+    expect(heads(await said("привет"))).toEqual([FULL, undefined]);
+    await st!.turn(CS);
+    const { talk, seq, sessionId, spec } = session().rec;
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length === 1, "разница");
+    expect(heads(await said("дальше"))).toEqual([NEWS, undefined]);
+    await st!.turn(CS);
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [] });
+    expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    await until(() => session().state === "idle", "поднята на памяти точки");
+    const got = await said("ещё");
+    expect(heads(got)).toEqual([FULL, undefined]);
+    expect(got[0]!.text).toContain("site/memory/stand.md");
+    await st!.turn(CS, [{ type: "assistant", uuid: "a9", message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
+    await restart();
+    expect(heads(await said("и ещё"))).toEqual([undefined]);
   });
 
   it("процесс вышел раньше первого хода: память целиком — один раз", async () => {
