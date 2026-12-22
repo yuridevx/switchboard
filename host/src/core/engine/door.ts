@@ -10,11 +10,15 @@ import { MAX_FRAME, openPort } from "@sb/protocol";
 /** Событие хука → ответ хуку в форме его харнеса. sent — ответ ушёл хук-команде. */
 export type OnHook = (event: Record<string, unknown>, sent: (done: () => void) => void) => Promise<unknown>;
 
+/** Живая сессия у двери: номер её нынешнего разговора и что отвечать на его события. */
+export type HookWire = { sid(): string; hook: OnHook };
+
 export type HookDoor = {
   /** Адрес двери с путём движка: его движок пишет в команду хука. Дверь ещё не открыта — отказ. */
   url(path: string): string;
-  /** Движок берёт путь: события этого пути — ему. Путь у одного движка. */
-  route(path: string, on: OnHook): void;
+  /** Движок берёт путь: события этого пути — его сессиям; чьё событие, говорит поле события с номером разговора. Путь у одного движка.
+   *  Ответ — запись сессии на дверь; ответ записи — снять её. */
+  route(path: string, field: string): (wire: HookWire) => () => void;
   /** Секрет двери от запуска сессии: до первого запуска дверь не пускает никого. */
   key(secret: string): void;
   /** Порт — прежний (из файла двери); занят — Host не стартует. */
@@ -56,9 +60,12 @@ export function hookDoor(o: { file: string; warn(why: string): void }): HookDoor
       if (!at) throw new Error("дверь событий хуков ещё не открыта");
       return at + path;
     },
-    route(path, on) {
+    route(path, field) {
       if (routes.has(path)) throw new Error(`путь ${path} двери событий хуков уже взят`);
-      routes.set(path, on);
+      const wires = new Set<HookWire>();
+      // сессии разговора нет — пустой ответ: хук ничего не меняет
+      routes.set(path, async (event, sent) => (await [...wires].find((w) => w.sid() === event[field])?.hook(event, sent)) ?? {});
+      return (wire) => (wires.add(wire), () => void wires.delete(wire));
     },
     key: (given) => void (secret = given),
     async open() {

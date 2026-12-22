@@ -7,7 +7,7 @@ import { b64url, PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./services.ts";
 
-/** Имя разового запуска — пробы аккаунта или проверки ключа: один маршрут на один короткий запуск программы модели. */
+/** Имя разового запуска — пробы аккаунта: один маршрут на один короткий запуск программы модели. */
 export const RunId = z.string().regex(/^r-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "имя запуска вида r-<uuid>");
 /** Сколько живёт маршрут разового запуска, мс: запуск, не кончившийся к этому сроку, Host снимает, посредник его вызовы больше не пускает. */
 export const RUN_MS = 60_000;
@@ -87,12 +87,6 @@ export const proxySessions = request("proxy.sessions", {
 export const proxySecret = request("proxy.secret", {
   owner: "proxy", target: "proxy",
   input: z.object({ who: SecretId }), output: z.object({ secret: z.string().min(1) }),
-});
-/** Разовый маршрут проверки ключа провайдера: один короткий запуск программы модели на ключе pair.key, не дольше RUN_MS. Модель и способ говорить
- *  с провайдером называет Host — как у сессии; значения ключа он не видит. Ответ — имя запуска и его секрет. */
-export const proxyRun = request("proxy.run", {
-  owner: "proxy", target: "proxy",
-  input: z.object({ pair: ProxyPair }), output: z.object({ id: RunId, secret: z.string().min(1) }),
 });
 /** Слово службы «изменилось», которое Host передаёт посреднику: keys — ключи и лестница, rewrite — правила замены, limits — человек нажал
  *  «обновить лимиты»: at — час нажатия, мс; посредник перечитывает лестницу и пробует только аккаунты, чьи окна старше него.

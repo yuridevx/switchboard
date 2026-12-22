@@ -1,14 +1,15 @@
 // Оболочка: панель разделов слева (на телефоне — снизу), горячие клавиши, полоса «нет связи», место для страницы шага.
-import { ActionIcon, Button, Tooltip, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
-import { IconDots, IconLayoutList, IconLock, IconMoon, IconPlus, IconSearch, IconSun } from "@tabler/icons-react";
+import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
 import { useFleet, waitsYou } from "../store/fleet.ts";
+import { useScheme } from "../theme.ts";
 import { Screen } from "./Busy.tsx";
-import { FailedBar } from "./FailedBar.tsx";
+import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
 import { LAMP, NAV, REST } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
@@ -51,19 +52,17 @@ function OfflineBar() {
     return () => clearInterval(t);
   }, []);
   return (
-    <div className="banner" role="status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-      <span style={{ flex: 1, minWidth: 0 }}>{offlineLine({ seen: link.seen, retryAt: link.retryAt, now, connecting: link.state === "connecting" })}</span>
+    <Bar text={offlineLine({ seen: link.seen, retryAt: link.retryAt, now, connecting: link.state === "connecting" })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
-    </div>
+    </Bar>
   );
 }
 
 /** Сама страница не перезагружается: человек мог набирать текст. */
 const StaleBar = () => (
-  <div className="banner" role="alert" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-    <span style={{ flex: 1, minWidth: 0 }}>Вышла новая версия</span>
+  <Bar role="alert" text="Вышла новая версия">
     <Button size="compact-xs" onClick={() => location.reload()}>Обновить</Button>
-  </div>
+  </Bar>
 );
 
 export function Shell() {
@@ -71,7 +70,7 @@ export function Shell() {
   const loc = useLocation();
   const picture = useFleet();
   const ui = useUi();
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const scheme = useScheme();
   const waiting = useMemo(() => waitsYou(picture), [picture.sessions, picture.machines, picture.you]);
   useGoKeys();
   useHotkeys([
@@ -83,7 +82,7 @@ export function Shell() {
   // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
   const path = "/" + (loc.pathname.split("/")[1] ?? "");
   const section = path === "/machine" ? "/fleet" : REST.some(([to]) => to === path) ? "/settings" : path;
-  const lamp = LAMP[picture.link] ?? "failed";
+  const lamp = LAMP[picture.link];
 
   return (
     <div className={`app${inTalk ? " in-talk" : ""}`}>
@@ -101,7 +100,7 @@ export function Shell() {
         ))}
         <div style={{ flex: 1 }} />
         <Tooltip label="Найти (Ctrl K)" position="right"><ActionIcon variant="subtle" size="lg" aria-label="Найти" onClick={() => go("/find")}><IconSearch size={18} /></ActionIcon></Tooltip>
-        <Tooltip label={colorScheme === "dark" ? "Светлая тема" : "Тёмная тема"} position="right"><ActionIcon variant="subtle" size="lg" aria-label="Сменить тему" onClick={() => setColorScheme(colorScheme === "dark" ? "light" : "dark")}>{colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}</ActionIcon></Tooltip>
+        <Tooltip label={scheme.word} position="right"><ActionIcon variant="subtle" size="lg" aria-label="Сменить тему" onClick={scheme.flip}><scheme.Icon size={18} /></ActionIcon></Tooltip>
         <Tooltip label={`${personWord(picture.you?.person ?? "")} · ${linkWord(picture.link)}`} position="right">
           <div style={{ padding: 8 }} role="img" aria-label={linkWord(picture.link)}><span className={`lamp ${lamp}`} style={{ marginTop: 0 }} /></div>
         </Tooltip>
@@ -119,12 +118,12 @@ export function Shell() {
         <StepUrl />
       </main>
       <nav className="tabbar" aria-label="Разделы">
-        <NavLink to="/work" className={({ isActive }) => (isActive ? "active" : "")}><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
+        <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
-        <NavLink to="/docs" className={({ isActive }) => (isActive ? "active" : "")}><IconLock size={21} stroke={1.6} />Документы</NavLink>
-        {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to} className={({ isActive }) => (isActive ? "active" : "")}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
+        <NavLink to="/docs"><IconLock size={21} stroke={1.6} />Документы</NavLink>
+        {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
-        <NavLink to="/more" className={({ isActive }) => (isActive ? "active" : "")}><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(picture.link)} /></NavLink>
+        <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(picture.link)} /></NavLink>
       </nav>
     </div>
   );

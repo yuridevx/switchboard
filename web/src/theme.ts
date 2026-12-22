@@ -1,5 +1,6 @@
 // Тема: цвет есть только у состояния; всё остальное — тихая шкала «чернил».
-import { createTheme, defaultVariantColorsResolver, type MantineColorsTuple, type VariantColorsResolver } from "@mantine/core";
+import { createTheme, defaultVariantColorsResolver, type MantineColorsTuple, useMantineColorScheme, type VariantColorsResolver } from "@mantine/core";
+import { IconMoon, IconSun } from "@tabler/icons-react";
 
 const ink: MantineColorsTuple = ["#f1f5f3", "#e1e8e5", "#c3d0cb", "#a2b6ae", "#869f96", "#738f85", "#5f7a71", "#3f564e", "#22332d", "#16201d"];
 
@@ -29,3 +30,9 @@ export const theme = createTheme({
     Tabs: { defaultProps: { keepMounted: false } },
   },
 });
+
+/** Светлая или тёмная: слово и значок другой и смена — у всех трёх переключателей одни. */
+export function useScheme() {
+  const { colorScheme, setColorScheme } = useMantineColorScheme(), dark = colorScheme === "dark";
+  return { word: dark ? "Светлая тема" : "Тёмная тема", Icon: dark ? IconSun : IconMoon, flip: () => setColorScheme(dark ? "light" : "dark") };
+}

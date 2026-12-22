@@ -57,6 +57,17 @@ export function StepUrl() {
 
 type Props = { opened: boolean; onClose: () => void; title: ReactNode; /** имя шага в адресе */ name?: string; /** узкая колонка формы или вся ширина (таблицы) */ wide?: boolean; children: ReactNode };
 
+/** Лист страницы: шапка с «Назад» и заголовком, под ней — содержимое колонкой. */
+const Sheet = ({ step, title, whole, wide, onBack, children }: { step?: string; title: ReactNode; whole?: boolean; wide?: boolean; onBack: () => void; children: ReactNode }) => (
+  <section className="steppage" data-step={step}>
+    <header className="pane-head">
+      <ActionIcon variant="subtle" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>
+      <h1 className={whole ? "whole" : "trunc"}>{title}</h1>
+    </header>
+    <div className="scroll"><div className={`page stepbody${wide ? " wide" : ""}`}>{children}</div></div>
+  </section>
+);
+
 export function Page(p: Props) {
   return p.opened ? <Open {...p} /> : null;
 }
@@ -68,15 +79,7 @@ function Open({ onClose, title, name = "step", wide, children }: Props) {
     useSteps.setState((s) => ({ n: s.n + 1 }));
     return () => useSteps.setState((s) => ({ n: s.n - 1 }));
   }, []);
-  const body = (
-    <section className="steppage" data-step={name}>
-      <header className="pane-head">
-        <ActionIcon variant="subtle" aria-label="Назад" onClick={onClose}><IconArrowLeft size={18} /></ActionIcon>
-        <h1 className="trunc">{title}</h1>
-      </header>
-      <div className="scroll"><div className={`page stepbody${wide ? " wide" : ""}`}>{children}</div></div>
-    </section>
-  );
+  const body = <Sheet step={name} title={title} wide={wide} onBack={onClose}>{children}</Sheet>;
   return <>{routed && <Url name={name} onClose={onClose} />}{host ? createPortal(body, host) : body}</>;
 }
 
@@ -84,15 +87,7 @@ function Open({ onClose, title, name = "step", wide, children }: Props) {
 export function RoutePage({ title, wide, whole, home, children }: { title: ReactNode; wide?: boolean; /** заголовок читают целиком: на узком экране он переносится, а не обрезается */ whole?: boolean; home?: string; children: ReactNode }) {
   const go = useNavigate();
   const back = () => ((history.state as { idx?: number } | null)?.idx ? go(-1) : go(home ?? "/"));
-  return (
-    <section className="steppage">
-      <header className="pane-head">
-        <ActionIcon variant="subtle" aria-label="Назад" onClick={back}><IconArrowLeft size={18} /></ActionIcon>
-        <h1 className={whole ? "whole" : "trunc"}>{title}</h1>
-      </header>
-      <div className="scroll"><div className={`page stepbody${wide ? " wide" : ""}`}>{children}</div></div>
-    </section>
-  );
+  return <Sheet title={title} whole={whole} wide={wide} onBack={back}>{children}</Sheet>;
 }
 
 /** Страница, открытая из кода: подтверждение опасного действия или шаг со своим содержимым. Одна на всю страницу. */

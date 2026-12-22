@@ -5,12 +5,12 @@ import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
-const deviceName = (addr: string) => (addr.startsWith("@") ? addr.slice(1) : addr.split("~")[0]);
 /** Приглашение из строки человека: его устройство (имя~почта) или его машина (@имя с владельцем). */
 export function inviteFor(person: string, kind: "device" | "machine", name: string): { addr: string; owner?: string } {
   return kind === "machine" ? { addr: "@" + name, owner: person } : { addr: name + person };
@@ -61,7 +61,7 @@ export function People() {
               <Group gap={4}>
                 {(p.devices ?? []).map((d) => (
                   <Badge key={d.kid} variant={d.wait ? "outline" : "default"} color={d.wait ? "orange" : undefined} className="mono" title={d.wait ? "приглашение не принято" : d.seen ? `был ${ago(d.seen)}` : undefined}
-                    leftSection={d.online ? <span className="lamp idle" style={{ marginTop: 0, width: 7, height: 7 }} /> : undefined}>{deviceName(d.addr)}{d.wait ? " · ждёт входа" : ""}</Badge>
+                    leftSection={d.online ? <span className="lamp idle" style={{ marginTop: 0, width: 7, height: 7 }} /> : undefined}>{nameIn(d.addr)}{d.wait ? " · ждёт входа" : ""}</Badge>
                 ))}
               </Group>
             </Table.Td>
@@ -83,8 +83,8 @@ export function People() {
       {admin && (
         <Group align="end" gap="sm">
           <TextInput label="Пригласить человека" placeholder="почта" value={mail} onChange={(e) => setMail(e.currentTarget.value)} w={240} error={known ? "Уже во флоте: выдайте ему ссылку в «Пропусках»" : undefined} />
-          <TextInput label="Его устройство" className="mono" value={device} onChange={(e) => setDevice(e.currentTarget.value.toLowerCase())} w={120} />
-          <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !/^[a-z0-9][a-z0-9_-]*$/.test(device)} onClick={() => void inviteNew()}>Пригласить</Button>
+          <NameInput label="Его устройство" value={device} onName={setDevice} w={120} />
+          <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !okName(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />
           <Button variant="default" disabled={!project.trim()} onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) setProject(""); }}>Создать проект</Button>
         </Group>
@@ -94,8 +94,8 @@ export function People() {
         {more && (
           <Stack gap="sm">
             <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v, name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
-            <TextInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} className="mono" value={more.name} onChange={(e) => setMore({ ...more, name: e.currentTarget.value.toLowerCase() })} autoFocus />
-            <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
+            <NameInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} value={more.name} onName={(name) => setMore({ ...more, name })} autoFocus />
+            <Button disabled={!okName(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
           </Stack>
         )}
       </Page>

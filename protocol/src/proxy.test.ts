@@ -2,7 +2,7 @@
 // эталоны общего правила сравнения аккаунтов над фактами лестницы. Источник свойств — дизайн, согласованный советом 3 дек.; чьё у эталонов сравнения —
 // над каждым.
 import { describe, expect, it } from "vitest";
-import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxyRun, proxySeat, proxySecret, proxySessions, type Channel, type Ladder, type Rung } from "./index.ts";
+import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, type Channel, type Ladder, type Rung } from "./index.ts";
 
 const S = "s-0a1b2c3d-0000-4000-8000-000000000001", R = "r-0a1b2c3d-0000-4000-8000-000000000002";
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
@@ -10,11 +10,11 @@ const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude", win
 const session = { serial: S, callsign: "site@laptop", project: "site", harness: "claude", pair, seat: { account: A, at: 5 } };
 const takes = (schema: { safeParse(v: unknown): { success: boolean } }, v: unknown) => schema.safeParse(v).success;
 
-describe("канал Host ↔ посредник: восемь сообщений", () => {
-  it("имена договора: пять запросов посреднику и три его кадра, хозяин — proxy; лестница — запрос службы ключей только машине", () => {
+describe("канал Host ↔ посредник: семь сообщений", () => {
+  it("имена договора: четыре запроса посреднику и три его кадра, хозяин — proxy; лестница — запрос службы ключей только машине", () => {
     const own = contract.all().filter((d) => d.owner === "proxy");
     expect(own.map((d) => [d.name, d.kind]).sort()).toEqual([
-      ["proxy.called", "frame"], ["proxy.changed", "request"], ["proxy.fetch", "request"], ["proxy.probe", "frame"], ["proxy.run", "request"], ["proxy.seat", "frame"], ["proxy.secret", "request"], ["proxy.sessions", "request"],
+      ["proxy.called", "frame"], ["proxy.changed", "request"], ["proxy.fetch", "request"], ["proxy.probe", "frame"], ["proxy.seat", "frame"], ["proxy.secret", "request"], ["proxy.sessions", "request"],
     ]);
     for (const d of own) if (d.kind === "request") expect([d.name, d.target, d.tool]).toEqual([d.name, "proxy", undefined]);
     expect(keysLadder).toMatchObject({ owner: "keys", target: "service", machineOnly: true });
@@ -33,12 +33,6 @@ describe("канал Host ↔ посредник: восемь сообщени�
     for (const id of ["site@laptop", "host", "r-1", "", undefined]) expect(takes(proxySecret.input, { who: id })).toBe(false);
     expect(takes(proxySecret.output, { secret: `${S}.c2lnbg` })).toBe(true);
     expect(takes(proxySecret.output, { secret: "" })).toBe(false);
-  });
-  it("proxy.run: пара ключа → имя запуска и секрет", () => {
-    expect(takes(proxyRun.input, { pair: { key: "router", model: "gpt-5", protocol: "openai" } })).toBe(true);
-    expect(takes(proxyRun.input, { key: "router" })).toBe(false);
-    expect(takes(proxyRun.output, { id: R, secret: `${R}.c2lnbg` })).toBe(true);
-    expect(takes(proxyRun.output, { id: S, secret: "x" })).toBe(false);
   });
   it("proxy.changed: ключи, правила замены, лимиты — с часом нажатия", () => {
     for (const ok of [{ what: "keys" }, { what: "rewrite" }, { what: "limits", at: 7 }]) expect(takes(proxyChanged.input, ok)).toBe(true);
