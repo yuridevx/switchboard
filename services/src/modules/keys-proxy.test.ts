@@ -38,7 +38,7 @@ const direct = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(PROVIDER)
 const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
 const GPT = "chatgpt/gpt@example.com", GEM = "gemini/g@example.com", CLA = "claude/c@example.com";
 /** Аккаунт в картине аккаунтов флота: версия входа и годность — «вход умер» снимает ok. */
-const row = async (s: Stand, name: string) => ((await s.ask("account.list", {}, "kanya1")).result as { accounts: Array<{ name: string; tail: string; ok: boolean }> }).accounts.find((k) => k.name === name)!;
+const row = async (s: Stand, name: string) => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ name: string; tail: string; ok: boolean }> }).keys.find((k) => k.name === name)!;
 
 describe("ключи флота: выход с токеном аккаунта — через его прокси", () => {
   it("обмен токена ChatGPT: проверка входа при записи и обмен по сроку — просьбой машине; напрямую — 0; новый вход записан; спросила машина — просит служба её же", async () => {

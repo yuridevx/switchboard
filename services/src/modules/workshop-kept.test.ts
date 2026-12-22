@@ -38,7 +38,7 @@ describe("мастерская: проверка не дала ответа", ()
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop" });
   });
 
-  it("проход по расписанию без ответа машины — тикет открыт, круга и побудки нет, дело за держателем: такт напоминает ему о тикете; машина вернулась с «да» — закрыт", async () => {
+  it("проход по расписанию без ответа машины — тикет открыт, круга и побудки нет, дело за держателем: ждать тикету нечего; машина вернулась с «да» — закрыт", async () => {
     const { s } = await shop(CHECKED);
     await apply(s);
     const id = await take(s, "coder@laptop", "Смертей у босса много", ["check:held"]);
@@ -49,8 +49,6 @@ describe("мастерская: проверка не дала ответа", ()
     const t = await ticket(s, id);
     expect([t.state, t.round, t.lines.length, wakes(s)]).toEqual(["taken", undefined, before, []]);
     expect(t.waits).toBeUndefined();
-    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
-    expect(wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines)).toEqual([expect.stringContaining(`держишь ${id}`)]);
     back();
     answers(s, "shell.run", (f) => ok(f, { state: "done", code: 0, out: "держит\n" }));
     await fire(s.env, s.fleet, outside(s), t0 + 40 * MIN + 1);

@@ -20,9 +20,10 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
+import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
-import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
+import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
+import { dictionaryOf } from "../work/contract.ts";
 
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
 /** Ветка памяти в репозитории. */
@@ -90,7 +91,6 @@ function signed(text: string): Map<string, { s: Section; sig: string }> {
   const rec = parse(text), all = rec.head?.whole ? fixedOf(text).map((s) => ["", s] as const) : rec.sections.filter((s) => s.state !== "work").map((s) => [keyOf(s), s] as const);
   return new Map(all.map(([k, s]) => [k, { s, sig: `${s.state} ${wordsOf(s)}` }]));
 }
-const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 
 /** Что запись положила: пути, записи и сайты — поля сигнала службе о коммите. */
 type Put = { paths: string[]; records: { path: string; name: string; kind: string }[]; sites: string[] };
@@ -305,7 +305,7 @@ export function make(o: { /** адрес репозитория для git; те
   }
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
-    if (!g || !live(s)) return;
+    if (!g || !isReady(s.state)) return;
     const c = await copyOf(s, g);
     const got = await receive(c, host.signal, { fetched: true });
     // неотправленный коммит сессии спорит с веткой: до неё не доходит ничья правка, и вывести копию может только автор
@@ -361,7 +361,7 @@ export function make(o: { /** адрес репозитория для git; те
   const writes = async (s: SessionApi, strict: boolean): Promise<boolean> => {
     if (!s.spec.project) return writesMemory(undefined, s.spec.model);
     try {
-      const dict = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+      const dict = await dictionaryOf(host, s.spec.project);
       return writesMemory(dict.writers, s.spec.model);
     } catch (e) {
       if (strict) throw e;
@@ -377,7 +377,7 @@ export function make(o: { /** адрес репозитория для git; те
    *  тегов и мест — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
    *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
   async function judge(by: { project: string; model?: string; writes?: true }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
-    const dict = await within(host.call(workDictionary, { project: by.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+    const dict = await dictionaryOf(host, by.project);
     const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name), places = dict.places.map((p) => p.path);
     // кто пишет — список того же словаря: строки-семейства определения мастерской; слово человека пишет всегда
     const writes = by.writes ?? writesMemory(dict.writers, by.model);
@@ -620,7 +620,7 @@ export function make(o: { /** адрес репозитория для git; те
   function refresh(repo?: string): void {
     for (const s of host.sessions()) {
       const g = s.store<Given>().get();
-      if (!g || (repo && g.repo !== repo) || !live(s)) continue;
+      if (!g || (repo && g.repo !== repo) || !isReady(s.state)) continue;
       news(s, g.repo);
     }
   }
@@ -651,7 +651,7 @@ export function make(o: { /** адрес репозитория для git; те
         const p = await placeOf(s.spec.project).catch(() => undefined);
         return p === undefined || (p ? !g || !same(g, p) : g) ? ["project"] : [];
       }
-      if (!g || !live(s)) return;
+      if (!g || !isReady(s.state)) return;
       if (keys.includes("tags")) again(s, "tags");
       else if (keys.includes("model") || keys.includes("key")) void rights(s).catch(warn(s, "право писать память у новой модели не узнано"));
     },
@@ -714,7 +714,7 @@ export function make(o: { /** адрес репозитория для git; те
     on: {
       // процесс готов: память целиком встаёт во ввод раньше, чем он возьмёт первое сообщение
       state(s, _state, was) {
-        if (was !== "starting" || !live(s)) return;
+        if (was !== "starting" || !isReady(s.state)) return;
         const w = texts.get(s.callsign), g = s.store<Given>().get();
         texts.delete(s.callsign);
         if (w) {
@@ -727,7 +727,7 @@ export function make(o: { /** адрес репозитория для git; те
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
       record(s, r) {
         if (!s.store<Given>().get()) return;
-        if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) again(s, r.what);
+        if (wiped(r)) again(s, r.what);
         else seen(s, r);
       },
       changed(c) {

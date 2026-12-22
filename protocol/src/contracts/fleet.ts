@@ -67,6 +67,8 @@ export const whoami = request("whoami", {
 
 export const PersonRow = z.object({
   person: Person, name: z.string().optional(), admin: z.boolean(), projects: z.array(z.string()), at: z.number(),
+  /** до каких машин флота он достаёт — из тех, до которых достаёт спросивший */
+  machines: z.array(z.string()),
   /** открыта ли у человека страница */
   online: z.boolean().optional(),
   /** устройства и машины человека: на связи, ждёт входа (приглашение не принято) */
@@ -126,6 +128,8 @@ export const MachineRow = z.object({
   kind: MachineKind.optional(),
 });
 export type MachineRow = z.infer<typeof MachineRow>;
+/** Машина потеряна: до её сессий не достать — её нет в картине или она не на связи. Строки сессий ушедшей машины остаются с прежним состоянием. */
+export const lost = (m: Pick<MachineRow, "online"> | undefined): boolean => !m?.online;
 
 /** Короткая строка сессии в ответе fleet.list: то, что нужно модели, чтобы найти сессию и написать ей. Полная строка — с full: true. */
 export const SessionBrief = z.object({

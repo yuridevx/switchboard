@@ -1,14 +1,16 @@
 // Мок флота — запросы экранов (кроме разговора): пропуска и люди, аккаунты, профили, архив, инциденты, правила прокси, связь с людьми, наблюдение.
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
-  type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
+  type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Limit, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
   compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Prices, type Project, type ProxyRule, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
+/** Числа аккаунта в моке — те, что служба ставит в строку его ключа. */
+export type Account = Pick<KeyRow, "name" | "why" | "credits"> & { kind?: AccountKind; ok: boolean; limits: Limit[] };
 export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Model[] }>; moves: LogRow[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
+  keys: KeyRow[]; accounts: Record<string, Account[]>; /** числа аккаунтов флота в порядке траты */ numbers: () => Account[]; catalogs: Record<string, { models: Model[] }>; moves: LogRow[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
@@ -63,13 +65,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     invite: (f) => {
       const person = f.owner ?? (String(f.addr).includes("~") ? "~" + String(f.addr).split("~")[1] : ME);
       if (f.fresh && people.some((p) => p.person === person)) throw new Refusal("exists", `${person.slice(1)} уже во флоте`);
-      if (!people.some((p) => p.person === person)) people.push({ person, admin: false, projects: [], at: now() });
+      if (!people.some((p) => p.person === person)) people.push({ person, admin: false, projects: [], machines: [], at: now() });
       const kid = "k" + newId().slice(0, 6);
       passes.unshift({ kid, addr: f.addr, person, wait: true, at: now(), by: MY_ADDR, online: false });
       return { kid, invite: `home:${kid}:${newId()}${newId()}` };
     },
     passes: (f) => ({ passes: passes.filter((p) => (!f.kind || (f.kind === "machine") === p.addr.startsWith("@")) && (!f.kids || f.kids.includes(p.kid))) }),
-    "people.list": () => ({ people: people.map((p) => ({ ...p, online: p.person === ME || devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@")), devices: devicesOf(p.person) })), projects }),
+    "people.list": () => ({ people: people.map((p) => ({ ...p, machines: Object.values(machines).filter((m) => p.admin || m.owner === p.person || projects.some((x) => x.members.includes(p.person) && x.members.includes(m.owner))).map((m) => m.name), online: p.person === ME || devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@")), devices: devicesOf(p.person) })), projects }),
     "people.remove": (f) => {
       people.splice(people.findIndex((p) => p.person === f.person), 1);
       for (let i = passes.length - 1; i >= 0; i--) if (passes[i]!.person === f.person) passes.splice(i, 1);
@@ -98,7 +100,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     }),
 
     /* аккаунты и ключи */
-    "keys.list": () => ({ keys, ...(routes.length ? { routes } : {}), pools }),
+    // аккаунты — с числами и в порядке траты, за ними — ключи провайдеров
+    "keys.list": () => {
+      const all = c.numbers(), at = (k: KeyRow) => { const i = all.findIndex((a) => a.name === k.name); return i < 0 ? all.length : i; };
+      const row = (k: KeyRow): KeyRow => { const { kind: _kind, ...a } = all[at(k)] ?? {}; return { ...k, ...a }; };
+      return { keys: [...keys].sort((x, y) => at(x) - at(y)).map(row), ...(routes.length ? { routes } : {}), pools };
+    },
+    "keys.fresh": () => ({}),
     // что дано проекту: все ресурсы либо пулы поимённо; ни того ни другого — запись снята
     "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.all) routes.push({ project: f.project, all: true }); else if (f.pools?.length) routes.push({ project: f.project, pools: f.pools }); return {}; },
     // пул одной записью; удалённый пул снимается у проектов: проект, у которого пулов не осталось, остаётся без записи
