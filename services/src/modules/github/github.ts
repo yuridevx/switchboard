@@ -1,4 +1,4 @@
-// GitHub: приложение флота и токен на один репозиторий на час — для кусочков профилей. Ключ приложения — только в записях модуля; токенов модуль не хранит:
+// GitHub: приложение флота и токен на один репозиторий на час — для определений и памяти проектов. Ключ приложения — только в записях модуля; токенов модуль не хранит:
 // токен чтения живёт в памяти экземпляра Worker до своего срока, в записи и хранилище не идёт.
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
@@ -12,7 +12,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, owner TEXT, pem TEXT, at INTEGER, by TEXT)",
   // секрет подписи событий приложения: его называет GitHub при создании приложения
   "CREATE TABLE IF NOT EXISTS hook (one INTEGER PRIMARY KEY CHECK (one = 1), secret TEXT NOT NULL)",
-  // репозитории профилей флота: список одной записью
+  // репозитории флота: список одной записью
   "CREATE TABLE IF NOT EXISTS repos (one INTEGER PRIMARY KEY CHECK (one = 1), list TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
@@ -178,7 +178,7 @@ export async function merged(ctx: Net, repo: string, n: number): Promise<boolean
   return json<{ merged: boolean }>(got).merged;
 }
 
-/** Репозитории профилей флота — соседнему модулю служб. Не заданы — пустой список. */
+/** Репозитории флота — соседнему модулю служб. Не заданы — пустой список. */
 export async function fleetRepos(env: Env, fleet: string): Promise<string[]> {
   const r = await db(env, fleet).first<{ list: string }>("SELECT list FROM repos WHERE one = 1");
   return r ? (JSON.parse(r.list) as string[]) : [];
@@ -242,7 +242,7 @@ export const github: Module = {
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
       // токен — только репозиторию из списка флота: допуск приложения GitHub к репозиторию сам его флоту не открывает
-      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Флот → Профили)`);
+      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub)`);
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);

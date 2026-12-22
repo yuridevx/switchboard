@@ -21,7 +21,7 @@
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 import { LINE_MAX, SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitFolder, termMs, utcWord, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -57,7 +57,7 @@ const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(c
 const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
-export function check(text: string, project: string, open: Record<string, number>, fleet: { repos: string[]; machines: Map<string, boolean>; members: string[] }): WorkshopDef {
+export function check(text: string, project: string, open: Record<string, number>, fleet: { machines: Map<string, boolean>; members: string[] }): WorkshopDef {
   const bad = (errors: string[]) => new Refusal("bad_workshop", errors.join("; "));
   let raw: unknown;
   try {
@@ -80,7 +80,6 @@ export function check(text: string, project: string, open: Record<string, number
   for (const [name, role] of Object.entries(def.roles)) {
     if (name === HUMAN) errors.push(`roles.${name}: имя ${HUMAN} занято человеком`);
     reach(`roles.${name}.at`, role.at);
-    for (const p of role.pieces ?? []) if (!fleet.repos.includes(splitPiece(p)?.repo ?? "")) errors.push(`roles.${name}.pieces: роли ${p} нет в списке репозиториев флота (Флот → Профили)`);
     if (role.wake?.hook) {
       if (hooks.has(role.wake.hook)) errors.push(`roles.${name}.wake.hook: адрес ${role.wake.hook} уже у роли ${hooks.get(role.wake.hook)}`);
       hooks.set(role.wake.hook, name);
@@ -683,22 +682,22 @@ export const workshop: Module = {
       const { id: project, repo: place, members } = await projectFor(ctx, i.project);
       if (!place) throw new Refusal("no_repo", `у проекта ${project} папка в git не названа: project_set {project, repo: "владелец/имя/папка"} — затем workshop_apply {project}`);
       // где лежит файл: репозиторий ролей — в корне; папка проекта в нём — в этой папке
-      const piece = splitPiece(place);
-      const from = piece ? { repo: piece.repo, path: `${piece.folder}/${WORKSHOP_FILE}` } : { repo: place, path: WORKSHOP_FILE };
+      const folder = splitFolder(place);
+      const from = folder ? { repo: folder.repo, path: `${folder.folder}/${WORKSHOP_FILE}` } : { repo: place, path: WORKSHOP_FILE };
       const repos = await fleetRepos(ctx.env, ctx.fleet);
-      if (!repos.includes(from.repo)) throw new Refusal("bad_workshop", `репозитория ${from.repo} нет в списке репозиториев флота (Флот → Профили)`);
+      if (!repos.includes(from.repo)) throw new Refusal("bad_workshop", `репозитория ${from.repo} нет в списке репозиториев флота (Настройки → GitHub)`);
       const got = await file(ctx, from.repo, from.path);
       const p = placeIn(ctx, project), { d } = p;
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
-      const def = check(got.text, project, open, { repos, machines, members });
+      const def = check(got.text, project, open, { machines, members });
       // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны — определение
       // не принято; каталог не ответил — определение принято, работника откроет его первая побудка
       const sh = shopOf(p, def);
       const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(sh, r)] as const)));
       const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
       if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
-      for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
+      for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: folder?.folder ?? "", commit: got.commit });
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
         if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;

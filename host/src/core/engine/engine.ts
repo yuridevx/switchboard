@@ -123,7 +123,7 @@ export type Wire = {
  *  model — имя модели для процесса; window — её окно, токены;
  *  mode — режим разрешений документа;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
- *  points — точки хода сессии, сведённые ядром из точек модулей в одну тройку: как дать точку харнесу, знает движок. */
+ *  points — точки хода сессии, сведённые ядром из точек модулей в одну пару: как дать точку харнесу, знает движок. */
 export type Launching = {
   env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; mode: Mode;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;

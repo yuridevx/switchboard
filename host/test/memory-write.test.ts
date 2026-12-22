@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { Refusal } from "@sb/protocol";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
@@ -48,7 +47,7 @@ let shopWriters: string[] | undefined;
 
 /** Машина флота: стенд Host на общем удалённом репозитории. Сигнал о новом коммите служба раздаёт всем машинам кадром «изменилось». */
 async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
-  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false, ...o });
+  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), memory({ url: () => remote })], start: false, ...o });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
@@ -68,7 +67,7 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
 
 /** Сессия стенда: позывной, копия памяти и то, что о ней пишет журнал модуля. */
 async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE) {
-  const { s } = await st.open(name, { project: "site", memory: true, tags: ["ui"], ...spec }, PULT);
+  const { s } = await st.open(name, { project: "site", tags: ["ui"], ...spec }, PULT);
   const cs = s.callsign, dir = join(st.home, "memory", "copies", st.kernel.sessions.get(cs)!.rec.serial);
   const told = (why: string, more: Record<string, unknown> = {}) => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === why && Object.entries(more).every(([k, v]) => (l as Record<string, unknown>)[k] === v));
   let n = 0;
@@ -228,7 +227,7 @@ describe("судья записи: кто вправе писать и слов�
   it("словарь проекта не ответил при открытии сессии с памятью: сессия не открыта — отказ с причиной, а не сообщение «читаешь»", async () => {
     const st = await machine();
     st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
-    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop", memory: true } }, PULT);
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop" } }, PULT);
     expect(r).toMatchObject({ ok: false, why: expect.stringContaining("работа проекта молчит") });
   });
 

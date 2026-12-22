@@ -166,7 +166,7 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
-/** Точки хода — хуками Claude Code: PreToolUse — before, PostToolUse — after, Stop — end. Точки нет — нет и хука. Предел точки —
+/** Точки хода — хуками Claude Code: PreToolUse — before, Stop — end. Точки нет — нет и хука. Предел точки —
  *  timeout хука: его держит Claude Code. */
 function hooksOf(p: ModulePoints): Record<string, unknown[]> {
   const limit = (name: PointName) => (p.limits?.[name] ? { timeout: p.limits[name] } : {});
@@ -174,17 +174,12 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     const why = await p.before!(callOf(h));
     return why ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } } : {};
   };
-  const after = async (h: ToolHook) => {
-    const text = ((await p.after!(callOf(h))) ?? []).join("\n\n");
-    return text ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } } : {};
-  };
   const end = async () => {
     const words = await p.end!();
     return words ? { decision: "block", reason: words } : {};
   };
   return {
     ...(p.before ? { PreToolUse: [{ ...limit("before"), hooks: [before] }] } : {}),
-    ...(p.after ? { PostToolUse: [{ ...limit("after"), hooks: [after] }] } : {}),
     ...(p.end ? { Stop: [{ ...limit("end"), hooks: [end] }] } : {}),
   };
 }

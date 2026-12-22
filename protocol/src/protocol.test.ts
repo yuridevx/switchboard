@@ -613,3 +613,17 @@ describe("ход тикета", () => {
     expect([t("on@box"), t("off@box"), t("on@box", ["x"]), t(), t(undefined, ["x"])].map((x) => paceOf(x, works))).toEqual(["moves", "stuck", "wait", "ready", "wait"]);
   });
 });
+
+import { splitFolder } from "./index.ts";
+describe("адрес папки репозитория", () => {
+  it("репозиторий и папка в нём; вложенная папка — целиком", () => {
+    expect(splitFolder("team/profiles/ops")).toEqual({ repo: "team/profiles", folder: "ops" });
+    expect(splitFolder("team/profiles/ops/night")).toEqual({ repo: "team/profiles", folder: "ops/night" });
+  });
+  it("короткий адрес — не папка", () => {
+    for (const id of ["", "team", "team/profiles", "team/profiles/", "team//ops"]) expect(splitFolder(id)).toBeNull();
+  });
+  it("выход из папки — не адрес", () => {
+    for (const id of ["team/profiles/..", "team/profiles/../other", "team/profiles/ops/../..", "../profiles/ops", "team/profiles/."]) expect(splitFolder(id)).toBeNull();
+  });
+});

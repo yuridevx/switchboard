@@ -72,7 +72,7 @@ describe("машина для скриптов", () => {
     expect(await api.who(t.oleg)).not.toHaveProperty("scripts");
     expect(await api.gate(t.fleet, ANYA, "session.open", "mac")).toEqual(no);
     expect(await api.gate(t.fleet, ANYA, "message", "mac")).toEqual(no);
-    expect(await api.gate(t.fleet, ANYA, "profile.list", "mac")).toEqual(no);
+    expect(await api.gate(t.fleet, ANYA, "machine.dirs", "mac")).toEqual(no);
     expect(await api.gate(t.fleet, ANYA, "shell.run", "mac")).toBeNull();
     expect(await api.gate(t.fleet, ANYA, "keeper.state", "mac")).toBeNull();
     expect(await api.gate(t.fleet, ANYA, "session.open", "anya-pc")).toBeNull();
