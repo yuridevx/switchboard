@@ -1,0 +1,34 @@
+// Чьё: тикет «Тесты Host на Windows упираются в предел и не говорят, что не кончилось» — 21 дек. прогон снят на 240-й секунде, идущие файлы не названы.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { unfinished } from "./unfinished.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+test("настоящий vitest снят посреди файла: назван идущий файл с его тестом; конченый не назван", { timeout: 60_000 }, async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sb2-steps-")));
+  const steps = path.join(dir, "steps.jsonl");
+  fs.writeFileSync(path.join(dir, "quick.test.mjs"), `it("быстрый", () => {});`);
+  fs.writeFileSync(path.join(dir, "stuck.test.mjs"), `it("прошёл", () => {});\nit("висит", () => new Promise(() => {}), 0);`);
+  const child = spawn(process.execPath, [path.join(here, "../../node_modules/vitest/vitest.mjs"), "run", "--globals", "--root", dir, `--reporter=${path.join(here, "unfinished.mjs")}`], { cwd: dir, stdio: "ignore", env: { ...process.env, SB2_TESTS_STEPS: steps } });
+  const read = () => (fs.existsSync(steps) ? fs.readFileSync(steps, "utf8") : "");
+  const gone = new Promise((r) => child.on("exit", r));
+  // сигнал — сам отчёт: висящий тест начат, быстрый файл кончен
+  const ready = new Promise((r) => { const t = setInterval(() => /"ev":"case".*"висит"/.test(read()) && /"ev":"end","file":"quick/.test(read()) && (clearInterval(t), r()), 20); void gone.then(() => (clearInterval(t), r())); });
+  await ready;
+  child.kill("SIGKILL");
+  await gone;
+  assert.match(unfinished(read(), Date.now()), /^не кончились:\n {2}stuck\.test\.mjs · [\d.]+ с · тест «висит»$/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("не начатые файлы названы отдельно; кончилось всё — пусто", () => {
+  const line = (ev, file, more) => JSON.stringify({ ev, file, at: 1000, ...more });
+  assert.equal(unfinished([line("queued", "a"), line("queued", "b"), line("start", "a")].join("\n") + "\n", 3000), "не кончились:\n  a · 2.0 с\nне начаты (1): b");
+  assert.equal(unfinished([line("queued", "a"), line("start", "a"), line("end", "a")].join("\n"), 3000), "");
+});
