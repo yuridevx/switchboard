@@ -2,6 +2,7 @@
 // числа Host (ряд и сводка здоровья), оповещения о машине без связи и о сессии со сбоем.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { b64url as b64u, type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
+import { records } from "../records.ts";
 import { blockKey } from "./archive/archive.ts";
 import { drop, list as timers } from "./clock/clock.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
@@ -120,6 +121,26 @@ describe("наблюдение: числа Host", () => {
     // Аня не достаёт до машины Олега: его чисел в её сводке нет
     const anya = (await s.ask("obs.health", {}, "kanya1")).result as typeof h;
     expect(anya.hosts.map((x) => x.machine)).toEqual(["laptop"]);
+    await drop(s.env, s.fleet, { id: "obs.watch" });
+  });
+
+  // чьё: замер 23 дек. (tools/cost/cloudflare.mjs) — открытое «Наблюдение» читало весь недельный ряд, половину всех строк базы флота
+  it("сводка здоровья читает последнюю строку каждой машины, а не ряд: неделя чисел вызова не удорожает; машины — по имени, без чисел — нет", async () => {
+    const s = stand(), t = Date.now(), d = records(s.env, s.fleet, "obs", []);
+    for (const as of ["klaptop", "kolegm"]) await s.ask("obs.metrics", metrics(t, { queue: 3 }), as);
+    const health = async () => {
+      const said = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        const { hosts } = (await s.ask("obs.health")).result as { hosts: (HostMetrics & { machine: string })[] };
+        return { hosts: hosts.map((x) => [x.machine, x.queue, x.at]), read: said.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.type === "obs.health").read as number };
+      } finally {
+        said.mockRestore();
+      }
+    };
+    const few = await health();
+    expect(few.hosts).toEqual([["laptop", 3, t], ["oleg-mac", 3, t]]);
+    await d.run("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO hosts (machine, at, data) SELECT m.value, ? - i * 60000, '{}' FROM n, json_each('[\"laptop\",\"oleg-mac\"]') m", t);
+    expect(await health()).toEqual(few);
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 });

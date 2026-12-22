@@ -195,8 +195,8 @@ export const obs: Module = {
         db(ctx.env, ctx.fleet).batch([
           ["SELECT dst FROM refused WHERE at >= ? AND type != ? LIMIT 50000", now - 3600_000, REPORT],
           ["SELECT at, src AS who, word AS level, why FROM refused WHERE type = ? AND at >= ? ORDER BY at DESC LIMIT 20", REPORT, now - 24 * 3600_000],
-          // последняя строка чисел каждой машины
-          ["SELECT h.machine, h.data FROM hosts h JOIN (SELECT machine, max(at) AS at FROM hosts GROUP BY machine) l ON l.machine = h.machine AND l.at = h.at"],
+          // последняя строка чисел каждой своей машины — поиском по ключу: в ряду машины 10 тысяч строк за неделю, а экран спрашивает раз в 15 секунд
+          ["SELECT m.value AS machine, (SELECT data FROM hosts WHERE machine = m.value ORDER BY at DESC LIMIT 1) AS data FROM json_each(?) m ORDER BY machine", JSON.stringify(ctx.who.machines)],
           ["SELECT at FROM alerts WHERE kind = 'watch'"],
         ]),
       ]);
@@ -212,7 +212,7 @@ export const obs: Module = {
           const cut = why.indexOf(": ");
           return { ...r, part: why.slice(0, cut), msg: why.slice(cut + 2) };
         }),
-        hosts: (got[2] as unknown as { machine: string; data: string }[]).filter((h) => canReach(ctx.who, h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
+        hosts: (got[2] as unknown as { machine: string; data: string | null }[]).flatMap((h) => (h.data === null ? [] : [{ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine }])),
         ...(watched ? { watched } : {}),
       };
     }),
