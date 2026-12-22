@@ -75,7 +75,7 @@ export async function viaProxy(proxy: string, ask: ProxyAsk, ms: number): Promis
   let late: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, fail) => (late = setTimeout(() => fail(no(`провайдер ${to.host} не ответил за ${ms / 1000} с`)), ms)));
   const work = async (): Promise<ProxyAnswer> => {
-    await sock.opened.catch((e: unknown) => Promise.reject(new Error(`прокси не принял соединение: ${(e as Error)?.message ?? String(e)}`)));
+    await sock.opened.catch((e: unknown) => { throw new Error(`прокси не принял соединение: ${(e as Error)?.message ?? String(e)}`); });
     let writer = sock.writable.getWriter(), reader = sock.readable.getReader();
     let got: Uint8Array = new Uint8Array(0), over = false;
     /** ещё байты ответа в got; соединение закрыто — over */
@@ -113,7 +113,7 @@ export async function viaProxy(proxy: string, ask: ProxyAsk, ms: number): Promis
     }
   };
   try {
-    return await Promise.race([work().catch((e: unknown) => Promise.reject(no((e as Error)?.message ?? String(e)))), limit]);
+    return await Promise.race([work().catch((e: unknown) => { throw no((e as Error)?.message ?? String(e)); }), limit]);
   } finally {
     clearTimeout(late);
     // одно соединение на запрос: закрыто в любом исходе

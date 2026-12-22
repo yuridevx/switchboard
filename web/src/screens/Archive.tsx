@@ -28,7 +28,7 @@ export function branches(points: Array<{ point: string; base?: string }>): Recor
   const out: Record<string, { depth: number; from?: string }> = {};
   points.forEach((p, i) => {
     const prev = points[i - 1]?.point;
-    if (!p.base || p.base === prev) return void (out[p.point] = { depth: prev && out[prev] ? out[prev]!.depth : 0 });
+    if (!p.base || p.base === prev) return void (out[p.point] = { depth: prev && out[prev] ? out[prev].depth : 0 });
     out[p.point] = { depth: (out[p.base]?.depth ?? 0) + 1, from: p.base };
   });
   return out;
@@ -104,9 +104,9 @@ export function cutByPoints<R extends { key: string }>(rows: R[], points: Array<
   let cur: R[] = [], k = 0, first: number | undefined;
   /** точки с местом раньше before встают за уже набранными строками */
   const put = (before: number) => {
-    for (; k < places.length && places[k]! < before; k++) {
-      if (first === undefined || places[k]! < first) continue;
-      out.push({ rows: cur, point: at.get(places[k]!) });
+    for (; k < places.length && places[k] < before; k++) {
+      if (first === undefined || places[k] < first) continue;
+      out.push({ rows: cur, point: at.get(places[k]) });
       cur = [];
     }
   };
@@ -297,7 +297,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={s.callsign.split("@")[0]!} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
+          <DeleteTyped name={s.callsign.split("@")[0]} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (

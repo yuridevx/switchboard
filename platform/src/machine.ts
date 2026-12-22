@@ -246,7 +246,7 @@ export class MachineObject extends DurableObject<Env> {
     if (!WATCHER_ASKS.has(f.type) || typeof f.to !== "string" || kindOf(f.to) !== "session" || machineOf(f.to) !== c.machine) {
       return send(ws, { ...fail(f.id, "unknown_request", "этим соединением идут только session.watch, session.unwatch и session.read сессиям этой машины"), trace: f.trace });
     }
-    const host = this.reach(c.fleet, c.machine!, "host");
+    const host = this.reach(c.fleet, c.machine, "host");
     if (!host) return send(ws, { ...fail(f.id, "offline", "Host машины " + c.machine + " не на связи"), trace: f.trace });
     const t0 = Date.now();
     const r = await this.ask(host, "host", { ...f, from: c.addr });

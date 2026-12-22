@@ -193,7 +193,7 @@ const toMachine = (w: Outside, fleet: string, trace: string, frame: Record<strin
 
 /** Пост исполнителя: сам пост либо пост, которому принадлежит сессия; исполнитель вне постов — undefined. */
 const doer = (def: FactoryDef | null, to: string | null | undefined): { name: string; post: PostDef } | undefined =>
-  !def || !to ? undefined : def.posts[to] ? { name: to, post: def.posts[to]! } : postOf(def.posts, to);
+  !def || !to ? undefined : def.posts[to] ? { name: to, post: def.posts[to] } : postOf(def.posts, to);
 
 /** Почему пришедший не вправе дать работу исполнителю to; вправе — null. У поста с раздающими работу другому дают только их сессии;
  *  тикет самой себе, службы флота, правила определения и человек проходят. */
@@ -1676,7 +1676,7 @@ export const factory: Module = {
       const stages: FactoryState["stages"] = {};
       for (const x of works) {
         const cycle = a.def.on.find((r) => r.name === x.rule)?.cycle;
-        if (cycle !== undefined) (stages[cycle] ??= {})[x.stage] = (stages[cycle]![x.stage] ?? 0) + x.n;
+        if (cycle !== undefined) (stages[cycle] ??= {})[x.stage] = (stages[cycle][x.stage] ?? 0) + x.n;
       }
       // слово сессий и людей, которого исполнитель не читал, у тикетов не в работе, и всё, что легло во вставший тикет после остановки:
       // сколько заметок и сколько ждёт старшая

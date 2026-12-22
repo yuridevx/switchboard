@@ -76,7 +76,7 @@ function manifest(id: string, dir: string): Pick<Piece, "name" | "about" | "use"
   if (typeof m.name !== "string" || !m.name) throw bad(`${id}: в манифесте плагина нет name`);
   const use = isObject(m.metadata) ? m.metadata.use : undefined;
   if (use !== undefined && !(Array.isArray(use) && use.every((u) => typeof u === "string"))) throw bad(`${id}: metadata.use — список кусочков`);
-  return { name: m.name, ...(typeof m.description === "string" ? { about: m.description } : {}), ...(use ? { use: use as string[] } : {}) };
+  return { name: m.name, ...(typeof m.description === "string" ? { about: m.description } : {}), ...(use ? { use: use } : {}) };
 }
 
 function ownSettings(id: string, dir: string): Pick<Piece, "env" | "settings"> {

@@ -78,7 +78,7 @@ export interface Bound {
 
 /** Привязать обработчик к запросу договора: ввод — то, что отдала схема ввода, ответ — по схеме ответа. Формы рядом руками не пишутся. */
 export function handle<I, O>(def: RequestDef<I, O>, fn: (input: I, ctx: Ctx) => Promise<NoInfer<O>>): Bound {
-  return { name: def.name, run: fn as Bound["run"] };
+  return { name: def.name, run: fn };
 }
 
 /** Модуль служб: имя, схема своих записей и обработчики своих имён договора. */
