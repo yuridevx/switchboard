@@ -329,8 +329,7 @@ export class Kernel {
 
   /** Вклады модулей в query(): у ключа один хозяин, второй — конфликт. */
   /** doc — документ, для которого собрать запуск вместо документа записи: проверка правки до того, как она легла в запись. */
-  async parts(s: Session, doc?: Spec): Promise<Parts> {
-    const view = (m: Module): SessionApi => (doc ? Object.create(s.facade(m), { spec: { value: doc } }) : s.facade(m));
+  async parts(s: Session): Promise<Parts> {
     const conflicts: string[] = [];
     const env: Record<string, string> = {};
     const mcpServers: Record<string, unknown> = {};
@@ -359,7 +358,7 @@ export class Kernel {
       live.map((m) => {
         // вклад, которого ядро больше не ждёт, модуль останавливает по сигналу: работы без хозяина после отказа не остаётся
         const late = new AbortController();
-        return waitOr<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(view(m), AbortSignal.any([late.signal, this.abort.signal]))), MODULE_MS, () => {
+        return waitOr<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(s.facade(m), AbortSignal.any([late.signal, this.abort.signal]))), MODULE_MS, () => {
           late.abort();
           conflicts.push(`${m.name}: compose не вернулся за ${MODULE_MS / 1000} с`);
           return undefined;
@@ -417,7 +416,7 @@ export class Kernel {
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
       env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), proxy: door, secrets,
-      ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), free: ((doc ?? s.rec.spec).mode ?? "all") === "all",
+      ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), free: (s.rec.spec.mode ?? "all") === "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
     };
@@ -807,8 +806,9 @@ export class Kernel {
   }
 
   /** Ключи документа проверяют их хозяева: негодное значение — отказ словом хозяина. */
-  /** dropped — ключи, которые правка снимает (null): документ проверки — уже без них, и хозяева видят их среди изменённых. */
-  async checkSpec(patch: Record<string, unknown>, s: Session | null, dropped: string[] = []): Promise<void> {
+  /** dropped — ключи, которые правка снимает (null): документ проверки — уже без них, и хозяева видят их среди изменённых.
+   *  window — окно контекста модели документа, когда правка её меняет. */
+  async checkSpec(patch: Record<string, unknown>, s: Session | null, dropped: string[] = []): Promise<{ window?: number }> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       const owner = this.specOwners.get(key);
@@ -817,7 +817,9 @@ export class Kernel {
     }
     const whole = Object.fromEntries(Object.entries({ ...s?.rec.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
     const keys = [...Object.keys(patch).filter((key) => patch[key] !== undefined), ...dropped];
-    for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
+    const said: { window?: number } = {};
+    for (const m of this.mods) if (m.doc) Object.assign(said, await this.bounded(m, "doc", () => m.doc!(whole, keys)));
+    return said;
   }
 
   /** Движок, который ведёт харнес сессии с таким документом. */

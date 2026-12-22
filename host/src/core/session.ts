@@ -29,7 +29,7 @@ type Stage = "turn" | "close" | "kill";
  *  seen — состояние от харнеса, пришедшее до готовности; closing — процесс снимаем мы, ступень; print — отпечаток набора этого запуска;
  *  dead — запуск списан без выхода процесса: держатель, взятый после этого, сразу снимается;
  *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
-type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** поток шагов сломался: процесс снят Host */ broken?: boolean };
+type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** процесс снят Host без просьбы: не ответил на начало, движок отказал, поток шагов сломался */ dropped?: boolean };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -445,7 +445,7 @@ export class Session {
       const was = this.rec.after;
       const op = ev.op;
       // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
-      if (op.op === "restart" && !was && (this.run ? this.run.closing : this.building)) {
+      if (op.op === "restart" && !was && (this.run ? this.run.closing || this.run.dropped : this.building)) {
         // причина запуска прежняя: процесса ещё не было, он поднимается по той же просьбе
         if (!this.run) this.raise("resume");
         return;
@@ -528,7 +528,7 @@ export class Session {
           // поток сломался раньше процесса: чистый перезапуск через выход; причина — в журнал, иначе виден только выход
           if (!run.closing) {
             k.log.warn("steps_failed", { callsign: this.callsign, why: (e as Error)?.message ?? String(e), stack: (e as Error)?.stack });
-            run.broken = true;
+            run.dropped = true;
             run.held?.destroy();
           }
         }
@@ -555,8 +555,8 @@ export class Session {
 
     ready: () => {
       const run = this.run!;
-      // остановка успела раньше готовности: процесс уже снимается
-      if (run.closing || run.ready) return;
+      // остановка или предел готовности успели раньше: процесс уже снимается
+      if (run.closing || run.ready || run.dropped) return;
       const { rec, k } = this;
       this.disarm("ready");
       this.disarm("stage");
@@ -622,7 +622,7 @@ export class Session {
       const run = this.run!;
       this.left(run);
       if (this.k.shutting) return;
-      if (!run.closing) return this.crashed(ev.x, run.ready, !!run.broken);
+      if (!run.closing) return this.crashed(ev.x, run.ready, run.dropped);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
       if (this.want === "run") return this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
@@ -774,6 +774,7 @@ export class Session {
 
   /** «Убей» держателю; его выход — событие. Держателя ещё нет — запуск списан: выхода ждать не от кого. */
   private kill(run: Run): void {
+    if (!run.closing) run.dropped = true;
     if (run.held) {
       run.held.destroy();
       return this.arm("stage", STEP_MS, { t: "late", n: run.n, what: "kill" });
@@ -807,7 +808,7 @@ export class Session {
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
-  private crashed(x: Exit, ready: boolean, broken = false): void {
+  private crashed(x: Exit, ready: boolean, dropped = false): void {
     const { k, callsign } = this;
     if (!ready) this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     // запуск на обрезанном откатом разговоре не состоялся: записи — прежняя обрезка, сессия остаётся со своим разговором
@@ -835,8 +836,8 @@ export class Session {
       return this.fail(why);
     }
     k.meter.count("session.resume");
-    // держатель отказал новому Host (слово отказа) или поток шагов сломался — процесс снял Host; иначе он вышел сам
-    this.cause = { why: x.word || broken ? "dropped" : "died" };
+    // держатель отказал новому Host (слово отказа) или процесс снял Host; иначе он вышел сам
+    this.cause = { why: x.word || dropped ? "dropped" : "died" };
     this.raise("resume");
   }
 
@@ -1171,7 +1172,6 @@ export class Session {
       this.disarm("told");
       this.disarm("calm");
     }
-    if (step.ended) this.post({ t: "ended", n: run.n });
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
@@ -1192,6 +1192,8 @@ export class Session {
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
+    // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
+    if (step.ended) this.post({ t: "ended", n: run.n });
     if (step.state) this.post({ t: "state", n: run.n, state: step.state });
   }
 
@@ -1206,17 +1208,16 @@ export class Session {
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
    *  или поднимается — запрос ничего не ждёт. */
   async start(by?: string): Promise<void> {
-    const was = this.launches;
+    const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
-    // процесс снимался по остановке: запуск начнётся после его выхода
-    await this.when(() => !this.run?.closing, MOVE_MS);
-    if (this.launches > was) await this.rising!.done;
+    await this.risen(was, failed);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
   async stop(): Promise<void> {
     this.post({ t: "stop" });
     if (!(await this.when(() => !this.rec.stopped || (!this.run && !this.building), MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
+    this.sound();
     await this.gone;
   }
 
@@ -1269,10 +1270,21 @@ export class Session {
   /** Снять процесс и поднять на записи после правки patch; запись ложится одной строкой, и только потом процесс снимается. Отказ — новый
    *  процесс вышел до готовности. Остановленной сессии правится только запись. */
   async renew(by: string, patch?: () => void, kind: Renewal = "resume"): Promise<void> {
-    const was = this.launches;
+    const was = this.launches, failed = this.state === "failed";
     await this.ask({ t: "renew", cause: { why: "asked", by }, kind, ...(patch ? { patch } : {}) });
-    await this.when(() => !this.run?.closing, MOVE_MS);
+    await this.risen(was, failed);
+  }
+
+  /** Процесс снимается, по просьбе или самим Host, — ждём готовности нового; не вышел и после «убей» — отказ с причиной: нового не будет. */
+  private async risen(was: number, failed: boolean): Promise<void> {
+    await this.when(() => !this.run?.closing && !this.run?.dropped, MOVE_MS);
     if (this.launches > was) await this.rising!.done;
+    else if (!failed) this.sound();
+  }
+
+  /** Снятие кончилось сбоем: просивший получает его причину, а не «готово». */
+  private sound(): void {
+    if (this.state === "failed") throw new Error(`${this.callsign}: ${this.rec.error}`);
   }
 
   /** Ввод процессу придержан или отпущен: откат прерывает ход и возвращает файлы живым процессом. */
