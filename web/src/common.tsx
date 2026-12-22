@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -12,13 +12,14 @@ import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
 
+/** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
+export const CTX_FULL = 85;
+
 export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт ответа", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
 export const MODES = [["all", "разрешено всё"], ["ask", "спрашивать"], ["plan", "только план"], ["edits", "правки без вопросов"], ["auto", "решает Claude"]] as const;
-export const MODELS = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]] as const;
-export const modelWord = (id?: string) => MODELS.find(([m]) => m === id)?.[1] ?? id ?? "модель";
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
-export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", proxy: "посредник", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
+export const PART: Record<string, string> = { services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
 /** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
@@ -75,9 +76,11 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, c
   );
 }
 
+/** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
+export const QUIET = { meta: { quiet: true } } as const;
 /** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}) });
+export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean } = {}): UseQueryResult<OutputOf<D>> {
+  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.

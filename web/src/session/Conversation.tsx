@@ -9,7 +9,7 @@ import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { Link, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -20,7 +20,7 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
@@ -121,7 +121,7 @@ function CtxRing({ s }: { s: SessionRow }) {
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said} · сжать`;
   return (
     <Tooltip label={word}>
-      <button type="button" className={`ctxring${pct >= 85 ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
+      <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
           <circle cx="9" cy="9" r={r} className="track" />
           <circle cx="9" cy="9" r={r} className="arc" strokeDasharray={s.compacting ? "2.5 3" : `${(c * pct) / 100} ${c}`} transform="rotate(-90 9 9)" />
@@ -283,7 +283,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
           <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
-      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов Claude нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
+      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
       {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );

@@ -91,7 +91,7 @@ describe("родитель и дочь: вопрос и весть родите�
     const answer = st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q1");
     await until(() => got(BOSS).length, "вопрос у родителя");
     expect(got(BOSS)).toEqual([`<fleet from="${KID}" kind="question" ask="toolu_q1">\nКакую ветку смотреть?\n· main\n· release\n</fleet>`]);
-    expect((await st!.request("answer", { to: KID, ask: "toolu_q1", answer: "release" }, BOSS)).ok).toBe(true);
+    expect((await st.request("answer", { to: KID, ask: "toolu_q1", answer: "release" }, BOSS)).ok).toBe(true);
     expect(await answer).toMatchObject({ behavior: "allow", updatedInput: { answers: { "Какую ветку смотреть?": "release" } } });
   });
 

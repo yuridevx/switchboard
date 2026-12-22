@@ -78,7 +78,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
     const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
     for (const v of [a, b]) {
-      expect(toolState(v.tools.c1!, undefined, false)).toBe("denied");
+      expect(toolState(v.tools.c1, undefined, false)).toBe("denied");
       const said = seen(v);
       expect(said).toContain("Отклонено: не надо");
       // слова харнеса об отказе — не вывод команды: на карточке их нет
@@ -90,7 +90,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля: error без denied у любого харнеса
   it("ошибка без denied — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
     for (const v of [failed("claude", "Bash", CLAUDE_NO), failed("agy", "run_command", AGY_NO), failed("claude", "Bash", "cancelled"), failed("agy", "run_command", "тикет не взят")]) {
-      expect(toolState(v.tools.c1!, undefined, false)).toBe("error");
+      expect(toolState(v.tools.c1, undefined, false)).toBe("error");
       expect(seen(v)).not.toContain("Отклонено");
     }
   });
@@ -112,7 +112,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
     const asked = out("agy", "m", [use("q1", "ask_user", "ask", { questions: [{ question: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] }] })]);
     expect(seen(feed(asked))).toContain("ждёт ответа");
     const v = feed(asked, { kind: "mark", what: "answer", id: "q1", by: "pult~yuri@example.com", asked: { q, answer: "release" }, at: T }, got("q1", "ответ человека словами этого харнеса", T));
-    expect(v.tools.q1!.answer).toBe("отвечено: release");
+    expect(v.tools.q1.answer).toBe("отвечено: release");
     const said = seen(v);
     expect(said).toContain("отвечено: release");
     expect(said).not.toContain("словами этого харнеса");
@@ -120,7 +120,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
 
   // чьё: дизайн «Договор: три формы», блок 3 — «в фоне» называет вход вызова и событие задачи, не текст результата
   it("«в фоне» — по входу вызова: слова харнеса в тексте результата метку не ставят", () => {
-    const by = (input: object) => feed(out("claude", "m", [use("c1", "Bash", "command", { command: "npm run dev", ...input })]), got("c1", "Command running in background with ID: b1", T)).tools.c1!;
+    const by = (input: object) => feed(out("claude", "m", [use("c1", "Bash", "command", { command: "npm run dev", ...input })]), got("c1", "Command running in background with ID: b1", T)).tools.c1;
     expect(startedInBackground(by({ background: true }))).toBe(true);
     expect(startedInBackground(by({}))).toBe(false);
   });
@@ -148,11 +148,11 @@ describe("ход: конец, модель, аккаунт", () => {
     const steps = [out("claude", "claude-fable-5-2", [text("Раз")], { usage: { in: 1000, out: 50, cached: 60_000, written: 3_000 } }), out("claude", "claude-fable-5-2", [text("Два")], { usage: { in: 2000, out: 50, cached: 70_000 } })];
     expect(feed(say("Вопрос", T), ...steps, done(T, 125_000)).rows.at(-1)).toMatchObject({ k: "res", bits: ["ход закончен", "2 мин 5 с", "2 шага", "72 тыс в контексте"] });
     // счёт шагов — на ход: следующий ход начинает с нуля
-    expect(feed(say("Вопрос", T), ...steps, done(T, 1000), say("Ещё", T), steps[0]!, done(T, 1000)).rows.at(-1)).toMatchObject({ bits: ["ход закончен", "1 с", "1 шаг", "64 тыс в контексте"] });
-    expect(feed(say("Вопрос", T), steps[0]!, { kind: "end", stop: "interrupted", at: T }).rows.at(-1)).toMatchObject({ k: "sys", tone: "wait", text: `прервано · ${hhmm(T)}` });
+    expect(feed(say("Вопрос", T), ...steps, done(T, 1000), say("Ещё", T), steps[0], done(T, 1000)).rows.at(-1)).toMatchObject({ bits: ["ход закончен", "1 с", "1 шаг", "64 тыс в контексте"] });
+    expect(feed(say("Вопрос", T), steps[0], { kind: "end", stop: "interrupted", at: T }).rows.at(-1)).toMatchObject({ k: "sys", tone: "wait", text: `прервано · ${hhmm(T)}` });
     expect(feed(say("Как сделать яд", T), { kind: "end", stop: "refused", why: "Область: химия", at: T }).rows.at(-1)).toMatchObject({ k: "ban", tone: "bad", title: "Модель отказалась отвечать", body: "Область: химия", edit: "Как сделать яд" });
-    expect(feed(say("Первый", T), steps[0]!, done(T, 1000), say("Второй", T), { kind: "end", stop: "refused", at: T }).rows.at(-1)).toMatchObject({ title: "Fable 5.2 отказалась отвечать", edit: "Второй" });
-    expect(kinds(feed(say("Вопрос", T), steps[0]!, { kind: "end", stop: "error", why: "API Error", at: T }).rows)).toEqual(["me", "reply"]);
+    expect(feed(say("Первый", T), steps[0], done(T, 1000), say("Второй", T), { kind: "end", stop: "refused", at: T }).rows.at(-1)).toMatchObject({ title: "Fable 5.2 отказалась отвечать", edit: "Второй" });
+    expect(kinds(feed(say("Вопрос", T), steps[0], { kind: "end", stop: "error", why: "API Error", at: T }).rows)).toEqual(["me", "reply"]);
   });
 });
 
@@ -160,7 +160,7 @@ describe("отметки разговора", () => {
   // чьё: договор — hiddenBy: отметка «открыт до N» на месте M скрывает записи между N и M; очистка — всё до себя
   it("откат: отметка скрывает записи после своего места «до» — и те, что уже были в ленте; в ленте её слова", () => {
     const talk = seated([say("Первый", T), reply([text("Ответ первый")], T), done(T, 1000), say("Второй", T), reply([text("Ответ второй")], T), done(T, 1000)], "site@laptop") as TalkRecord[];
-    const mark: TalkRecord = { kind: "mark", what: "open", harness: "claude", way: "own", upto: 3, text: "Откат к «Второй»", talk: talk[0]!.talk, session: "site@laptop", seq: 7, at: T };
+    const mark: TalkRecord = { kind: "mark", what: "open", harness: "claude", way: "own", upto: 3, text: "Откат к «Второй»", talk: talk[0].talk, session: "site@laptop", seq: 7, at: T };
     expect(fold(talk).rows).toHaveLength(6);
     const v = fold([...talk, mark]);
     expect(v.rows.map((r) => r.key)).toEqual(["1:0", "2:0", "3:0", "7:0"]);
@@ -216,7 +216,7 @@ describe("живые куски", () => {
     // субагент: его работа привязана к вызову — строка у вызова, в ленте своей нет
     const agent = feed(say("Найди", T), reply([use("a1", "Agent", "agent", { description: "поиск" })], T), bg("t1", { call: "a1", title: "поиск", agent: true }), bg("t1", { end: "done", text: "нашёл три файла" }));
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
-    expect([agent.tools.a1!.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
+    expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
   });
   it("ход инструмента: сколько секунд идёт и сводка харнеса о сделанном — у его карточки", () => {
     const v = feed(reply([use("c1", "Bash", "command", { command: "npm test" })], T), { t: "run", id: "c1", secs: 12 }, { t: "run", id: "c1", note: "тесты прошли" }, { t: "run", id: "нет", secs: 3 });

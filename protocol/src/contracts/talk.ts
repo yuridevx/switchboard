@@ -105,6 +105,10 @@ export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
 
+/** Чей разговор продолжает копия и до какого его места (before — первое невзятое; нет — взят целиком). first — первая запись разговора: копия
+ *  начинается отметкой открытия с исходным разговором. Прошлое копии читается у источника: в свой разговор оно не копируется, и места у него чужие. */
+export const copiedFrom = (first: TalkRecord | undefined): { talk: string; before?: number } | undefined =>
+  first?.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
 /** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
  *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
  *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */

@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
-import { modelWord } from "../common.tsx";
 import { done, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
@@ -177,11 +176,11 @@ describe("архив: разговор и точки", () => {
     // архив отдаёт точки новыми первыми, лента идёт по времени
     expect(points.map((p) => p.seq)).toEqual([3, 2, 1]);
     // три записи — три места: за строкой каждой записи стоит точка этого места
-    expect(parts().map((p) => [/Перенеси журналы старше 30 дней/.test(p.textContent!), /Перенесено 1 284 файла/.test(p.textContent!)])).toEqual([[true, false], [false, true], [false, false]]);
-    expect(parts().map((p) => p.querySelector(".pointmark button")!.textContent!.split(" · ")[0])).toEqual(points.map((p) => p.label).reverse());
+    expect(parts().map((p) => [/Перенеси журналы старше 30 дней/.test(p.textContent), /Перенесено 1 284 файла/.test(p.textContent)])).toEqual([[true, false], [false, true], [false, false]]);
+    expect(parts().map((p) => p.querySelector(".pointmark button")!.textContent.split(" · ")[0])).toEqual(points.map((p) => p.label).reverse());
     // последняя точка выбрана сама: после неё разговора нет, приглушать нечего
     expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, false, false]);
-    fireEvent.click(parts()[0]!.querySelector(".pointmark button")!);
+    fireEvent.click(parts()[0].querySelector(".pointmark button")!);
     await waitFor(() => expect(at()).toBe(`/archive/${talk}?point=p1`));
     expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, true, true]);
     expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
@@ -201,8 +200,8 @@ describe("архив: разговор и точки", () => {
     await waitFor(() => expect(rows().length).toBeGreaterThan(1));
     // строки — новые первыми
     const words = rows().map((_, i) => {
-      fireEvent.click(rows()[i]!);
-      return rows()[i]!.nextElementSibling!.querySelector(".muted")!.textContent!;
+      fireEvent.click(rows()[i]);
+      return rows()[i].nextElementSibling!.querySelector(".muted")!.textContent;
     });
     expect(words[0]).toMatch(/ · main [0-9a-f]{7} · /);
     expect(words.at(-1)).not.toMatch(/main|git|state/);
@@ -215,14 +214,14 @@ describe("архив: разговор и точки", () => {
     const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
     await waitFor(() => expect(rows().length).toBeGreaterThan(1));
     const { points } = await answer(apiModule.api.call(pointsList, { talk: BILLING }));
-    expect(points![0]!.at).toBeGreaterThan(points!.at(-1)!.at);
-    fireEvent.click(rows()[0]!);
-    expect(rows()[0]!.nextElementSibling!.textContent).toContain("последняя, хранится без срока");
+    expect(points![0].at).toBeGreaterThan(points!.at(-1)!.at);
+    fireEvent.click(rows()[0]);
+    expect(rows()[0].nextElementSibling!.textContent).toContain("последняя, хранится без срока");
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Удалить/, hidden: true }));
     fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "billing" } });
     fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
-    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid: expect.any(String), expect: points![0]!.point }]));
+    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid: expect.any(String), expect: points![0].point }]));
     await waitFor(() => expect(at()).toBe("/archive"));
   });
 
@@ -234,7 +233,7 @@ describe("архив: разговор и точки", () => {
     expect(feed().querySelector(".pointmark")).toBeTruthy();
     expect(asked("points.list")).toEqual([{ talk: BILLING }]);
     // точки сессии удалены из архива: её разговор остался в истории
-    const sid = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0]!.sid;
+    const sid = (await answer(apiModule.api.call(pointsList, { talk: BILLING }))).sessions[0].sid;
     await answer(apiModule.api.call(pointsDelete, { sid }));
     cleanup();
     page(`/archive/${BILLING}`);
@@ -267,7 +266,7 @@ describe("архив: сессия идёт", () => {
   // чьё: тикет pmx6r0757-217 — «идёт» страница берёт из поля live строки архива; строку сессии в картине находит по постоянному номеру, не по позывному
   it("«идёт» — поле live архива; действия с сессией — по её постоянному номеру: у позывного, занятого другой сессией, действий живой нет", async () => {
     // картина страницы следует за моком по соединению страницы теста: остановка и новая сессия приходят в неё кадром
-    const serial = useFleet.getState().sessions["site@laptop"]!.serial;
+    const serial = useFleet.getState().sessions["site@laptop"].serial;
     page("/archive/talk-site@laptop");
     // сессия идёт: пометка, путь в разговор, откат и перенос; поднять и удалить нельзя
     expect(await shown()).toEqual({ goes: true, open: true, raise: false, back: true, from: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
@@ -282,8 +281,8 @@ describe("архив: сессия идёт", () => {
     await answer(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-fable-5-2" } }));
     // новая сессия идёт под тем же позывным, номер у неё свой
     await waitFor(() => expect(useFleet.getState().sessions["site@laptop"]?.serial).toMatch(/^s-/));
-    expect(useFleet.getState().sessions["site@laptop"]!.serial).not.toBe(serial);
-    expect(useFleet.getState().sessions["site@laptop"]!.state).not.toBe("stopped");
+    expect(useFleet.getState().sessions["site@laptop"].serial).not.toBe(serial);
+    expect(useFleet.getState().sessions["site@laptop"].state).not.toBe("stopped");
     cleanup();
     page("/archive/talk-site@laptop");
     expect(await shown()).toEqual({ goes: false, open: false, raise: true, back: false, from: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
@@ -323,7 +322,7 @@ describe("вызовы модели и правила прокси", () => {
     const rows = [...table.querySelectorAll("tbody tr")];
     // записи ответа разговора — на местах 2, 5 и 7; стоимости в списке нет
     expect(rows.length).toBe(3);
-    expect([...rows[0]!.querySelectorAll("td")].slice(1, 6).map((td) => td.textContent)).toEqual([modelWord("claude-fable-5-2"), "1 тыс", "420", "36 тыс", "3 тыс"]);
+    expect([...rows[0].querySelectorAll("td")].slice(1, 6).map((td) => td.textContent)).toEqual(["Fable 5.2", "1 тыс", "420", "36 тыс", "3 тыс"]);
     expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["Когда", "Модель", "Ввод", "Вывод", "Из кэша", "В кэш", ""]);
     fireEvent.click(within(rows[2] as HTMLElement).getByRole("button", { name: "Правила" }));
     await waitFor(() => expect(at()).toBe(`/settings/proxy?talk=${BILLING}&seq=7`));
@@ -333,7 +332,7 @@ describe("вызовы модели и правила прокси", () => {
     expect(asked("points.calls").concat(asked("points.call"))).toEqual([]);
     expect([...group.querySelectorAll("label")].map((l) => l.textContent)).toEqual(["Человек · 1", "Модель · 2", "Человек · 4", "Модель · 5", "Инструмент · 6", "Модель · 7", "Свой текст"]);
     // в проверке — последнее входящее; модель проверки — модель записи ответа
-    const box = screen.getByLabelText("Текст для проверки") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Текст для проверки");
     expect(box.value).toBe(ASKED);
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     await waitFor(() => expect(asked("rules.test").length).toBe(1));

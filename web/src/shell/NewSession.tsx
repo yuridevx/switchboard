@@ -7,19 +7,12 @@ import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
 import { MODES, useCall, useMyPrefs } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer } from "../lib/ModelPicker.tsx";
+import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { holdsSessions, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
-
-/** Свободное имя на машине: само имя, иначе имя-2, имя-3… */
-export function freeName(base: string, machine: string, sessions: Record<string, unknown>): string {
-  let free = base;
-  for (let i = 2; sessions[`${free}@${machine}`]; i++) free = `${base}-${i}`;
-  return free;
-}
 
 /** Порядок машин в выборе: на связи раньше, свои раньше чужих, дальше по имени. */
 export function sortMachines(list: MachineRow[], me?: string): MachineRow[] {
@@ -120,7 +113,7 @@ export function NewForm() {
   const view = useCall(profileView, machine && picked.length ? { to: "@" + machine, pieces: picked } : null);
   const given = picked.length ? (view.data?.settings ?? {}) : {};
   const from = (key: string, none: string) => (given[key] ? `${String(given[key].value)} — из кусочков` : none);
-  const finalName = name || freeName(nameOf(cwd), machine, sessions);
+  const finalName = name || nameOf(cwd);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
@@ -139,7 +132,7 @@ export function NewForm() {
     const r = await act(sessionOpen, {
       to: "@" + machine,
       spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
-      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(number ? { number: true } : {}),
+      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ ...(number || !name ? { number: true } : {}),
     });
     setBusy(false);
     if (r?.callsign) {
@@ -196,7 +189,7 @@ export function NewForm() {
       </div>
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
         <ModelPicker field value={model ? { key: model.key, model: model.model, ...(kept ? { effort: kept } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
-          face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
+          face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {providerWord(model.key)}</span> : null}</span> : <span className="muted">выберите модель</span>} />
         {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : from("effortLevel", "как у модели")} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
           value={level ?? null}
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
@@ -212,7 +205,7 @@ export function NewForm() {
       </Group>
       {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты» или «Флот → Провайдеры».</Text>}
       <Group justify="space-between">
-        <Text size="sm" className="mono muted">{finalName}{number ? "-N" : ""}@{machine}</Text>
+        <Text size="sm" className="mono muted">{finalName}@{machine}</Text>
         <Button loading={busy} disabled={!machine || !cwd || !model} onClick={start}>{missing ? "Создать папку и открыть" : prompt.trim() ? "Открыть и отправить" : "Открыть сессию"}</Button>
       </Group>
     </Stack>

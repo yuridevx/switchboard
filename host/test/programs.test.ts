@@ -140,17 +140,18 @@ describe.each(["agy", "codex"] as const)("настоящая программа 
     await same(h);
   }, LIMIT);
 
-  it("вызов модели оборван посреди ответа: программа повторяет его сама", async () => {
-    await open(h, "torn");
+  // чьё: находка pmx6r0757-w605. Второе сообщение оборвано, когда первое готово, — только у Codex: agy пишет ответ вызова одним шагом
+  it.each([["посреди ответа", "torn", `обрыв ответа ${h} больше нет`], ...(h === "codex" ? [["на втором сообщении: готовое первое цело", "torn-second", "первое ‖ второе"]] : [])] as Array<[string, string, string]>)("вызов модели оборван %s: программа повторяет его сама", async (_, name, last) => {
+    await open(h, name);
     const lives: any[] = [], tell = s().tell;
     s().tell = function (this: unknown, l: any) { return lives.push(l), tell.call(this as never, l); } as typeof tell;
-    await ask("echo 1", `обрыв ответа ${h} больше нет`);
+    await ask("echo 1", last);
     await over();
     await same(h);
-    // человеку сказано, что напечатанное до обрыва не в счёт: печать после этой строки и есть ответ
+    // человеку сказано, что напечатанное до обрыва не в счёт: печать после этой строки и есть ответ, готовое сообщение — в нём же
     const cut = lives.findIndex((l) => l.t === "note" && l.what === "retry");
     expect(lives.slice(0, cut).some((l) => l.t === "delta" && l.part === "text")).toBe(true);
-    expect(lives.slice(cut).filter((l) => l.t === "delta" && l.part === "text").map((l) => l.text).join("")).toBe(records("end")[0].text);
+    expect(lives.slice(cut).filter((l) => l.t === "delta" && l.part === "text").map((l) => l.text).join("")).toBe(last.replace(" ‖ ", ""));
     // счёт — по разу на вызов: Codex повторяет прежний за оборванным, agy называет один на ход
     expect(records("out").filter((r) => r.usage)).toHaveLength(h === "codex" ? 2 : 1);
   }, LIMIT);

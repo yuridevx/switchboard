@@ -1,19 +1,47 @@
 // Соединение JSON-RPC строками по stdio держателя — общее у движков, чей харнес говорит так: agy (ACP) и Codex (app-server).
-// Форму сообщений харнеса соединение не знает: методы и их поля — дело движка.
+// Форму сообщений харнеса соединение не знает: методы и их поля — дело движка. Соединение держит то, что у таких движков одно: шаги ядру
+// очередью, границу обработанного вывода и вопросы харнеса, на которые Host ещё не ответил.
 import { randomUUID } from "node:crypto";
 import type { Hold } from "../holders.ts";
+import type { StartOpts, Step } from "./engine.ts";
 
-/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента; who — имя программы для слов отказа. Строка вывода — кусок держателя
- *  с номером: разбор строки идёт сразу, в отводе, и всё, что строка породила, шаг называет её номером. on.line — до разбора строки
- *  (false — кусок пришёл повторно и разбору не подлежит), on.done — после него. */
-export function connect(hold: Hold, who: string, on: {
+/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента; who — имя программы для слов отказа.
+ *  Строка вывода — кусок держателя с номером: разбор строки идёт сразу, в отводе, и шаги из её разбора несут её номер. */
+export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" | "answer" | "mark">, on: {
   note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { id?: unknown; result?: any; error?: { message?: unknown } }): void;
-  line(unit: number, asks: boolean): boolean; done(unit: number): void;
-  /** ответ на запрос агента из куска unit уходит строкой ввода seq — до отправки */
-  answer(unit: number, seq: number): void;
-  /** строка с сообщением ввода id уходит под номером seq — до отправки */
-  mark(id: string, seq: number): void;
+  /** Память движка на границе — полями шага; в ней есть части ответа, не ставшие записью, — undefined: это не граница. */
+  edge(): Partial<Step> | undefined;
+  /** идёт ли ход */
+  busy(): boolean;
+  /** процесс вышел: последние шаги движка */
+  gone(): void;
 }) {
+  /** шаги — очередью: ядро читает их по порядку */
+  const queue: Step[] = [];
+  let wake = () => {}, nudge = () => {};
+  let over = false, closing = false;
+  /** кусок вывода, который сейчас разбирается; 0 — шаг не из куска */
+  let unit = 0;
+  /** последний разобранный кусок и последний, названный ядру обработанным */
+  let read = 0, told = 0;
+  /** куски с вопросом агента, на который Host ещё не ответил; идущие вопросы человеку */
+  const open = new Set<number>(), asking = new Set<AbortController>();
+  const emit = (s: Partial<Step>): void => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
+  /** Граница: у движка нет частей ответа, не ставших записью, и нет открытого вопроса агента — всё прочитанное сохранено записями. Только до
+   *  неё куски называются обработанными: повтор с границы даёт те же записи. Открытый вопрос кусок запроса держит неподтверждённым — после
+   *  смены Host он придёт снова, и вопрос задаётся заново. */
+  const settle = (): void => {
+    if (read === told || open.size) return;
+    const edge = on.edge();
+    if (!edge) return;
+    told = read;
+    const at = { upto: read, ...edge }, last = queue.at(-1);
+    if (last && last.seq === read) Object.assign(last, at);
+    else queue.push({ records: [], live: [], lines: [], ...at }), wake();
+  };
+  /** Ход кончился или процесс вышел: ждать ответа человека некому. */
+  const dropAsks = (): void => { for (const a of asking) a.abort(); asking.clear(); };
+  void hold.exited.then(() => { on.gone(); dropAsks(); over = true; wake(); nudge(); });
   /** ответ на запрос: обещанием — тому, кто ждёт вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска */
   const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
   // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
@@ -29,8 +57,11 @@ export function connect(hold: Hold, who: string, on: {
   };
   hold.gate = async (seq) => {
     const of = outbox.shift();
-    if (typeof of === "number") on.answer(of, seq);
-    else if (of !== undefined) on.mark(of, seq);
+    if (typeof of === "number") {
+      o.answer(of, seq);
+      open.delete(of);
+      settle();
+    } else if (of !== undefined) o.mark(of, seq);
   };
   hold.onUnit = (seq, bytes) => {
     let m: any;
@@ -40,8 +71,10 @@ export function connect(hold: Hold, who: string, on: {
       m = undefined;
     }
     const asks = !!m?.method && m.id !== undefined;
-    if (on.line(seq, asks) && m) {
-      if (asks) void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
+    unit = seq;
+    // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
+    if (m && !(asks && o.answered(seq))) {
+      if (asks) open.add(seq), void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
       else if (m.method) on.note(m.method, m.params);
       else if (waits.has(m.id)) {
         const w = waits.get(m.id)!;
@@ -51,7 +84,9 @@ export function connect(hold: Hold, who: string, on: {
         // ответ на запрос прежнего Host: процесс пережил его подмену посреди хода
       } else if (m.result || m.error) on.orphan(m);
     }
-    on.done(seq);
+    unit = 0;
+    read = seq;
+    settle();
     // строку разобрал отвод: в stdout она не идёт
     return false;
   };
@@ -71,5 +106,39 @@ export function connect(hold: Hold, who: string, on: {
     /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт. Отдаёт номер запроса */
     now: ask,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
+    emit, settle, dropAsks,
+    /** Ввод закрыт или процесс вышел: хода больше не начать. */
+    ended: () => over || closing,
+    close() {
+      closing = true;
+      hold.stdin.end();
+    },
+    /** Ждать перемены хода, о которой говорит nudge; ложь — ход вести некому. */
+    async until(ok: () => boolean): Promise<boolean> {
+      while (!ok() && !over) await new Promise<void>((r) => (nudge = r));
+      return !over && !closing;
+    },
+    nudge: () => nudge(),
+    /** Вопрос человеку: решает ядро. first — что сказать шагом «ждёт». Ход за время вопроса мог кончиться: «занята» — только идущему. */
+    async question<T>(ask: (signal: AbortSignal) => Promise<T>, first: Partial<Step> = {}): Promise<T> {
+      const stop = new AbortController();
+      asking.add(stop);
+      emit({ ...first, state: "waiting" });
+      try {
+        return await ask(stop.signal);
+      } finally {
+        asking.delete(stop);
+        if (on.busy()) emit({ state: "busy" });
+      }
+    },
+    async *steps(): AsyncGenerator<Step> {
+      for (;;) {
+        while (queue.length) yield queue.shift()!;
+        if (over) return;
+        await new Promise<void>((r) => (wake = r));
+      }
+    },
+    /** Отказ открытия — строкой журнала: иначе от него виден только выход процесса. */
+    ready: (opened: Promise<boolean>): Promise<boolean> => opened.catch((e) => (emit({ lines: [{ level: "warn", msg: `${who}.open_failed`, why: (e as Error)?.message ?? String(e) }] }), false)),
   };
 }

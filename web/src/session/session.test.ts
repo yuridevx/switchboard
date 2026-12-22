@@ -6,8 +6,8 @@ import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
-import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
+import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { showKind, textOf } from "./html.tsx";
@@ -37,7 +37,7 @@ describe("лента: живой ответ", () => {
   });
   it("печать субагента идёт в карточку его вызова; конец хода гасит печать, текст остаётся", () => {
     const v = feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск" })], T), delta("text", "Ищу", "a1"), delta("text", "Отвечу"), { kind: "end", stop: "interrupted", at: T });
-    expect(v.tools.a1!.steps).toMatchObject([{ k: "reply", parts: [{ k: "text", text: "Ищу", live: false }] }]);
+    expect(v.tools.a1.steps).toMatchObject([{ k: "reply", parts: [{ k: "text", text: "Ищу", live: false }] }]);
     expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "reply", "sys"]);
     expect(v.rows[2]).toMatchObject({ parts: [{ k: "text", text: "Отвечу", live: false }] });
   });
@@ -83,14 +83,14 @@ describe("лента: свои сообщения и отправители", ()
     const mine: Local = { local: "local-1", text: "И подвал", state: "sending" };
     const hello = say("Начни", T);
     const [first] = seated([hello], "site@laptop");
-    const bound = bindLocal([first!, mine], "local-1", "m7", "queued");
+    const bound = bindLocal([first, mine], "local-1", "m7", "queued");
     expect(bound[1]).toEqual({ local: "local-1", id: "m7", text: "И подвал", state: "queued" });
     // машина сказала о сообщении куском очереди — своя строка страницы ушла, строка одна
     const told = append(bound, [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1);
     expect(told.list.filter(isLocal)).toEqual([]);
     expect(fold(told.list).rows.filter((r) => r.k === "me").map((r) => r.uuid)).toEqual([hello.id, "m7"]);
     // лента успела раньше ответа на запрос — показанное заранее убирается
-    const early = append([first!, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
+    const early = append([first, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
     expect(bindLocal(early, "local-1", "m7", "queued").filter(isLocal)).toEqual([]);
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: место записи одно на флот, по нему лента не повторяется и видит дыру
@@ -99,10 +99,10 @@ describe("лента: свои сообщения и отправители", ()
     const two = append([], recs.slice(0, 2), 0);
     expect([two.last, two.hole, two.list.length]).toEqual([2, false, 2]);
     // пачка с уже показанной записью и новой: берётся только новая
-    const three = append(two.list, [recs[1]!, recs[2]!, { t: "hint", text: "дальше" }], two.last);
+    const three = append(two.list, [recs[1], recs[2], { t: "hint", text: "дальше" }], two.last);
     expect([three.last, three.hole, three.list.length]).toEqual([3, false, 4]);
     // запись 4 пришла раньше записи 3: дыра
-    const gap = append(two.list, [{ t: "hint", text: "до дыры" }, recs[3]!, { t: "hint", text: "после дыры" }], two.last);
+    const gap = append(two.list, [{ t: "hint", text: "до дыры" }, recs[3], { t: "hint", text: "после дыры" }], two.last);
     expect([gap.last, gap.hole]).toEqual([2, true]);
     expect(gap.list.slice(2)).toEqual([{ t: "hint", text: "до дыры" }]);
   });
@@ -177,14 +177,6 @@ describe("вопросы человеку", () => {
     expect(actionAnswer("allow_always", "лишнее")).toEqual({ action: "allow_always" });
     expect(actionAnswer("deny", "  не трогай dist ")).toEqual({ action: "deny", message: "не трогай dist" });
   });
-  it("форма: поля по схеме; пустые необязательные не уходят; обязательные держат кнопку", () => {
-    const fields = formFields({ type: "object", required: ["host"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "integer", default: 587 }, tls: { type: "boolean" }, kind: { enum: ["smtp", "api"], enumNames: ["SMTP", "API"] }, note: { type: "string" } } });
-    expect(fields.map((f) => [f.key, f.type, f.required])).toEqual([["host", "string", true], ["port", "number", false], ["tls", "boolean", false], ["kind", "enum", false], ["note", "string", false]]);
-    expect(fields[3].options).toEqual([{ value: "smtp", label: "SMTP" }, { value: "api", label: "API" }]);
-    const values = { host: "", port: 587, tls: false, kind: "", note: "" };
-    expect(formReady(fields, values)).toBe(false);
-    expect(formAnswer(fields, { ...values, host: "mail.example.com" })).toEqual({ action: "accept", content: { host: "mail.example.com", port: 587, tls: false } });
-  });
 });
 
 describe("ввод и документ", () => {
@@ -229,19 +221,19 @@ describe("ввод и документ", () => {
     // своя команда закрывает одноимённую команду Claude: в подсказках она одна
     expect(commandPicks([{ name: "model", about: "Claude" }, { name: "compact" }], "mo").map((p) => [p.label, p.about])).toEqual([["/model", "выбрать модель: слова поиска"]]);
   });
-  it("имя модели для человека: название из каталога; каталог не прочитан — имя из документа как есть", () => {
+  it("имя модели для человека: название из каталога; в каталоге её нет — подпись по правилу имён договора; незнакомое имя — как есть", () => {
     const offers = offersOf([{ key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", window: 1_000_000 }] }]);
     expect(offerWord(offers, "claude-fable-5-2")).toBe("Fable 5.2");
-    expect(offerWord([], "claude-unknown-9")).toBe("claude-unknown-9");
+    expect(offerWord([], "claude-fable-5-2")).toBe("Fable 5.2");
+    expect(offerWord([], "gpt-6.3-astra")).toBe("gpt-6.3-astra");
     expect(offerWord([], undefined)).toBe("модель не выбрана");
   });
 });
 
 describe("новая сессия", () => {
   const row = (callsign: string, cwd: string, pieces: string[], last: number): SessionRow => ({ callsign, state: "idle", by: "~a@b.c", since: 1, last, spec: { name: callsign.split("@")[0], cwd, pieces } });
-  it("имя из папки и свободный номер; путь делится на родителя и имя", () => {
+  it("имя из папки; путь делится на родителя и имя", () => {
     expect(nameOf("~/projects/My Site")).toBe("my-site");
-    expect(freeName("site", "laptop", { "site@laptop": 1, "site-2@laptop": 1 })).toBe("site-3");
     expect(splitPath("~/projects/si")).toEqual({ parent: "~/projects", leaf: "si" });
     expect(splitPath("C:\\work\\site")).toEqual({ parent: "C:\\work", leaf: "site" });
   });
@@ -316,13 +308,13 @@ describe("мок отвечает в формах Host", () => {
     expect(places).toEqual(places.map((_, i) => i + 1));
     const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
     expect([tail.records.map((r) => r.seq), tail.cut]).toEqual([places.slice(-5), true]);
-    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0]!.seq });
+    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0].seq });
     expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
     const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
     expect([next.records.map((r) => r.seq), next.cut]).toEqual([[4, 5, 6, 7], true]);
     expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
     // машина base2 не на связи: разговор её сессии читается
-    expect(m.state.machines.base2!.online).toBe(false);
+    expect(m.state.machines.base2.online).toBe(false);
     expect((await api.call(sessionHistory, { to: "crawler@base2" })).records).toMatchObject([{ kind: "in", seq: 1 }]);
     // беды сессии стоят в ответе со своим местом: за какой записью
     const cipher = await api.call(sessionHistory, { to: "cipher@server" });

@@ -24,7 +24,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv, local, pass } from "../dev.mjs";
+import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
@@ -408,8 +408,8 @@ export function kit(o) {
   /** Скрипт node на машине: что напечатал. */
   async function node(machine, code) {
     const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";${code}` });
-    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.stderr ?? r.out ?? "").slice(0, 200)}`);
-    return String(r.out ?? r.stdout ?? "");
+    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.out ?? "").trim().slice(-200)}`);
+    return String(r.out ?? "");
   }
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
@@ -425,7 +425,7 @@ export function kit(o) {
       const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";process.stdout.write(fs.realpathSync.native(os.tmpdir()))` });
       const base = String(r.out ?? "").trim().replaceAll("\\", "/");
       // пустой ответ собрал бы папку от корня диска: сессия работала бы не там, а шаг ждал бы её файл весь бюджет
-      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? "есть" : "пуст"}${r.stderr ? ` · ${String(r.stderr).slice(0, 200)}` : ""}`);
+      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? base.slice(-200) : "пуст"}`);
       dirs.set(machine, `${base}/sb2-${slug}-${tag}`);
     }
     return dirs.get(machine);
@@ -448,7 +448,7 @@ export function kit(o) {
    *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
    *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
    *  quote — начало ответа строкой для причины отказа шага: «что модель сказала вместо метки»; решений по нему проверка не принимает.
-   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs, девятое). */
+   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs). */
   function reply(records) {
     const text = textOf(records.slice(0, -1));
     return {
@@ -753,7 +753,7 @@ export function kit(o) {
     for (const d of done) if (d.status === "rejected") out(`уборка не прошла: ${String(d.reason?.message ?? d.reason).split("\n")[0]}`);
     for (const [machine, dir] of dirs) {
       const r = await raw("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(dir)}, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })` });
-      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.stderr ?? "").slice(0, 120)}`);
+      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.out ?? "").trim().slice(-120)}`);
     }
     link?.close();
   }

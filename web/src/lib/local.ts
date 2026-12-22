@@ -1,5 +1,11 @@
-// Настройки этого устройства: вид, свёрнутость, выбранный фильтр. Живут в браузере и не уходят на другие устройства.
+// Память этого устройства: пропуск, черновики, вид, свёрнутость, выбранный фильтр. Живёт в браузере и не уходит на другие устройства.
 import { useSyncExternalStore } from "react";
+
+/** Слово под ключом. Хранилище недоступно (частное окно, запрет) — чтение пусто, запись молчит: значение живёт до перезагрузки у того, кто его держит. */
+export const kept = {
+  get(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key: string, value: string | null): void { try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* см. выше */ } },
+};
 
 const PREFIX = "sb2.ui.";
 const subs = new Set<() => void>();
@@ -7,24 +13,16 @@ const cache = new Map<string, unknown>();
 
 function read<T>(key: string, initial: T): T {
   if (cache.has(key)) return cache.get(key) as T;
+  const raw = kept.get(PREFIX + key);
   let v = initial;
-  try {
-    const raw = localStorage.getItem(PREFIX + key);
-    if (raw !== null) v = JSON.parse(raw) as T;
-  } catch {
-    /* хранилище недоступно: значение живёт до перезагрузки */
-  }
+  try { if (raw !== null) v = JSON.parse(raw) as T; } catch { /* негодная запись — как будто её нет */ }
   cache.set(key, v);
   return v;
 }
 
 export function setLocal<T>(key: string, value: T): void {
   cache.set(key, value);
-  try {
-    localStorage.setItem(PREFIX + key, JSON.stringify(value));
-  } catch {
-    /* см. выше */
-  }
+  kept.set(PREFIX + key, JSON.stringify(value));
   for (const s of subs) s();
 }
 

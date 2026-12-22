@@ -4,7 +4,6 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { randomUUID } from "node:crypto";
 import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -184,10 +183,6 @@ export class FakeProxy {
       return { seats: sessions.map((s) => ({ serial: s.serial, ...this.seats.get(s.serial) })) };
     }
     if (f.type === "proxy.secret") return { secret: FakeProxy.secretOf(String(f.who)) };
-    if (f.type === "proxy.run") {
-      const id = `r-${randomUUID()}`;
-      return { id, secret: FakeProxy.secretOf(id) };
-    }
     return {};
   }
 
@@ -387,7 +382,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}), proxied: (s) => ({ pair: { key: s.spec.key ?? "claude", model: s.spec.model ?? "stand-model", protocol: "claude" } }) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: MACHINE_PASS, door: join(home, "door.json"), dial: proxy.dial, build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), codex: o.codex ?? (() => CODEX_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk, agy: o.agy ?? (() => AGY_BIN), codex: o.codex ?? (() => CODEX_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   // строка журнала Host — тоже событие на границе ядра: по ней ждут то, что модуль делает вне очереди ядра (git, диск)

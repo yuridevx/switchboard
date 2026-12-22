@@ -28,6 +28,8 @@ const SEARCH = "ToolSearch";
  *  Codex копит куски, и обрыв вплотную за ними унёс бы их — человек не увидел бы ничего. torn — ответы, уже оборванные раз. */
 const torn = new Set();
 const tears = (text) => text.startsWith("обрыв ") && !torn.has(text) && !!torn.add(text);
+/** Ответ «<первое> ‖ <второе>» у Codex — два сообщения: первое готово, обрыв — на втором. В повторном запросе Codex несёт первое сам. */
+const PAIR = " ‖ ";
 const half = (text) => text.slice(0, Math.ceil(text.length / 2));
 const U = "anthropic-ratelimit-unified";
 const HOUR = 3_600_000;
@@ -173,7 +175,11 @@ function stepOf(it) {
 }
 /** Ответ потоком OpenAI Responses: один элемент — сообщение или вызов инструмента. */
 function replyResponses(res, body) {
-  const b = answer(fromResponses(body)).content[0];
+  // повтор оборванного вызова: готовое сообщение ответа стоит в конце ввода — отвечает двойник на то же, что и до обрыва
+  const again = body.input?.at(-1)?.role === "assistant";
+  let b = answer(fromResponses(again ? { ...body, input: body.input.slice(0, -1) } : body)).content[0];
+  const [first, second] = b.type === "text" ? b.text.split(PAIR) : [];
+  if (again && second !== undefined) b = { ...b, text: second };
   const id = "resp_box_" + Date.now().toString(36);
   const size = Math.ceil(JSON.stringify(body.input ?? []).length / 4);
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
@@ -195,6 +201,13 @@ function replyResponses(res, body) {
     : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
+  if (second !== undefined && !again) {
+    ev("response.output_text.delta", { output_index: 0, delta: first });
+    ev("response.output_item.done", { output_index: 0, item: { ...item, content: [{ type: "output_text", text: first }] } });
+    ev("response.output_item.added", { output_index: 1, item: { ...item, content: [] } });
+    ev("response.output_text.delta", { output_index: 1, delta: half(second) });
+    return setTimeout(() => res.destroy(), 1000), b;
+  }
   if (b.type === "text" && tears(b.text)) return res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", output_index: 0, delta: half(b.text) })}\n\n`, () => setTimeout(() => res.destroy(), 1000)), b;
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
   else if (item.type === "function_call") ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });

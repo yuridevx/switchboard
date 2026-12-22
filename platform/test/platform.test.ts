@@ -332,7 +332,7 @@ describe("кто пришёл и что может", () => {
     const fleet = newFleet();
     const res = await SELF.fetch("https://p.test/boot", { method: "POST", headers: { authorization: "Bearer boot-secret" }, body: JSON.stringify({ fleet, person: YURI }) });
     expect(res.status).toBe(200);
-    const made = (await res.json()) as { ok: boolean; invite: string };
+    const made = await res.json<{ ok: boolean; invite: string }>();
     expect(made.ok).toBe(true);
     expect(await api.who(await redeem(made.invite))).toMatchObject({ person: YURI, admin: true });
     expect(await (await SELF.fetch("https://p.test/health")).json()).toEqual({ ok: true, part: "platform", digest: "d1" });

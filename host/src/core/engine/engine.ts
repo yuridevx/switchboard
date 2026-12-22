@@ -56,11 +56,11 @@ export function lineOwners(): { expect(sign: string, id: string): void; of(line:
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
-/** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
- *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
+/** Действие над живым разговором, которое исполняет движок: действия договора session.call, кроме restart (процесс
+ *  перезапускает само ядро), и два действия ядра — clear (харнес начинает разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
  *  Как действие дать харнесу — методом процесса (Wire.act) или приказом во вводе (Input.order), — знает движок.
  *  У compact и clear args[0] — когда (When): не назван — compact за идущим ходом, clear сейчас. */
-export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+export type CallMethod = Exclude<SdkMethod, "restart"> | "clear" | "restoreFiles";
 /** Действия, которые идут харнесу приказом через очередь ввода сессии, а не живому процессу: сжать разговор и начать его заново.
  *  Очередь переживает перезапуск процесса и держит порядок (When). */
 export type Order = "compact" | "clear";
@@ -91,6 +91,11 @@ export function formed(method: SdkMethod, value: unknown): unknown {
   const at = r.error.issues[0]!;
   throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
 }
+/** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
+export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
+  if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
+  return formed("contextUsage", { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
+}
 
 /** Один запуск процесса харнеса глазами ядра. */
 export type Wire = {
@@ -110,8 +115,6 @@ export type Wire = {
   barred?(order: Order): string | undefined;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом. Настройка, которой у харнеса нет (Engine.able), сюда не приходит */
   tune(t: Tuning): Promise<boolean>;
-  /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
-  fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
 };
 
 /** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
@@ -172,9 +175,8 @@ export interface Engine {
   readonly secrets?: readonly string[];
   /** Что харнес умеет из действий над разговором и настроек; чего нет — с причиной. */
   readonly able: Able;
-  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. Дверь закрывается при остановке Host. */
+  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. */
   open?(): Promise<void>;
-  close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */

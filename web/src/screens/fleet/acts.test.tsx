@@ -45,9 +45,9 @@ describe("«Выпуски»", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
     press("Откатить флот сюда", (await screen.findByText(String(older))).closest("tr")!);
     await asked(`Откатить флот на сборку ${older}?`);
-    const [touched, kept] = step().textContent!.split("Не меняются, закреплены");
-    expect(names.filter((m) => touched!.includes(`${m} · `)).sort()).toEqual(names.filter((m) => !(m in pins)).sort());
-    expect(Object.keys(pins).every((m) => kept!.includes(m))).toBe(true);
+    const [touched, kept] = step().textContent.split("Не меняются, закреплены");
+    expect(names.filter((m) => touched.includes(`${m} · `)).sort()).toEqual(names.filter((m) => !(m in pins)).sort());
+    expect(Object.keys(pins).every((m) => kept.includes(m))).toBe(true);
     expect(sent(buildsDeploy)).toEqual([]);
     press("Откатить флот", step());
     await waitFor(() => expect(sent(buildsDeploy)).toEqual([{ build: older }]));
@@ -62,7 +62,7 @@ describe("«Выпуски»", () => {
     await asked(`на сборке ${older}?`);
     press("Закрепить", step());
     await waitFor(() => expect(sent(buildsDeploy)).toEqual(free.map((machine) => ({ build: older, machine }))));
-    press("Снять закрепление", rowOf(held!));
+    press("Снять закрепление", rowOf(held));
     await asked(`Вернуть ${held} на сборку флота?`);
     press("Вернуть", step());
     await waitFor(() => expect(sent(buildsDeploy).at(-1)).toEqual({ build: null, machine: held }));
@@ -85,7 +85,7 @@ it("удаление провайдера: сперва проба — сесс�
   fireEvent.click(await screen.findByRole("menuitem", { name: "Удалить…" }));
   await asked("Удалить провайдера orca?");
   expect(on.length).toBeGreaterThan(0);
-  expect(on.filter((c) => !step().textContent!.includes(c))).toEqual([]);
+  expect(on.filter((c) => !step().textContent.includes(c))).toEqual([]);
   expect(sent(keysRemove)).toEqual([{ name: "orca", probe: true }]);
   press("Удалить", step());
   await waitFor(() => expect(sent(keysRemove).slice(1)).toEqual([{ name: "orca" }]));
@@ -95,7 +95,7 @@ it("удаление провайдера: сперва проба — сесс�
 it("приглашение машины: вид уходит в приглашении; команда установки несёт выданное; негодное имя кнопку не открывает", async () => {
   page(<Machines />, "/fleet/machines");
   press("Добавить машину");
-  const name = await screen.findByLabelText("Имя машины"), give = () => screen.getByRole("button", { name: "Выдать приглашение" }) as HTMLButtonElement;
+  const name = await screen.findByLabelText("Имя машины"), give = () => screen.getByRole<HTMLButtonElement>("button", { name: "Выдать приглашение" });
   fireEvent.change(name, { target: { value: "мой сервер" } });
   expect(give().disabled).toBe(true);
   fireEvent.change(name, { target: { value: "builder" } });

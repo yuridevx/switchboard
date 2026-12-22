@@ -1,7 +1,8 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, inTurn, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
+import { answerWords } from "./ask.ts";
 import { upload } from "./files.ts";
 import { machineOf, onlineAt, useFleet } from "./fleet.ts";
 
@@ -32,10 +33,6 @@ function labelOf(p: Extract<OutPart, { t: "call" }>): string {
   if (p.kind === "todos") return "план работы";
   return [p.tool.split("__").at(-1), str(i.to) || str(i.title) || str(i.ticket)].filter(Boolean).join(" · ");
 }
-const DECISION: Record<string, string> = { allow: "Разрешено", allow_always: "Разрешено всегда", accept: "Принято", deny: "Отклонено", decline: "Отклонено" };
-/** Ответ человека словами: выбранное и своё у вопроса, решение и причина у разрешения. */
-const answerWords = (a: unknown): string => (typeof a === "string" ? (a === "cancelled" ? "" : a) : a && typeof a === "object" ? Object.values((a as { answers?: object }).answers ?? a).map((v) => (!("answers" in a) && DECISION[v as string]) || v).join("; ") : "");
-
 export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
   const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), calls = new Map<string, { turn: Turn; tool: string; title?: string }>();
   // работа субагента и фона: шаг, которым она начата, — по её номеру; вызовы субагента считают и записи, и сводка машины
@@ -122,8 +119,8 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
       t.steps.forEach((s) => (s.open = false));
       turn = undefined;
     } else if (r.what === "answer") {
-      const a = answerWords(r.asked.answer), q = r.asked.q as { text?: string };
-      if (a) out.push({ t: "said", key: `r${r.seq}`, q: q.text ?? "", a });
+      const q = r.asked.q as Ask, a = answerWords(q, r.asked.answer);
+      if (a) out.push({ t: "said", key: `r${r.seq}`, q: q.text, a });
       // работа после ответа человека идёт под ним
       turn = undefined;
     } else if (r.what === "compact") out.push({ t: "mark", key: `r${r.seq}`, text: "разговор сжат" });
@@ -151,7 +148,7 @@ type Up = { talk: string; before?: number; own?: boolean };
 function upOf(first: TalkRecord | undefined, cut: boolean, from: Up): Up | undefined {
   if (!first) return undefined;
   if (cut) return { ...from, before: first.seq };
-  return first.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
+  return copiedFrom(first);
 }
 /** Отрезок прошлого копии: записи разговора-источника. В свой разговор они не копируются, и места у них чужие. */
 type Past = { talk: string; records: TalkRecord[] };
@@ -169,7 +166,7 @@ export function useTalk(callsign: string): Talk {
   const [up, setUp] = useState<Up>();
   const [meta, setMeta] = useState<{ loading: boolean; error?: string }>({ loading: true });
   const online = onlineAt(useFleet(), callsign);
-  const busy = useFleet().sessions[callsign]?.state === "busy";
+  const state = useFleet().sessions[callsign]?.state, busy = !!state && inTurn(state);
   const ready = useRef<Promise<unknown>>(Promise.resolve());
 
   /** Страница раньше — из того разговора, на котором стоит верх ленты. */

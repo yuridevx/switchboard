@@ -147,7 +147,7 @@ export async function program(h: Harness, name: string, home: string, holders: F
     const file = fileOf(h, name);
     if (!existsSync(file)) throw new Error(`записи ${h} ${VERSION[h]} нет: SB_RECORD=1 npx vitest run test/programs.test.ts в host/`);
     const seen = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Seen);
-    holders.program = (k, id, pid, o) => (now = new Played(k, id, pid, o, seen, door)) as Played;
+    holders.program = (k, id, pid, o) => (now = new Played(k, id, pid, o, seen, door));
     // модель уже ответила — в записи: слова просьбы программе не важны
     return { now: () => now!, task: (command) => command, started() {}, close() {} };
   }
@@ -169,7 +169,7 @@ export async function program(h: Harness, name: string, home: string, holders: F
   holders.program = (k, id, pid, o) => (now = new Live(k, id, pid, { ...o, command: live.bin }, live.home, (seen) => {
     mkdirSync(dirname(fileOf(h, name)), { recursive: true });
     writeFileSync(fileOf(h, name), plain(seen, { [home]: "/rec/host", [live.home]: "/rec/home", [live.dir]: "/rec/bin", [process.execPath]: "/rec/node", [hostname()]: "rec-machine" }));
-  })) as Live;
+  }));
   return {
     now: () => now!, door: live.door, task: live.task,
     // движок на старте Host пишет в файл хуков адрес своей двери

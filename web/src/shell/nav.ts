@@ -1,6 +1,7 @@
 // Разделы страницы: адрес, слово, значок — для панели, нижней панели, страниц «Найти» и «Ещё». В панели — пять разделов
 // (слово пользователя 1 дек.: «работа, документы, флот … в такой последовательности и настройки, а всё остальное
 // в настройки»); остальные (REST) открываются из «Настроек».
+import type { LinkState } from "@sb/protocol";
 import { IconActivityHeartbeat, IconArchive, IconChartBar, IconLayoutKanban, IconLayoutList, IconLock, IconServer2, IconSettings } from "@tabler/icons-react";
 
 export const NAV = [
@@ -10,4 +11,4 @@ export const NAV = [
 export const REST = [["/archive", "Архив", IconArchive], ["/spend", "Расход", IconChartBar], ["/observe", "Наблюдение", IconActivityHeartbeat]] as const;
 
 /** Цвет лампы связи с флотом. */
-export const LAMP: Record<string, string> = { open: "idle", connecting: "waiting", closed: "failed", stopped: "failed" };
+export const LAMP: Record<LinkState, string> = { open: "idle", connecting: "waiting", closed: "failed", stopped: "failed" };

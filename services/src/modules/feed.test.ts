@@ -7,7 +7,6 @@ import { stand } from "../../test/stand.ts";
 
 const from = (module: string) => [{ type: "changed", from: "." + module }];
 const RULE = { name: "r", scopes: ["system"], kind: "literal", unit: "match", action: "delete", pattern: "x" };
-const FILES = [{ name: "host.tgz", sha256: "a".repeat(64), size: 10 }];
 
 describe("кадр «изменилось» страницам: хозяева записей служб", () => {
   it("кадр страницам — только отправитель: имя изменившегося идёт машинам вторым кадром и страницам не уходит", async () => {
@@ -36,7 +35,7 @@ describe("кадр «изменилось» страницам: хозяева �
     { module: "github", write: ["repos.set", { repos: ["team/roles"] }], read: ["repos.get"], refused: ["repos.set", { repos: ["roles"] }] },
     { module: "rewrite", write: ["rewrite.set", { rules: [RULE] }], read: ["rewrite.get"], refused: ["rewrite.set", { rules: [{ ...RULE, pattern: undefined }] }] },
     { module: "keys", write: ["keys.set", { name: "orca", protocol: "anthropic", value: "sk-1" }], read: ["keys.list"], refused: ["keys.remove", { name: "orca" }, "kanya1"] },
-    { module: "builds", write: ["builds.upload", { build: 412, files: FILES }], read: ["builds.list"], refused: ["builds.deploy", { build: 999 }] },
+    { module: "builds", write: ["builds.upload", { build: 412, files: [] }], read: ["builds.list"], refused: ["builds.deploy", { build: 999 }] },
   ];
   for (const o of OWNERS)
     it(`${o.module}: запись ${o.write[0]} — один кадр от .${o.module}; чтение ${o.read[0]} и отказ ${o.refused[0]} — ни одного`, async () => {
@@ -51,7 +50,7 @@ describe("кадр «изменилось» страницам: хозяева �
   it("ключи: пул, что дано проекту и удаление — по кадру; выкладка сборки — кадр страницам рядом с «план изменился» службам машин", async () => {
     const s = stand();
     await s.ask("keys.set", { name: "claude/owl@example.com", protocol: "claude", value: "sk-ant-oat01-owl-aaaa" });
-    await s.ask("builds.upload", { build: 412, files: FILES });
+    await s.ask("builds.upload", { build: 412, files: [] });
     s.pages();
     for (const [type, input] of [["keys.pool", { name: "main", accounts: ["claude/owl@example.com"] }], ["keys.route", { project: "site", pools: ["main"] }], ["keys.remove", { name: "claude/owl@example.com" }]] as const) {
       expect(await s.ask(type, input), type).toMatchObject({ ok: true });

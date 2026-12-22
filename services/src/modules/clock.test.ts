@@ -17,7 +17,7 @@ on("test.fail", async () => {
 });
 
 const errors: string[] = [];
-const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (msg: string) => void errors.push(msg), with() { return this; } } as never });
+const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (msg: string) => void errors.push(msg), with() { return this; } } });
 const object = (s: Stand) => s.env.RECORDS.get(s.env.RECORDS.idFromName(`${s.fleet}/clock`));
 const alarmOf = (s: Stand) => runInDurableObject(object(s), (_o, state) => state.storage.getAlarm());
 const timers = (s: Stand, prefix?: string) => list(s.env, s.fleet, prefix);

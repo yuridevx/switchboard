@@ -51,7 +51,7 @@ describe("вопрос сессии", () => {
     page(<AskCard callsign="site@laptop" ask={ask({ input: { questions: [{ question: "Ветка?", options: [{ label: "main" }, { label: "release" }] }, { question: "Что проверить?", multiSelect: true, options: [{ label: "тесты" }, { label: "снимки" }] }] } })} />);
     expect(screen.getByRole("group", { name: "Вопрос 1 из 2" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Вопрос 2 из 2" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Ответить" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Ответить" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "main" }));
     expect(pending()).toEqual([]);
     expect(screen.getByText("Отвечено 1 из 2")).toBeTruthy();
@@ -95,14 +95,14 @@ describe("ввод", () => {
   it("«/» показывает команды сессии из списка SDK; черновик переживает уход; Enter отправляет; «/btw» спрашивает сбоку", async () => {
     const talk = fake();
     const { unmount } = page(<Composer s={session()} talk={talk} />);
-    const box = screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     fireEvent.change(box, { target: { value: "/re" } });
     await waitFor(() => expect(screen.getByText("/review")).toBeTruthy());
     fireEvent.change(box, { target: { value: "Допиши раздел" } });
     expect(draft.get("docs@laptop")).toBe("Допиши раздел");
     unmount();
     page(<Composer s={session()} talk={talk} />);
-    const again = screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+    const again = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     expect(again.value).toBe("Допиши раздел");
     fireEvent.keyDown(again, { key: "Enter" });
     await waitFor(() => expect(talk.send).toHaveBeenCalledWith("Допиши раздел", undefined, undefined));
@@ -114,7 +114,7 @@ describe("ввод", () => {
   it("подсказка следующего сообщения берётся кликом; у занятой сессии — две кнопки отправки и «Прервать ход»", () => {
     const { unmount } = page(<Composer s={session()} talk={fake()} hint="Покажи, что изменилось" />);
     fireEvent.click(screen.getByText("Покажи, что изменилось"));
-    expect((screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement).value).toBe("Покажи, что изменилось");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии").value).toBe("Покажи, что изменилось");
     unmount();
     page(<Composer s={mock.state.sessions["site@laptop"]} talk={fake()} />);
     for (const name of ["Отправить следующим", "Отправить сейчас", "Прервать ход"]) expect(screen.getByRole("button", { name })).toBeTruthy();
@@ -132,21 +132,21 @@ describe("разговор на моке", () => {
     await waitFor(() => expect(mock.state.sessions["site@laptop"].later).toEqual(["restart"]));
     expect(mock.state.sessions["site@laptop"].state).toBe("busy");
     // строка сессии дошла до страницы кадром картины: знак — из неё
-    useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] } as never);
+    useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Перезапустить сессию" }).querySelector(".after-turn")).toBeTruthy());
   });
 
   // чьё: дизайн «непрерываемый флот», секция «Обновление флота процесс не трогает»: что ждёт нового процесса — знак, страница читает его из строки
   it("процесс пережил обновление флота: у кнопки перезапуска знак, в «Обзоре» словами — что встанет с новым процессом; нечему — ни знака, ни строки", async () => {
-    const row = (later?: string[]) => act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...mock.state.sessions["site@laptop"], later } }] } as never));
-    page(<><Conversation callsign="site@laptop" /><Inspector s={mock.state.sessions["site@laptop"]!} /></>);
+    const row = (later?: string[]) => act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...mock.state.sessions["site@laptop"], later } }] }));
+    page(<><Conversation callsign="site@laptop" /><Inspector s={mock.state.sessions["site@laptop"]} /></>);
     const button = await screen.findByRole("button", { name: "Перезапустить сессию" });
     expect(button.querySelector(".after-turn")).toBeNull();
     expect(screen.queryByText("С новым процессом")).toBeNull();
     row(["build", "sdk", "cwd"]);
     await waitFor(() => expect(button.querySelector(".after-turn")).toBeTruthy());
     cleanup();
-    page(<Inspector s={useFleet.getState().sessions["site@laptop"]!} />);
+    page(<Inspector s={useFleet.getState().sessions["site@laptop"]} />);
     expect((await screen.findByText("С новым процессом")).nextElementSibling!.textContent).toBe("новая сборка, новая версия движка, папка");
   });
 

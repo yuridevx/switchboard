@@ -32,7 +32,7 @@ async function fleet(extra: (clone: string) => void = () => {}) {
   mkdirSync(join(clone, ".git"), { recursive: true });
   extra(clone);
   const git: string[][] = [];
-  st = await stand({ home, modules: [profiles({ git: (async (args: string[]) => (git.push(args.filter((a) => !a.startsWith("-c") && !a.includes("="))), { code: 0, out: "" })) as never })] });
+  st = await stand({ home, modules: [profiles({ git: (async (args: string[]) => (git.push(args.filter((a) => !a.startsWith("-c") && !a.includes("="))), { code: 0, out: "" })) })] });
   st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
   st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
   await st.request("profile.sync", { to: "@laptop" });
@@ -203,7 +203,7 @@ describe("память флота: дочерняя берёт кусочки р
     expect(st!.kernel.sessions.get("solo@laptop")!.rec.spec.pieces).toBeUndefined();
     // родитель на другой машине — его документ приходит одной полной строкой картины флота
     const asked: Array<Record<string, unknown>> = [];
-    st!.services.handlers["fleet.list"] = (f) => (asked.push(f as Record<string, unknown>), { machines: [], people: [], sessions: (f as { machine?: string }).machine === "server" ? [{ callsign: "lead@server", state: "idle", spec: { name: "lead", cwd: "~", key: "claude", model: OPUS, pieces: [GAME] }, by: PULT, since: 1 }] : [] });
+    st!.services.handlers["fleet.list"] = (f) => (asked.push(f), { machines: [], people: [], sessions: (f as { machine?: string }).machine === "server" ? [{ callsign: "lead@server", state: "idle", spec: { name: "lead", cwd: "~", key: "claude", model: OPUS, pieces: [GAME] }, by: PULT, since: 1 }] : [] });
     await st!.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st!.dir, key: "claude", model: OPUS } }, "lead@server");
     expect(st!.kernel.sessions.get("far@laptop")!.rec.spec).toMatchObject({ pieces: [GAME], parent: "lead@server" });
     expect(asked).toMatchObject([{ machine: "server", full: true }]);

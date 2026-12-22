@@ -32,6 +32,12 @@ test("стоит — тикет взят, ничего не ждёт, а дер�
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
+test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {
+  const runs = seat("runs", "idle");
+  await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs"), ticket("стоящее", "idle")]);
+  expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
+});
+
 test("свободные свёрнуты, пока есть занятые, и раскрыты, когда смотреть больше не на что", async () => {
   await show("b", [seat("busy", "busy"), seat("free", "idle")]);
   expect(screen.getByText("Свободны").closest("details")!.open).toBe(false);

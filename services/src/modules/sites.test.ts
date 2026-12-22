@@ -29,7 +29,7 @@ async function fleet(): Promise<Stand> {
 const put = async (s: Stand, fields: Record<string, unknown> = {}) => (await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES, ...fields }, "klaptop")) as { ok: boolean; error?: string; why?: string; result?: { url: string } };
 /** Запрос страницы к своему сайту. */
 const page = (s: Stand, url: string, path: string, body?: unknown) => s.http(new URL(path, url).href, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
-const sql = async (s: Stand, url: string, q: string, ...params: unknown[]) => (await (await page(s, url, "/_sb/db", { sql: q, params })).json()) as { rows?: Record<string, unknown>[]; error?: string; why?: string };
+const sql = async (s: Stand, url: string, q: string, ...params: unknown[]) => await (await page(s, url, "/_sb/db", { sql: q, params })).json<{ rows?: Record<string, unknown>[]; error?: string; why?: string }>();
 
 /** Сообщения службы сайтов сессиям; сессия принимает каждое и называет его номер: m-1, m-2, … */
 const mail = (s: Stand) => {
@@ -71,7 +71,7 @@ describe("сайты: адрес", () => {
     expect(nobody.status).toBe(404);
     await nobody.text();
     // адрес не сайта идёт по входу служб как раньше
-    expect(((await (await s.http("/health")).json()) as { modules: string[] }).modules).toContain("sites");
+    expect((await (await s.http("/health")).json<{ modules: string[] }>()).modules).toContain("sites");
   });
 
   it("эталон 2 · то же имя: адрес тот же, запись заменяется целиком — пути, которого в ней больше нет, сайт не отдаёт", async () => {
@@ -253,7 +253,7 @@ describe("сайты: база и панель", () => {
     expect(await asSession("SELEC nope")).toMatchObject({ ok: false, error: "bad_sql" });
     expect(await sql(s, url, "SELEC nope")).toMatchObject({ error: "bad_sql" });
     const bad = await page(s, url, "/_sb/db", { params: [] });
-    expect([bad.status, ((await bad.json()) as { error: string }).error]).toEqual([400, "bad_input"]);
+    expect([bad.status, (await bad.json<{ error: string }>()).error]).toEqual([400, "bad_input"]);
   });
 
   it("скрипт панели: настройки сайта стоят перед ним; выключатели и коммит идут как записаны", async () => {
@@ -277,7 +277,7 @@ describe("сайты: база и панель", () => {
     await add("queue", "Срочный тикет", "А если срочных два — кто первый?", "срочный встаёт впереди старших");
     await add("etalons", "8 · Отправить", "Нет эталона на пустую очередь.");
     await add("", "Шаг 3", "Шаг 3 раньше шага 2.");
-    const sent = (await (await page(s, url, "/_sb/submit", {})).json()) as { ticket: string; comments: number };
+    const sent = await (await page(s, url, "/_sb/submit", {})).json<{ ticket: string; comments: number }>();
     expect(sent).toEqual({ ticket: "m-1", comments: 3 });
     // исполнитель не назван — сессия, которая выложила сайт; автор — служба сайтов
     expect(got).toMatchObject([{ to: CS, from: ".sites" }]);
@@ -299,7 +299,7 @@ describe("сайты: база и панель", () => {
     const lone = (await put(s, { name: "lone", callsign: "loner@laptop" })).result!.url;
     await sql(s, lone, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '', 'x', 'y', 1)");
     const no = await page(s, lone, "/_sb/submit", {});
-    expect([no.status, ((await no.json()) as { error: string }).error]).toEqual([400, "no_project"]);
+    expect([no.status, (await no.json<{ error: string }>()).error]).toEqual([400, "no_project"]);
     expect(await sql(s, lone, "SELECT ticket FROM sb_comments")).toEqual({ rows: [{ ticket: null }] });
     const quiet = (await put(s, { name: "quiet", comments: false })).result!.url;
     const off = await page(s, quiet, "/_sb/submit", {});

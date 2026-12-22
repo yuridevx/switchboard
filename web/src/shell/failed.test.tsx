@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { Failed, useCall } from "../common.tsx";
-import { useOffers } from "../lib/ModelPicker.tsx";
+import { useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FailedBar } from "./FailedBar.tsx";
 
@@ -30,7 +30,7 @@ beforeEach(() => {
   apiModule.connect();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   answers = {};
-  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }) => answers[def.name]!()) as never);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }) => answers[def.name]()) as never);
 });
 const page = (ui: ReactNode) => render(<MantineProvider><QueryClientProvider client={qc}><FailedBar />{ui}</QueryClientProvider></MantineProvider>);
 const refuse = (word: string, why: string) => () => { throw new CallError(word, why); };
@@ -96,6 +96,19 @@ describe("отказ чтения", () => {
     keys = [claude, gpt("off"), { ...gpt("auto"), name: "chatgpt/fox@example.com" }];
     await settle(() => qc.refetchQueries({ queryKey: ["keys.list"] }));
     await waitFor(() => expect(bar()).toEqual([expect.stringContaining("отказ каталога ChatGPT")]));
+  });
+
+  // чьё: приёмка хозяйки доски «Уборка», 22 дек., тикет pmx6r0757-w526 — на «Расход» приходят не за моделями
+  it("каталог читают ради имени модели — отказ молчит, имя по правилу договора; рядом список моделей — отказ в полосе", async () => {
+    answers["keys.list"] = () => ({ keys: [{ name: "meta-down", protocol: "openai" }], pools: [], routes: [] });
+    answers["keys.models"] = refuse("provider_error", "каталог не ответил");
+    function Word() { return <div>{useModelWord()("claude-fable-5-2")}</div>; }
+    function Offers() { return <div>моделей {useOffers().length}</div>; }
+    const shown = page(<Word />);
+    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "meta-down" }] })?.state.status).toBe("error"));
+    expect([screen.getByText("Fable 5.2") !== null, bar()]).toEqual([true, []]);
+    shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /><Word /><Offers /></QueryClientProvider></MantineProvider>);
+    await waitFor(() => expect(bar()).toEqual([expect.stringContaining("каталог не ответил")]));
   });
 
   // чьё: код — так было и до дизайна: когда связи нет, говорит одна полоса связи, а не каждый запрос

@@ -1,5 +1,5 @@
 // Мок флота: провод договора в памяти страницы. Форма — как у живого флота (полторы сотни сессий, занятых десяток), содержание вымышлено.
-import { type Account, type Ask, type Frame, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type Account, type Ask, type Frame, inTurn, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
 import { type Beat, HOUSES, type House, MODELS, STORE, TALKS } from "./data.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.now();
@@ -24,6 +24,7 @@ export function mockWire(): Transport {
   };
 
   const show = (s: SessionRow) => (sessions.set(s.callsign, s), rev++, pages.forEach((f) => f({ type: "roster.delta", rev, sessions: [{ callsign: s.callsign, row: s }] } as unknown as Frame)));
+  const gone = (c: string) => (sessions.delete(c), rev++, pages.forEach((p) => p({ type: "roster.delta", rev, sessions: [{ callsign: c, row: null }] } as unknown as Frame)));
   const patch = (c: string, p: Partial<SessionRow>) => show({ ...sessions.get(c)!, ...p });
   const talk = (c: string): Talk => talks.get(c) ?? (talks.set(c, { records: [], watchers: new Set() }), talks.get(c)!);
   type Bare = TalkRecord extends infer R ? (R extends TalkRecord ? Omit<R, "talk" | "seq" | "session" | "at"> & { at?: number } : never) : never;
@@ -46,7 +47,7 @@ export function mockWire(): Transport {
       const c = seat(h, x.name, x.title, i, {
         ...(x.busy ? { state: "busy" as const } : {}), ...(x.off ? { state: "stopped" as const } : {}), ...(x.fail ? { state: "failed" as const, error: x.fail } : {}),
         ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}),
-        ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, ...x.ask } as Ask } : {}),
+        ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, to: MY, ...x.ask } as Ask } : {}),
       });
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };
     });
@@ -158,7 +159,11 @@ export function mockWire(): Transport {
       return {};
     },
     "session.stop": (f) => (patch(f.to, { state: "stopped" }), {}), "session.start": (f) => (patch(f.to, { state: "idle", error: undefined }), {}),
-    "session.remove": (f) => (sessions.delete(f.to), rev++, pages.forEach((p) => p({ type: "roster.delta", rev, sessions: [{ callsign: f.to, row: null }] } as unknown as Frame)), {}),
+    "session.remove": (f) => {
+      if (!f.after_turn || !inTurn(sessions.get(f.to)!.state)) return gone(f.to), {};
+      const later = setInterval(() => !inTurn(sessions.get(f.to)!.state) && (clearInterval(later), gone(f.to)), 400);
+      return { after_turn: true };
+    },
     "session.update": (f) => (patch(f.to, { spec: Object.fromEntries(Object.entries({ ...sessions.get(f.to)!.spec, ...f.patch }).filter(([, v]) => v !== null)) as SessionRow["spec"] }), { now: Object.keys(f.patch), later: [] }),
     "session.rewind": (f) => {
       const t = talk(f.to), i = t.records.findIndex((r) => r.kind === "in" && r.id === f.upto), was = t.records[i] as InRecord;
@@ -170,9 +175,9 @@ export function mockWire(): Transport {
     },
     "session.open": (f) => {
       const from = f.source && sessions.get(f.source.session), base = f.spec.name as string;
-      // как у машины: просили номер — он стоит у имени всегда, с первого свободного
-      let name = f.number ? `${base}-1` : base;
-      for (let n = 2; sessions.has(name + f.to); n++) name = `${base}-${n}`;
+      // как у машины: имя занято — к нему первый свободный номер
+      let name = base;
+      for (let n = 1; sessions.has(name + f.to); n++) name = `${base}-${n}`;
       const callsign = name + f.to;
       // в разговоре копии — только отметка, откуда она: прошлое остаётся у источника
       if (from) (history(from.callsign), write(callsign, { kind: "mark", what: "open", harness: "claude", way: "own", from: "t-" + from.callsign, upto: f.source.upto ?? talk(from.callsign).records.length }));

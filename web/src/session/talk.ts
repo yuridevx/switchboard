@@ -1,12 +1,13 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, copiedFrom, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { kept } from "../lib/local.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
 export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
@@ -71,12 +72,6 @@ export type Talk = {
 
 export type Older = "idle" | "loading" | { failed: string };
 
-/** Откуда взят разговор, чьё начало прочитано: его первая запись — отметка копии с номером разговора-источника и местом в нём.
- *  Прошлое копии читается из истории флота у источника; в свой разговор оно не копируется. */
-export function sourceOf(first: TalkRecord | undefined): { talk: string; before?: number } | null {
-  if (first?.kind !== "mark" || first.what !== "open" || !first.from) return null;
-  return { talk: first.from, ...(first.upto !== undefined ? { before: first.upto + 1 } : {}) };
-}
 /** Отрезок прошлого: записи одного разговора-источника. */
 type Past = { talk: string; events: FeedEvent[] };
 const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e) && isRecord(e));
@@ -96,7 +91,7 @@ export function useTalk(callsign: string): Talk {
   const [past, setPast] = useState<Past[]>([]);
   const behindRef = useRef<Past[]>([]);
   /** начало верхнего разговора ленты прочитано, и он — копия: откуда читать дальше назад */
-  const jump = useRef<{ talk: string; before?: number } | null>(null);
+  const jump = useRef(copiedFrom(undefined));
   /** идёт запрос страницы раньше: второй не уходит; turn — который разговор открыт: ответ прежнему в ленту не встаёт */
   const paging = useRef(false);
   const turn = useRef(0);
@@ -126,14 +121,14 @@ export function useTalk(callsign: string): Talk {
     paging.current = false;
     setOlder("idle");
     setPast((behindRef.current = []));
-    jump.current = null;
+    jump.current = undefined;
 
     /** Начало своего разговора стало известно живым событием, а не историей: у свежей копии история флота ещё пуста, отметку копии
      *  приносит подписка. Первая запись ленты — первая запись разговора и отметка копии: выше встаёт разговор-источник. */
     const sourced = (): void => {
       if (jump.current || behindRef.current.length || paging.current) return;
       const first = firstRecord(list.current);
-      const from = first?.seq === 1 ? sourceOf(first) : null;
+      const from = first?.seq === 1 ? copiedFrom(first) : undefined;
       if (!from) return;
       jump.current = from;
       setMore(true);
@@ -150,7 +145,7 @@ export function useTalk(callsign: string): Talk {
           change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
           if (first) {
             // начало своего разговора прочитано, и он — копия: выше встаёт разговор-источник, первая его страница — сразу
-            jump.current = r.cut ? null : sourceOf(r.records[0]);
+            jump.current = r.cut ? undefined : copiedFrom(r.records[0]);
             setMore(r.cut || !!jump.current);
             if (jump.current) loadMore();
           }
@@ -237,7 +232,7 @@ export function useTalk(callsign: string): Talk {
       if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
       else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
       else change((l) => [...page, ...l]);
-      jump.current = r.cut ? null : sourceOf(firstRecord(to || top ? behindRef.current[0].events : list.current));
+      jump.current = r.cut ? undefined : copiedFrom(firstRecord(to || top ? behindRef.current[0].events : list.current));
       setMore(r.cut || !!jump.current);
       done("idle");
     }, (e) => done({ failed: sayError(e) }));
@@ -309,19 +304,6 @@ export function useMarkRead(callsign: string) {
 /** Черновик на каждую сессию: хранится в браузере, переживает уход со страницы. */
 const DRAFT = "sb2.draft.";
 export const draft = {
-  get(callsign: string): string {
-    try {
-      return localStorage.getItem(DRAFT + callsign) ?? "";
-    } catch {
-      return "";
-    }
-  },
-  set(callsign: string, text: string): void {
-    try {
-      if (text) localStorage.setItem(DRAFT + callsign, text);
-      else localStorage.removeItem(DRAFT + callsign);
-    } catch {
-      /* без хранилища черновик живёт до ухода со страницы */
-    }
-  },
+  get: (callsign: string): string => kept.get(DRAFT + callsign) ?? "",
+  set: (callsign: string, text: string): void => kept.set(DRAFT + callsign, text || null),
 };

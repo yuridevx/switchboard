@@ -28,7 +28,6 @@ func TestWireGolden(t *testing.T) {
 	structs := map[string]func() any{
 		"Hello":             func() any { return new(WireHello) },
 		"HelloOk":           func() any { return new(WireHelloOk) },
-		"PlanFile":          func() any { return new(WirePlanFile) },
 		"PlanPart":          func() any { return new(WirePlanPart) },
 		"PlanProgram":       func() any { return new(WirePlanProgram) },
 		"Plan":              func() any { return new(WirePlan) },
