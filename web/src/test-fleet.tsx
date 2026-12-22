@@ -3,40 +3,47 @@
 import { sessionHistory, sessionWatch } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import * as apiModule from "./api.ts";
 import { usePending, useUi } from "./common.tsx";
+import { wipeDevice } from "./lib/local.ts";
 import type { Mock } from "./mock/fleet.ts";
+import { reads } from "./reads.ts";
 import { Steps } from "./shell/Page.tsx";
-import { useFleet } from "./store/fleet.ts";
+import { pageDown, pageUp } from "./test-page.ts";
 
-/** Флот-мок с картиной на странице и чистым устройством. feed: «empty» — история разговоров пуста, живые кадры идут как обычно;
+/** Флот-мок, соединение страницы с ним и чистое устройство. feed: «empty» — история разговоров пуста, живые кадры идут как обычно;
  *  «sample» — образцы мока. */
 export async function fleetUp(feed: "empty" | "sample" = "empty"): Promise<Mock> {
+  // настройки вида живут и в памяти страницы: одного localStorage.clear() мало
+  await wipeDevice();
+  localStorage.clear();
+  usePending.setState({ items: {} });
+  useUi.setState({ inspector: false });
   apiModule.connect();
-  const mock = apiModule.mock!, real = apiModule.api.call.bind(apiModule.api);
+  const real = apiModule.api.call.bind(apiModule.api);
   // пусто у обоих, кто отдаёт прошлое: у истории флота и у подписки — та досылает записи после места, которое назвала страница
   if (feed === "empty") apiModule.api.call = (async (def: never, input: { to?: string }, o: never) => {
     if (def === sessionHistory) return { talk: `t-${input.to}`, records: [], cut: false };
     const r = await real(def, input as never, o);
     return def === sessionWatch ? { ...(r as object), events: undefined } : r;
   }) as typeof apiModule.api.call;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  useUi.setState({ inspector: false });
-  localStorage.clear();
-  return mock;
+  await pageUp();
+  return apiModule.mock!;
 }
 
-/** Показать ui по адресу at. Mantine — в режиме тестов (его штатный способ): без переходов, и выпадающее не прячется оттого, что в DOM без
- *  раскладки у всего нулевые размеры. */
+/** Убрать экран, закрыть соединение, забыть прочитанное и остановить мок. */
+export function fleetDown(): void {
+  cleanup();
+  pageDown();
+  apiModule.mock!.stop();
+}
+
+/** Показать ui по адресу at. Чтения — в кэше страницы: чужая запись перечитывает экран, как у человека. Mantine — в режиме тестов (его
+ *  штатный способ): без переходов, и выпадающее не прячется оттого, что в DOM без раскладки у всего нулевые размеры. */
 export function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
