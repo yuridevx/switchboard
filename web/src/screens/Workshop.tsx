@@ -64,7 +64,7 @@ function Tile({ t, project, human, titles }: { t: WsRow; project: string; human:
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
       <Stands t={t} />
-      {human && t.till ? <span className="fnote wwait" data-or>до {until(t.till)}, иначе: {t.or}</span>
+      {human && t.till ? <span className="fnote wwait" data-or>идём так: {t.or} · до {until(t.till)}</span>
         : pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t, titles)} · {ago(t.moved)}</span> : !t.stands && <span className="fwhen">{ago(t.moved)}</span>}
     </Link>
   );
@@ -384,7 +384,7 @@ export function WorkshopTicket() {
           {t.till && !t.or && <span className="fnote">ждёт до {until(t.till)}</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
         </div>
-        {t.or && <section><h3>Без вашего ответа</h3><p data-or>{t.till ? `${until(t.till)} — ` : ""}{t.or}</p></section>}
+        {t.or && <section><h3>Идём так</h3><p data-or>{t.or}{t.till ? ` · возразить до ${until(t.till)}` : ""}</p></section>}
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
         {t.ready && <section><h3>Готово, когда</h3><p data-ready>{t.ready}</p></section>}
