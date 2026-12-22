@@ -34,7 +34,7 @@ const open = async (c: string, typed: string) => {
   fireEvent.change(box(), { target: { value: typed } });
 };
 const menu = () => within(screen.getByRole("listbox", { name: "Меню «/»" })).getAllByRole("option");
-const names = () => menu().map((x) => x.textContent!.split(" — ")[0]);
+const names = () => menu().map((x) => x.textContent.split(" — ")[0]);
 const asked = () => calls.filter((c) => c.def === sessionCall && c.input.method === "commands");
 
 it("сессия GPT: меню — скилы памяти и команды страницы; списка команд у программы нет — его не спрашивают, отказа на экране нет", async () => {
