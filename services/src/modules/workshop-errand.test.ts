@@ -282,6 +282,8 @@ describe("поручение: конец хода", () => {
     expect(refused(await act(s, KID, { do: "give", ticket: left, line: "не сходится на 3 $" }))).toBe("ok");
     const t = await ticket(s, left);
     expect([t.state, t.board, t.holder, t.asker]).toEqual(["free", "human", undefined, undefined]);
+    // чьё: дев-флот, 23 дек. — определение без досок не применялось, пока на встроенной лежит тикет: её и не убирают
+    if (def) expect(refused(await apply(s))).toBe("ok");
   });
 
   it("машина поручает от имени сессии; такой сессии нет — отказ называет её, тикета нет", async () => {
