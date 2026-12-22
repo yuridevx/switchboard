@@ -411,6 +411,30 @@ describe("движок Codex", () => {
       expect(recalls("twin")).toEqual(["раз", "два", "три", "четыре"]);
     });
 
+    // чьё: тикет pmx6r0757-w713 — копия из точки, снятой до первого сообщения новой модели, молча теряла бы часть разговора
+    it("точка снята, пока модель не взяла прошлого: копия из неё — отказ словом, сессии нет; точка после первого ответа поднимается", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      await turn("site", "раз");
+      // сменили модель и вернулись: память своя, но записи без неё ждут первого сообщения
+      const rec = at("site").rec, clean = async () => (await st!.stop(), await fleet(points()), wire());
+      rec.view = { after: 1 };
+      await save("site");
+      const early = last;
+      rec.view = { after: 1, msg: "m1" };
+      await save("site");
+      const later = last;
+      await clean();
+      last = early;
+      expect(await st!.request("session.open", { to: "@laptop", spec: { name: "twin" }, source: { session: CS, point: "p" } }, PULT)).toMatchObject({ ok: false, error: "not_ready", why: expect.stringContaining("Возьмите точку позже") });
+      expect(at("twin")).toBeUndefined();
+      last = later;
+      await raise("twin", "site");
+      expect(recalls("twin")).toEqual(["раз"]);
+    });
+
     // чьё: тот же опыт — откат начинает новый кусок с тем же номером разговора, прежний остаётся на диске
     it("точка после отката: на чистой машине разговор кончается местом отката и тем, что было после него", async () => {
       const wire = await archive();

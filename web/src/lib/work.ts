@@ -1,6 +1,7 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
-import { inTurn, type SessionRow } from "@sb/protocol";
-import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, type Picture } from "../store/fleet.ts";
+import { type SessionRow, works } from "@sb/protocol";
+import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
+import { limitWait, restWord } from "./time.ts";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
@@ -54,6 +55,12 @@ export function dropTarget(rects: Array<{ id: string; group: string; top: number
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
 }
 
+/** Что с сессией прямо сейчас — фразой, в порядке phaseOf: до какого часа ждёт сброса, чем занята, до какого часа отдыхает и зачем. */
+export function phaseWord(s: SessionRow): string | undefined {
+  const p = phaseOf(s);
+  return p === "limit" ? limitWait(s.wait!) : p === "rest" ? restWord(s.rest!) : p === "works" ? s.doing ?? (s.state === "idle" ? "идёт фоновая работа" : undefined) : undefined;
+}
+
 /** Строка дерева списка: сессия и её глубина под родителем. */
 export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
 
@@ -86,8 +93,8 @@ export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: st
   return out;
 }
 
-/** Что светится у свёрнутого — проекта или родителя: сессии, у которых идёт ход, и упавшие. */
-export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => inTurn(s.state) || s.state === "failed").slice(0, 8);
+/** Что светится у свёрнутого — проекта или родителя: работающие сессии и упавшие. */
+export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => works(s) || s.state === "failed").slice(0, 8);
 
 /** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
 export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;

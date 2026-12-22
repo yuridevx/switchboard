@@ -267,7 +267,7 @@ describe("смена на меньшее окно", () => {
     await st!.turn(CS, [sized(300_000)]);
     await busy(s);
     expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
-    expect([compacts(), s.rec.spec.model, row().later]).toEqual([0, FABLE, ["model"]]);
+    expect([compacts(), s.rec.spec.model, row().later, row().next]).toEqual([0, FABLE, undefined, { key: "claude", model: HAIKU }]);
     // ход кончился: отложенная правка пришла к свободной сессии — во ввод ушло сжатие
     await st!.turn(CS, []);
     await until(() => compacts() === 1, "/compact во вводе");
@@ -306,7 +306,7 @@ describe("смена на меньшее окно", () => {
     expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
     if (order.startsWith("смена")) expect(await restart()).toMatchObject({ ok: true });
     await until(() => s.rec.after?.op === "move" && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
-    expect([...row().later].sort()).toEqual(["model", "restart"]);
+    expect([row().later, row().next]).toEqual([["restart"], { key: "claude", model: HAIKU }]);
     await st!.turn(CS, []);
     await until(() => compacts() === 1, "/compact во вводе");
     expect(st!.sdk.queries.length).toBe(queries);

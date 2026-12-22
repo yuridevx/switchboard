@@ -16,7 +16,7 @@ import { useSplit } from "../lib/Split.tsx";
 import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { cellOf, holding, isShut, type Layout, layoutOf, type Pose, posed, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
-import { groupOf, isMine, machineOfCall, useFleet } from "../store/fleet.ts";
+import { groupOf, isMine, lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { deedOf, humanOf, Stuck, Sum, useBoards } from "./WorkTop.tsx";
 
 /** Группа списка — проект или машина — со своей раскладкой. */
@@ -206,7 +206,7 @@ export function Work() {
   const admin = !!picture.you?.admin;
   const offline = (s: SessionRow) => picture.machines[machineOfCall(s.callsign)]?.online === false;
   // свёрнутое — проект или родитель — показывает лампами, что в нём работает и ждёт человека
-  const lamps = (hidden: SessionRow[]) => { const lit = litOf(hidden); return lit.length ? <span className="lamps">{lit.map((s) => <Lamp key={s.callsign} state={s.state} offline={offline(s)} />)}</span> : null; };
+  const lamps = (hidden: SessionRow[]) => { const lit = litOf(hidden); return lit.length ? <span className="lamps">{lit.map((s) => <Lamp key={s.callsign} state={lampOf(s)} offline={offline(s)} />)}</span> : null; };
 
   return (
     <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>

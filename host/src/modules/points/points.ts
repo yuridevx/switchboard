@@ -11,7 +11,7 @@ import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
 import { waitOr } from "../../core/clock.ts";
-import type { Ctx, HostApi, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Module, type OpenAsk, type SessionApi, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, NOT_MEMORY, SESSION_FILE, writeFiles } from "./files.ts";
 
@@ -202,6 +202,8 @@ export function make(): Module {
   async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean; talk?: string; seq?: number }> {
     // отказ до остановки и до точки: перенос такой сессии встал бы на другой машине пустым разговором, а исходную убрали бы
     if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
+    // прошлое, которого модель ещё не взяла, памятью харнеса не увезти: на другой машине оно пропало бы молча
+    if (o.move && unseen(s.rows().session)) throw new Refusal("not_ready", `${s.callsign}: перенос потерял бы часть разговора — новая модель берёт прошлое с первым сообщением, а его ещё не было. Напишите сессии, дождитесь ответа и перенесите снова`);
     if ((o.interrupt || o.move) && busy(s)) {
       // конец хода — событием состояния, предел — по часам машины
       const calm = new Promise<void>((r) => halting.set(s.callsign, r));
@@ -293,6 +295,9 @@ export function make(): Module {
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     const remembered = got.files.filter((f) => !NOT_MEMORY.includes(f.path));
     if (!foreign && !remembered.length) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
+    // строк сессии в точке нет — она снята до них: спросить не у чего
+    const rows = foreign ? undefined : got.files.find((f) => f.path === SESSION_FILE);
+    if (rows && unseen((JSON.parse((await download([rows])).get(SESSION_FILE)!.toString()) as ReturnType<SessionApi["rows"]>).session)) throw new Refusal("not_ready", `точка ${got.session.callsign} снята, когда новая модель ещё не взяла прошлого: поднятая из неё сессия потеряла бы часть разговора. Возьмите точку позже — после первого ответа новой модели`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
     if (here) await queue.get(here.callsign)?.catch(() => {});
     const files = foreign ? undefined : await download(remembered);

@@ -1493,6 +1493,11 @@ describe("движок agy: память в архив", () => {
       live.exec("insert into steps values (2, 'после точки')");
       agy.end();
       expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+      // программа убита: файлов она больше не держит (Windows открытый не удалит), а база и журнал лежат, как были
+      const base = readFileSync(file), wal = readFileSync(`${file}-wal`);
+      live.close();
+      writeFileSync(file, base);
+      writeFileSync(`${file}-wal`, wal);
       expect(statSync(`${file}-wal`).size).toBeGreaterThan(0);
       st!.services.handlers["points.get"] = () => ({
         session: { sid, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1, spec: point.spec }, point: { point: point.point, at: 1 },
@@ -1502,7 +1507,6 @@ describe("движок agy: память в архив", () => {
       const back = new DatabaseSync(file, { readOnly: true });
       expect(back.prepare("select text from steps").all().map((r) => r.text)).toEqual(["раз"]);
       back.close();
-      live.close();
     } finally {
       store.close();
     }

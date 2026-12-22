@@ -1,7 +1,7 @@
 // Эталоны списка живых проверок: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, BOX, FLEET, HAND, NOISY, PLACES, PROD, QUIET, rows, select } from "./list.mjs";
+import { ALONE, BOX, FLEET, HAND, HEAVY, NOISY, PLACES, PROD, QUIET, rows, select } from "./list.mjs";
 
 const SECOND = "вторая-машина";
 const list = rows({ fleet: "test", device: "ci", machine: "первая", second: SECOND, pairs: ["box/m1", "box-openai/m2"] });
@@ -45,17 +45,17 @@ test("прод: идут только строки со словом «прод�
 });
 
 // чьё: код — поле «где идёт» вместо пометки «годна проду»
-test("у каждой строки поле «где идёт» — из известных слов; дорожка — одна из трёх; названия не повторяются", () => {
+test("у каждой строки поле «где идёт» — из известных слов; дорожка — одна из четырёх; названия не повторяются", () => {
   for (const r of list) {
     assert.ok(words(r).length > 0 && words(r).every((w) => PLACES.includes(w)), `${r[0]}: «${r[4]}»`);
-    assert.ok([QUIET, NOISY, ALONE].includes(r[5]), `${r[0]}: дорожка ${r[5]}`);
+    assert.ok([QUIET, HEAVY, NOISY, ALONE].includes(r[5]), `${r[0]}: дорожка ${r[5]}`);
   }
   assert.equal(new Set(names(list)).size, list.length);
 });
 
 // чьё: дизайн «Тесты без случайности», шаг 6 — тихие идут разом на первой машине; вторая отдана шумной дорожке
 test("тихая строка не называет вторую машину", () => {
-  for (const r of list.filter((x) => x[5] === QUIET)) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
+  for (const r of list.filter((x) => x[5] === QUIET || x[5] === HEAVY)) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
 });
 
 // чьё: решение ведущей 4 дек. — в волне тихих сессия agy начинала ход без инструментов флота и индекса документов: 2 красных из 46 запусков main
