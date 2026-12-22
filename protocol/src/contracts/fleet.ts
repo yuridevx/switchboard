@@ -2,7 +2,7 @@
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionNow, SessionRow, SessionState } from "./session.ts";
 import { Hello, type HelloOk } from "../wire.ts";
-import { Repo } from "./services.ts";
+import { Repo } from "./github.ts";
 
 export const PassRow = z.object({
   kid: z.string(),
