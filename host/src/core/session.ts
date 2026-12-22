@@ -696,8 +696,7 @@ export class Session {
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
     if (!past.text) return "spawn";
-    this.rec.sessionId = randomUUID();
-    this.rec.upto = undefined;
+    this.turnTo(randomUUID());
     this.remember(past.text);
     // разговор флота тот же: в нём отметка «открыт историей»
     this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...(past.harness && past.harness !== this.harness ? { was: past.harness } : {}), by: this.cause.by ?? this.callsign });
@@ -1139,15 +1138,20 @@ export class Session {
     run.held?.ack(x.seq);
   }
 
+  /** Сессия ведёт другой разговор харнеса. Прежний остаётся на диске до её удаления. Источник копии и место обрезки к новому не относятся:
+   *  запуск до первого хода начнёт его пустым, а не копией снова. */
+  turnTo(id: string): void {
+    this.rec.old = [...(this.rec.old ?? []), { id: this.rec.sessionId, key: this.rec.spec.key }];
+    this.rec.sessionId = id;
+    this.rec.fork = undefined;
+    this.rec.upto = undefined;
+  }
+
   private apply(run: Run, step: Step): void {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
-      this.rec.sessionId = step.conversation;
-      this.rec.upto = undefined;
-      // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
-      this.rec.fork = undefined;
+      this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
-      // прежний разговор харнеса остаётся на диске: записи разговоров не удаляются
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
@@ -1167,7 +1171,6 @@ export class Session {
       this.disarm("told");
       this.disarm("calm");
     }
-    if (step.ended) this.post({ t: "ended", n: run.n });
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
@@ -1188,6 +1191,8 @@ export class Session {
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
+    // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
+    if (step.ended) this.post({ t: "ended", n: run.n });
     if (step.state) this.post({ t: "state", n: run.n, state: step.state });
   }
 
