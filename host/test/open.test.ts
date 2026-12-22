@@ -415,7 +415,7 @@ describe("открытие из точки архива", () => {
     // первым ходом — текст режима со здешним путём сводки и одно уведомление о переезде, затем само сообщение
     await st.settle("docs@laptop");
     const first = JSON.stringify(st.proc("docs@laptop").inputs);
-    expect(first).toContain(join(st.home, "persist", `${MOVED}.md`));
+    expect(first).toContain(JSON.stringify(join(st.home, "persist", `${MOVED}.md`)).slice(1, -1)); // ввод — текст JSON: косые Windows в нём удвоены
     expect(first.split("Ты перенесена на новую машину").length).toBe(2);
     expect(first).not.toContain("прежнее вложение");
     await st.turn("docs@laptop", [bot("a9", "продолжаю")]);
