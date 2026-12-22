@@ -327,7 +327,7 @@ await check(async (t) => {
     // память нового разговора видна модели: строка индекса записи проекта — в её контексте
     const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
     if (!reply.has(MEMORY.stand)) throw new Failed(`после очистки строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
-    return `ушло записей ${r.result.gone} · память заново: записей ${line.records}`;
+    return `ушло ходов ${r.result.gone} · память заново: записей ${line.records}`;
   });
 
   await partActs("действие «сжать»: в записях отметка сжатия, память проекта целиком приходит снова — либо харнес отказал со словами причины", async () => {
@@ -384,7 +384,7 @@ await check(async (t) => {
     return fate.join(", ");
   });
 
-  /** Сколько сообщений в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
+  /** Сколько ходов в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
   const remembered = async (callsign) => (await t.must("session.rewind", { to: callsign, dry: true })).gone;
   /** Входящие сообщения разговора по порядку. */
   const incoming = async (x) => (await x.records()).filter((r) => r.kind === "in" && r.id);
@@ -400,10 +400,10 @@ await check(async (t) => {
     if (!r.ok) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
     await act.idle();
     const after = await remembered(act.callsign);
-    if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ${before} сообщений, откат назвал ${r.result.gone}, осталось ${after}`);
+    if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ходов ${before}, откат назвал ${r.result.gone}, осталось ${after}`);
     const reply = await act.turn(script(say("дальше-" + tag)));
     if (reply.end.stop !== "done") throw new Failed(`ход после отката: ${short(reply.end)}`);
-    return `в памяти харнеса было ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
+    return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
   });
 
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {

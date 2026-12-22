@@ -49,7 +49,7 @@ await check(async (t: any) => {
     if (r.nofiles) throw new Failed("снимка файлов нет: " + r.nofiles);
     if (!r.gone || !r.files?.length || r.text === undefined) throw new Failed("показ: " + JSON.stringify(r));
     if ((await records(s)).length !== before || !/три/.test(await s.file("note.txt"))) throw new Failed("показ тронул разговор или файл");
-    return `уйдёт записей ${r.gone}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
+    return `уйдёт ходов ${r.gone}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
   });
 
   // откат отвечает после дела: файлы возвращены, сессия поднята на обрезанном разговоре, в разговоре — отметка «открыт до записи перед сообщением»

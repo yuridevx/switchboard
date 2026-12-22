@@ -696,9 +696,9 @@ describe("движок Codex: действия над разговором", () 
     await turns("раз", "два");
     const was = cx.sid;
     // показ: два сообщения человека и два ответа — из памяти Codex, ничего не меняя
-    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     expect([cx.of("thread/start").length, cx.sid]).toEqual([1, was]);
-    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
     expect(cx.of("thread/start")[1]).toMatchObject({ cwd: s.rec.cwd, model: GPT, historyMode: "paginated", config: { bypass_hook_trust: true } });
     expect([cx.sid === was, s.rec.sessionId === cx.sid, st!.holders.spawns.length]).toEqual([false, true, 1]);
@@ -746,9 +746,9 @@ describe("движок Codex: действия над разговором", () 
     const was = cx.sid, second = ins[1]!.id!, ids = cx.mem(was).map((t) => t.id);
     expect(await st!.request("session.rewind", { to: CS, upto: "нет-такого" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
-    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
     expect([cx.of("thread/revert"), st!.holders.spawns.length]).toEqual([[], 1]);
-    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
     cx = st!.codex(CS);
     // тред тот же; убраны ход второго сообщения и всё после него — память кончается первым ходом
@@ -771,10 +771,9 @@ describe("движок Codex: действия над разговором", () 
     cx.end();
     await until(() => row().state === "idle", "ход кончился");
     const [first, steered] = st!.talk().filter((r) => r.kind === "in").map((r) => r.id!);
-    // сообщение посреди хода на странице ходов не стоит: оно — на странице его элементов. В счёт уходящих идут все сообщения хода
-    expect(await st!.request("session.rewind", { to: CS, upto: first, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 3, text: "долгая задача" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: first, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "долгая задача" } });
     const r = await st!.request("session.rewind", { to: CS, upto: steered, dry: true }, PULT);
-    expect(r).toMatchObject({ ok: false, error: "not_supported" });
+    expect(r).toMatchObject({ ok: false, error: "not_found" });
     expect(String((r as { why?: string }).why)).toContain("по границе хода");
   });
 
@@ -793,20 +792,21 @@ describe("движок Codex: действия над разговором", () 
     expect([twin.mem(twin.sid).map((t) => t.id), src.mem(src.sid).map((t) => t.id)]).toEqual([[ids[0]], ids]);
   });
 
-  // чьё: замер 22 дек. 2026 — разговоры прода одним ответом весили 41 и 54 МиБ, один ход — 27: строка длиннее 32 МиБ снимает процесс
-  it("длинный разговор: откат, копия и побочный вопрос читают память Codex страницами; весь разговор одной строкой Host не просит", async () => {
+  // чьё: замер 22 дек. 2026 — разговоры прода одним ответом весили 41 и 54 МиБ, один ход — 27: строка длиннее 32 МиБ снимает процесс;
+  // страницы элементов того же разговора — 47 МиБ: посреди хода они заняли бы буфер держателя, и ход встал бы (pmx6r0757-w422)
+  it("длинный разговор: откат, копия и побочный вопрос читают память Codex страницами ходов; ни весь разговор одной строкой, ни элементы ходов Host не просит", async () => {
     await fleet();
     await st!.open("site", CHATGPT);
     const cx = st!.codex(CS);
     await turns("раз", "два", "три", "четыре", "пять");
     const ins = st!.talk().filter((r) => r.kind === "in"), before = cx.requests.length;
-    expect(await st!.request("session.rewind", { to: CS, upto: ins[1]!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 8, text: "два" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: ins[1]!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
     expect(await st!.request("session.call", { to: CS, method: "sideQuestion", args: ["что дальше?"] }, PULT)).toMatchObject({ ok: true });
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
     await until(() => !!st!.codex("copy@laptop") && st!.kernel.sessions.get("copy@laptop")?.state === "idle", "копия готова");
     const asked = [...cx.requests.slice(before), ...st!.codex("copy@laptop").requests];
-    expect(asked.filter((r) => r.method === "thread/read" || (r.method === "thread/fork" && !r.params.excludeTurns))).toEqual([]);
-    expect(asked.filter((r) => r.method === "thread/turns/list" || r.method === "thread/items/list").every((r) => r.params.limit > 0)).toBe(true);
+    expect(asked.filter((r) => ["thread/read", "thread/items/list"].includes(r.method) || (r.method === "thread/fork" && !r.params.excludeTurns))).toEqual([]);
+    expect(asked.filter((r) => r.method === "thread/turns/list").every((r) => r.params.limit > 0)).toBe(true);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 7 — справки Codex запросами app-server; чего он не умеет — отказ со словами причины из записи движка

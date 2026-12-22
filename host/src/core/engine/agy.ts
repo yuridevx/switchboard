@@ -174,9 +174,9 @@ export function hookPort(dir: string): number | undefined {
   }
 }
 
-/** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько сообщений уйдёт; last — номер последнего
+/** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
  *  ответа до места; kept — им кончится память; text — слова сообщения на месте. */
-type Reread = { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string };
+type Reread = { at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
@@ -276,7 +276,7 @@ export function agyEngine(a: AgyOpts): Engine {
       let commands: Array<{ name: string; about?: string }> = [];
       /** занятость окна контекста, как её последней назвал agy */
       let filled: { used: number; size: number } | undefined;
-      /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько сообщений уйдёт;
+      /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько ходов уйдёт;
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
       let reread: Reread | undefined;
       /** разговоры, которые закрыла очистка */
@@ -414,11 +414,7 @@ export function agyEngine(a: AgyOpts): Engine {
               } else if (reread.found && id === undefined && reread.text === undefined) reread.text = String(u.content?.text ?? "");
             } else if (u.sessionUpdate === "agent_message_chunk") {
               reread.user = false;
-              if (!reread.said.has(u.messageId)) {
-                reread.said.add(u.messageId);
-                if (reread.at === undefined || reread.found) reread.gone++;
-                else reread.last = String(u.messageId);
-              }
+              if (!reread.found) reread.last = String(u.messageId);
             }
             return;
           }
@@ -600,7 +596,7 @@ export function agyEngine(a: AgyOpts): Engine {
             // счёт перечитывания один на разговор: второй вопрос, пока идёт первый, спутал бы оба
             if (reread) throw new Unable("agy уже перечитывает этот разговор: повторите вопрос");
             const at = args[0] === undefined ? undefined : String(args[0]);
-            const r: Reread = { at, gone: 0, user: false, said: new Set(), found: false };
+            const r: Reread = { at, gone: 0, user: false, found: false };
             reread = r;
             try {
               await conn.call("session/load", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta }, limit);

@@ -43,7 +43,7 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
   if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
   const text = at ? textOf(said[i]!) : "";
-  return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
+  return { gone: said.slice(i).filter((m) => spoken(m) && !m.isCompactSummary).length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
 
 /** Имя модели для процесса Claude Code: окно больше обычного — с суффиксом «[1m]», с ним процесс считает окно контекста в миллион

@@ -77,7 +77,7 @@ export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyo
 export class Unable extends Error {}
 
 /** Место отката в памяти харнеса (вопрос rewindPoint: Engine.ask, args: номер сообщения харнеса; без номера — весь разговор).
- *  gone — сколько сообщений уйдёт; kept — сообщение, которым кончится память (нет — уходит всё: разговор начинается заново);
+ *  gone — сколько ходов уйдёт; kept — сообщение, которым кончится память (нет — уходит всё: разговор начинается заново);
  *  text — текст сообщения, к которому откатывают. Сообщения нет — отказ not_found; это ответ инструмента — bad_input. */
 export type Cut = { gone: number; kept?: string; text?: string };
 
