@@ -87,13 +87,15 @@ async function taker({ sh, sessions, me }: Call, to: string, asker?: string): Pr
 }
 /** Не дошло до держателя — вызвавшему отказ с причиной; тикет уже там, где был. */
 const missed = (to: string, why: string | undefined): void => { if (why) throw new Refusal("not_given", `${to} поручение не получила: ${why}`); };
-/** Чужой взятый тикет возвращают на доску, переписывают и закрывают («снято», «ложная тревога») человек и роль-хозяин доски. */
-function over({ sh, sessions, me, id, was, mine, errand, hand, acting }: Case): void {
-  if (errand) return closes(hand, acting);
+/** Чужой взятый тикет возвращают на доску, правят, переносят, делают срочным и закрывают («снято», «ложная тревога») человек и роль-хозяин доски;
+ *  поручение — и поручившая. */
+function ours({ sh, sessions, me, id, was, mine, errand }: Case): void {
   const owner = ownerOf(sh, was.board);
-  if (was.state === "taken" && !mine && !me.human && me.role !== owner)
-    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, переписать и закрыть чужой тикет может человек и роль-хозяин доски (${owner})`);
+  if (was.state === "taken" && !mine && !me.human && me.role !== owner && !(errand && me.holder === errand.asker))
+    throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, править, перенести, сделать срочным и закрыть чужой тикет может ${errand ? "поручившая, " : ""}человек и роль-хозяин доски (${owner})`);
 }
+/** Закрыть, слить и переписать поручение — строже: держателю нельзя и своё. */
+const over = (c: Case): void => (c.errand ? closes(c.hand, c.acting) : ours(c));
 const reason = (i: Input, act: string): string => need(i.line, `${act} — со строкой line: кто решил и почему`);
 /** Строка службы о действии; пояснение вызвавшего — в ней же. */
 const did = (i: Input, word: string, sys: number = LINE.service): Line => ({ text: i.line ? `${word} — ${i.line}` : word, sys });
@@ -206,9 +208,10 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     const name = holderName(to.holder, sessions);
     return { to, set: { state: "taken", holder: to.holder }, lines: [did(i, `${to.kind === "back" ? "вернул" : "передал"} ${name}`, LINE.passed)], data: { to: name } };
   },
-  move({ i, sh, id, was }) {
-    const board = boardIn(sh, need(i.board, "куда перенести: board"));
+  move(c) {
+    const { i, sh, id, was } = c, board = boardIn(sh, need(i.board, "куда перенести: board"));
     if (board === was.board) throw bad(`тикет ${id} уже на доске ${board}`);
+    ours(c);
     return { set: { board }, lines: [did(i, `перенёс: ${sh.def.boards[was.board]?.title ?? was.board} → ${sh.def.boards[board]!.title}`)] };
   },
   async merge(c) {
@@ -250,7 +253,11 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     if (!by) reason(i, `«${OUTCOME[outcome]}»`);
     return { set: { state: "closed", holder: null, outcome, ...(by ? { fact: by.fact } : {}) }, lines: [did(i, `закрыл: ${OUTCOME[outcome]}`)], ...(by ? { data: { way: by.way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${by?.fact ?? i.line}` };
   },
-  urgent: ({ i }) => ({ set: { urgent: i.urgent === false ? 0 : 1 }, lines: [did(i, i.urgent === false ? "снял срочность" : "пометил срочным")] }),
+  urgent(c) {
+    ours(c);
+    const off = c.i.urgent === false;
+    return { set: { urgent: off ? 0 : 1 }, lines: [did(c.i, off ? "снял срочность" : "пометил срочным")] };
+  },
 };
 
 /** Часть для машин и ссылки — любому действию, кроме слияния: там они ложатся в основной тикет. Снятая ссылка больше не держит и не служит

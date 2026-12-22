@@ -77,6 +77,12 @@ describe("поручение: дать, вернуть, принять", () => {
     expect(woken(s)).toEqual([{ to: "helper", text: expect.stringContaining(`твой ${id}`) }]);
   });
 
+  it("поручение делают срочным держатель и поручившая; третьей — отказ", async () => {
+    const s = await errands(), id = await give(s, LEAD, SIDE);
+    for (const [who, word] of [[SIDE, "ok"], [LEAD, "ok"], [KID2, "not_yours"]] as const)
+      for (const f of [{ do: "urgent" }, { do: "urgent", urgent: false }]) expect(refused(await act(s, who, { ticket: id, ...f })), who).toBe(word);
+  });
+
   it("эталоны 3 и 4 · не готово — назад тому же; держатель передаёт третьей, та возвращает поручившей", async () => {
     const s = await errands(), id = await give(s, LEAD, KID);
     await act(s, KID, { do: "give", ticket: id, line: "вроде держит" });
