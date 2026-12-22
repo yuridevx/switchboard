@@ -1215,11 +1215,46 @@ describe("движок Codex: действия над разговором", () 
     cx.end();
     await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
     const got = st!.talk();
-    expect(got.find((r) => r.kind === "out" && r.parts[0]?.t === "call")).toMatchObject({ parts: [{ t: "call", id: "call_1", kind: "agent", input: { description: "probe", model: "gpt-5.5" } }] });
+    expect(got.find((r) => r.kind === "out" && r.parts[0]?.t === "call")).toMatchObject({ parts: [{ t: "call", id: "call_1", kind: "agent", input: { description: "probe", model: "gpt-6-luna" } }] });
     expect(got.filter((r) => r.under === "call_1").map((r) => (r.kind === "out" ? [r.parts.map((p) => (p.t === "call" ? p.id : p.text)).join(), r.usage?.out] : [r.kind, (r as { text?: string }).text]))).toEqual([["c-9", undefined], ["tool", "раз"], ["", 9], ["субагент кончил", 3]]);
+    // записи субагента — его моделью, а не моделью главного
+    expect(new Set(got.flatMap((r) => (r.kind === "out" && r.under === "call_1" ? [r.model] : [])))).toEqual(new Set(["gpt-6-luna"]));
     expect(got.find((r) => r.kind === "tool" && r.id === "call_1")).toMatchObject({ text: "субагент кончил" });
     expect(got.filter((r) => r.kind === "out" && !r.under).flatMap((r) => (r.kind === "out" ? r.parts.map((p) => (p.t === "text" ? p.text : p.t)) : []))).toEqual(["call", "жду"]);
     expect(got.at(-1)).toMatchObject({ kind: "end", text: "жду" });
+  });
+
+  // чьё: приёмка w502 (code-triage, 22 дек.); закреплено «Обновление флота процесс не трогает»
+  it("подмена Host посреди команды субагента: вызов в разговоре один, итог — под ним", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("поручи", 1);
+    await cx.settle();
+    const sub = cx.helper("call_1", "t-sub", "probe");
+    sub.began("c-10", "echo два");
+    await until(() => st!.talk().some((r) => r.under === "call_1"), "вызов субагента в разговоре");
+    await cx.settle();
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.launched === "attach", "подключение");
+    sub.ended("c-10", "echo два", "два");
+    await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c-10"), "итог команды субагента");
+    expect(st!.talk().filter((r) => r.under === "call_1").map((r) => r.kind)).toEqual(["out", "tool"]);
+  });
+
+  // чьё: приёмка w502 (code-triage, 22 дек.) — прежний тред движок больше не слушает: без конца работа держала бы перезапуск и удаление до 6 часов
+  it("очистка у Codex при идущем субагенте: его работа у сессии кончена", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("поручи", 1);
+    await cx.settle();
+    cx.helper("call_1", "t-sub", "probe");
+    cx.end();
+    await until(() => s.rec.tasks?.length === 1 && s.state === "idle", "субагент — идущая работа");
+    await s.act("clear", []);
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "разговор начат заново");
+    expect(s.rec.tasks).toBeUndefined();
   });
 
   it("режимов «план», «правки» и «авто» у Codex нет — отказ с причиной, а не «спрашивать» молча", async () => {

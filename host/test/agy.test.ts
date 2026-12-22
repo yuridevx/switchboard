@@ -710,6 +710,12 @@ describe("движок agy", () => {
     expect(modes()).toEqual(["accept-edits", "plan"]);
     expect(await st!.request("session.update", { to: CS, patch: { mode: "auto" } }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("авто") });
     expect(s.rec.spec.mode).toBe("plan");
+    // новый разговор после очистки — в том же режиме: иначе agy спрашивал бы о каждом действии, а документ говорил бы «план»
+    const was = agy.sid;
+    await s.act("clear", []);
+    await until(() => modes().length === 3, "режим у нового разговора");
+    expect(agy.of("session/set_mode").at(-1)).toEqual({ sessionId: agy.sid, modeId: "plan" });
+    expect(agy.sid).not.toBe(was);
   });
 
   // чьё: слово владельца — «один разговор, любые харнесы»; факт — проба 22 дек., agy 1.6.1: вопрос модели он шлёт формой, если клиент её объявил, иначе — текстом

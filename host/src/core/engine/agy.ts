@@ -610,6 +610,7 @@ export function agyEngine(a: AgyOpts): Engine {
         bg.clear(), running.clear(), (attached = []);
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
+        await moded().catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил режим ${mode}: ${e.message} — о каждом действии он спрашивает`)] }));
       }
 
       /** Сжать разговор: команда agy «/compact» единственным блоком хода — с любым другим блоком перед ней он после сжатия зовёт модель.
@@ -626,8 +627,12 @@ export function agyEngine(a: AgyOpts): Engine {
       // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
       // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
       const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
-      /** Режим разрешений — запросом разговору; «разрешено всё» процесс получил флагом запуска. */
-      const moded = async (mode: Mode): Promise<unknown> => MODE_IDS[mode] && conn.call("session/set_mode", { sessionId: sid, modeId: MODE_IDS[mode] }, limit);
+      /** Режим разрешений — запросом разговору, и новому после очистки тоже; «разрешено всё» процесс получил флагом запуска. */
+      let mode = o.mode;
+      const moded = async (to = mode): Promise<void> => {
+        if (MODE_IDS[to]) await conn.call("session/set_mode", { sessionId: sid, modeId: MODE_IDS[to] }, limit);
+        mode = to;
+      };
       const opened = (async (): Promise<boolean> => {
         const init = await conn.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } } });
         const line: Line = { level: "info", msg: "agy.init", why: `agy ${init?.agentInfo?.version ?? "?"} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
@@ -648,7 +653,7 @@ export function agyEngine(a: AgyOpts): Engine {
         const took = o.now() - t0;
         if (mcpServers.length && took >= SERVERS_MS) emit({ lines: [{ level: "warn", msg: "agy.tools_late", why: `agy открывал разговор ${took} мс — дольше ${SERVERS_MS / 1000} с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool` }] });
         if (model && o.start !== "attach") await conn.call("session/set_model", { sessionId: sid, modelId: model });
-        if (o.start !== "attach") await moded(o.mode);
+        if (o.start !== "attach") await moded();
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();

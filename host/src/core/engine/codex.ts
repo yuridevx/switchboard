@@ -170,9 +170,9 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
-type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред и вызов, под которым идут его записи */ subs?: Array<[string, string]> };
-/** Субагент: вызов, которым он запущен; части его ответа, ещё не ставшие записью; его последнее слово и вызовы. */
-type Sub = { call: string; parts: OutPart[]; last: string; called: Set<string> };
+type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
+/** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
+type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string> };
 
 export function codexEngine(a: CodexOpts): Engine {
   const talks = codexMemory(a.dir);
@@ -296,13 +296,13 @@ export function codexEngine(a: CodexOpts): Engine {
       for (const id of kept?.v === 1 && o.start === "attach" ? (kept.runs ?? []) : []) running.set(id, { text: "", total: 0, cut: true, bg: kept?.back?.includes(id) ?? true, answer: -1 }), called.add(id);
       /** Субагенты по номеру их треда. Свой ход субагента Codex шлёт тому же клиенту событиями его треда (проба 22 дек. 2026, 0.179.0-2) —
        *  он встаёт записями под вызовом, которым субагент запущен: одна форма у всех харнесов. */
-      const subs = new Map<string, Sub>((o.start === "attach" && kept?.v === 1 ? (kept.subs ?? []) : []).map(([thread, call]) => [thread, { call, parts: [], last: "", called: new Set() }]));
+      const subs = new Map<string, Sub>((o.start === "attach" && kept?.v === 1 ? (kept.subs ?? []) : []).map(({ thread, runs, ...x }) => [thread, { ...x, parts: [], last: "", runs: new Set(runs) }]));
       /** Элемент о субагенте: запущен — вызов и идущая работа, кончил — итог вызова его последним словом. under — запустил другой субагент. */
       function helper(it: Item, under: { under?: string }): Partial<Step> | undefined {
         const thread = String(it.agentThreadId ?? "");
         if (it.kind === "started") {
           const title = String(it.agentPath ?? "").split("/").at(-1)!;
-          subs.set(thread, { call: it.id, parts: [], last: "", called: new Set() });
+          subs.set(thread, { call: it.id, ...(it.model ? { model: String(it.model) } : {}), parts: [], last: "", runs: new Set() });
           return {
             records: [...(under.under ? [] : out()), { kind: "out", harness: CODEX, ...(model ? { model } : {}), parts: [{ t: "call", id: it.id, tool: "spawn_agent", kind: "agent", input: { description: title, ...(it.model ? { model: it.model } : {}) } }], ...under }],
             live: [{ t: "task", id: thread, call: it.id, title, agent: true, bg: true, at: o.now() }],
@@ -316,7 +316,7 @@ export function codexEngine(a: CodexOpts): Engine {
       /** Событие треда субагента: ответ — записью со счётом вызова модели, вызов и его итог — своими. */
       function aside(sub: Sub, method: string, p: any): void {
         const under = { under: sub.call }, it = (p.item ?? {}) as Item;
-        const said = (usage?: Usage): EngineRecord[] => (sub.parts.length || usage ? [{ kind: "out", harness: CODEX, ...(model ? { model } : {}), parts: sub.parts.splice(0), ...(usage ? { usage } : {}), ...under }] : []);
+        const said = (usage?: Usage): EngineRecord[] => (sub.parts.length || usage ? [{ kind: "out", harness: CODEX, ...(sub.model ?? model ? { model: sub.model ?? model } : {}), parts: sub.parts.splice(0), ...(usage ? { usage } : {}), ...under }] : []);
         if (method === "thread/tokenUsage/updated" && p.tokenUsage?.last) return emit({ records: said(usageOf(p.tokenUsage.last)), keep: keep() });
         if (method === "turn/completed") return emit({ records: said(), keep: keep() });
         if (method !== "item/started" && method !== "item/completed") return;
@@ -331,8 +331,8 @@ export function codexEngine(a: CodexOpts): Engine {
         const call = callOf(it);
         if (!call || typeof it.id !== "string") return;
         const records: EngineRecord[] = [];
-        if (!sub.called.has(it.id)) sub.called.add(it.id), sub.parts.push({ t: "call", id: it.id, ...call }), records.push(...said());
-        if (done) records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(failed(it) ? { error: true } : {}), ...under });
+        if (!sub.runs.has(it.id)) sub.runs.add(it.id), sub.parts.push({ t: "call", id: it.id, ...call }), records.push(...said());
+        if (done) sub.runs.delete(it.id), records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(failed(it) ? { error: true } : {}), ...under });
         if (records.length) emit({ records, keep: keep() });
       }
       /** команды, которые остановил флот: их конец — «остановлена» */
@@ -398,7 +398,7 @@ export function codexEngine(a: CodexOpts): Engine {
           line("прерывание хода не принято", e);
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]): [string, string] => [thread, s.call]) } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
         dropAsks();
@@ -587,9 +587,10 @@ export function codexEngine(a: CodexOpts): Engine {
         pointed = "";
         last = "";
         filled = undefined;
-        // события прежнего треда движок больше не слушает: о конце его команд никто не скажет
-        const gone: Live[] = [...running.keys()].map((id) => ({ t: "task", id, end: "gone" }));
+        // события прежнего треда движок больше не слушает: о конце его команд и субагентов никто не скажет
+        const gone: Live[] = [...running.keys(), ...subs.keys()].map((id) => ({ t: "task", id, end: "gone" }));
         running.clear();
+        subs.clear();
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, keep: keep() });
       }
       /** Сжать разговор: запрос thread/compact/start — Codex ведёт сжатие своим ходом без слов модели; отметку пишет движок по элементу
