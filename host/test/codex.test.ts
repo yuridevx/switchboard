@@ -955,6 +955,28 @@ describe("движок Codex: действия над разговором", () 
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
   });
 
+  // чьё: закреплено «Одно действие — три харнеса» — прерывание; факт — проба 22 дек. 2026, 0.179.0-2: turn/interrupt команду хода не снимает
+  it.each([["тот же Host", false], ["после подмены Host", true]])("«прервать» у Codex снимает команды, которых ждал ход, и опрошенную тоже; уведённая в фон идёт дальше: %s", async (_name, swapped) => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), usage = { inputTokens: 10, outputTokens: 1 };
+    await say("подними сервер и прогони тесты", 1);
+    cx.run("dev", "npm run dev");
+    cx.usage(usage);
+    // команды следующего ответа: сервер остался в фоне; счёт этого ответа — модель опрашивает тесты, нового элемента нет
+    cx.run("test", "npm test");
+    cx.run("lint", "npm run lint");
+    cx.usage(usage);
+    await until(() => s.rec.tasks?.length === 3, "три идущие работы");
+    await cx.settle();
+    if (swapped) await swap(), await until(() => st!.kernel.sessions.get(CS)!.launched === "attach", "подключение к процессу Codex");
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    await until(() => st!.talk().filter((r) => r.kind === "tool").length === 2, "итоги снятых команд");
+    expect(cx.of("thread/backgroundTerminals/terminate").map((p) => p.processId)).toEqual(["p-test", "p-lint"]);
+    expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ stop: "interrupted" });
+    expect(st!.kernel.sessions.get(CS)!.rec.tasks).toEqual(["dev"]);
+  });
+
   // чьё: закреплённая секция «Обновление флота процесс не трогает» — то, что Host помнит о живом процессе, новая сборка читает у прежней
   it("подмена Host при идущей фоновой команде Codex: её конец новый Host пишет итогом без второго вызова, работа кончена", async () => {
     await fleet();

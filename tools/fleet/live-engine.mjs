@@ -134,14 +134,20 @@ await check(async (t) => {
     return now;
   });
 
+  /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
+  const works = async (s) => ((await t.must("session.watch", { to: s.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
+
   /* ===== ввод посреди хода ===== */
   let q;
-  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван»; следующий ход принят и отвечен", async () => {
+  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван», команда снята с ним; следующий ход принят и отвечен", async () => {
     q = await t.session({ name: "eng-in" });
     const hold = await q.hold();
     await t.must("session.call", { to: q.callsign, method: "interrupt" });
     const { end } = await q.ended(hold.uuid);
     if (end.stop !== "interrupted") throw new Failed(`конец прерванного хода: ${short(end)}`);
+    // ворота закрыты: кончить команду может только прерывание
+    await t.wait("команды прерванного хода среди работ нет", async () => !(await works(q)).length);
+    await t.must("session.unwatch", { to: q.callsign });
     const next = await q.turn(script(say("дальше-" + tag)));
     if (next.end.stop !== "done" || !next.has()) throw new Failed(`следующий ход: ${short(next.end)}`);
     return `прерван → следующий ход кончен на месте ${next.end.seq}`;
@@ -491,8 +497,6 @@ await check(async (t) => {
   });
 
   await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
-    /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
-    const works = async () => ((await t.must("session.watch", { to: act.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
     if (!H.background) {
       const no = unable(await t.call("session.call", { to: act.callsign, method: "taskStop", args: ["нет"] }));
       if (!no) throw new Failed("харнес без фоновых команд на «остановить задачу» не отказал словами причины");
@@ -504,10 +508,10 @@ await check(async (t) => {
     const call = callsOf(records).find((c) => c.kind === "command" && String(c.input.command).includes(g.id));
     if (!call) throw new Failed(`вызова фоновой команды нет: ${short(callsOf(records).map((c) => `${c.tool} → ${c.kind}`))}`);
     await act.idle();
-    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works()).find((l) => l.call === call.id));
+    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works(act)).find((l) => l.call === call.id));
     const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
     if (!r.ok) throw new Failed(`остановка работы ${work.id}: ${r.error} ${short(r.why ?? "")}`);
-    await t.wait("работы у сессии больше нет", async () => !(await works()).some((l) => l.id === work.id));
+    await t.wait("работы у сессии больше нет", async () => !(await works(act)).some((l) => l.id === work.id));
     await t.must("session.unwatch", { to: act.callsign });
     return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
   });
