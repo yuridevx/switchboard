@@ -1,5 +1,5 @@
 // «Работа»: верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова строки о деле: чем занята, на чём стоит.
-import { boardGet, CallError, forHuman, linkOf, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
+import { boardGet, forHuman, linkOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
 import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
@@ -11,12 +11,10 @@ import { spoken } from "../session/index.ts";
 import { phaseOf } from "../store/fleet.ts";
 import "./work.css";
 
-/** Мастерской у проекта нет — это ответ, а не сбой чтения: досок нет. */
-const bare = (e: unknown): OutputOf<typeof boardGet> => { if (e instanceof CallError && e.word === "no_workshop") return { boards: [] }; throw e; };
-/** Доски мастерских проектов. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
+/** Доски проектов, чьи сессии в картине: они есть у каждого, а проекта без сессий на «Работе» нет. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
-  const shops = (projects ?? []).filter((p) => p.repo).map((p) => p.id);
-  const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }).catch(bare), retry: false })) });
+  const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = (projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id);
+  const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }), retry: false })) });
   const boards = useMemo(() => new Map(shops.map((p, i) => [p, got[i].data?.boards ?? []])), [shops.join(), got.map((x) => x.dataUpdatedAt).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   return { boards, hands, ready: !!projects && got.every((x) => !x.isPending) };

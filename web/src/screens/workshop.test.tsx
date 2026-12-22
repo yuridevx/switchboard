@@ -209,54 +209,37 @@ describe("«Мастерская»", () => {
     expect(document.querySelector('[data-over="main"]')).toBeNull();
   });
 
-  // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git; проекты без папки в выборе не стоят
+  // чьё: код — адрес без проекта: последний открытый, иначе первый с папкой в git
   it("раздел без проекта в адресе открывает последний открытый проект, без него — первый, у которого названа папка в git", async () => {
     // последний открытый проект помнит устройство: соседние проверки его уже назвали
     setLocal("workshop.project", "");
     open("/workshop");
     expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Бот");
-    expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
     setLocal("workshop.project", "arena");
     open("/workshop");
     expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Арена");
   });
 
-  // чьё: приёмка дизайна 10 дек. — проект-мастерская без применённого определения — обычное состояние, а не сбой загрузки
-  it("определение ещё не применено — строка состояния под шапкой: блока сбоя и строки полосы отказов нет; другой отказ — блок с «Повторить»", async () => {
-    const call = apiModule.api.call.bind(apiModule.api);
-    let word = "no_workshop";
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
-      def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" || def.name === "book.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project}")) : call(def, input, o)) as never);
-    const page = open("/workshop/arena/boards");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
-    expect(document.querySelector(".hole")).toBeNull();
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    expect(document.body.textContent).not.toMatch(/workshop|board\./);
+  // чьё: приёмка дизайна 10 дек. — проект без своего определения — обычное состояние, а не сбой загрузки; доска «Задачи» — договор поручения, правило 12
+  it("своего определения нет — доска «Задачи», панель и книга пусты, «Устройство» говорит это строкой: ни блока сбоя, ни полосы отказов", async () => {
+    const calm = async () => { await waitFor(() => expect(reads.isFetching()).toBe(0)); expect([document.querySelector(".hole"), ...screen.queryAllByRole("alert")]).toEqual([null]); };
+    const page = open("/workshop/sb/boards");
+    await waitFor(() => expect(document.querySelector('[data-board="human"]')?.textContent).toContain("Задачи"));
+    await calm();
+    expect(document.querySelector("[data-no-def]")).toBeNull();
     page.unmount();
-    // панель такого проекта отвечает тем же отказом — и показывает ту же строку
-    const panel = open("/workshop/arena/panel");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    expect(document.querySelector(".hole")).toBeNull();
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    panel.unmount();
-    // «Обзор» складывается из трёх чтений: отказ у всех один, полосы нет ни у одного
-    const all = open("/workshop/arena");
-    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-    await waitFor(() => expect(reads.getQueryCache().findAll({ predicate: (q) => q.state.status === "error" }).map((q) => q.queryKey[0]).sort()).toEqual(expect.arrayContaining(["board.get", "book.get", "panel.get"])));
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-    all.unmount();
-    // книга и устройство такого проекта — та же строка: число и роль без определения показать нечем
-    for (const tab of ["book", "setup"]) {
-      const page = open(`/workshop/arena/${tab}`);
-      await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
-      expect(document.querySelector(".hole")).toBeNull();
-      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    for (const [tab, said] of [["", null], ["panel", null], ["book", null], ["setup", "Определение мастерской ещё не применено"]] as const) {
+      const page = open(`/workshop/sb/${tab}`);
+      expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
+      await calm();
+      expect(document.querySelector("[data-no-def]")?.textContent ?? null).toBe(said);
       page.unmount();
     }
-    // отказ другого рода остаётся сбоем: блок с причиной и «Повторить»
-    word = "records_failed";
+  });
+  it("чтение досок отказало — блок с причиной и «Повторить»", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" ? Promise.reject(new CallError("records_failed", "записи не ответили")) : call(def, input, o))) as never);
     open("/workshop/arena/boards");
     await waitFor(() => expect(document.querySelector(".hole")).toBeTruthy());
     expect(document.querySelector("[data-no-def]")).toBeNull();

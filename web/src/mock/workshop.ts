@@ -184,7 +184,7 @@ export function workshopHandlers(c: MockCtx): H {
   const worker = (role: string | undefined, name: string, state: NonNullable<PanelRow["state"]>, text: string, minAgo: number): PanelRow => ({ ...(role ? { role } : {}), callsign: `${name}${M}`, state, now: { text, at: at(minAgo) }, last: at(minAgo), tickets: held(`${name}${M}`) });
   return {
     "panel.get": (f: { project?: string }): OutputOf<typeof panelGet> => {
-      shop(f.project);
+      if (f.project !== WORKSHOP_PROJECT) return { project: f.project!, workers: [] };
       return { project: WORKSHOP_PROJECT, workers: [
         worker("move-owner", "move-owner", "idle", "жду проверок запроса #612 по двери арены", 46),
         worker("crowd-owner", "crowd-owner", "busy", "сверяю стаи Деревни Огама по сборкам до и после правки цели", 9),
@@ -194,7 +194,7 @@ export function workshopHandlers(c: MockCtx): H {
       ] };
     },
     "book.get": (f: { project?: string }): OutputOf<typeof bookGet> => {
-      shop(f.project);
+      if (f.project !== WORKSHOP_PROJECT) return { now: T, numbers: [], connections: [] };
       const numbers = Object.entries(def.numbers).map(([name, x]) => {
         const s = SNAP[name]!, tk = tickets.find((y) => y.id === `${WORKSHOP_PROJECT}-w${s.ticket}`);
         return {
@@ -219,7 +219,6 @@ export function workshopHandlers(c: MockCtx): H {
       return { paused: (paused = f.on) };
     },
     "board.get": (f: { project?: string; board?: string; ticket?: string }): OutputOf<typeof boardGet> => {
-      shop(f.project ?? f.ticket?.replace(/-w\d+$/, ""));
       if (f.ticket !== undefined) {
         const ticket = tickets.find((x) => x.id === f.ticket);
         if (!ticket) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
@@ -229,6 +228,8 @@ export function workshopHandlers(c: MockCtx): H {
         const round = parts.filter((x) => !x.outcome && rounds[x.id]).map((x) => x.id);
         return { ticket: { ...ticket, ...(parts.length ? { pieces: { ...pieces, ...(round.length ? { round } : {}) } } : {}) } };
       }
+      // как у служб: проект без своего определения — на встроенном
+      if (f.project !== WORKSHOP_PROJECT) return { boards: [{ name: HUMAN, title: "Задачи", about: "Работа проекта", owner: HUMAN, tickets: [], closed: {} }] };
       // как у служб: доски — в порядке определения, открытые тикеты — срочные впереди, потом старшие
       const open = tickets.filter((x) => x.state !== "closed").sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || a.since - b.since);
       const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => f.board === undefined || name === f.board).map(([name, b]) => {

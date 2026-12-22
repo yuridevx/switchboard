@@ -298,21 +298,21 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
   );
 }
 
-/** Раздел «Мастерская»: проект — из адреса, без него — последний открытый, иначе первый. В выборе — проекты, у которых названа папка в
- *  git: определение мастерской лежит в ней, без неё его не применить. */
+/** Раздел «Мастерская»: проект — из адреса, без него — последний открытый, иначе первый со своей папкой в git: там бывает
+ *  своё определение. Доски есть у каждого проекта. */
 export function Workshop() {
   const { project, tab } = useParams();
   const go = useNavigate();
   const [last, setLast] = useLocal("workshop.project", "");
   const people = useCall(peopleList, {});
-  const projects = (people.data?.projects ?? []).filter((p) => p.repo || p.id === project);
-  const pick = project ?? (projects.find((p) => p.id === last) ?? projects[0])?.id;
+  const projects = people.data?.projects ?? [];
+  const pick = project ?? (projects.find((p) => p.id === last) ?? projects.find((p) => p.repo) ?? projects[0])?.id;
   useEffect(() => {
     if (!project && pick) go(path(pick), { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
-  if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Мастерских нет: ни у одного проекта не названа папка в git." : null}</div>;
+  if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
   return <Shop project={project} tab={tab} projects={projects} />;
 }
 
@@ -329,11 +329,8 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
   const got = tab === "" || tab === "boards" ? onBoards : tab === "panel" ? onPanel : tab === "book" ? onBook : defRead;
   const def = defRead.data?.def, name = projects.find((p) => p.id === project)?.name ?? project;
   const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
-  // определения ещё нет — тем же отказом отвечает каждое чтение экрана: причина стоит строкой, полоса её не повторяет
+  // своего определения нет — «Устройству» показать нечего: причина стоит строкой, полоса её не повторяет
   const noDef = bare(got.error);
-  useShown(bare(onBoards.error));
-  useShown(bare(onPanel.error));
-  useShown(bare(onBook.error));
   useShown(bare(defRead.error));
   // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
   useShown(tab === "setup" ? onBook.error : null);
