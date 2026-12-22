@@ -3,7 +3,7 @@
 // Источник свойства — над каждым эталоном.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { CallError, keysModels, obsReport, sessionStop } from "@sb/protocol";
+import { CallError, CHATGPT, CLAUDE, keysModels, obsReport, sessionStop } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { Failed, useCall } from "../common.tsx";
+import { useOffers } from "../lib/ModelPicker.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FailedBar } from "./FailedBar.tsx";
 
@@ -74,6 +75,27 @@ describe("отказ чтения", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy());
     expect(screen.getByText("provider_error: каталог не ответил")).toBeTruthy();
     expect(bar()).toEqual([]);
+  });
+
+  // чьё: выключенный рычагом провайдер — выбор человека, а не сбой (живой случай 16 дек.: полоса на «Работе» при выключенных аккаунтах ChatGPT)
+  it("все аккаунты ChatGPT выключены — каталог не спрашивается, полосы нет, модели Claude на месте; включён хоть один — отказ каталога в полосе", async () => {
+    const gpt = (mode: "off" | "auto") => ({ name: "chatgpt/owl@example.com", protocol: CHATGPT, channels: { codex: { mode } } });
+    const claude = { name: "claude/owl@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" }, other: { mode: "auto" } } };
+    const asked: string[] = [];
+    let keys: unknown[] = [claude, gpt("off")];
+    vi.mocked(apiModule.api.call).mockImplementation((async (def: { name: string }, input: { name: string }) => {
+      if (def.name === "keys.list") return { keys, pools: [], routes: [] };
+      asked.push(input.name);
+      if (input.name === CHATGPT) throw new CallError("no_account", "отказ каталога ChatGPT");
+      return { models: [{ id: "claude-opus-5-5" }] };
+    }) as never);
+    function Offers() { return <div>{useOffers().map((o) => o.model).join()}</div>; }
+    page(<Offers />);
+    await waitFor(() => expect(screen.getByText("claude-opus-5-5")).toBeTruthy());
+    expect([asked, bar()]).toEqual([[CLAUDE], []]);
+    keys = [claude, gpt("off"), { ...gpt("auto"), name: "chatgpt/fox@example.com" }];
+    await settle(() => qc.refetchQueries({ queryKey: ["keys.list"] }));
+    await waitFor(() => expect(bar()).toEqual([expect.stringContaining("отказ каталога ChatGPT")]));
   });
 
   // чьё: код — так было и до дизайна: когда связи нет, говорит одна полоса связи, а не каждый запрос

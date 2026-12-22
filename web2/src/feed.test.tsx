@@ -129,3 +129,19 @@ test("отказ отправки остаётся строкой с причи�
   expect(screen.queryByText("Сессия остановлена")).toBeNull();
   expect(screen.queryByText("Ещё раз")).toBeNull();
 });
+
+test("у сессии на машине без связи копировать и откатывать нечем: кнопок нет, разговор и «Копировать» на месте", async () => {
+  wire.state.history = wire.state.machine = [word(1), rec(2, { kind: "out", harness: "claude", parts: [{ t: "text", text: "готово" }] }), rec(3, { kind: "end", stop: "done", ms: 5 })];
+  const buttons = async (online: boolean) => {
+    wire.picture({ spec: { name: "site", cwd: "~", title: "Сайт", model: "claude-opus-5-6" } }, { online });
+    render(<TalkPage callsign={C} />);
+    await settle();
+    fireEvent.click(screen.getByText("Opus 5.6"));
+    expect(screen.getByText("готово")).toBeTruthy();
+    const n = ["Откатить сюда", "Форк отсюда", "Форк", "Копировать"].map((name) => screen.queryAllByRole("button", { name }).length);
+    cleanup();
+    return n;
+  };
+  expect(await buttons(true)).toEqual([1, 2, 1, 1]);
+  expect(await buttons(false)).toEqual([0, 0, 0, 1]);
+});

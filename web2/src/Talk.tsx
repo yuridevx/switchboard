@@ -3,7 +3,7 @@ import { answer, type Ask, callSession, CHATGPT, CLAUDE, effortCarry, effortPick
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { isBusy, lampOf, machineOf, nameOf, titleOf, useFleet, useSession } from "./fleet.ts";
+import { isBusy, lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
@@ -100,7 +100,7 @@ function Passport({ s }: { s: SessionRow }) {
         {off ? <button onClick={() => act(sessionStart, { to })}>Запустить</button> : <button onClick={() => act(sessionStop, { to })}>Остановить</button>}
         {!off && <button disabled={!!s.unable?.compact} title={s.unable?.compact} onClick={() => call("compact", "Сжимаю разговор")}>Сжать</button>}
         {!off && <button onClick={() => call("restart", "Перезапущу, когда затихнет")}>Перезапустить</button>}
-        <button onClick={() => fork(s)}>Форк</button>
+        {onlineAt(f, to) && <button onClick={() => fork(s)}>Форк</button>}
         <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to }).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
       </div>
     </div>
@@ -145,6 +145,7 @@ function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me:
   if (x.t === "turn") return <Turn x={x} s={s} past={x.past} />;
   const mine = !x.from || x.from.endsWith(me), from = f.sessions[x.from], long = !mine && x.text.length > 280;
   const lost = x.wait && x.wait !== "sending" && x.wait !== "queued";
+  const here = !!s && onlineAt(f, s.callsign);
   return (
     <section className="word" data-mine={mine || undefined} data-wait={x.wait ? (lost ? "lost" : "on") : undefined}>
       {!mine && <header className="meta">{from ? <a href={href({ at: "session", id: x.from })}>{titleOf(from)}</a> : x.from.replace(/^\./, "")}{x.tag && KINDS[x.tag.kind] ? ` · ${KINDS[x.tag.kind]}` : ""}</header>}
@@ -153,8 +154,8 @@ function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me:
       {x.files?.map((file, i) => <FileView key={i} file={file} />)}
       <footer className="meta">
         {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
-        {back && s && <Rewind s={s} upto={x.key} onDone={(text) => (setBack(false), onDraft(text ?? x.text))} onClose={() => setBack(false)} />}
-        {!x.wait && !x.past && !back && s && mine && <span className="hover">
+        {back && s && here && <Rewind s={s} upto={x.key} onDone={(text) => (setBack(false), onDraft(text ?? x.text))} onClose={() => setBack(false)} />}
+        {!x.wait && !x.past && !back && s && mine && here && <span className="hover">
           <button className="quiet" onClick={() => setBack(true)}>Откатить сюда</button>
           <button className="quiet" onClick={() => void fork(s, (x.seq ?? 1) - 1, x.text)}>Форк отсюда</button>
         </span>}
@@ -200,7 +201,7 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
       {x.stop === "interrupted" && <p className="mark">прервано</p>}
       {x.ms !== undefined && x.text && s && <footer className="meta hover">
         <button className="quiet" onClick={() => void navigator.clipboard.writeText(x.text).then(() => toast("Скопировано"))}>Копировать</button>
-        {!past && <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>}
+        {!past && onlineAt(f, s.callsign) && <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>}
         <Ago at={x.from + x.ms} />
       </footer>}
     </section>
