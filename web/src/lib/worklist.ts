@@ -1,18 +1,15 @@
 // «Работа»: что стоит в списке проекта и в каком порядке. Сверху — закреплённые, под ними то, что зовёт или идёт, вместе с головами своих веток;
 // ниже складки: «Держат тикет и ждут» и «Свободны» — папками по словам позывного. Чистые правила: экран только рисует готовое.
-import { HUMAN, inTurn, paceOf, type SessionRow, type Space, spacesOf, type WsBoard, type WsRow } from "@sb/protocol";
+import { HUMAN, paceOf, type SessionRow, type Space, spacesOf, works, type WsBoard, type WsRow } from "@sb/protocol";
 import { groupOf, type Picture } from "../store/fleet.ts";
 import { heldBy, parentOf, treeOf, type TreeRow } from "./work.ts";
-
-/** Движется: идёт ход или фоновая работа. */
-export const moves = (s?: SessionRow): boolean => !!s && (inTurn(s.state) || !!s.background);
 
 /** Тикеты в руках у сессии: вставшие и те, что чего-то ждут. Доска человека в работу не входит. */
 export type Hands = { stuck: WsRow[]; waits: WsRow[] };
 export function handsOf(boards: WsBoard[], sessions: Record<string, SessionRow>): Map<string, Hands> {
   const out = new Map<string, Hands>();
   for (const t of boards.filter((b) => b.owner !== HUMAN).flatMap((b) => b.tickets)) {
-    const pace = t.holder ? paceOf(t, (c) => moves(sessions[c])) : "ready";
+    const pace = t.holder ? paceOf(t, (c) => !!sessions[c] && works(sessions[c])) : "ready";
     if (pace !== "stuck" && pace !== "wait") continue;
     const mine = out.get(t.holder!) ?? { stuck: [], waits: [] };
     mine[pace === "wait" ? "waits" : "stuck"].push(t);
@@ -26,7 +23,7 @@ export const CELLS = ["ask", "new", "stuck", "run", "waits", "free"] as const;
 export type Cell = (typeof CELLS)[number];
 export function cellOf(s: SessionRow, me: string, hands?: Hands): Cell {
   if (groupOf(s, me) === "wait") return "ask";
-  if (moves(s)) return "run";
+  if (works(s)) return "run";
   if (s.unread?.includes(me)) return "new";
   return hands?.stuck.length ? "stuck" : hands?.waits.length ? "waits" : "free";
 }
