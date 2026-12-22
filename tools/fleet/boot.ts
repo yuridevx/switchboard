@@ -6,7 +6,7 @@ import { fleetEnv, passFile } from "../dev.mjs";
 
 const [fleet, person, device = "cli"] = process.argv.slice(2);
 if (!fleet || !person) throw new Error("нужно: <флот> <~почта> [устройство]");
-const platform = fleetEnv.SB2_PLATFORM!, base = fleetEnv.SB2_BASE!;
+const platform = fleetEnv.SB2_PLATFORM, base = fleetEnv.SB2_BASE;
 
 const boot = await fetch(platform + "/boot", { method: "POST", headers: { authorization: "Bearer " + fleetEnv.SB2_BOOT, "content-type": "application/json" }, body: JSON.stringify({ fleet, person, device }) });
 const bootText = await boot.text();

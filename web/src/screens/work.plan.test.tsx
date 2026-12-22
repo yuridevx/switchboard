@@ -115,7 +115,7 @@ describe("«Работа»", () => {
     // барьер: бросок внутри папки записал порядок — запись чужих бросков, будь она, ушла бы раньше
     flush(() => dragged.drop!({ id: "coders-3@server", before: "coders-2@server", group: "infra" }));
     await waitFor(() => expect(saves()).toHaveLength(1));
-    const saved = (saves()[0]![1] as { value: string[] }).value;
+    const saved = (saves()[0][1] as { value: string[] }).value;
     expect(saved.indexOf("coders-3@server")).toBe(saved.indexOf("coders-2@server") - 1);
   });
 

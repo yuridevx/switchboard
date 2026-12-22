@@ -82,7 +82,7 @@ describe("вход: страница с другого источника", () =
     expect(pre.headers.get("access-control-allow-credentials")).toBeNull();
     const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1"), origin: "http://localhost:4820" }, body: JSON.stringify({ type: "prefs.get", id: "r1" }) });
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
-    expect(((await res.json()) as { ok: boolean }).ok).toBe(true);
+    expect((await res.json<{ ok: boolean }>()).ok).toBe(true);
     // сервер MCP — то же
     const mcp = await s.http("/mcp", { method: "OPTIONS" });
     expect(mcp.headers.get("access-control-allow-headers")).toContain("authorization");

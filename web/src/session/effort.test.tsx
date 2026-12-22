@@ -35,7 +35,7 @@ const frame = () => waitFor(() => new Promise<void>((done) => {
   const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
 }));
 /** Документ сессии до отрисовки — как его уже правили раньше. */
-const spec = (to: string, patch: Record<string, unknown>) => (Object.assign(mock.state.sessions[to]!.spec, patch), frame());
+const spec = (to: string, patch: Record<string, unknown>) => (Object.assign(mock.state.sessions[to].spec, patch), frame());
 async function pickModel(r: HTMLElement, offer: string) {
   fireEvent.click(within(r).getByLabelText("Модель"));
   const list = await screen.findByRole("listbox", { name: "Модели" });
@@ -60,7 +60,7 @@ describe("эталоны страницы «Усилие у каждого ха�
     for (const [key, model, want] of [["claude", "claude-opus-5-5", own], ["chatgpt", "gpt-6.3-astra", []], ["gemini", "gemini-4-neon-high", []]] as const) {
       cleanup();
       await spec("docs@laptop", { key, model });
-      page(<Inspector s={mock.state.sessions["docs@laptop"]!} tab="doc" />);
+      page(<Inspector s={mock.state.sessions["docs@laptop"]} tab="doc" />);
       await screen.findByLabelText("Заголовок");
       expect([key, shown()]).toEqual([key, want]);
     }
@@ -118,7 +118,7 @@ describe("эталоны страницы «Усилие у каждого ха�
       await pickModel(r, offer);
       await waitFor(() => expect(patches(spy)).toHaveLength(1));
       // мок записал правку: следующая сессия начинается не раньше
-      await waitFor(() => spy.mock.results[spy.mock.calls.findIndex((c) => (c[0] as unknown) === sessionUpdate)]!.value);
+      await waitFor(() => spy.mock.results[spy.mock.calls.findIndex((c) => (c[0] as unknown) === sessionUpdate)].value);
       return patches(spy)[0];
     };
     // Opus 4.6 — low, medium, high, max: xhigh снят тем же запросом
@@ -175,7 +175,7 @@ describe("эталоны страницы «Усилие у каждого ха�
 
   it("совет 58 · форма: машина сменилась, модель с ней — уровень, которого у новой модели нет, в документ не идёт", async () => {
     // последняя сессия server — на модели провайдера без уровней: её модель форма и возьмёт
-    mock.state.sessions["audit@server"]!.last = Date.now() + 3_600_000;
+    mock.state.sessions["audit@server"].last = Date.now() + 3_600_000;
     await frame();
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
     const spy = vi.spyOn(apiModule.api, "call");

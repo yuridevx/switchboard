@@ -81,7 +81,7 @@ const schema = { type: "object", required: ["host", "kind"], properties: { host:
 test("форма: поля по схеме, обязательные держат кнопку; ответ — accept с заполненным, числа числами; кнопок разрешения нет", async () => {
   await show({ kind: "form", text: "Куда слать почту?", schema }, "talk");
   expect(buttons()).not.toContain(ACTION_WORD.permission.allow);
-  const send = screen.getByRole("button", { name: "Отправить" }) as HTMLButtonElement;
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Отправить" });
   expect(send.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Сервер"), { target: { value: "mail.example.com" } });
   expect(send.disabled).toBe(true);

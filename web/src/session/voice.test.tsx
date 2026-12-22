@@ -18,7 +18,7 @@ const delta = (t: string): Ev => ({ t: "delta", part: "text", text: t });
 const final = (t: string): Ev => reply([text(t)], T);
 
 const row = (state: SessionRow["state"], ask?: Ask): SessionRow => ({
-  callsign: "site@laptop", state, spec: { name: "site", cwd: "/w" } as SessionRow["spec"], by: "~a@b.c", since: T, ...(ask ? { ask } : {}),
+  callsign: "site@laptop", state, spec: { name: "site", cwd: "/w" }, by: "~a@b.c", since: T, ...(ask ? { ask } : {}),
 });
 
 /** Поддельный поставщик речи: запоминает обработчики ушей и рта, пишет вызовы рта и остановку ушей. */

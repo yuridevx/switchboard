@@ -562,7 +562,11 @@ describe("ключ, проект и копия", () => {
     // вход в git стоит: вклад памяти ждёт его дольше предела ядра
     let asked = false, pass!: () => void;
     const wait = new Promise<void>((r) => (pass = r));
-    st!.services.handlers["github.token"] = async () => (((asked = true), await wait), { token: "t", expires: Number.MAX_SAFE_INTEGER });
+    st!.services.handlers["github.token"] = async () => {
+      asked = true;
+      await wait;
+      return { token: "t", expires: Number.MAX_SAFE_INTEGER };
+    };
     const first = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", memory: true, tags: ["ui"], ...CLAUDE } }, PULT);
     await until(() => asked, "вклад памяти ждёт вход в git");
     await st!.clock.due(12_000);

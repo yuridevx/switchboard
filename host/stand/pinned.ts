@@ -27,6 +27,6 @@ export function sdkKinds(): { union: string[]; kinds: string[] } {
 let known: Set<string> | undefined;
 /** Вид сообщения, если закреплённая версия его не знает; знает — undefined. */
 export function unknownKind(msg: Record<string, unknown>): string | undefined {
-  const kind = kindOf(msg as never);
+  const kind = kindOf(msg);
   return (known ??= new Set(sdkKinds().kinds)).has(kind) ? undefined : kind;
 }

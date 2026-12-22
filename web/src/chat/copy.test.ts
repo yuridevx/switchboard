@@ -1,5 +1,5 @@
 // Свёртка: разговор копии и мелочи, которые до разметки pmx6r0757-w588 держал только экранный тест форка или никто.
-import type { Live, TalkRecord } from "@sb/protocol";
+import type { TalkRecord } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import { behind, fold, type Row } from "./fold.ts";
@@ -20,7 +20,7 @@ describe("копия вместе с ответом: до какой запис�
     expect(ends(v.rows)).toEqual([undefined, { upto: 5 }, {}]);
   });
   it("задача субагента — не новое сообщение: границы она не ставит", () => {
-    const v = feed(say("Найди", T), reply([text("Ищу")], T), { kind: "in", id: "s1", text: "поищи вызовы", under: "a1", at: T } as Ev, done(T, 1000));
+    const v = feed(say("Найди", T), reply([text("Ищу")], T), { kind: "in", id: "s1", text: "поищи вызовы", under: "a1", at: T }, done(T, 1000));
     expect(ends(v.rows)).toEqual([{}]);
   });
 });
@@ -39,7 +39,7 @@ describe("прошлое копии", () => {
     expect(v.rows.slice(-2)).toEqual(own.rows);
     expect(new Set(v.rows.map((r) => r.key)).size).toBe(v.rows.length);
     // карточка вызова из прошлого открывается со своим результатом
-    expect(v.tools.c1!.result!.text).toBe("a.ts");
+    expect(v.tools.c1.result!.text).toBe("a.ts");
   });
   it("прошлого нет — свой разговор как есть", () => {
     const own = feed(say("Раз", T));
@@ -53,10 +53,10 @@ describe("чего лента не показывает дважды и не в�
     expect(v.rows).toMatchObject([{ parts: [{ k: "think", text: "раз два" }, { k: "text", text: "Ответ" }] }]);
   });
   it("снято сообщение, текста которого машина не назвала, — строки нет", () => {
-    expect(feed({ t: "queue", id: "m9", status: "cancelled" } as Live).rows).toEqual([]);
+    expect(feed({ t: "queue", id: "m9", status: "cancelled" }).rows).toEqual([]);
   });
   it("список дел субагента не подменяет список сессии", () => {
-    const todos = (content: string, under?: string): Ev => ({ ...reply([use(content, "TodoWrite", "todos", { todos: [{ content, status: "pending" }] })], T), ...(under ? { under } : {}) } as Ev);
+    const todos = (content: string, under?: string): Ev => ({ ...reply([use(content, "TodoWrite", "todos", { todos: [{ content, status: "pending" }] })], T), ...(under ? { under } : {}) });
     expect(feed(todos("свой"), todos("чужой", "a1")).todos).toMatchObject([{ content: "свой" }]);
   });
 });

@@ -7,7 +7,7 @@
 // этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
-// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов инструментов у живого процесса; форму сервера
+// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
@@ -721,8 +721,6 @@ export function agyEngine(a: AgyOpts): Engine {
           return true;
         },
         barred: (order) => (order === "compact" && !commands.some((c) => c.name === "compact") ? NO_COMPACT : undefined),
-        // серверы инструментов живого разговора agy не меняет: новые встанут с новым процессом
-        fit: async () => ({ agy: "серверы инструментов живого процесса agy не меняются — нужен перезапуск сессии" }),
       };
       void hold.exited.then(serve({ sid: () => sid, hook: wire.hook }));
       return wire;

@@ -517,7 +517,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
     expect(st!.services.of("session.history")).toMatchObject([{ talk: "t-old" }, { talk: "t-old" }]);
     await toldAgy("Какое слово?", 1);
-    const text = historyOf(st!.agy(CS).prompts[0]!.prompt as any[]);
+    const text = historyOf(st!.agy(CS).prompts[0]!.prompt);
     expect(text.startsWith(`${VIEW_HEAD}\n\n[${PULT}] Начало: кодовое слово ГРАНАТ`)).toBe(true);
     expect(text.indexOf("[ты] Запомнил ГРАНАТ")).toBeGreaterThan(0);
     expect(text.indexOf("[ты] На машине: ответ")).toBeGreaterThan(text.indexOf("[ты] Запомнил ГРАНАТ"));

@@ -51,7 +51,7 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */
-const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input))) as never;
+const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input)));
 const E = (n: string) => `${n}@example.com`;
 const GPT = "chatgpt/yuri@example.com", GPT2 = "chatgpt/team@example.com", G = E("yuri.g"), LAB_G = E("lab.g"), BAD_G = E("ops.g");
 const card = () => document.querySelector<HTMLElement>('[data-card="resources"]')!;
@@ -447,8 +447,8 @@ describe("строка ресурса", () => {
     expect([...res(BAD_G).querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Gemini ops.g: удалить"]);
     fireEvent.click(labelled("Claude work: заменить токен"));
     await screen.findByRole("heading", { name: `Токен ${E("work")}` });
-    expect((screen.getByLabelText("Почта аккаунта") as HTMLInputElement).value).toBe(E("work"));
-    expect((screen.getByLabelText("Почта аккаунта") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Почта аккаунта").value).toBe(E("work"));
+    expect(screen.getByLabelText<HTMLInputElement>("Почта аккаунта").disabled).toBe(true);
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.change(screen.getByLabelText("Токен"), { target: { value: "sk-ant-oat01-" + "y".repeat(40) } });
     fireEvent.click(screen.getByRole("button", { name: "Заменить токен" }));
@@ -590,10 +590,10 @@ describe("мок флота отвечает договору ресурсов",
     expect(new Set(models.filter((m) => channelOf(m.id, GEMINI) === "3p").map((m) => m.line?.name ?? m.id)).size).toBe(1);
     // канал Gemini у yuri.g стоит «первым»: новая сессия канала идёт к нему; выключили — к следующему
     const opened = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-new", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[opened.callsign!]!.account).toBe(G);
+    expect(mock.state.sessions[opened.callsign!].account).toBe(G);
     await waitFor(() => apiModule.api.call(keysSet, { name: G, protocol: GEMINI, channels: { gemini: { mode: "off" } } }));
     const next = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-next", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[next.callsign!]!.account).toBe(LAB_G);
+    expect(mock.state.sessions[next.callsign!].account).toBe(LAB_G);
     const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
     expect(accounts.find((a) => a.name === LAB_G)!.limits.map((l) => l.name).sort()).toEqual(["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]);
     expect(accounts.find((a) => a.name === BAD_G)).toMatchObject({ kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] });

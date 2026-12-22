@@ -98,7 +98,7 @@ const docsUrl = async (s: Stand) => result<{ url: string }>(await s.ask("site.ge
 const asked = async (s: Stand, url: string, body: unknown) => {
   const r = await s.http(new URL("/_sb/parts", url).href, { method: "POST", body: JSON.stringify(body) });
   expect(r.status).toBe(200);
-  return (await r.json()) as { rows: (Part & { docTitle: string })[]; own: string | null };
+  return await r.json<{ rows: (Part & { docTitle: string })[]; own: string | null }>();
 };
 
 /** Документ plan с частью p1, закреплённой словом Юры; ответ doc.say. */
