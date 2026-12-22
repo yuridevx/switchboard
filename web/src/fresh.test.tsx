@@ -3,7 +3,7 @@
 // только правки человека; окно ряда времени кончается минутой запроса; рамка документа перемонтируется с новой версией.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-144.
 import { MantineProvider } from "@mantine/core";
-import { docBook, docPut, obsSeries, obsStats, pricesGet, pricesSet, rewriteGet, rewriteSet } from "@sb/protocol";
+import { obsSeries, obsStats, pricesGet, pricesSet, projectBook, projectSay, rewriteGet, rewriteSet } from "@sb/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -139,13 +139,12 @@ describe("окно времени едет с запросом", () => {
 });
 
 describe("рамка открытого документа", () => {
-  it("у документа новая версия при том же адресе страницы — рамка перемонтирована", async () => {
+  it("у записи новый коммит при том же адресе страницы — рамка перемонтирована", async () => {
     show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/flow-bug");
     const frame = () => document.querySelector<HTMLIFrameElement>("iframe.siteframe");
     const first = await waitFor(() => { expect(frame()).toBeTruthy(); return frame()!; });
-    const row = (await elsewhere(apiModule.api.call(docBook, { project: "bot" }))).docs.find((r) => r.id === "flow-bug")!;
-    // мок играет за службу документов: ему версию кладут строкой документа, а не файлом сессии
-    await elsewhere(apiModule.api.call(docPut, { project: "bot", doc: row.id, place: row.place, kind: row.kind, title: row.title, about: row.about, page: row.page, why: "новая версия" } as never));
+    const part = (await elsewhere(apiModule.api.call(projectBook, { project: "bot" }))).parts.find((p) => p.doc === "flow-bug" && p.state === "ask")!;
+    await elsewhere(apiModule.api.call(projectSay, { project: "bot", says: [{ record: "flow-bug", section: part.name, word: "yes" }] }));
     await waitFor(() => expect(frame()).not.toBe(first));
     expect(frame()!.src).toBe(first.src);
   });

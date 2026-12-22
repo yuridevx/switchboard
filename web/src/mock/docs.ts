@@ -1,16 +1,12 @@
-// Мок флота — модуль служб docs: документы двух проектов (страницы — web/public/mock-site), их части, связи, версии и журнал,
-// и рабочие сессии — те, с кем человек говорит на экране «Документы»: какая из сессий проекта работает, выбирает он.
-// Служба исполняет договор doc.*: кладёт документ и его версию (doc.put), убирает одноразовый (doc.remove), принимает исход
-// проверки (doc.check) и слова человека (doc.say); сама складывает оглавление места (из имён и описаний документов) и версию
-// документа для агента (из частей, свободного текста, связей и схемы вида); сама пишет журнал: каждая версия, предложение,
-// слово человека и исход проверки — строкой, с разговором, где это сказано. Закреплённое, к которому жизнь надо свести, зовёт
-// правило устава fixed: кто сводит, решает устав. Странице документа служба отвечает на /_sb/parts всем, что нужно пузырю части.
+// Мок флота — записи памяти двух больших проектов (страницы — web/public/mock-site): их секции, связи и журнал, и рабочие сессии — те,
+// с кем человек говорит на экране «Документы»: какая из сессий проекта работает, выбирает он. Реестр, журнал, поиск и текст отдаёт
+// служба памяти — мок memory.ts, он берёт записи отсюда полкой (shelf); здесь же — оглавление места для агента (doc.list).
 // Мок играет за рабочую сессию и за проверку: по словам человека сессия рисует срез (пока в нём ничего не закреплено, он
 // одноразовый), по комментариям к странице перерисовывает её — это новая версия — и вписывает предложения, по «закрепи: …»
-// рисует предложение на странице открытого документа или правил места; всё это она делает через doc.put. Сообщения сессии шлёт
+// рисует предложение на странице открытого документа или правил места. Сообщения сессии шлёт
 // только пульт: комментарии человека к секциям. Комментарии лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
-import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
 import { BOT_DRAWN, BOT_KINDS, BOT_PICS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
@@ -20,26 +16,26 @@ type H = Record<string, (f: any) => unknown>;
 type Step = () => Ev[];
 /** Комментарий человека к элементу страницы — строка базы сайта; ticket — кому отправлен. */
 type Note = { id: number; page: string; block: string; el: string; label: string; quote: string | null; text: string; at: number; ticket: string | null; reply: string | null };
-/** Что агент кладёт вызовом doc.put. */
+/** Что агент кладёт записью. */
 type Put = { doc: string; place: string; kind: string; title: string; about: string; page: string; free?: string; why: string; tags?: string[]; state?: Entity["state"]; quality?: number; note?: string; made?: Entity["made"]; offers?: Array<{ id: string; text: string; held?: Part["held"]; whole?: boolean }> };
 /** Откуда: слова человека и разговор, в котором они сказаны. */
 type Talk = { words?: string; session?: string };
-/** Проект в модуле docs и сайт его документов: rows — документы; places — места из устава; parts — закреплённые и предложенные
- *  части; said — свободная часть документов, написанная агентами; refs — что показывают страницы; log — журнал; vers — версии:
- *  страница и текст каждой; thens — что скажет проверка о части
- *  (мок играет и за неё); kinds — виды из устава; notes — база сайта: комментарии (страница → блок →
- *  правки); by — сессия, что ведёт сайт. */
-type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; vers: Record<string, Array<{ rev: number; page: string; md: string }>>; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; by: string; redraw: typeof BOT_REDRAW; commit: string; /** секции, которые нарисованы, а не стоят текстом */ pics: Set<string> };
+/** Проект и сайт его записей: rows — записи; places — места из словаря; parts — закреплённые и предложенные секции; said — рабочий
+ *  текст записей, написанный агентами; refs — что показывают страницы; log — журнал; thens — что скажет проверка о секции (мок
+ *  играет и за неё); kinds — виды из словаря; notes — база сайта: комментарии (страница → блок → правки); by — сессия, что ведёт сайт. */
+type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; by: string; redraw: typeof BOT_REDRAW; commit: string; /** секции, которые нарисованы, а не стоят текстом */ pics: Set<string> };
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-const day = (t: number) => new Date(t).toLocaleDateString("ru", { day: "numeric", month: "short" });
 
-export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
+/** Записи проекта, как их отдаёт служба памяти: реестр, журнал, файл записи текстом и слово человека. Проекта на полке нет — null. */
+export type Shelf = { docs: MemoryDoc[]; parts: MemoryPart[]; refs: Ref[]; log: LogEntry[]; md: (name: string) => string | undefined; say: (says: Array<{ part?: string; doc?: string; word: Say }>) => void };
+
+export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined; shelf: (project: string) => Shelf | null } {
   // документы Switchboard, которых мало, несут общий тег проекта
   const bot = botRows(c.T), sb = sbRows(c.T).map((r) => (r.kind === "test" ? r : { ...r, tags: [...(r.tags ?? []), "проект"] }));
   // сайт документов зовётся как их проект
-  const fresh = () => ({ log: [], vers: {}, thens: {}, notes: [], pics: new Set<string>() });
+  const fresh = () => ({ log: [], thens: {}, notes: [], pics: new Set<string>() });
   const sites: Record<string, Site> = {
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
     // проект под мастерской: словарь — из её определения, документы — правила мест
@@ -57,50 +53,36 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     if (!s) throw new Refusal("no_project", `у проекта ${String(name)} документов нет`);
     return s;
   };
+  // страница записи спрашивает у мока и рисунок секции: форма части реестра здесь ни при чём
   const plain = ({ then: _then, by: _by, at: _at, ...p }: Seed): Part => ({ ...p, title: p.title ?? p.text });
   const many = (s: Site, kind: string) => !!s.kinds.find((k) => k.name === kind)?.many;
   const kindWord = (s: Site, kind: string) => s.kinds.find((k) => k.name === kind)?.one ?? kind;
   const titleOf = (s: Site, place: string, name: string) => (place ? s.places.find((p) => p.path === place)?.title ?? place : c.projects.find((p) => p.id === name)?.name ?? name);
   const docTitle = (s: Site, id: string) => s.rows.find((r) => r.id === id)?.title ?? id;
   const free = (s: Site, row: Entity) => s.said[row.id] ?? freeOf(row);
-  /** Документ, в котором есть предложение, ждёт слова. */
-  // секцию, что ждёт слова, человек читает с одного взгляда: длинной — замечание «длинно», сессия видит его при записи
-  const shown = (s: Site, r: Entity): Entity => {
-    const asks = s.parts.filter((x) => x.doc === r.id && x.state === "ask");
-    const long = asks.filter((x) => x.text.length > LINE_MAX).map((x) => ({ sign: "длинно" as const, text: `секция ждёт слова текстом в ${x.text.length} знаков — человек такое не читает: рисунок и короткие подписи`, part: x.id }));
-    return asks.length ? { ...r, state: "ask", ...(long.length ? { notes: [...(r.notes ?? []), ...long] } : {}) } : r;
-  };
+  /** Запись, в которой есть предложение, ждёт слова. */
+  const shown = (s: Site, r: Entity): MemoryDoc => ({
+    id: r.id, place: r.place, kind: r.kind, title: r.title, about: r.about, tags: r.tags, page: r.page, at: r.at, rev: r.rev ?? 1, hash: `${r.id}:${r.rev ?? 1}`,
+    state: s.parts.some((x) => x.doc === r.id && x.state === "ask") ? "ask" : r.state,
+  });
 
   /* ===== Журнал: пишется сам — каждая версия, предложение, слово человека и исход проверки, с тем, откуда это взялось ===== */
   let logSeq = 0;
-  // каждая запись документов встаёт строкой журнала: здесь служба и говорит страницам «изменилось»
-  const logged = (s: Site, e: Omit<LogEntry, "id">) => (c.changed("docs"), void s.log.push({ id: `log-${++logSeq}`, ...e }));
+  // каждая правка встаёт строкой журнала: здесь служба и говорит страницам «изменилось»
+  const logged = (s: Site, e: Omit<LogEntry, "id">) => (c.changed("memory"), void s.log.push({ id: `log-${++logSeq}`, ...e }));
   for (const s of Object.values(sites)) {
     for (const r of s.rows) if (r.made && !many(s, r.kind)) logged(s, { at: r.at ?? c.T, doc: r.id, who: r.made.by, what: "drew", text: "документ", rev: 1 });
     for (const p of s.parts) logged(s, { at: p.src?.at ?? c.T, doc: p.doc, part: p.id, who: p.src?.who ?? YOU, what: p.state === "ask" ? "offer" : "yes", text: p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}) });
   }
 
-  /* ===== Тексты для агента: их складывает служба ===== */
-  const from = (p: Seed) => (p.src ? `\n  откуда: ${p.src.words ? `«${p.src.words}» — ` : ""}${p.src.who}, ${day(p.src.at)}${p.src.session ? `, разговор ${p.src.session}` : ""}` : "");
-  /** Версия документа для агента: что закреплено, чем держится и откуда оно, что предложено, свободная часть, связи и схема вида. */
-  const mdOf = (s: Site, row: Entity): string => {
-    const parts = s.parts.filter((x) => x.doc === row.id), held = parts.filter(fixed), asks = parts.filter((x) => x.state === "ask");
-    const k = s.kinds.find((x) => x.name === row.kind), kind = kindWord(s, row.kind);
-    const shows = s.refs.filter((r) => r.from === row.id && r.part).flatMap((r) => { const p = s.parts.find((x) => x.id === r.part); return p ? [`показывает: «${p.text}» — из документа «${docTitle(s, p.doc)}» (page/${p.doc})`] : []; });
-    const shownIn = s.refs.filter((r) => r.part && parts.some((p) => p.id === r.part)).map((r) => `часть «${parts.find((p) => p.id === r.part)!.text}» показана в «${docTitle(s, r.from)}» (page/${r.from})`);
-    const to = s.refs.filter((r) => r.from === row.id && r.to).map((r) => `ссылается на: ${r.to}`);
-    const back = s.refs.filter((r) => r.to === `page/${row.id}`).map((r) => `на него ссылается: «${docTitle(s, r.from)}» (page/${r.from})`);
-    const links = [...shows, ...shownIn, ...to, ...back];
-    return [
-      `# ${row.title}`,
-      `${kind}${row.about ? ` · ${row.about}` : ""}\nместо: ${row.place ? row.place : "корень проекта"} · версия ${row.rev ?? 1}${row.tags?.length ? ` · теги: ${row.tags.join(", ")}` : ""}`,
-      ...(held.length ? [held.map((p) => `🔒 **${p.text}** — ${p.whole ? "закреплён целиком: уточнять можно, менять нельзя" : `${PART_WORD[p.state]}${p.held ? `, ${HELD_WORD[p.held]}` : ""}${p.note && p.state !== "ok" ? `: ${p.note}` : ""}`}${from(p)}`).join("\n")] : []),
-      ...(asks.length ? [asks.map((p) => `🟡 **${p.text}** — предложено${p.src ? `: ${p.src.who}` : ""}, ждёт слова человека`).join("\n")] : []),
-      ...free(s, row),
-      ...(links.length ? [`## Связи\n${links.join("\n")}`] : []),
-      ...(k?.must?.length ? [`## Вид «${kind}»\nобязательные блоки страницы: ${k.must.map((m) => m.title).join(", ")}${row.notes?.some((n) => n.block) ? `\nне хватает: ${k.must.filter((m) => row.notes!.some((n) => n.block === m.name)).map((m) => m.title).join(", ")}` : ""}`] : []),
-    ].join("\n\n");
-  };
+  /** Файл записи текстом: шапка, рабочий текст, ссылки и секции со знаком. */
+  const mdOf = (s: Site, row: Entity): string => [
+    `---\nname: ${row.title}\ndescription: ${row.about ?? ""}\ntype: ${row.kind}\ntags: [${(row.tags ?? []).join(", ")}]\n---`,
+    `# ${row.title}`,
+    ...free(s, row),
+    ...s.refs.filter((r) => r.from === row.id && r.to).map((r) => `Связано: [${r.to}](${r.to})`),
+    ...s.parts.filter((x) => x.doc === row.id && !x.whole).map((p) => `## ${fixed(p) ? "🔒" : "🟡"} ${p.title ?? p.text} {#${p.id}${p.held ? ` held=${p.held}` : ""}}${p.title ? `\n${p.text}` : ""}`),
+  ].join("\n\n");
   /** Оглавление места для агента — то, что сессия получает в память на старте работы. Служба складывает его сама из реестра:
    *  что здесь действует (своё и сверху) — дословно; что ждёт слова; документы места — по строке, из имени и описания; места
    *  внутри — со всем закреплённым в них, тоже дословно. Отбор — по виду документа из словаря проекта: вид, которого сотни (many), —
@@ -131,41 +113,10 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       ...(kids.length ? [`## Внутри\n${kids.join("\n")}`] : []),
     ].join("\n\n");
   };
-  /** Индекс проекта для сессии — по правилам индекса памяти: он говорит, где искать, а не что внутри. Строки: заголовок места
-   *  и по строке на документ — имя, адрес и описание из его шапки. В индексе сессии стоят документы с её тегами и с тегами,
-   *  которым устав поставил «в индекс»; вид «сотнями», скилы и одноразовые без частей в него не идут. У строки документа —
-   *  версия и кто её положил: по ним компьютер сессии находит разницу. */
-  const linesOf = (s: Site, name: string, tags: string[]): DocsLine[] => {
-    const kindOf = (r: Entity) => s.kinds.find((k) => k.name === r.kind);
-    const seen = new Set([...tags, ...s.tags.filter((t) => t.index).map((t) => t.name)]);
-    const listed = (r: Entity) => { const k = kindOf(r); return !k?.many && !k?.skill && (!k?.once || s.parts.some((p) => p.doc === r.id)) && (r.tags ?? []).some((t) => seen.has(t)); };
-    const rows = ["", ...s.places.map((g) => g.path)].flatMap((at): DocsLine[] => {
-      const here = s.rows.filter((r) => r.place === at && listed(r)), g = s.places.find((p) => p.path === at);
-      if (!here.length) return [];
-      return [{ text: g ? `## ${g.title} (at/${g.path})${g.about ? ` — ${g.about}` : ""}` : "## Корень проекта (at/)" }, ...here.map((r) => ({ text: `- [${r.title}](page/${r.id}) — ${(r.about ?? "").replace(/\s+/g, " ").trim()}`, doc: r.id, rev: r.rev ?? 1, by: r.made?.by ?? "" }))];
-    });
-    return rows.length ? [{ text: `# Документы проекта «${titleOf(s, "", name)}»\nИндекс: где что лежит и что несёт. Текст документа — doc_get, оглавление места — doc_list {place}.` }, ...rows] : [];
-  };
-  /** Скилы проекта — документы видов с пометкой skill: имя, описание, версия и текст для агента; их получают все сессии проекта. */
-  const skillsOf = (s: Site): DocsSkill[] => s.rows.filter((r) => s.kinds.find((k) => k.name === r.kind)?.skill).sort((a, b) => a.id.localeCompare(b.id))
-    .map((r) => ({ doc: r.id, about: r.about ?? "", rev: r.rev ?? 1, by: r.made?.by ?? "", text: mdOf(s, r) }));
-  /** Закреплённое для системного промпта сессии — дословно: документов корня проекта (всем) и документов с тегами сессии.
-   *  Предложенное, рабочий текст и документы-скилы в него не идут. */
-  const promptOf = (s: Site, tags: string[]): DocsFixed[] => s.parts.filter((p) => fixed(p) && !p.whole).flatMap((p) => {
-    const r = s.rows.find((x) => x.id === p.doc), k = r && s.kinds.find((x) => x.name === r.kind);
-    if (!r || k?.many || k?.skill) return [];
-    const by = r.place === "" ? "" : (r.tags ?? []).find((t) => tags.includes(t));
-    return by === undefined ? [] : [{ doc: r.id, part: p.id, title: p.title ?? p.text, place: r.place, at: p.src?.at ?? c.T, text: p.title ? p.text : "", ...(by ? { tag: by } : {}) }];
-  });
-  /** Версии документа: страница и текст каждой публикации; первая — та, с которой документ пришёл. */
-  const versOf = (s: Site, row: Entity) => (s.vers[row.id] ??= [{ rev: 1, page: row.page ?? "", md: mdOf(s, { ...row, rev: 1 }) }]);
-
-  /* ===== Запросы агента: положить документ, убрать одноразовый, сообщить исход проверки ===== */
-  /** doc.put: документ и его новая версия. Предложения — целиком: чего в списке нет, то снято. Закрепить агент не может. */
+  /** Запись и её новая версия. Предложения — целиком: чего в списке нет, то снято. Закрепить агент не может. */
   const put = (s: Site, f: Put, by: string, talk: Talk = {}): { rev: number } => {
     let row = s.rows.find((r) => r.id === f.doc);
     if (row && row.page !== f.page && s.parts.some((p) => p.doc === f.doc && p.whole && fixed(p))) throw new Refusal("whole", `документ ${f.doc} закреплён целиком: менять можно только свободную часть и предложения`);
-    if (row) versOf(s, row);
     const rev = row ? (row.rev ?? 1) + 1 : 1;
     const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, state: f.state ?? row?.state ?? "ok", rev, at: c.now(), ...(f.tags ? { tags: f.tags } : row?.tags ? { tags: row.tags } : {}), ...(f.quality !== undefined ? { quality: f.quality } : {}), ...(f.note !== undefined ? { note: f.note } : {}), ...(f.made ?? row?.made ? { made: f.made ?? row!.made } : {}) };
     if (row) Object.assign(row, next); else s.rows.push((row = next));
@@ -180,21 +131,9 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
         logged(s, { at: c.now(), doc: f.doc, part: o.id, who: by, what: "offer", text: o.text, rev, ...talk });
       }
     }
-    if (rev === 1) s.vers[f.doc] = [{ rev, page: f.page, md: mdOf(s, row) }]; else s.vers[f.doc]!.push({ rev, page: f.page, md: mdOf(s, row) });
     return { rev };
   };
-  /** doc.remove: одноразовый документ; закреплённое снимает только человек. */
-  const remove = (s: Site, doc: string) => {
-    if (s.parts.some((p) => p.doc === doc && fixed(p))) throw new Refusal("has_fixed", `в документе ${doc} есть закреплённое: снять его может только человек`);
-    const was = s.rows.find((r) => r.id === doc);
-    if (!was) throw new Refusal("no_doc", `документа ${doc} нет`);
-    s.rows = s.rows.filter((r) => r.id !== doc);
-    s.parts = s.parts.filter((p) => p.doc !== doc);
-    s.refs = s.refs.filter((r) => r.from !== doc);
-    logged(s, { at: c.now(), doc, who: YOU, what: "gone", text: `убран: «${was.title}»` });
-    return {};
-  };
-  /** doc.check: исход проверки закреплённой части — держится или нарушена. */
+  /** Исход проверки закреплённой части — держится или нарушена. */
   const check = (s: Site, id: string, state: "ok" | "bad", note?: string) => {
     const p = s.parts.find((x) => x.id === id && fixed(x));
     if (!p) throw new Refusal("no_part", `закреплённой части ${id} нет`);
@@ -203,7 +142,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     logged(s, { at: c.now(), doc: p.doc, part: p.id, who: p.held ? HELD_WORD[p.held] : "проверка", what: "check", text: `${PART_WORD[state]}${note ? `: ${note}` : ""}` });
     return {};
   };
-  /** Что агент уже предлагает в документе: doc.put несёт предложения целиком. */
+  /** Что агент уже предлагает в документе: запись несёт предложения целиком. */
   const offersOf = (s: Site, doc: string) => s.parts.filter((p) => p.doc === doc && p.state === "ask").map((p) => ({ id: p.id, text: p.text, ...(p.held ? { held: p.held } : {}), ...(p.whole ? { whole: true } : {}) }));
   const asPut = (row: Entity, why: string): Put => ({ doc: row.id, place: row.place, kind: row.kind, title: row.title, about: row.about ?? row.title, page: row.page ?? "", why });
 
@@ -251,7 +190,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   };
   /** Ход рабочей сессии по словам человека. Первая строка сообщения — о чём речь: «[Бой / Уклонение · at/fight/dodge]» — место,
    *  «[… · page/flow-bug]» — документ. uuid — само сообщение: на него
-   *  ссылается журнал. Дела хода случаются на его шагах; документы сессия кладёт через doc.put. */
+   *  ссылается журнал. Дела хода случаются на его шагах; записи сессия кладёт сама. */
   const turn = (callsign: string, raw: string): Step[] | undefined => {
     const name = siteOf(callsign);
     if (!name) return undefined;
@@ -321,7 +260,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     ];
   };
 
-  /** doc.say — слова человека разом. «Да» закрепляет предложенную часть в её документе: без проверки она «на слове», с проверкой —
+  /** Слова человека разом. «Да» закрепляет предложенную часть в её документе: без проверки она «на слове», с проверкой —
    *  «сводят» до первого её исхода; «да» документу целиком делает его источником; снятое уходит. Каждое слово встаёт в журнал своего документа — с теми словами, с которых часть началась,
    *  и разговором. Закреплённое зовёт правило устава fixed: кто сводит, решает устав; правила нет — тикета нет. */
   const sayAll = (name: string, says: Array<{ part?: string; doc?: string; word: Say }>) => {
@@ -386,6 +325,14 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
 
   return {
     turn,
+    shelf: (name) => {
+      const s = sites[name];
+      return s ? {
+        docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map((p) => ({ ...plain(p), name: p.whole ? "" : p.id })), refs: s.refs.filter((r) => r.to), log: s.log.map(({ rev: _rev, ...e }) => e),
+        md: (id) => { const row = s.rows.find((r) => r.id === id); return row && mdOf(s, row); },
+        say: (says) => void sayAll(name, says),
+      } : null;
+    },
     handlers: {
       "site.get": (f) => {
         const s = site(f.name);
@@ -406,50 +353,6 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
         const about = new Set(s.refs.filter((x) => x.to?.startsWith("repo/") && (x.to === code || x.to.startsWith(`${code}/`) || code.startsWith(`${x.to}/`))).map((x) => x.from));
         const found = s.rows.filter((r) => about.has(r.id));
         return { index: [`# Документы о ${code}`, found.length ? found.map((r) => `- [${r.title}](page/${r.id}) — ${r.about}`).join("\n") : "Документов со ссылкой на этот код нет."].join("\n\n") };
-      },
-      // реестр проекта целиком — его берёт экран
-      "doc.book": (f) => {
-        // как у службы: проект без документов отвечает пустым реестром, а не отказом
-        if (!sites[String(f.project)] && c.projects.some((p) => p.id === f.project)) return { docs: [], parts: [], refs: [] };
-        const s = project(String(f.project));
-        return { docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map(plain), refs: s.refs };
-      },
-      "doc.grep": (f) => {
-        const name = String(f.project), s = project(name), at = f.place as string | undefined;
-        let re: RegExp;
-        try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
-        return {
-          found: s.rows.filter((r) => at === undefined || under(at, r.place)).flatMap((r) => {
-            const hit = mdOf(s, r).split("\n").flatMap((l, n): Array<[number, string]> => (re.test(l) ? [[n + 1, l]] : []));
-            return hit.length ? [{ doc: r.id, place: r.place, title: r.title, hits: hit.length, ...(f.mode === "docs" ? {} : { lines: hit }) }] : [];
-          }),
-        };
-      },
-      "doc.get": (f) => {
-        const name = String(f.project), s = project(name), row = s.rows.find((r) => r.id === f.doc);
-        if (!row) throw new Refusal("no_doc", `документа ${String(f.doc)} у проекта ${name} нет`);
-        const v = f.rev ? versOf(s, row).find((x) => x.rev === f.rev) : undefined;
-        if (f.rev && !v) throw new Refusal("no_doc", `версии ${String(f.rev)} у документа ${row.id} нет`);
-        const all = (v ? v.md : mdOf(s, row)).split("\n"), from = typeof f.from === "number" ? f.from : 1;
-        return { doc: { ...shown(s, row), ...(v ? { page: v.page, rev: v.rev } : {}) }, md: all.slice(from - 1, typeof f.lines === "number" ? from - 1 + f.lines : undefined).join("\n"), total: all.length };
-      },
-      "doc.session": (f) => {
-        const name = String(f.project), s = project(name), asked = Array.isArray(f.tags) ? (f.tags as string[]) : [], tags = asked.filter((t) => s.tags.some((d) => d.name === t));
-        return { prompt: promptOf(s, tags), skills: skillsOf(s), index: linesOf(s, name, tags), unknown: asked.filter((t) => !tags.includes(t)) };
-      },
-      "doc.log": (f) => {
-        if (!sites[String(f.project)] && c.projects.some((p) => p.id === f.project)) return { log: [], line: 0 };
-        const s = project(f.project), at = f.place as string | undefined;
-        // номер строки журнала — её место по порядку записи: «после строки N» — всё, что записано позже
-        const mine = s.log.slice(Number(f.after ?? 0)).filter((e) => (f.doc ? e.doc === f.doc : at === undefined || under(at, s.rows.find((r) => r.id === e.doc)?.place ?? "")));
-        return { log: [...mine].reverse().sort((a, b) => b.at - a.at), line: s.log.length };
-      },
-      "doc.put": (f) => put(project(f.project), f, "агент"),
-      "doc.remove": (f) => remove(project(f.project), String(f.doc)),
-      "doc.check": (f) => check(project(f.project), String(f.part), f.state, f.note),
-      "doc.say": (f) => {
-        project(f.project);
-        return sayAll(String(f.project), f.says);
       },
     },
   };
