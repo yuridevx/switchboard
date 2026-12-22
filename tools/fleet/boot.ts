@@ -1,17 +1,14 @@
 // Завести флот и получить первый пропуск админа: node tools/fleet/boot.ts <флот> <~почта> [имя устройства]
 // Секрет BOOT, адрес платформы (SB2_PLATFORM) и адрес флота (SB2_BASE) — из ~/.switchboard-dev/v2-fleet.env; пропуск пишется в ~/.switchboard-dev/v2-<флот>-<устройство>.pass.
 import fs from "node:fs";
-import path from "node:path";
 import { isReply, parseFrame } from "@sb/protocol";
-import { dev, fleetEnv, passFile } from "../dev.mjs";
+import { fleetEnv, passFile } from "../dev.mjs";
 
-const dir = dev;
-const env = fleetEnv;
 const [fleet, person, device = "cli"] = process.argv.slice(2);
 if (!fleet || !person) throw new Error("нужно: <флот> <~почта> [устройство]");
-const platform = env.SB2_PLATFORM!, base = env.SB2_BASE!;
+const platform = fleetEnv.SB2_PLATFORM!, base = fleetEnv.SB2_BASE!;
 
-const boot = await fetch(platform + "/boot", { method: "POST", headers: { authorization: "Bearer " + env.SB2_BOOT, "content-type": "application/json" }, body: JSON.stringify({ fleet, person, device }) });
+const boot = await fetch(platform + "/boot", { method: "POST", headers: { authorization: "Bearer " + fleetEnv.SB2_BOOT, "content-type": "application/json" }, body: JSON.stringify({ fleet, person, device }) });
 const bootText = await boot.text();
 if (!boot.ok) throw new Error("boot: " + boot.status + " " + bootText);
 const { invite } = JSON.parse(bootText) as { invite: string };

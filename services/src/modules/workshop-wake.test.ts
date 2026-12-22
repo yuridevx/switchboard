@@ -3,14 +3,13 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it } from "vitest";
-import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
-import type { Outside } from "../env.ts";
+import { fail, type Frame, ok, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
 import { records } from "../records.ts";
 import { set as setTimer } from "./clock/contract.ts";
 import { serviceEvent } from "./workshop/contract.ts";
-import { factoryFleet, WEBHOOK_SECRET } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { fire } from "../../test/stand.ts";
+import { FILE, outside, type Repo, repoFleet, WEBHOOK_SECRET } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
@@ -32,30 +31,26 @@ const session = (callsign: string, n: number, state: SessionRow["state"] = "idle
 const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
 
 /** Флот с проектом-мастерской «site»; sessions — сессии, которые уже есть во флоте. */
-async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; file: { text: string; sha: string } }> {
-  const file = { text: JSON.stringify(def), sha: "c1" };
-  const s = await factoryFleet({ text: "", sha: "c1" }, { CH_URL: "https://ch.test:8443/" });
+async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; repo: Repo }> {
+  const repo: Repo = { files: { [FILE]: JSON.stringify(def) }, sha: "c1" };
+  const s = await repoFleet(repo, { CH_URL: "https://ch.test:8443/" });
   const net = s.state.net;
   s.state.net = (url, init) => {
     const path = new URL(url).pathname;
-    if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
-    if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
     // запросы репозитория team/site у GitHub: не слиты, пока тест не скажет иначе
     if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
     if (path === "/repos/team/site/pulls/404") return new Response("{}", { status: 404 });
     if (/^\/repos\/team\/site\/pulls\/\d+$/.test(path)) return Response.json({ merged: false });
     return net(url, init);
   };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
   s.state.sessions = sessions;
-  return { s, file };
+  return { s, repo };
 }
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
 const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
 const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
 const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
-const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
 const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
 /** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
 const wakes = (s: Stand) => {
@@ -76,7 +71,7 @@ const refused = (r: Reply) => (r.ok ? "ok" : r.error);
 
 describe("мастерская: работники ролей", () => {
   it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
-    const { s, file } = await shop(DEF, []);
+    const { s, repo } = await shop(DEF, []);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
     const opened = sent(s, "session.open");
     expect(opened.map((f) => [f.to, f.from])).toEqual([["@laptop", ".workshop"], ["@laptop", ".workshop"], ["@laptop", ".workshop"]]);
@@ -95,7 +90,7 @@ describe("мастерская: работники ролей", () => {
     await act(s, "coder@laptop", { do: "take", ticket: kept });
     // второго кодера убрали числом, а роль хозяина — совсем (доска переходит человеку): их сессии остановлены, тикеты свободны сразу —
     // остановленного работника без роли никто не разбудит
-    file.text = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
+    repo.files[FILE] = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
     s.seen.delivered.length = 0;
     expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: ["coder-2@laptop", "move-owner@laptop"] } });
     expect(sent(s, "session.stop").map((f) => f.to)).toEqual(["coder-2@laptop", "move-owner@laptop"]);
@@ -109,15 +104,15 @@ describe("мастерская: работники ролей", () => {
   });
 
   it("роль без машины или ключа аккаунтов — отказ bad_workshop с путём; машины нет во флоте — тоже; действует прежнее", async () => {
-    const { s, file } = await shop();
+    const { s, repo } = await shop();
     expect((await apply(s)).ok).toBe(true);
     const { at: _a, key: _k, ...bare } = ROLE;
-    file.text = JSON.stringify({ ...DEF, roles: { coder: bare } });
+    repo.files[FILE] = JSON.stringify({ ...DEF, roles: { coder: bare } });
     const r = await apply(s);
     expect(r).toMatchObject({ ok: false, error: "bad_workshop" });
     expect((r as { why: string }).why).toContain("roles.coder.at");
     expect((r as { why: string }).why).toContain("roles.coder.key");
-    file.text = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, at: "@nowhere" } } });
+    repo.files[FILE] = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, at: "@nowhere" } } });
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.at: машины nowhere нет во флоте") });
     expect(((await s.ask("workshop.get", { project: "site" })).result as { def: typeof DEF }).def.roles.coder.size).toBe(2);
   });
@@ -135,11 +130,11 @@ describe("мастерская: позывной работника занят �
       .map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string }).map((l) => [l.kind, l.session, l.text]);
 
   it("применение её не открывает заново и работником не считает: причина в failed, остальные роли открыты; роль убрана — session.stop ей не уходит", async () => {
-    const { s, file } = await shop(ONE, [alien]);
+    const { s, repo } = await shop(ONE, [alien]);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["move-owner@laptop"], closed: [], failed: [{ worker: "coder@laptop", why: WHY }] } });
     expect(sent(s, "session.open").map((f) => f.spec!.name)).toEqual(["move-owner"]);
     // роль кодера убрана из определения: чужая сессия с её позывным живёт дальше
-    file.text = JSON.stringify({ ...ONE, roles: { "move-owner": ONE.roles["move-owner"] } });
+    repo.files[FILE] = JSON.stringify({ ...ONE, roles: { "move-owner": ONE.roles["move-owner"] } });
     s.state.sessions = [alien, session("move-owner@laptop", 3)];
     s.seen.delivered.length = 0;
     expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: [], failed: [] } });
@@ -417,7 +412,7 @@ describe("мастерская: будильники роли", () => {
   });
 
   it("применение определения на паузе не стирает принятые стуки: снятие их говорит; события роли, убранной из определения, сняты", async () => {
-    const { s, file } = await shop();
+    const { s, repo } = await shop();
     await apply(s);
     wakes(s);
     expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
@@ -425,7 +420,7 @@ describe("мастерская: будильники роли", () => {
     expect((await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "разбери доску" })).ok).toBe(true);
     // правка определения: роль хозяина доски убрана, доска переходит кодерам
     const { "move-owner": _gone, ...roles } = DEF.roles;
-    Object.assign(file, { text: JSON.stringify({ ...DEF, roles, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "coder" } } }), sha: "c2" });
+    Object.assign(repo, { files: { [FILE]: JSON.stringify({ ...DEF, roles, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "coder" } } }) }, sha: "c2" });
     expect((await apply(s)).ok).toBe(true);
     wakes(s);
     expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
@@ -1108,14 +1103,14 @@ describe("мастерская: будильники роли", () => {
 
   // чьё: находка 11 дек. — число убрали из определения, а тикет со ссылкой на него ждал снимка книги вечно
   it("число убрано из определения: тикет со ссылкой на него больше не ждёт", async () => {
-    const { s, file } = await shop(NUMBERED);
+    const { s, repo } = await shop(NUMBERED);
     await apply(s);
     const id = await post(s, "coder@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
     await act(s, "coder@laptop", { do: "take", ticket: id });
     const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
     expect(await waits()).toEqual([[id, ["number:deaths"]]]);
-    file.text = JSON.stringify(DEF);
-    file.sha = "b".repeat(40);
+    repo.files[FILE] = JSON.stringify(DEF);
+    repo.sha = "b".repeat(40);
     expect((await apply(s)).ok).toBe(true);
     expect(await waits()).toEqual([[id, []]]);
   });
@@ -1602,14 +1597,14 @@ describe("мастерская: роль называет семейство м�
   });
 
   it("слова роли подошли моделям разных семейств или не подошли ни одной: определение не принято, отказ называет роль и подошедшие", async () => {
-    const { s, file } = await family("opus", { ids: ["claude-opus-high-5-5", "claude-opus-low-5-5", "claude-fable-5-2"] });
+    const { s, repo } = await family("opus", { ids: ["claude-opus-high-5-5", "claude-opus-low-5-5", "claude-fable-5-2"] });
     const r = await apply(s);
     expect(r).toMatchObject({ ok: false, error: "bad_workshop" });
     expect((r as { why: string }).why).toContain("roles.coder.model: словам «opus» в каталоге claude подошли модели разных семейств: claude-opus-high-5-5, claude-opus-low-5-5 — уточните слова");
-    file.text = file.text.replaceAll('"opus"', '"sol"');
+    repo.files[FILE] = repo.files[FILE]!.replaceAll('"opus"', '"sol"');
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.model: словам «sol» в каталоге claude не подошла ни одна модель") });
     expect(sent(s, "session.open")).toEqual([]);
-    file.text = file.text.replaceAll('"sol"', '"opus-high"');
+    repo.files[FILE] = repo.files[FILE]!.replaceAll('"sol"', '"opus-high"');
     expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
     expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-high-5-5", "claude-opus-high-5-5", "claude-opus-high-5-5"]);
   });

@@ -33,8 +33,9 @@ export const OutPart = z.discriminatedUnion("t", [
 ]);
 export type OutPart = z.infer<typeof OutPart>;
 
-/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер. */
-export const Usage = z.object({ in: z.number(), out: z.number(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
+/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
+ *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл. */
+export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
 export type Usage = z.infer<typeof Usage>;
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;

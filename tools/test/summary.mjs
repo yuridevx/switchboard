@@ -45,7 +45,8 @@ export function summarize(runs) {
       const p = at(s.place);
       p.steps++;
       if (!s.ok) p.redSteps++;
-      note(`${r.tree} · ${s.place} · ${s.module} · ${s.msg}`, s.ok, r.id, `${s.place} · ${s.module} › ${s.msg}`);
+      // внешний мир не дал проверить (verdict, tools/fleet/steps.mjs) — исхода у шага нет
+      if (!s.unproven) note(`${r.tree} · ${s.place} · ${s.module} · ${s.msg}`, s.ok, r.id, `${s.place} · ${s.module} › ${s.msg}`);
     }
   }
   const flaky = [...seen.values()].filter((s) => s.ok && s.bad).sort((a, b) => b.bad - a.bad || a.title.localeCompare(b.title));

@@ -1,10 +1,11 @@
 // Эталоны «Фабрики» у проекта-мастерской: какая система ведёт проект, говорит запись проекта у объекта флота — фабрика её только читает.
 // чьё: слово владельца 10 дек. («у проектов переключатель они фабрики или мастерские»).
 import { describe, expect, it } from "vitest";
-import { type FactoryState, ok, type ProjectSystem, type Ticket } from "@sb/protocol";
+import { type FactoryState, MEMORY_WRITERS, ok, type ProjectSystem, type Ticket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
-import { appliedFleet } from "../../test/factory.ts";
+import { appliedFleet, factoryFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
+import { DEF as SHOP, REPO } from "../../test/workshop.ts";
 import { drop } from "./clock/clock.ts";
 
 const POST = { at: "@laptop", cwd: "~/work/post", key: "claude", model: "claude-opus-5-5", for: "1d" };
@@ -59,5 +60,20 @@ describe("фабрика: проект-мастерская", () => {
     await ring(s);
     expect(sent(s, "shell.run")).toHaveLength(1);
     await drop(s.env, s.fleet, { prefix: "factory/site/" });
+  });
+
+  it("словарь документов — у системы, которая ведёт проект: мастерская применена — её, вернули фабрику — её определения; определения нет — словарь пуст", async () => {
+    const dictionary = async (s: Stand) => (await s.ask("work.dictionary", { project: "site" })).result;
+    const kinds = [{ name: "design", title: "Дизайны", one: "дизайн" }], old = [{ name: "note", title: "Заметки", one: "заметка" }];
+    const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: old, places: [], tags: [{ name: "old" }], asks: ["Старое"] });
+    const net = s.state.net;
+    s.state.net = (url, init) => (new URL(url).pathname === `/repos/${REPO}/contents/workshop.json` ? Response.json({ content: Buffer.from(JSON.stringify({ ...SHOP, kinds })).toString("base64"), encoding: "base64" }) : net(url, init));
+    s.state.projects = s.state.projects.map((p) => ({ ...p, repo: REPO }));
+    lead(s, "workshop");
+    expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
+    expect(await dictionary(s)).toMatchObject({ system: "workshop", kinds });
+    lead(s, "factory");
+    expect(await dictionary(s)).toEqual({ system: "factory", kinds: old, places: [], tags: [{ name: "old" }], asks: ["Старое"], writers: MEMORY_WRITERS });
+    expect(await dictionary(await factoryFleet({ text: "", sha: "c1" }))).toEqual({ system: "factory", kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
   });
 });

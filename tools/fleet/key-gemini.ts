@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createApi, GEMINI, httpTransport, keysSet, resourceName } from "@sb/protocol";
-import { dev, fleetEnv, pass } from "../dev.mjs";
+import { fleetEnv, pass } from "../dev.mjs";
 
 const [fleet = "test", device = "cli", mail] = process.argv.slice(2);
 if (!mail) throw new Error("назовите почту аккаунта: node tools/fleet/key-gemini.ts <флот> <устройство> <почта>");

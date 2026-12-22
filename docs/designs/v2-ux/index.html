@@ -109,17 +109,6 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
 .stepc .done b{font-family:var(--mono);font-variant-numeric:tabular-nums}
 </style>
 <style>
-.gal{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:14px}
-@media (max-width:760px){.gal{grid-template-columns:minmax(0,1fr)}}
-.nav{display:flex;flex-direction:column;gap:2px;padding:8px;max-height:640px;overflow:auto}
-.nav h3{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:10px 8px 4px}
-.nav button{all:unset;cursor:pointer;font-size:13.5px;padding:5px 8px;border-radius:7px}
-.nav button:hover{background:var(--surface2)}
-.nav button[aria-current="true"]{background:var(--accent-weak);color:var(--accent);font-weight:600}
-.nav button:focus-visible{outline:2px solid var(--accent)}
-.view{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.view img{border:1px solid var(--line);border-radius:8px;display:block;margin:0 auto;max-height:640px;height:auto}
-.cap{font-weight:600}
 .dots{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:14px;font-size:14px;align-items:center}
 .dots i{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--accent);margin-left:4px}
 .facts{display:flex;gap:10px;flex-wrap:wrap}
@@ -131,21 +120,9 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
 <div class="wrap">
   <header class="top">
     <h1>Опыт Switchboard v2</h1>
-    <p class="lede">Один пульт на широкий экран и телефон: что ждёт вас, разговор с сессией, флот. Экраны ниже — снимки живого прототипа на настоящем коде страницы.</p>
-    <div class="keys"><span>Раздел слева — нажмите</span><span><kbd>A</kbd> прочитал</span><span><kbd>Z</kbd> снять</span></div>
+    <p class="lede">Один пульт на широкий экран и телефон: что ждёт вас, разговор с сессией, флот.</p>
+    <div class="keys"><span><kbd>A</kbd> прочитал</span><span><kbd>Z</kbd> снять</span></div>
   </header>
-
-  <section class="blk">
-    <div class="blk-h"><h2>Экраны</h2></div>
-    <div class="gal">
-      <div class="inner nav" id="nav"></div>
-      <div class="inner view">
-        <div class="seg" id="modes"></div>
-        <span class="cap" id="cap"></span>
-        <img id="img" alt="">
-      </div>
-    </div>
-  </section>
 
   <section class="blk">
     <div class="blk-h"><h2>Задачи</h2><p>Сколько действий от экрана «Вам». Точка — одно действие.</p></div>
@@ -180,31 +157,7 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
 
 <script>
 (function(){
-  const DATA = [{"group":"Вам","items":[{"id":"inbox-question","cap":"Вопросы сессий — ответ прямо в строке","wide":"shots/inbox-question.1440.light.png","dark":"shots/inbox-question.1440.dark.png","phone":"shots/inbox-question.390.light.png"},{"id":"inbox-done","cap":"Закончили без вас — итог и быстрый ответ","wide":"shots/inbox-done.1440.light.png","dark":"shots/inbox-done.1440.dark.png","phone":"shots/inbox-done.390.light.png"},{"id":"inbox-answered","cap":"Отвечено — с отменой на несколько секунд","wide":"shots/inbox-answered.1440.light.png","dark":null,"phone":null}]},{"group":"Работа","items":[{"id":"work","cap":"Сессии по проектам","wide":"shots/work.1440.light.png","dark":"shots/work.1440.dark.png","phone":"shots/work.390.light.png"},{"id":"work-board","cap":"Доска по состояниям","wide":"shots/work-board.1440.light.png","dark":null,"phone":null},{"id":"work-filters","cap":"Свои фильтры","wide":"shots/work-filters.1440.light.png","dark":null,"phone":null},{"id":"work-project-menu","cap":"Меню проекта","wide":"shots/work-project-menu.1440.light.png","dark":null,"phone":null}]},{"group":"Разговор","items":[{"id":"work-session","cap":"Лента, документ сессии чипами, инспектор","wide":"shots/work-session.1440.light.png","dark":"shots/work-session.1440.dark.png","phone":"shots/work-session.390.light.png"},{"id":"session-tool-open","cap":"Вызов инструмента раскрыт","wide":"shots/session-tool-open.1440.light.png","dark":"shots/session-tool-open.1440.dark.png","phone":"shots/session-tool-open.390.light.png"},{"id":"session-permission","cap":"Разрешение","wide":"shots/session-permission.1440.light.png","dark":null,"phone":null},{"id":"session-plan","cap":"План на одобрение","wide":"shots/session-plan.1440.light.png","dark":null,"phone":null},{"id":"session-form","cap":"Форма","wide":"shots/session-form.1440.light.png","dark":null,"phone":null},{"id":"session-queued","cap":"Сообщение в очереди","wide":"shots/session-queued.1440.light.png","dark":null,"phone":null},{"id":"session-background","cap":"Фоновые задачи","wide":"shots/session-background.1440.light.png","dark":null,"phone":null},{"id":"session-inspector-context","cap":"Контекст: расход, серверы, правила","wide":"shots/session-inspector-context.1440.light.png","dark":null,"phone":null},{"id":"session-inspector-points","cap":"Точки сессии","wide":"shots/session-inspector-points.1440.light.png","dark":null,"phone":null},{"id":"session-pair","cap":"Пара ведущий — ведомый","wide":"shots/session-pair.1440.light.png","dark":null,"phone":null},{"id":"session-focus","cap":"Фокус","wide":"shots/session-focus.1440.light.png","dark":null,"phone":null},{"id":"session-offline","cap":"Машина без связи — последнее известное","wide":"shots/session-offline.1440.light.png","dark":null,"phone":null},{"id":"session-failed","cap":"Сбой с причиной","wide":"shots/session-failed.1440.light.png","dark":null,"phone":null}]},{"group":"Новая сессия","items":[{"id":"new-session","cap":"Одно поле и Enter","wide":"shots/new-session.1440.light.png","dark":"shots/new-session.1440.dark.png","phone":"shots/new-session.390.light.png"},{"id":"new-session-more","cap":"Документ сессии целиком","wide":"shots/new-session-more.1440.light.png","dark":null,"phone":null},{"id":"palette","cap":"Палитра команд","wide":"shots/palette.1440.light.png","dark":null,"phone":null},{"id":"keys","cap":"Клавиши","wide":"shots/keys.1440.light.png","dark":null,"phone":null}]},{"group":"Архив","items":[{"id":"archive","cap":"Каталог сессий","wide":"shots/archive.1440.light.png","dark":"shots/archive.1440.dark.png","phone":"shots/archive.390.light.png"},{"id":"archive-search","cap":"Поиск по словам","wide":"shots/archive-search.1440.light.png","dark":null,"phone":null},{"id":"archive-session","cap":"Разговор и линия точек","wide":"shots/archive-session.1440.light.png","dark":null,"phone":null},{"id":"archive-raise","cap":"Поднять с проверкой папки","wide":"shots/archive-raise.1440.light.png","dark":null,"phone":null},{"id":"archive-move","cap":"Перенос на другую машину","wide":"shots/archive-move.1440.light.png","dark":null,"phone":null},{"id":"archive-calls","cap":"Вызовы модели у точки","wide":"shots/archive-calls.1440.light.png","dark":null,"phone":null}]},{"group":"Расход","items":[{"id":"spend","cap":"Расход по дням и разрезам","wide":"shots/spend.1440.light.png","dark":"shots/spend.1440.dark.png","phone":"shots/spend.390.light.png"},{"id":"spend-down","cap":"Аналитика недоступна — остальное работает","wide":"shots/spend-down.1440.light.png","dark":null,"phone":null}]},{"group":"Флот","items":[{"id":"fleet-machines","cap":"Машины","wide":"shots/fleet-machines.1440.light.png","dark":"shots/fleet-machines.1440.dark.png","phone":"shots/fleet-machines.390.light.png"},{"id":"machine-offline","cap":"Машина без связи","wide":"shots/machine-offline.1440.light.png","dark":null,"phone":null},{"id":"machine-fire","cap":"«Пожар»: поднять её сессии на другой","wide":"shots/machine-fire.1440.light.png","dark":null,"phone":null},{"id":"fleet-accounts","cap":"Аккаунты и лимиты","wide":"shots/fleet-accounts.1440.light.png","dark":"shots/fleet-accounts.1440.dark.png","phone":"shots/fleet-accounts.390.light.png"},{"id":"fleet-login","cap":"Вход Claude по ссылке и коду","wide":"shots/fleet-login.1440.light.png","dark":null,"phone":null},{"id":"fleet-key-form","cap":"Ключ флота","wide":"shots/fleet-key-form.1440.light.png","dark":null,"phone":null},{"id":"fleet-profiles","cap":"Кусочки профилей","wide":"shots/fleet-profiles.1440.light.png","dark":null,"phone":null},{"id":"fleet-releases","cap":"Выпуски","wide":"shots/fleet-releases.1440.light.png","dark":null,"phone":null},{"id":"fleet-releases-confirm","cap":"Подтверждение раскатки","wide":"shots/fleet-releases-confirm.1440.light.png","dark":null,"phone":null},{"id":"fleet-releases-rollout","cap":"Ход раскатки по машинам","wide":"shots/fleet-releases-rollout.1440.light.png","dark":null,"phone":null},{"id":"fleet-incidents","cap":"Инциденты","wide":"shots/fleet-incidents.1440.light.png","dark":null,"phone":null}]},{"group":"Наблюдение","items":[{"id":"observe","cap":"Здоровье флота и запросы","wide":"shots/observe.1440.light.png","dark":"shots/observe.1440.dark.png","phone":"shots/observe.390.light.png"},{"id":"observe-failed","cap":"Почему запрос отказал — путь по частям","wide":"shots/observe-failed.1440.light.png","dark":"shots/observe-failed.1440.dark.png","phone":"shots/observe-failed.390.light.png"},{"id":"observe-ledger","cap":"Журнал флота","wide":"shots/observe-ledger.1440.light.png","dark":null,"phone":null},{"id":"observe-machine","cap":"Журнал машины","wide":"shots/observe-machine.1440.light.png","dark":null,"phone":null}]},{"group":"Настройки","items":[{"id":"settings-people","cap":"Люди и проекты","wide":"shots/settings-people.1440.light.png","dark":"shots/settings-people.1440.dark.png","phone":"shots/settings-people.390.light.png"},{"id":"settings-passes","cap":"Пропуска и устройства","wide":"shots/settings-passes.1440.light.png","dark":null,"phone":null},{"id":"settings-invite-qr","cap":"Приглашение устройства","wide":"shots/settings-invite-qr.1440.light.png","dark":null,"phone":null},{"id":"settings-alerts","cap":"Уведомления","wide":"shots/settings-alerts.1440.light.png","dark":null,"phone":null},{"id":"settings-telegram","cap":"Telegram","wide":"shots/settings-telegram.1440.light.png","dark":null,"phone":null},{"id":"settings-proxy","cap":"Правила прокси","wide":"shots/settings-proxy.1440.light.png","dark":null,"phone":null},{"id":"settings-proxy-edit","cap":"Редактор правила","wide":"shots/settings-proxy-edit.1440.light.png","dark":null,"phone":null},{"id":"settings-github","cap":"GitHub","wide":"shots/settings-github.1440.light.png","dark":null,"phone":null},{"id":"consent","cap":"Согласие для внешнего Claude","wide":"shots/consent.1440.light.png","dark":null,"phone":null}]}];
   const TASKS = [["Ответить на вопрос сессии",1],["Увидеть законченное и ответить одной",1],["Новая сессия в недавней папке",2],["Сменить модель у работающей",2],["Прервать ход",1],["Найти в архиве по слову и поднять на другой машине",4],["Какая машина без связи и что на ней было",1],["Войти в аккаунт Claude",4],["Назначить сборку и откатить",3],["Дать доступ через проект",2],["Отозвать потерянный телефон",3],["Понять, почему запрос отказал",3],["Расход за неделю по моделям",1]];
-  const nav = document.getElementById("nav"), img = document.getElementById("img"), cap = document.getElementById("cap"), modes = document.getElementById("modes");
-  let cur = DATA[0].items[0], mode = "wide";
-  const LABEL = { wide: "Широкий, светлая", dark: "Широкий, тёмная", phone: "Телефон" };
-  function show(){
-    if (!cur[mode]) mode = "wide";
-    img.src = cur[mode]; img.alt = cur.cap; cap.textContent = cur.cap;
-    img.style.maxWidth = mode === "phone" ? "300px" : "100%";
-    nav.querySelectorAll("button").forEach(b => b.setAttribute("aria-current", String(b.dataset.id === cur.id)));
-    modes.textContent = "";
-    for (const m of ["wide", "dark", "phone"]) {
-      if (!cur[m]) continue;
-      const b = document.createElement("button"); b.type = "button"; b.textContent = LABEL[m]; b.setAttribute("aria-pressed", String(m === mode));
-      b.addEventListener("click", () => { mode = m; show(); }); modes.appendChild(b);
-    }
-  }
-  for (const g of DATA) {
-    const h = document.createElement("h3"); h.textContent = g.group; nav.appendChild(h);
-    for (const it of g.items) {
-      const b = document.createElement("button"); b.type = "button"; b.textContent = it.cap; b.dataset.id = it.id;
-      b.addEventListener("click", () => { cur = it; show(); }); nav.appendChild(b);
-    }
-  }
-  show();
   const t = document.getElementById("tasks");
   for (const [name, n] of TASKS) {
     const a = document.createElement("span"); a.textContent = name; t.appendChild(a);

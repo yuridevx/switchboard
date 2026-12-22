@@ -1,14 +1,13 @@
 // Эталоны записи памяти машины (дизайн «память проекта — папка в git», раздел «Запись сессии», шаг 4в): всё, что сессия изменила
 // в папках своей копии, уходит в ветку после вызова инструмента и в конце хода — через проверку ядра; отказ, несведённые правки и
 // замечания приходят автору сообщением флота; о новом коммите машина говорит службе, та — машинам кадром «изменилось».
-// Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий, удалённый репозиторий — папка; «машины» —
+// Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий, удалённый репозиторий — папка (memory-world.ts); «машины» —
 // два стенда на одном удалённом репозитории. Ожидания — по сигналам: строка журнала модуля, запрос службе, ввод у процесса.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git».
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
@@ -16,6 +15,7 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { Refusal } from "@sb/protocol";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
+import { world } from "./memory-world.ts";
 
 const stands: Stand[] = [];
 /** сайты, которым двойник службы уже дал адрес */
@@ -23,7 +23,6 @@ const sited = new Set<string>();
 afterEach(async () => {
   for (const s of stands.splice(0)) await s.stop();
   sited.clear();
-  vi.unstubAllEnvs();
 });
 
 const PULT = "pult~yuri@example.com";
@@ -34,7 +33,6 @@ const CLAUDE = { key: "claude", model: FABLE };
 const WEAK = { key: "claude", model: HAIKU };
 const GEMINI = { key: "gemini", model: NEON };
 const REPO = "team/kit";
-const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@test" };
 const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799\n\n## Прод\nпорт 443");
 
@@ -42,44 +40,7 @@ const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nп
 const called = (id: string, name: string, input: Record<string, unknown>) => ({ type: "assistant", uuid: `a-${id}`, message: { id: `msg-${id}`, model: FABLE, content: [{ type: "tool_use", id, name, input }] } });
 const result = (id: string) => ({ type: "user", uuid: `u-${id}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
 
-/** root — репозиторий теста, всегда по одному пути: клон seed помнит путь удалённого; made — каким его собрала подготовка. */
-let base: string, root: string, made: string, remote: string, seed: string;
-// настроек git машины, на которой идёт тест, эталон не читает
-const gitEnv = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...gitEnv(), ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
-const tip = () => sh(remote, "rev-parse", "main");
-const inBranch = (path: string) => sh(remote, "show", `main:${path}`);
-/** Файл замка индекса рабочей копии — где его кладёт git. */
-const lockOf = (dir: string) => resolve(dir, sh(dir, "rev-parse", "--git-path", "index.lock"));
-
-// репозиторий эталонов строит подготовка файла один раз; тесту он возвращается копией папки, без процессов git: на Windows процесс
-// git стоит сотни миллисекунд, и подготовка на каждый тест не укладывалась в свой предел
-beforeAll(() => {
-  base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
-  root = join(base, "world");
-  made = join(base, "made");
-  remote = join(root, "remote.git");
-  seed = join(root, "seed");
-  mkdirSync(root);
-  writeFileSync(join(base, "gitconfig"), "");
-  sh(root, "init", "-q", "--bare", "-b", "main", remote);
-  sh(root, "clone", "-q", remote, seed);
-  for (const [path, text] of Object.entries({ "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS })) {
-    mkdirSync(dirname(join(seed, path)), { recursive: true });
-    writeFileSync(join(seed, path), text);
-  }
-  sh(seed, "add", "-A");
-  sh(seed, "commit", "-q", "-m", "начало");
-  sh(seed, "push", "-q", "origin", "HEAD:main");
-  cpSync(root, made, { recursive: true });
-});
-beforeEach(() => {
-  rmSync(root, { recursive: true, force: true });
-  cpSync(made, root, { recursive: true });
-  for (const [k, v] of Object.entries(gitEnv())) vi.stubEnv(k, v);
-});
-afterAll(() => rmSync(base, { recursive: true, force: true }));
-
+const { root, remote, sh, commit, tip, inBranch, since } = world([["seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS }]]);
 /** Словарь проекта у работы проекта: у «shop» его держит мастерская; у остальных определение не применено — словарь пуст. */
 const EMPTY = { kinds: [], places: [], tags: [], asks: [] };
 const SHOP = { ...EMPTY, kinds: [{ name: "fact", title: "Факт" }], tags: [{ name: "ui" }] };
@@ -149,7 +110,7 @@ describe("запись сессии уходит в ветку и приходи
     await written(a, "sent");
     // в ветке — коммит от имени сессии со словами о записи
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
-    expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe(`${a.cs}: ${a.cs}: stand`);
+    expect(since(was)).toEqual([{ author: `${a.cs} <${a.cs}>`, words: `${a.cs}: stand` }]);
     // службе — сигнал о коммите с исходом проверки
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
     expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), base: was, project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
@@ -188,16 +149,6 @@ describe("запись сессии уходит в ветку и приходи
     expect(a.letters()).toHaveLength(0);
     expect(st.services.of("work.dictionary").length).toBeGreaterThan(0);
     expect(st.services.of("factory.get")).toHaveLength(0);
-  });
-
-  it("проект под мастерской со словарём: запись с видом из словаря принята и лежит в ветке", async () => {
-    const st = await machine();
-    const a = await open(st, "a", { ...CLAUDE, project: "shop" });
-    await a.turn("запиши стенд");
-    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
-    await written(a, "sent");
-    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
-    expect(a.letters()).toHaveLength(0);
   });
 
   it("проект под мастерской со словарём: запись с видом вне словаря — отказ словами ядра, в ветке её нет", async () => {
@@ -245,7 +196,8 @@ describe("запись сессии уходит в ветку и приходи
 });
 
 describe("судья записи: кто вправе писать и слово человека", () => {
-  // чьё: слово владельца 16 дек. — «доступ к памяти всем моделям по матчу из конфига вайтлиста мастерской»; дизайн «Семейство модели», эталон 4
+  // чьё: слово владельца 16 дек. — «доступ к памяти всем моделям по матчу из конфига вайтлиста мастерской»; дизайн «Семейство модели», эталон 4.
+  // Здесь же — запись с видом из словаря мастерской принята
   it("список пишущих — из определения мастерской: модель семейства списка пишет; строку убрали из определения — та же модель читает, код тот же", async () => {
     // строка определения решает сама: Haiku в списке флота нет, а в списке этой мастерской есть
     shopWriters = ["fable", "haiku"];
@@ -334,7 +286,7 @@ describe("судья записи: кто вправе писать и слов�
     await written(a, "sent");
     expect(inBranch("site/sites/shop/index.html")).toContain("Магазин");
     expect(inBranch("site/memory/ports.md")).toBe(PORTS.trimEnd());
-    expect(sh(remote, "rev-list", "--count", `${was}..main`)).toBe("1");
+    expect(since(was)).toHaveLength(1);
     // сигнал называет тронутый сайт папки проекта; адрес, который служба выдала впервые, приходит автору строкой
     expect(st.services.of("memory.pushed").at(-1)).toMatchObject({ sites: [{ name: "shop" }], records: [] });
     await until(() => a.letters().length === 2, "адрес сайта у автора");
@@ -354,7 +306,7 @@ describe("судья записи: кто вправе писать и слов�
   it("закреплённая секция изменена без слова — отказ, в ветке прежний текст; слово названо инструментом в ходе с сообщением человека — принято, в коммите его слова дословно", async () => {
     const st = await machine();
     const a = await open(st, "a");
-    const WORDS = "Порт стенда теперь 9000.\nПоправь закреплённое.", NEXT = PORTS.replace("порт 8799", "порт 9000");
+    const was = tip(), WORDS = "Порт стенда теперь 9000.\nПоправь закреплённое.", NEXT = PORTS.replace("порт 8799", "порт 9000");
     await a.turn(WORDS);
     a.edit("site/memory/ports.md", NEXT);
     await written(a, "refused");
@@ -366,7 +318,7 @@ describe("судья записи: кто вправе писать и слов�
     await written(a, "sent");
     expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
     // коммит называет и разговор, где слово сказано: эта сессия и номер его сообщения в её разговоре
-    expect(sh(remote, "log", "-1", "--format=%B", "main").trim()).toMatch(new RegExp(`^${a.cs}: ports\n\nСлово человека: ~yuri@example\\.com\n> Порт стенда теперь 9000\\.\n> Поправь закреплённое\\.\nСказано: ${a.cs}, сообщение \\S+$`));
+    expect(since(was)[0]!.words).toMatch(new RegExp(`^${a.cs}: ports\n\nСлово человека: ~yuri@example\\.com\n> Порт стенда теперь 9000\\.\n> Поправь закреплённое\\.\nСказано: ${a.cs}, сообщение \\S+$`));
     expect(st.services.of("memory.pushed")[0]).toMatchObject({ word: { who: "~yuri@example.com", words: WORDS, at: { session: a.cs, id: expect.any(String) } }, fixed: [{ path: "site/memory/ports.md", name: "port", title: "Порт стенда" }] });
     expect(a.letters()).toHaveLength(1);
   });
@@ -375,6 +327,7 @@ describe("судья записи: кто вправе писать и слов�
   it("после отказа запись в другой файл: отказ называет оба файла и как вернуть текст ветки; возвращён — вторая запись в ветке", async () => {
     const st = await machine();
     const a = await open(st, "a");
+    const was = tip();
     await a.turn("поправь порт и запиши стенд");
     a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
     await written(a, "refused");
@@ -384,17 +337,18 @@ describe("судья записи: кто вправе писать и слов�
     expect(a.letters()[1]).toContain("Вместе в ветку не ушли все правки копии: site/memory/ports.md, site/memory/stand.md");
     expect(a.letters()[1]).toContain(`в копии ${a.dir}: git checkout origin/main -- путь`);
     // названная команда возвращает текст ветки — следующая запись несёт только стенд
-    sh(a.dir, "checkout", "origin/main", "--", "site/memory/ports.md");
+    sh(a.dir, ["checkout", "origin/main", "--", "site/memory/ports.md"]);
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
     await written(a, "sent");
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
-    expect(sh(remote, "log", "-1", "--format=%s", "main")).toBe(`${a.cs}: stand`);
+    expect(since(was).map((c) => c.words)).toEqual([`${a.cs}: stand`]);
   });
 
   it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {
     const st = await machine();
     const a = await open(st, "a");
+    const was = tip();
     await a.turn("сделай сама", "boss@laptop");
     expect(await st.request("memory.word", { to: a.cs }, a.cs)).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("в идущий ход не взято сообщение человека") });
     st.services.handlers["talk.word"] = (f: any) => {
@@ -407,38 +361,34 @@ describe("судья записи: кто вправе писать и слов�
     // слово принято до правки: запись закреплённого идёт с ним с первого раза
     a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
     await written(a, "sent");
-    expect(sh(remote, "log", "-1", "--format=%B", "main")).toContain("Слово человека: ~yuri@example.com\n> Да, порт 9000.\nСказано: lead@desk, сообщение m-7");
+    expect(since(was)[0]!.words).toContain("Слово человека: ~yuri@example.com\n> Да, порт 9000.\nСказано: lead@desk, сообщение m-7");
     // чужая сессия слова за неё не называет
     expect(await st.request("memory.word", { to: a.cs }, "other@laptop")).toMatchObject({ ok: false, error: "not_self" });
   });
 });
 
 describe("гонка правок и остановка", () => {
-  it("две сессии правят одно место записи: второй приходит список файлов с метками; убрала метки — следующая запись ушла", async () => {
+  // сведение двух копий и отправка после убранных меток — свойства пакета git (memory/git/src/git.test.ts); здесь — ответ автору
+  it("правка не свелась с веткой: автору приходит список файлов с метками — один раз, пока метки в тех же файлах", async () => {
     const st = await machine();
-    const a = await open(st, "a"), b = await open(st, "b");
-    await a.turn("прод — 8443");
-    await b.turn("прод — 9443");
-    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
-    await written(a, "sent");
-    // B правит то же место со своей копии: ветка ушла вперёд без неё
-    await until(() => b.told("changed").length === 1, "B получила правку A");
-    const stale = PORTS.replace("порт 443", "порт 9443");
-    sh(b.dir, "checkout", "-q", "HEAD~1", "--", "site/memory/ports.md");
-    sh(b.dir, "reset", "-q", "--soft", "HEAD~1");
-    b.edit("site/memory/ports.md", stale);
-    await written(b, "conflict");
-    await until(() => b.letters().length === 1, "список файлов у B");
-    expect(b.letters()[0]).toContain("правки не свелись — в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): site/memory/ports.md");
-    expect(readFileSync(join(b.dir, "site", "memory", "ports.md"), "utf8")).toContain("<<<<<<<");
-    // метки убраны — сведение доведено, запись ушла; повторного письма о тех же метках не было
-    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443 и 8443"));
-    await written(b, "sent");
-    expect(inBranch("site/memory/ports.md")).toContain("порт 9443 и 8443");
-    expect(b.letters()).toHaveLength(1);
+    const a = await open(st, "a");
+    await a.turn("прод — 9443");
+    // то же место записи тем временем поправили другие, сигнала о ветке машина ещё не получила
+    commit(["seed", "чужая правка", { "site/memory/ports.md": PORTS.replace("порт 443", "порт 8443") }]);
+    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(a, "conflict");
+    await until(() => a.letters().length === 1, "список файлов у автора");
+    expect(a.letters()[0]).toContain("правки не свелись — в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): site/memory/ports.md");
+    expect(readFileSync(join(a.dir, "site", "memory", "ports.md"), "utf8")).toContain("<<<<<<<");
+    // метки на месте, правка в другом файле: запись снова не свелась, второго письма о том же нет
+    a.edit("site/memory/more.md", record("more", ["ui"], "Ещё запись."));
+    await written(a, "conflict", 2);
+    await st.settle(a.cs);
+    expect(a.letters()).toHaveLength(1);
   });
 
-  it("остановка Host посреди отправки: идущий git доходит до конца, замка в копии нет; после запуска копия пишет", async () => {
+  // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
+  it("остановка Host посреди отправки: идущая отправка доходит до конца, ждавшая очереди запись отказана словом", async () => {
     const old = await machine();
     const a = await open(old, "a");
     // удалённый репозиторий держит отправку, пока его не отпустят: запись стоит посреди git push
@@ -455,29 +405,20 @@ describe("гонка правок и остановка", () => {
     const stopped = old.kernel.shutdown("подмена");
     writeFileSync(at("go"), "");
     await stopped;
-    // отправка дошла: коммит в ветке, запись кончена своим исходом, git не убит — замка индекса в копии нет; запись конца хода,
-    // ждавшая в очереди клона, не началась: её первая команда отказана словом
+    // отправка дошла: коммит в ветке, запись кончена своим исходом; запись конца хода, ждавшая в очереди клона, не началась:
+    // её первая команда отказана словом
     expect(tip()).not.toBe(was);
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(a.told("write", { state: "sent" })).toHaveLength(1);
     expect(old.journal().filter((l) => l.msg === "memory" && String(l.why).includes("снят")).map((l) => l.why)).toEqual(["запись копии в ветку не прошла — git status: снят"]);
-    expect(existsSync(lockOf(a.dir))).toBe(false);
-    rmSync(hook);
-    // после запуска копия пишет
-    const st = await machine("laptop", { home: old.home, holders: old.holders });
-    const cs = a.cs;
-    writeFileSync(join(a.dir, "site", "memory", "more.md"), record("more", ["ui"], "Ещё запись."));
-    await st.turn(cs, [called("toolu_next", "Bash", { command: "echo" }), callEnd(), result("toolu_next")]);
-    await until(() => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === "write" && (l as Record<string, unknown>).state === "sent").length === 2, "следующая запись ушла");
-    expect(inBranch("site/memory/more.md")).toContain("Ещё запись.");
   });
 
-  it("замок от прежнего процесса git: отказ называет замок словами git и приходит автору один раз, копия несведённой не помечена; замок убран — запись проходит", async () => {
+  // что с убранным замком запись проходит, проверяет пакет git
+  it("замок от прежнего процесса git: отказ называет замок словами git и приходит автору один раз, копия несведённой не помечена", async () => {
     const st = await machine();
     const a = await open(st, "a");
     // замок индекса копии, каким его оставляет git, оборванный выходом Host по сроку
-    const lock = lockOf(a.dir);
-    writeFileSync(lock, "");
+    writeFileSync(resolve(a.dir, sh(a.dir, ["rev-parse", "--git-path", "index.lock"])), "");
     const locked = () => st.journal().filter((l) => l.msg === "memory" && l.callsign === a.cs && (l as Record<string, unknown>).word === "locked");
     await a.turn("запиши стенд");
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
@@ -486,21 +427,12 @@ describe("гонка правок и остановка", () => {
     expect(a.letters()[0]).toMatch(/git не взял замок .*index\.lock/);
     expect(a.letters()[0]).toContain("Это не несведённые правки");
     // получение правок ветки встаёт на том же замке: причина та же словами git, автору второй раз не пишется
-    writeFileSync(join(seed, "site", "memory", "base.md"), record("base", ["ui"], "База на машине db1."));
-    sh(seed, "add", "-A");
-    sh(seed, "commit", "-q", "-m", "чужая правка");
-    sh(seed, "push", "-q", "origin", "HEAD:main");
+    commit(["seed", "чужая правка", { "site/memory/base.md": record("base", ["ui"], "База на машине db1.") }]);
     st.link.deliver({ type: "changed", what: `memory/${REPO}` });
     await until(() => locked().length === 2, "отказ получения с замком — в журнале");
     expect(String(locked()[1]!.why)).toMatch(/правки ветки не получены — git merge: [\s\S]*index\.lock': File exists/);
     expect(a.letters()).toHaveLength(1);
     expect(st.journal().filter((l) => l.msg === "memory" && (l as Record<string, unknown>).word === "stuck")).toHaveLength(0);
     expect(a.told("write", { state: "conflict" })).toHaveLength(0);
-    // замок убран — следующая запись уносит правку в ветку поверх чужой
-    rmSync(lock);
-    a.edit("site/memory/more.md", record("more", ["ui"], "Ещё запись."));
-    await written(a, "sent");
-    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
-    expect(inBranch("site/memory/base.md")).toContain("База на машине db1.");
   });
 });
