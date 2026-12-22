@@ -14,7 +14,9 @@ test("настоящий vitest снят посреди файла: назван
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sb2-steps-")));
   const steps = path.join(dir, "steps.jsonl");
   fs.writeFileSync(path.join(dir, "quick.test.mjs"), `it("быстрый", () => {});`);
-  fs.writeFileSync(path.join(dir, "stuck.test.mjs"), `it("прошёл", () => {});\nit("висит", () => new Promise(() => {}), 0);`);
+  // события теста vitest 4.1.12 копит на 100 мс, и таймер, сработавший ровно в срок, пачку не отдаёт и заново не ставится: последние события
+  // висящего файла не дошли бы никогда. Сосед кончается позже этого срока — его событие отдаёт всю пачку
+  fs.writeFileSync(path.join(dir, "stuck.test.mjs"), `it.concurrent("висит", () => new Promise(() => {}), 0);\nit.concurrent("прошёл", () => new Promise((r) => setTimeout(r, 300)));`);
   // рабочих процессов два при любом числе ядер: в одном висящий файл встал бы первым, и быстрый не начался бы никогда
   const child = spawn(process.execPath, [path.join(here, "../../node_modules/vitest/vitest.mjs"), "run", "--globals", "--maxWorkers=2", "--root", dir, `--reporter=${path.join(here, "unfinished.mjs")}`], { cwd: dir, stdio: "ignore", env: { ...process.env, SB2_TESTS_STEPS: steps } });
   const read = () => (fs.existsSync(steps) ? fs.readFileSync(steps, "utf8") : "");
@@ -24,8 +26,8 @@ test("настоящий vitest снят посреди файла: назван
     if (child.exitCode === null && child.signalCode === null) (child.kill("SIGKILL"), t.diagnostic(`отчёт: ${read() || "пуст"}`));
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  // сигнал — сам отчёт: висящий тест начат, быстрый файл кончен
-  const ready = new Promise((r) => { const tick = setInterval(() => /"ev":"case".*"висит"/.test(read()) && /"ev":"end","file":"quick/.test(read()) && (clearInterval(tick), r()), 20); void gone.then(() => (clearInterval(tick), r())); });
+  // сигнал — сам отчёт: висящий тест начат, сосед и быстрый файл кончены
+  const ready = new Promise((r) => { const tick = setInterval(() => /"ev":"case".*"висит"/.test(read()) && /"ev":"done".*"прошёл"/.test(read()) && /"ev":"end","file":"quick/.test(read()) && (clearInterval(tick), r()), 20); void gone.then(() => (clearInterval(tick), r())); });
   await ready;
   child.kill("SIGKILL");
   await gone;
