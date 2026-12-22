@@ -10,6 +10,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
 // инструментов у живого процесса. Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -771,6 +772,13 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      async drop(id) {
+        const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
+        // субагент agy — отдельный разговор: родитель держит по файлу с его номером
+        for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
+        for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
+        await rm(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };

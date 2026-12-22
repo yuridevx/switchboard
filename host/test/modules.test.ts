@@ -94,8 +94,8 @@ describe("points", () => {
     for (const b of blocks.values()) expect(b.toString("utf8").endsWith("\n")).toBe(true);
   });
 
-  // чьё: слово пользователя 6 дек. «переписка хранилась всегда» — запись разговора на диске Host не удаляет: ни после отказа открытия, ни с убранной сессией
-  it("эталон «копия из точки без хода» · открытие отказало — положенная запись разговора на месте; копия открыта и убрана до первого хода — запись на месте", async () => {
+  // чьё: код — отказ открытия положенную память не трогает; с убранной копией её память уходит проходом уборки (gone.test.ts, «копия»)
+  it("эталон «копия из точки без хода» · открытие отказало — положенная запись разговора на месте; копия открыта — запись на месте", async () => {
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
     const hash = (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
     const blocks = await server(() => ({ body: gzipSync(Buffer.from(text)) }));
@@ -111,8 +111,6 @@ describe("points", () => {
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "site" }, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "name_taken" });
     expect(existsSync(placed)).toBe(true);
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } })).toMatchObject({ ok: true });
-    expect(existsSync(placed)).toBe(true);
-    expect(await st.request("session.remove", { to: "docs-copy@laptop" })).toMatchObject({ ok: true });
     expect(existsSync(placed)).toBe(true);
   });
 
