@@ -2,7 +2,7 @@
 import { obsSeries, type HostMetrics } from "@sb/protocol";
 import { AreaChart, BarChart, LineChart } from "@mantine/charts";
 import { SegmentedControl, Text } from "@mantine/core";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Failed, STATE_WORD, useSpanCall, useWide } from "../common.tsx";
 import { day, duration, hhmm } from "./time.ts";
 
@@ -86,8 +86,10 @@ export function HostNow({ machine }: { machine: string }) {
 
 const COLORS = { p50: "#5f7a71", p95: "#c77700", busy: "#2f6fde", waiting: "#c77700", idle: "#2e8b62", other: "#8a9692", crashes: "#c5352b", resumes: "#5f7a71", failed: "#8a6fd1" };
 
-/** Ряды машины за период: время ответа провайдера, сессии по состояниям, сбои процессов и отказы провайдера. */
-export function HostSeries({ machine, period: given }: { machine: string; /** период задан снаружи — своего переключателя нет */ period?: string }) {
+/** Ряды машины за период: время ответа провайдера, сессии по состояниям, сбои процессов и отказы провайдера.
+ *  memo: график после каждой отрисовки пишет своё состояние. Экран машины рисуется с каждым кадром картины, и пачка кадров с такими записями
+ *  подряд — для React бесконечный цикл (ошибка 185), хотя ряды от картины не зависят. */
+export const HostSeries = memo(function HostSeries({ machine, period: given }: { machine: string; /** период задан снаружи — своего переключателя нет */ period?: string }) {
   const wide = useWide();
   const [own, setPeriod] = useState("24h");
   const period = given ?? own;
@@ -119,4 +121,4 @@ export function HostSeries({ machine, period: given }: { machine: string; /** п
       )}
     </div>
   );
-}
+});
