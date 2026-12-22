@@ -3,7 +3,7 @@
 // значками в шапке структуры, «Ждёт слова» — разбор карточками (его эталоны — docs.deck.test.tsx), слово человека применяется
 // сразу и сообщением сессии не уходит, окна изменений над чатом нет, журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
-import { docBook, docGet, workDictionary, factoryGet, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
+import { docBook, docGet, workDictionary, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -413,21 +413,20 @@ describe("эталоны «Скилы из документов» — экран
 describe("словарь проекта — общим запросом работы проекта", () => {
   /** Строки структуры: места — именами, документы — заголовками. */
   const tree = () => all('nav[aria-label="Структура"] .tname, nav[aria-label="Структура"] .tfile').map((x) => (x.textContent ?? "").trim());
-  it("проект под мастерской: места и виды — из её словаря, определение фабрики экран не спрашивает", async () => {
-    // чьё: слово владельца — дом словаря проекта — определение системы, которая его ведёт
+  it("места и виды — из словаря мастерской проекта", async () => {
+    // чьё: слово владельца — дом словаря проекта — его определение
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/arena/at/move");
     await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "Бой", "Движение", "Правила: Движение", "Двери арены"]));
     expect(called(spy, workDictionary)).toEqual([{ project: "arena" }]);
-    expect(called(spy, factoryGet)).toEqual([]);
     // вид документа назван словом словаря мастерской
     expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
   });
 
   it("проект без словаря: записи видны — место под своим путём, вид своим именем; экран не пуст", async () => {
-    // чьё: слово владельца — определение у ведущей системы не применено: словарь пуст, отказа нет
+    // чьё: слово владельца — определение не применено: словарь пуст, отказа нет
     const call = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ system: "factory", kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
     await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
     expect(all(".vkind").map((x) => x.textContent)).toContain("rules");

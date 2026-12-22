@@ -1,12 +1,10 @@
-// Эталоны «Работы проекта» у проекта-мастерской: события служб и словарь документов (тикет pmx6r0757-806). чьё: дизайн «Мастерская вместо фабрики» («Адресного тикета нет. То, что
+// Эталоны «Работы проекта» у проекта-мастерской: события служб и словарь документов (тикет pmx6r0757-806). чьё: дизайн мастерской («Адресного тикета нет. То, что
 // службы слали тикетом на позывной, идёт сообщением сессии; не должно потеряться — пост по ключу на доску»), тикет pmx6r0757-794.
 import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, MEMORY_WRITERS } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
-import { appliedShop, board, DEF as BASE, FILE, repoFleet, ROLE, session, ticket, wakes } from "../../test/workshop.ts";
+import { appliedShop, board, DEF as BASE, FILE, repoFleet, ROLE, session, storedDef, ticket, wakes } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
-import { records } from "../records.ts";
-import * as workshop from "./workshop/contract.ts";
 
 const CS = "design@laptop";
 const KINDS = [{ name: "design", title: "Дизайны", one: "дизайн" }];
@@ -98,6 +96,19 @@ describe("мастерская: комментарии к сайту", () => {
     expect(no.why).toContain("доска событий служб в определении мастерской проекта site не названа: events");
     expect(await (await page(s, lone, "/_sb/db", { sql: "SELECT ticket FROM sb_comments", params: [] })).json()).toEqual({ rows: [{ ticket: null }] });
   });
+
+  // чьё: слово владельца 22 дек. («Удалить»): тикета на позывной больше нет — у проекта без мастерской просьбу службы несёт сообщение
+  it("мастерской у проекта нет: комментарии — сообщением автору сайта; автор не принял — отказ no_author, строки остаются", async () => {
+    const s = await bare();
+    s.state.sessions = [session(CS, 2)];
+    const url = await site(s);
+    await comment(s, url, "Шаг 3 раньше шага 2.");
+    s.state.answer = (f) => (f.id ? ok(f.id, f.type === "message" ? { uuid: "m-1" } : { got: f.type }) : null);
+    expect(await submit(s, url)).toEqual({ ticket: "m-1", comments: 1 });
+    deaf(s);
+    await comment(s, url, "Нет эталона.");
+    expect(await submit(s, url)).toMatchObject({ error: "no_author", why: expect.stringContaining("определение мастерской не применено") });
+  });
 });
 
 describe("мастерская: события документов", () => {
@@ -144,7 +155,7 @@ describe("мастерская: доска событий в определен�
   });
 });
 
-describe("словарь документов проекта — у системы, которая его ведёт", () => {
+describe("словарь документов проекта — из определения мастерской", () => {
   const dictionary = (s: Stand) => s.ask("work.dictionary", { project: "site" });
   const put = async (s: Stand, doc: string, html: string) => {
     const f = await store(s.env, s.fleet, `${doc}.html`, new TextEncoder().encode(html));
@@ -157,18 +168,18 @@ describe("словарь документов проекта — у систем
     expect(await put(s, "rules", PLAN.replace('content="design"', 'content="rules"'))).toMatchObject({ ok: false, error: "bad_page", why: expect.stringContaining("вида rules в определении проекта нет: есть design") });
   });
 
-  it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской и system", async () => {
+  it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской", async () => {
     const s = await shop();
-    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS, writers: MEMORY_WRITERS });
+    expect(result(await dictionary(s))).toEqual({ kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS, writers: MEMORY_WRITERS });
   });
 
   it("определение не применено: словарь пуст, отказа нет", async () => {
     const s = await bare();
-    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
+    expect(result(await dictionary(s))).toEqual({ kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
   });
 });
 
-// чьё: дизайн «Мастерская вместо фабрики» («вебхук — событие снаружи или от служб флота: игра, сборка, запись документа»; «Проверка — тоже
+// чьё: дизайн мастерской («вебхук — событие снаружи или от служб флота: игра, сборка, запись документа»; «Проверка — тоже
 // роль: читает сделанное не автором и пишет замечания строками в тот же тикет. Своего механизма возвратов и голосов у неё нет»), тикет pmx6r0757-832.
 describe("мастерская: запись документа и выкладка сайта будят роль, назвавшую событие в будильниках", () => {
   const CHECKER = { ...ROLE, title: "Проверяющий", duties: "Читает положенное не автором и пишет замечания автору", boards: [] };
@@ -224,11 +235,11 @@ describe("мастерская: запись документа и выклад�
   /** Сохранённое определение — прежней формы: событие работы автора его не прочтёт. */
   const stale = (s: Stand, work: unknown[]) => {
     const { at: _at, ...role } = CHECKER;
-    return records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...def(work), roles: { lead: ROLE, checker: { ...role, wake: { work } } } }));
+    return storedDef(s, { ...def(work), roles: { lead: ROLE, checker: { ...role, wake: { work } } } });
   };
   /** Строки warn журнала служб о событии работы автора за вызов. */
   const warned = async (run: () => Promise<unknown>) => {
-    const lines: { msg: string; project?: string; when?: string; key?: string; by?: string; why?: string }[] = [];
+    const lines: { msg: string; project?: string; when?: string; text?: string; by?: string; why?: string }[] = [];
     const spy = vi.spyOn(console, "warn").mockImplementation((...x: unknown[]) => void lines.push(JSON.parse(String(x[0]))));
     await run();
     spy.mockRestore();
@@ -239,12 +250,15 @@ describe("мастерская: запись документа и выклад�
     const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
     const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(PLAN));
     // словарь документов читает то же определение: запись доходит до события, событие — нет
-    const worked = vi.spyOn(workshop, "worked").mockRejectedValue(new Error("платформа не назвала сессии"));
+    // первым картину читает запись — чья это сессия; второе чтение — уже событие
+    const names = s.platform.sessions.bind(s.platform);
+    let asked = 0;
+    s.platform.sessions = async (fleet) => { if (asked++) throw new Error("платформа не назвала сессии"); return names(fleet); };
     let reply: Reply | undefined;
     const lines = await warned(async () => void (reply = await s.ask("doc.store", { callsign: CS, doc: "plan", hash: f.hash, size: f.size, why: "версия" }, "klaptop")));
-    worked.mockRestore();
+    s.platform.sessions = names;
     expect(reply).toMatchObject({ ok: true, result: { rev: 1, notes: expect.any(Array) } });
-    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", key: "plan", by: CS, why: expect.stringContaining("платформа не назвала сессии") })]);
+    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", text: expect.stringContaining("Документ plan"), by: CS, why: expect.stringContaining("платформа не назвала сессии") })]);
     expect(wakes(s)).toEqual([]);
     expect((await put(s, PLAN.replace("</section>", "<p>Ещё строка.</p></section>"))).rev).toBe(2);
   });
@@ -255,7 +269,7 @@ describe("мастерская: запись документа и выклад�
     let reply: Reply | undefined;
     const lines = await warned(async () => void (reply = await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES }, "klaptop")));
     expect(reply).toMatchObject({ ok: true, result: { url: expect.stringContaining("https://") } });
-    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "site", key: "inbox", by: CS, why: expect.stringContaining("workshop_apply") })]);
+    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "site", text: expect.stringContaining("Сайт inbox"), by: CS, why: expect.stringContaining("workshop_apply") })]);
     expect(wakes(s)).toEqual([]);
     expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
     s.seen.delivered.length = 0;
@@ -263,7 +277,7 @@ describe("мастерская: запись документа и выклад�
     expect(wakes(s)).toHaveLength(1);
   });
 
-  // чьё: факт 22 дек. 2026 — после переезда памяти sbdev в git роль с будильником на запись не проснулась ни разу: служба памяти звала фабрику
+  // чьё: факт 22 дек. 2026 — после переезда памяти sbdev в git роль с будильником на запись не проснулась ни разу: событие служб памяти до мастерской не доходило
   it("память в git: сигнал о коммите с записью, чья секция ждёт слова, и с сайтом — роли по побудке вида doc и site с именем и автором; запись без ждущей секции не будит", async () => {
     const s = await shop(def([{ when: "doc", asks: true }, { when: "site" }]), SESSIONS);
     s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/site" }));

@@ -13,8 +13,8 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
   const out: FeedEvent[] = [];
   let k = 0;
   const put = (before: number) => {
-    for (; k < troubles.length && troubles[k]!.after < before; k++) {
-      const { after: _after, ...t } = troubles[k]!;
+    for (; k < troubles.length && troubles[k].after < before; k++) {
+      const { after: _after, ...t } = troubles[k];
       out.push({ t: "trouble", ...t });
     }
   };
@@ -79,7 +79,7 @@ export function sourceOf(first: TalkRecord | undefined): { talk: string; before?
 }
 /** Отрезок прошлого: записи одного разговора-источника. */
 type Past = { talk: string; events: FeedEvent[] };
-const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e as Event) && isRecord(e as FeedEvent));
+const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e) && isRecord(e));
 
 let localSeq = 0;
 const HISTORY = 80;
@@ -237,7 +237,7 @@ export function useTalk(callsign: string): Talk {
       if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
       else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
       else change((l) => [...page, ...l]);
-      jump.current = r.cut ? null : sourceOf(firstRecord(to || top ? behindRef.current[0]!.events : list.current));
+      jump.current = r.cut ? null : sourceOf(firstRecord(to || top ? behindRef.current[0].events : list.current));
       setMore(r.cut || !!jump.current);
       done("idle");
     }, (e) => done({ failed: sayError(e) }));

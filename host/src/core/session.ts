@@ -87,7 +87,10 @@ const RANK: Record<After["op"], number> = { restart: 1, move: 2, remove: 3 };
 const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
 
 /** Обещание, чей отказ вызывающий может не ждать: ошибка уже в журнале или идёт своей веткой. */
-export const quiet = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
+export function quiet<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {});
+  return p;
+}
 
 /** Сессия открыта, а её процесс до готовности не дошёл: сессия есть в списке и поднимается сама (один повтор) — отказ называет её. */
 export class OpenFailed extends Refusal {
@@ -258,7 +261,7 @@ export class Session {
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
-        act: async (method, when) => void (await self.act(method, [when])),
+        compact: async () => void (await self.act("compact", [])),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start(m.name)),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
@@ -562,7 +565,7 @@ export class Session {
       this.judge(run);
       run.open();
       this.rising?.ok();
-      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle");
+      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
       // «занята → свободна»: по нему пишутся время ответа, непрочитанное и итог родителю; ответила ли модель, шаги уже сказали
       if (run.joined && this.state === "starting" && !isBusy(next)) {
@@ -693,8 +696,7 @@ export class Session {
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
     if (!past.text) return "spawn";
-    this.rec.sessionId = randomUUID();
-    this.rec.upto = undefined;
+    this.turnTo(randomUUID());
     this.remember(past.text);
     // разговор флота тот же: в нём отметка «открыт историей»
     this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...(past.harness && past.harness !== this.harness ? { was: past.harness } : {}), by: this.cause.by ?? this.callsign });
@@ -726,7 +728,7 @@ export class Session {
     // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
     const known = async (parts: Parts): Promise<void> => {
       if (kind === "attach" || parts.conflicts.length || this.building !== n) return;
-      await this.k.snapshot().catch((e: Error & { why?: string }) => Promise.reject(new Error(`посредник не принял сессию: ${e.why ?? e.message}`)));
+      await this.k.snapshot().catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
     };
     // способ раньше частей: перевод разговора с другого харнеса меняет номер разговора, а части запуска его читают
     const talk = this.rec.sessionId;
@@ -1136,15 +1138,20 @@ export class Session {
     run.held?.ack(x.seq);
   }
 
+  /** Сессия ведёт другой разговор харнеса. Прежний остаётся на диске до её удаления. Источник копии и место обрезки к новому не относятся:
+   *  запуск до первого хода начнёт его пустым, а не копией снова. */
+  turnTo(id: string): void {
+    this.rec.old = [...(this.rec.old ?? []), { id: this.rec.sessionId, key: this.rec.spec.key }];
+    this.rec.sessionId = id;
+    this.rec.fork = undefined;
+    this.rec.upto = undefined;
+  }
+
   private apply(run: Run, step: Step): void {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
-      this.rec.sessionId = step.conversation;
-      this.rec.upto = undefined;
-      // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
-      this.rec.fork = undefined;
+      this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
-      // прежний разговор харнеса остаётся на диске: записи разговоров не удаляются
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего

@@ -59,8 +59,8 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     expect(await proc.hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).toEqual([{}]);
     expect(a.seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
     // инструмент без общего рода — вход как у харнеса
-    await proc.hook("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done" } });
-    expect(a.seen.at(-1)).toEqual(["before", { tool: "mcp__fleet__ticket_set", kind: "other", input: { ticket: "site-5", verdict: "done" } }]);
+    await proc.hook("PreToolUse", { tool_name: "mcp__fleet__board_do", tool_input: { do: "take", ticket: "site-w5" } });
+    expect(a.seen.at(-1)).toEqual(["before", { tool: "mcp__fleet__board_do", kind: "other", input: { do: "take", ticket: "site-w5" } }]);
   });
 
   // чьё: слово пользователя 2 дек. и эталон 25
@@ -74,20 +74,16 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     expect(a.seen.at(-1)).toEqual(["after", null]);
   });
 
-  // чьё: слово пользователя 2 дек. и эталон 25; вход точки — как его сейчас читает модуль фабрики у хука остановки (чьё: код)
-  it("конец хода: модулю — возвращали ли ход, последние слова и живы ли фон или побудка; слова возврата — блокировкой остановки с причиной", async () => {
-    const a = probe("probe", { end: "тикет не сдан" });
+  // чьё: слово пользователя 2 дек. и эталон 25
+  it("конец хода: слова возврата — блокировкой остановки с причиной", async () => {
+    const a = probe("probe", { end: "сессия не убрана" });
     st = await stand({ modules: [a.module] });
     const { proc } = await st.open("site");
-    expect(await proc.hook("Stop", { stop_hook_active: false, last_assistant_message: "смотрю срезы", background_tasks: [], session_crons: [] })).toEqual([{ decision: "block", reason: "тикет не сдан" }]);
-    expect(a.seen).toEqual([["end", { again: false, last: "смотрю срезы", pending: false }]]);
-    await proc.hook("Stop", { stop_hook_active: true, background_tasks: [{ id: "b1" }] });
-    expect(a.seen.at(-1)).toEqual(["end", { again: true, pending: true }]);
-    await proc.hook("Stop", { stop_hook_active: false, session_crons: [{ id: "c1" }] });
-    expect(a.seen.at(-1)).toEqual(["end", { again: false, pending: true }]);
+    expect(await proc.hook("Stop", { stop_hook_active: false, last_assistant_message: "смотрю срезы" })).toEqual([{ decision: "block", reason: "сессия не убрана" }]);
+    expect(a.seen).toEqual([["end"]]);
   });
 
-  // чьё: код — нынешнее поведение модуля фабрики: слов возврата нет — ход кончается, блокировки нет
+  // чьё: код — слов возврата нет — ход кончается, блокировки нет
   it("конец хода без слов возврата: ход кончается", async () => {
     const a = probe("probe", { end: undefined });
     st = await stand({ modules: [a.module] });

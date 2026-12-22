@@ -108,11 +108,11 @@ export function useMyPrefs() {
   const qc = useQueryClient();
   const q = useCall(prefsGet, {});
   const save = async (name: string, value: unknown) => {
-    qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
+    qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...old?.values, [name]: value } }));
     // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
     if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
-  return { values: (q.data?.values ?? {}) as Record<string, unknown>, save };
+  return { values: (q.data?.values ?? {}), save };
 }
 
 /** Отказы, чья причина уже стоит на экране блоком: полоса отказов чтения наверху их не повторяет. */

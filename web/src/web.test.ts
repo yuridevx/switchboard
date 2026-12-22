@@ -35,15 +35,19 @@ describe("свёртка разговора", () => {
     const v = feed(
       peer("lead@laptop", "Найди вызовы", T, "task"),
       peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
-      peer(".factory", "Диск занят на 91%", T, "ticket", { ticket: "site-9", on: "disk", key: "c:" }),
-      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7" }),
+      peer(".workshop", "— новый на доске", T, "wake"),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
     expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
-    // тикет, заведённый событием правила входа: в шапке — номер и имя правила
-    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-9 · disk" });
-    // тикет от службы «Фабрика»: номер — в шапке карточки
-    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7", text: "Проверь срезы" });
+    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".workshop", kind: "wake", text: "— новый на доске" });
+  });
+  // чьё: приёмка удаления фабрики 22 дек. — в истории остались входящие вида ticket с полями ticket, on, key
+  it("прежняя запись вида ticket — обычное входящее от службы: текст цел, соседние строки на месте", () => {
+    const v = feed({ kind: "in", id: "old-1", from: ".factory", text: "Тикет site-7: место кончается", at: T, tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } } as never, peer("lead@laptop", "Найди вызовы", T, "task"));
+    expect(v.rows).toHaveLength(2);
+    expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".factory", text: "Тикет site-7: место кончается" });
+    expect(v.rows[0]).not.toHaveProperty("ref");
+    expect(v.rows[1]).toMatchObject({ kind: "task", text: "Найди вызовы" });
   });
   // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
   it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {

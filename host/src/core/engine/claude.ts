@@ -7,7 +7,7 @@ import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionStat
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
+import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
@@ -27,7 +27,7 @@ const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSess
 /** Сообщение памяти Claude: что из него нужно месту отката. */
 type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
 /** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
-const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
+const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
 const textOf = (m: Said): string => {
   const c = m.message?.content;
   return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
@@ -165,7 +165,6 @@ function translator(sent: (id: string) => boolean, now: () => number, denied: (i
 const SLOTS = 7;
 /** Что Claude Code говорит хукам о вызове инструмента и о конце хода. */
 type ToolHook = { tool_name?: unknown; tool_input?: unknown };
-type StopHook = { stop_hook_active?: boolean; last_assistant_message?: string; background_tasks?: unknown[]; session_crons?: unknown[] };
 
 /** Вызов инструмента из входа хука — род и общие поля, как в записи разговора: таблица родов одна, у переводчика. */
 const callOf = (h: ToolHook): ToolCall => {
@@ -210,8 +209,8 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     return why ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } } : {};
   };
   const after = (event: string, call: (h: ToolHook) => ToolCall | null) => [{ ...limit("after"), hooks: [async (h: ToolHook) => added(event, ((await p.after!(call(h))) ?? []).join("\n\n"))] }];
-  const end = async (h: StopHook) => {
-    const words = await p.end!({ again: !!h.stop_hook_active, ...(h.last_assistant_message ? { last: h.last_assistant_message } : {}), pending: !!(h.background_tasks?.length || h.session_crons?.length) });
+  const end = async () => {
+    const words = await p.end!();
     return words ? { decision: "block", reason: words } : {};
   };
   return {
@@ -523,7 +522,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: memoryPlace },
+    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));

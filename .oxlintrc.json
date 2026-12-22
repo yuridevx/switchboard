@@ -1,0 +1,35 @@
+{
+  // Линтер кода: npm run lint; в CI — работа «tools». Правила включены поимённо, у каждого — что оно ловит; находка — ошибка, предупреждений нет.
+  // Правило, которое ничего не ловит или спорит с верным кодом, снимается. Форматирование линтер не трогает.
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn"],
+  "categories": { "correctness": "off" },
+  "ignorePatterns": [
+    "docs/**",
+    // тесты, стенды, моки и обвязка живых проверок
+    "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "*/src/mock/**", "web/shots/**",
+    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**",
+    // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
+    "services/src/via-proxy.ts"
+  ],
+  "rules": {
+    // приведение типа, которое ничего не меняет: за ним не видно, где тип и правда чужой
+    "typescript/no-unnecessary-type-assertion": "error",
+    // имя без читателя; для .mjs это единственная такая проверка — компилятор их не видит. Поле, снятое разбором объекта, — не находка
+    "eslint/no-unused-vars": ["error", { "args": "none", "ignoreRestSiblings": true }],
+    // обещание, чей отказ никто не ждёт: в Node он роняет процесс. quiet ловит отказ сам, переход страницы обещанием не ждут
+    "typescript/no-floating-promises": ["error", { "allowForKnownSafeCalls": [{ "from": "package", "package": "react-router", "name": "NavigateFunction" }, { "from": "file", "name": "quiet" }] }],
+    // Promise.reject внутри обещания — то же, что throw
+    "unicorn/no-useless-promise-resolve-reject": "error",
+    // `...(x ?? {})`: развёртка undefined и так пустая
+    "unicorn/no-useless-fallback-in-spread": "error",
+    // лишняя косая черта в строке и регулярном выражении
+    "eslint/no-useless-escape": "error",
+    // вызов, который библиотека обещает убрать
+    "typescript/no-deprecated": "error",
+    // аргумент типа, равный умолчанию
+    "typescript/no-unnecessary-type-arguments": "error",
+    // новый вид в union без своей ветки: default его молча проглотит
+    "typescript/switch-exhaustiveness-check": "error"
+  }
+}

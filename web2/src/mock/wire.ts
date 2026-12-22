@@ -45,7 +45,7 @@ export function mockWire(): Transport {
     h.seats.forEach((x, i) => {
       const c = seat(h, x.name, x.title, i, {
         ...(x.busy ? { state: "busy" as const } : {}), ...(x.off ? { state: "stopped" as const } : {}), ...(x.fail ? { state: "failed" as const, error: x.fail } : {}),
-        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}),
+        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}),
         ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, ...x.ask } as Ask } : {}),
       });
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };
@@ -113,7 +113,7 @@ export function mockWire(): Transport {
   /* ===== Запросы ===== */
   type In = Record<string, any>;
   const refuse = (error: string): never => { throw { error }; };
-  const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, pace: Math.max(0, 1 - (left * HOUR * 1.0) / W) });
+  const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, ...(name === "seven_day_overage_included" || name === "five_hour" ? {} : { pace: Math.max(0, 1 - (left * HOUR) / W) }) });
   const accounts: Account[] = [
     { name: "claude/anya@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
     { name: "claude/night@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
@@ -162,7 +162,9 @@ export function mockWire(): Transport {
     "session.update": (f) => (patch(f.to, { spec: Object.fromEntries(Object.entries({ ...sessions.get(f.to)!.spec, ...f.patch }).filter(([, v]) => v !== null)) as SessionRow["spec"] }), { now: Object.keys(f.patch), later: [] }),
     "session.rewind": (f) => {
       const t = talk(f.to), i = t.records.findIndex((r) => r.kind === "in" && r.id === f.upto), was = t.records[i] as InRecord;
-      const gone = t.records.length - i;
+      const gone = t.records.slice(i).filter((r) => r.kind === "end").length, codex = sessions.get(f.to)!.spec.key === "chatgpt";
+      if (f.files && codex) throw { error: "not_supported", why: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет" };
+      if (f.dry) return { gone, text: was.text, ...(f.files ? { files: ["src/order/quick.tsx", "src/order/card.tsx"], plus: 41, minus: 6 } : {}) };
       say(f.to, { kind: "mark", what: "open", harness: "claude", way: "own", upto: was.seq - 1 });
       return { gone, text: was.text };
     },

@@ -31,6 +31,6 @@ export function worker(kv: Record<string, string>, windows: Array<{ url: string 
   // предел воркера идёт по часам теста
   const signals = { timeout: (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("предел вышел", "TimeoutError")), ms); return c.signal; } };
   new Function("self", "indexedDB", "fetch", "AbortSignal", fs.readFileSync(path.resolve(process.cwd(), "public/sw.js"), "utf8"))(self, idb, fetch, signals);
-  const fire = async (t: string, e: any) => { let p: Promise<unknown> | undefined; on[t]!({ ...e, waitUntil: (x: Promise<unknown>) => (p = x) }); await p; };
+  const fire = async (t: string, e: any) => { let p: Promise<unknown> | undefined; on[t]({ ...e, waitUntil: (x: Promise<unknown>) => (p = x) }); await p; };
   return { shown, calls, fire, kv, setReply: (r: any) => (reply = r), hang: () => void (hung = true) };
 }

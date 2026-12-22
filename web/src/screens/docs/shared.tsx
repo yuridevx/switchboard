@@ -79,7 +79,7 @@ export function DocRow({ doc, cls = "", open, mark, sub, thumb, fresh, attrs, ch
 export type Note = { id: number; page: string; label: string; text: string };
 export type DocsCtx = {
   project: string;
-  /** документы проекта и его места — места называет устав фабрики */
+  /** документы проекта и его места — места называет словарь проекта */
   rows: Row[]; places: PlaceDef[];
   /** у проекта есть папка в git (адрес — в записи проекта): экран читает и реестр памяти */
   git: boolean;
