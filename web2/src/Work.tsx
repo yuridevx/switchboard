@@ -7,7 +7,7 @@ import { lampOf, type Room, titleOf, useFleet } from "./fleet.ts";
 import { Digest } from "./Lists.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { type Jam, jamsOf, type Shop, type Ticket, useShop, waitingFor } from "./shop.ts";
-import { Ago, Field, LampDot, Prose } from "./ui.tsx";
+import { Ago, day, Field, LampDot, Prose } from "./ui.tsx";
 
 const PACE: Record<WsPace, string> = { ready: "можно брать", moves: "движется", stuck: "стоит", wait: "ждёт" };
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
@@ -90,8 +90,8 @@ function Piles({ boards, shop, room, named }: { boards: WsBoard[]; shop: Shop; r
     const mine = all.filter((t) => paces.includes(shop.pace(t)));
     const row = (t: Ticket) => <TicketRow key={t.id} t={t} shop={shop} room={room} named={named} />;
     // ждущие — по тому, чего ждут: причина одна строкой на всех, а не у каждого тикета
-    const why = [...Map.groupBy(mine, (t: Ticket) => t.waits?.[0] ?? "")].sort((a, b) => b[1].length - a[1].length);
-    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "wait" ? why.map(([key, list]) => <div key={key} className="why"><h3>{shop.word(key)}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
+    const why = [...Map.groupBy(mine, shop.wait)].sort((a, b) => b[1].length - a[1].length);
+    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "wait" ? why.map(([key, list]) => <div key={key} className="why"><h3>{key}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
   })}</div>;
 }
 function TicketRow({ t, shop, room, named }: { t: Ticket; shop: Shop; room: Room; named: boolean }) {
@@ -169,6 +169,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
         <Prose text={t.gist} />
         <p className="ready"><b>Готово, когда</b> {t.ready}</p>
         {t.pieces && <p><b>Куски</b> {PIECES.filter(([k]) => t.pieces![k]).map(([k, word]) => `${word} ${t.pieces![k]}`).join(" · ")}</p>}
+        {!t.outcome && t.term && <p><b>Срок</b> {day(t.term.at)}: {t.term.or}</p>}
         {!t.outcome && (own.waits?.length || behind.length > 0) && (
           <div className="chain">
             {own.waits?.map((w) => <Link key={w} to={shop.tickets.get(w)} word={shop.word(w)} side="ждёт" shop={shop} />)}

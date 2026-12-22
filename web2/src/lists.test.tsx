@@ -32,6 +32,11 @@ test("стоит — тикет взят, ничего не ждёт, а дер�
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
+test("тикет ждёт только срока — сессия среди ждущих: до какого часа и что будет сделано", async () => {
+  await show("term", [seat("busy", "busy"), seat("waits", "idle")], [ticket("замер", "waits", { term: { at: new Date(2026, 11, 22, 14, 30).getTime(), or: "снять замер суток" } })]);
+  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
+});
+
 test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {
   const runs = seat("runs", "idle");
   await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs"), ticket("стоящее", "idle")]);

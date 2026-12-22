@@ -302,8 +302,8 @@ describe("мастерская: доски и тикет", () => {
     Object.assign(s.env, CH);
     expect((await apply(s)).ok).toBe(true);
     const first = await post(s, "Сначала это");
-    const second = await post(s, "Потом это", { links: [first, "wait:date-25-dec"] });
-    await act(s, "coder@laptop", { do: "add", ticket: second, unlink: ["wait:date-25-dec"], line: "срок снят" });
+    const other = await post(s, "И это"), second = await post(s, "Потом это", { links: [first, other] });
+    await act(s, "coder@laptop", { do: "add", ticket: second, unlink: [other], line: "второе не нужно" });
     await act(s, null, { do: "close", ticket: first, outcome: "dropped", line: "не нужно" });
     const of = (id: string) => trail(s).filter((l) => l.ticket === id).map((l) => [l.kind, l.state, l.waits]);
     expect(of(first)).toEqual([["post", "free", undefined], ["close", "closed", undefined]]);
