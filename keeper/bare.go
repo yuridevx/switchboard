@@ -34,8 +34,9 @@ func (s bareService) Check(*bufio.Reader) error {
 // Register — службы нет: файлы на месте, запускает тот, кто ставил.
 func (bareService) Register(string) error { return nil }
 
-// Remove — договор службы: снятие без службы ОС сюда не приходит.
+// Remove, Clean — договор службы: снятие без службы ОС сюда не приходит.
 func (bareService) Remove() error { return nil }
+func (bareService) Clean() error  { return nil }
 
 // groupProbe — держатель сможет вести программы в группах ОС: пустая программа рождается в группе под group тем же путём, что у держателя,
 // и выходит. Прав нет — первая же часть машины не запустилась бы уже после приёма приглашения.
@@ -45,7 +46,7 @@ func groupProbe(group string) error {
 		return err
 	}
 	no := func(err error) error {
-		return fmt.Errorf("группы процессов ОС этому пользователю не отданы (%s): %w — контейнеру нужны запись в группы (docker run --security-opt writable-cgroups=true), вызов clone3 в профиле seccomp и папка группы во владении пользователя", group, err)
+		return fmt.Errorf("группы процессов ОС этому пользователю не отданы (%s): %w — контейнеру нужны запись в группы (docker run --security-opt writable-cgroups=true), открытый вызов clone3 (--security-opt seccomp=unconfined) и папка группы во владении пользователя", group, err)
 	}
 	t, err := hold.NewTree(group, "install", false)
 	if err != nil {
