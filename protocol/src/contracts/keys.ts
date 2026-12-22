@@ -23,9 +23,11 @@ export const ANTIGRAVITY = {
  *  openai — OpenAI Responses API по адресу base: запрос и поток переводит прокси машины; meta — тот же перевод с заголовками и поиском Meta;
  *  chatgpt — аккаунт ChatGPT: тот же перевод в бэкенд подписки, значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама;
  *  clickhouse — не провайдер модели: пароль пользователя базы, которую называет подключение мастерской (connections); машинам и сессиям не отдаётся. */
-export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "chatgpt", "clickhouse"] as const;
+export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "chatgpt", "clickhouse", "cloud"] as const;
 /** Вид ключа «пароль базы»: его значение читают только службы. */
 export const DATABASE = "clickhouse";
+/** Вид ключа «провайдер компьютеров»: им заказывает машины служба hire; машинам и сессиям он не отдаётся. */
+export const CLOUD = "cloud";
 export const Protocol = z.enum(PROTOCOLS);
 export type Protocol = z.infer<typeof Protocol>;
 /** Адрес провайдера с версией API: назван с ней — как есть, без неё — /v1. */
@@ -39,7 +41,7 @@ export const KINDS = [CLAUDE, CHATGPT, GEMINI] as const;
 export type AccountKind = (typeof KINDS)[number];
 export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
 /** Ключ провайдера модели: у него свой каталог моделей, и сессия зовёт его по имени. Не аккаунт и не пароль базы. */
-export const isProvider = (protocol?: string | null): boolean => !isAccount(protocol) && protocol !== DATABASE;
+export const isProvider = (protocol?: string | null): boolean => !isAccount(protocol) && protocol !== DATABASE && protocol !== CLOUD;
 /** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
  *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов.
  *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. */
@@ -254,7 +256,7 @@ export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
   // значение ключа и адрес прокси с паролем — секреты: в записи разговора о вызове инструмента их нет
   secret: ["value", "proxy"],
-  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит; cloud — ключ провайдера компьютеров для hire_set), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
   input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: byChannel(ChannelSet).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;

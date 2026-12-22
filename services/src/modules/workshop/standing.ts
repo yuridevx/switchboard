@@ -13,7 +13,7 @@ export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
  *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
 export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
-export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online">[]; now: number };
+export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online" | "kind">[]; now: number };
 
 /** Каких открытых тикетов ждёт каждый открытый. */
 function aheadOf(project: string, open: Pick<Open, "n" | "waits">[]): Map<number, number[]> {

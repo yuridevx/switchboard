@@ -379,6 +379,8 @@ describe("доставка", () => {
     const fleet = newFleet(), yuri = await boot(fleet);
     await pass(fleet, yuri, "@laptop");
     expect(await api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" })).toMatchObject({ ok: false, error: "offline" });
+    // кадр не ушёл — повторить его можно: отметки sent нет
+    expect(await api.deliver(fleet, { type: "message", id: "m-2", to: "site@laptop", text: "x" })).not.toHaveProperty("sent");
     expect(await api.deliver(fleet, { type: "plan.changed", to: ".keeper@laptop" })).toBeNull();
     expect(await api.deliver(fleet, { type: "message", id: "m-2", to: "~a@b.c" })).toMatchObject({ ok: false, error: "bad_input" });
   });
@@ -390,7 +392,7 @@ describe("доставка", () => {
     const waiting = api.deliver(fleet, { type: "message", id: "m-9", to: "site@laptop", text: "x" });
     await silent.next((f) => f.type === "message");
     silent.ws.close(1000, "bye");
-    expect(await waiting).toMatchObject({ ok: false, error: "offline" });
+    expect(await waiting).toMatchObject({ ok: false, error: "offline", sent: true });
   });
 
   it("соединение Host переживает усыпление объекта машины: доставка и ответ работают", async () => {

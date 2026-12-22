@@ -176,6 +176,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
   ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
   ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
+  // провайдер — двойник коробки: час компьютера он отматывает сам. Сессия спящего поднимается из снимка в R2 и истории флота
+  ["заказанный компьютер", "live-hire.mjs", [fleet, device], {}, "коробка", HEAVY, ["cloud", "r2", "clickhouse"]],
   // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
   // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят
   ...(foreign ? [["смена модели: чужой провайдер", "live-switch.mjs", [fleet, device, machine, "claude/claude-haiku-5-5", foreign], { SB2_OUTER: "1" }, "руками", HEAVY, ["claude"]]] : []),
