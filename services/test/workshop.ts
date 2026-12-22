@@ -2,6 +2,7 @@
 import { expect } from "vitest";
 import type { Frame, Reply, SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import type { Env, Outside } from "../src/env.ts";
+import { set as setTimer } from "../src/modules/clock/contract.ts";
 import { records } from "../src/records.ts";
 import { type Stand, stand } from "./stand.ts";
 
@@ -94,8 +95,14 @@ export async function alike(s: Stand, id: string, titles: string[]): Promise<str
 export const movedAt = (s: Stand, id: string, at: number) => shopDb(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
 /** Сохранённое определение проекта — эти слова как есть, мимо проверки: такой его оставила прежняя сборка. */
 export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
-/** Пауза, которую поставили посреди обхода часов. */
-export const pausedBy = (s: Stand, by: string) => shopDb(s).run("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING", Date.now(), by);
+/** Отложенный стук, поставленный прежней сборкой: вид и номер правила часов — те, под которыми он лежит. */
+export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });
 
 /** Внешний мир для срока часов на стенде. */
 export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+
+/** Подпись события, как её ставит GitHub: HMAC-SHA256 тела секретом приложения. */
+export async function signed(raw: string, secret = WEBHOOK_SECRET): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
