@@ -416,7 +416,7 @@ describe("план v2: точки сами", () => {
     await until(() => saved() === 3, "точка второго хода");
     expect(files().at(-1)![0]).toMatchObject({ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(line(1) + line(2)) });
     await until(() => st!.journal().filter((l) => l.msg === "point").length === 3, "строки журнала");
-    expect(st.journal().filter((l) => l.msg === "point").map((l) => l.waited)).toEqual([undefined, SAVE_MS, SAVE_MS]);
+    expect(st.journal().filter((l) => l.msg === "point").map((l) => l.waited)).toEqual([0, SAVE_MS, SAVE_MS]);
     expect(st.clock.pending()).not.toContain(SAVE_MS);
   });
 
@@ -434,6 +434,35 @@ describe("план v2: точки сами", () => {
     expect((await st.request("session.update", { to: CS, patch: { title: "Сайт" } }, "pult~yuri@example.com")).ok).toBe(true);
     await st.clock.due(SAVE_MS);
     await until(() => files().length === 3, "точка правки");
+  });
+
+  // чьё: вопрос выкладки, 22 дек. — после обновления снимка ждут все сессии машины разом, и в ту же минуту сверяют, что они живы
+  it("срок пришёл у многих сессий разом — снимки идут по одному; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
+    st = await stand({ modules: [points()] });
+    accept();
+    const names = ["a", "b", "c", "d"];
+    for (const n of names) {
+      await st.open(n);
+      await st.turn(`${n}@laptop`);
+    }
+    await until(() => st!.services.of("points.put").length === names.length, "точки при открытии");
+    const free: Array<() => void> = [], begun: string[] = [];
+    st.services.handlers["points.put"] = (f) => new Promise((r) => (begun.push(String(f.callsign)), free.push(() => r({ upload: {}, done: true }))));
+    await st.clock.due(SAVE_MS);
+    await until(() => begun.length === 1, "первый снимок");
+    const asked = st.request("points.save", { to: "d@laptop" });
+    await until(() => begun.length === 2, "снимок по просьбе");
+    expect(begun).toEqual(["a@laptop", "d@laptop"]);
+    free[1]!();
+    expect((await asked).ok).toBe(true);
+    free[0]!();
+    await until(() => begun.length === 3, "следующий снимок");
+    expect(begun[2]).toBe("b@laptop");
+    const down = st.kernel.shutdown("SIGTERM");
+    await until(() => st!.clock.pending().includes(30_000), "остановка ждёт снимок");
+    free[2]!();
+    await down;
+    expect(begun).toHaveLength(3);
   });
 
   // чьё: слово владельца 22 дек. — «хранить нужно только сессию, без файлов»; эталон 2 «Машин и мест»

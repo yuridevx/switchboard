@@ -50,7 +50,7 @@ await check(async (t) => {
     const last = (await source.records()).at(-1)!;
     const p = await t.wait("точка с местом конца хода", async () => ((await t.must("points.list", { talk: last.talk })).points as { point: string; seq: number }[]).find((x) => x.seq >= last.seq));
     const line = await t.wait("строка журнала о точке", async () => (await t.must("machine.journal", { to: "@" + source.machine, session: source.callsign, limit: 200 })).lines.find((l: { msg: string; point?: string }) => l.msg === "point" && l.point === p.point));
-    if (line.waited > 121_000) throw new Failed(`перемена ждала снимка ${line.waited} мс`);
+    if (line.waited > 130_000) throw new Failed(`перемена ждала снимка ${line.waited} мс`);
     return `точка ${p.point} — запись ${p.seq}; ждала ${line.waited} мс, снималась ${line.ms} мс`;
   });
   await t.step("точка сохранена", async () => {

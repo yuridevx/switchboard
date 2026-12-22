@@ -84,7 +84,9 @@ export function make(): Module {
   let host: HostApi;
   let down = false;
   /** сессии, которые изменились и ждут снимка: с какого часа и таймер */
-  const due = new Map<string, { at: number; timer: unknown }>();
+  const due = new Map<string, { at: number; timer?: unknown }>();
+  /** снимки, о которых не просили, идут по одному на машину: после выкладки их ждут все сессии разом */
+  let line = Promise.resolve();
   /** точки одной сессии идут по очереди */
   const queue = new Map<string, Promise<unknown>>();
   /** точка прервала ход и ждёт его конца */
@@ -93,13 +95,16 @@ export function make(): Module {
   /** сессии уже нет — её строки базы убраны, и новых не заводится */
   const setMark = (s: SessionApi, fn: (m: Mark | undefined) => Mark) => void (host.session(s.callsign)?.serial === s.serial && markOf(s).update(fn));
 
-  /** Сессия изменилась: снимок — не позже SAVE_MS от первой несохранённой перемены. */
-  function changed(s: SessionApi): void {
-    if (down || due.has(s.callsign)) return;
-    due.set(s.callsign, { at: host.clock.now(), timer: host.clock.setTimeout(() => {
-      const now = host.session(s.callsign);
-      if (now) auto(now);
-    }, SAVE_MS) });
+  /** Сессия изменилась: снимок — через ms от первой несохранённой перемены; пока он ждёт очереди машины, второй срок не ставится. */
+  function changed(s: SessionApi, ms = SAVE_MS): void {
+    const { callsign } = s;
+    if (down || due.has(callsign)) return;
+    const turn = () => void (line = line.then(() => {
+      const now = host.session(callsign);
+      return now && due.has(callsign) ? auto(now) : undefined;
+    }));
+    due.set(callsign, { at: host.clock.now(), ...(ms ? { timer: host.clock.setTimeout(turn, ms) } : {}) });
+    if (!ms) turn();
   }
   const calm = (callsign: string) => {
     host.clock.clearTimeout(due.get(callsign)?.timer);
@@ -211,9 +216,9 @@ export function make(): Module {
   }
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
-  function auto(s: SessionApi): void {
+  async function auto(s: SessionApi): Promise<void> {
     if (down || !own(s)) return calm(s.callsign);
-    void save(s).catch(() => {});
+    await save(s).catch(() => {});
   }
 
   /** Прошлое разговора из архива: откат на месте, копия или перенос — один путь: блоки → память харнеса → сессия. Файлы папки не трогаются.
@@ -346,8 +351,9 @@ export function make(): Module {
     on: {
       state(s, state) {
         if (!busy(s)) halting.get(s.callsign)?.();
-        // первая точка — при открытии; у остановленной — сразу: следом сессию могут убрать, и строк её в базе не будет
-        if (state === "stopped" || (!markOf(s).get()?.point && !queue.has(s.callsign))) auto(s);
+        // первая точка — при открытии; у остановленной — мимо очереди: следом сессию могут убрать, и строк её в базе не будет
+        if (state === "stopped") void auto(s);
+        else if (!markOf(s).get()?.point && !queue.has(s.callsign)) changed(s, 0);
       },
       // ход взял сообщение, ход кончился, разговор сжат, очищен или откачен
       record(s, r) {
