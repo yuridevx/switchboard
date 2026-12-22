@@ -410,6 +410,9 @@ await check(async (t) => {
     await act.turn(script(say("второе-" + tag)));
     const before = await remembered(act.callsign);
     const second = (await incoming(act)).at(-1);
+    // показ с файлами — запрос страницы: файлы харнес возвращает либо называет, почему нет; отката разговора это не касается
+    const shown = await t.must("session.rewind", { to: act.callsign, upto: second.id, files: true, dry: true });
+    if (!shown.files && !shown.nofiles) throw new Failed(`показ отката о файлах молчит: ${short(shown)}`);
     const r = await t.call("session.rewind", { to: act.callsign, upto: second.id });
     const no = unable(r);
     if (no) return `отказ с причиной: ${short(no, 160)}`;
@@ -419,7 +422,7 @@ await check(async (t) => {
     if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ходов ${before}, откат назвал ${r.result.gone}, осталось ${after}`);
     const reply = await act.turn(script(say("дальше-" + tag)));
     if (reply.end.stop !== "done") throw new Failed(`ход после отката: ${short(reply.end)}`);
-    return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
+    return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен; файлы: ${shown.nofiles ? `отказ — ${short(shown.nofiles, 100)}` : "возвращаются"}`;
   });
 
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {

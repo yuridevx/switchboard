@@ -318,7 +318,11 @@ export function coreModule(k: Kernel): CoreModule {
       });
       const text = humanText(cut.text);
       const { gone, kept } = cut;
-      const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]));
+      // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
+      const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
+        if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
+        throw e;
+      }));
       const noFiles = (r: Restored) => ("no" in r ? new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.no}`) : undefined);
       // показ не отказывает из-за файлов: разговор откатить можно и без них — причина уходит в ответ
       const probe = upto && files ? await back(true) : undefined;
