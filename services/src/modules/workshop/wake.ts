@@ -13,7 +13,7 @@ import { CALL_MS, checkLink, latestModels, machineOf, type Model, modelFamily, m
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { cut, history, idOf, NAME, ours, parse, paused, type Shop, taken, tookLine, waiting } from "./base.ts";
+import { bySerial, cut, history, idOf, NAME, ours, parse, paused, type Shop, taken, tookLine, waiting } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -214,7 +214,7 @@ export async function rouse(sh: Shop, role: string, source: string, text?: strin
  *  на слияние (pr) работника будит, только если его роль назвала этот будильник; у сессии вне ролей выбора нет — её будит. Человека,
  *  чужую сессию и ушедшую не будят. Ответ — держателю сказано: событие его, роли о нём не говорят. */
 export async function toHolder(sh: Shop, holder: string | null | undefined, source: string, o: { text?: string; pr?: boolean } = {}): Promise<boolean> {
-  const me = holder ? workerOf(sh, (await sh.sessions()).find((s) => s.serial === holder)) : undefined;
+  const me = workerOf(sh, bySerial(await sh.sessions(), holder));
   if (!me) return false;
   if (o.text !== undefined) await put(sh, boxOf(me), o.text);
   if (!(o.pr && me.r && !me.r.wake?.pr)) await poke(sh, me, source);
@@ -256,7 +256,8 @@ export async function knocked(sh: Shop, k: Knock): Promise<string> {
   const { roles } = sh.def, sessions = await sh.sessions();
   if (k.role && !roles[k.role]) throw new Refusal("no_role", `роли ${k.role} нет в определении мастерской проекта ${k.project}; есть: ${Object.keys(roles).join(", ") || "ролей нет"}`);
   const holder = !k.to && k.ticket ? (await sh.d.first<{ holder: string }>("SELECT holder FROM tickets WHERE n = ? AND state = 'taken'", parse(k.ticket).n))?.holder : undefined;
-  const me = k.role ? workersOf(sh.project, k.role, roles[k.role]!, sessions).find((x) => (k.to ? x.callsign === k.to : !!holder && x.row?.serial === holder)) : workerOf(sh, sessions.find((s) => s.callsign === k.to));
+  const held = bySerial(sessions, holder);
+  const me = k.role ? workersOf(sh.project, k.role, roles[k.role]!, sessions).find((x) => (k.to ? x.callsign === k.to : !!x.row && x.row === held)) : workerOf(sh, sessions.find((s) => s.callsign === k.to));
   if (!me && !k.role) throw new Refusal("not_woken", `сессия ${k.to} не разбужена: сессии ${k.to} в проекте ${k.project} нет`);
   const key = await put(sh, me ? boxOf(me) : k.role!, k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— стук от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`);
   const r = me ? await poke(sh, me, "knock") : await rouse(sh, k.role!, "knock");
