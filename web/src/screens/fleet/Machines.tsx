@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, invite, keeperState, type MachineKind, type MachineRow, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, invite, keeperState, type MachineKind, type MachineRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
@@ -7,7 +7,7 @@ import { useNavigate } from "react-router";
 import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
-import { ago, nSessions } from "../../lib/time.ts";
+import { ago } from "../../lib/time.ts";
 import { machineOfCall, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
@@ -29,17 +29,12 @@ export function installCommand(os: MachineOs, base: string, inviteText: string, 
     : `${get}chmod +x ${file} && echo '${inviteText}' | ./${file} install --base ${base}`;
 }
 
-/** «Пожар»: сколько сессий машины без связи поднимается на другой. */
-export function fireCount(m: Pick<MachineRow, "name" | "online">, sessions: SessionRow[]): number {
-  return m.online ? 0 : sessions.filter((s) => machineOfCall(s.callsign) === m.name).length;
-}
-
-
-function AddMachine({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("");
+/** Приглашение машины с командой установки. again — машина уже во флоте, а компьютера больше нет: новый встаёт под её именем, того же вида. */
+export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: () => void }) {
+  const [name, setName] = useState(again?.name ?? "");
   const [made, setMade] = useState("");
-  const [kind, setKind] = useState<"host" | MachineKind>("host");
-  const [os, setOs] = useState<MachineOs>("windows");
+  const [kind, setKind] = useState<"host" | MachineKind>(again?.kind ?? "host");
+  const [os, setOs] = useState<MachineOs>(again?.os?.startsWith("linux") ? "linux" : again?.os?.startsWith("darwin") ? "darwin" : "windows");
   const base = fleetBase || "https://fleet.example.com";
   // ссылка на файл Keeper сборки флота: есть — команда скачивает его сама, нет — файл кладут руками
   const link = useCall(buildsKeeper, made ? { os } : null);
@@ -47,14 +42,14 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   const where = os === "windows" ? " в PowerShell от администратора" : os === "darwin" ? " в Терминале" : "";
   return (
     <Stack gap="sm">
-      <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made} autoFocus />
+      <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made || !!again} autoFocus={!again} />
       {/* вид несёт приглашение: после выдачи он не меняется. Host под macOS не собирается — macOS бывает только машиной для скриптов */}
-      <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
+      <SegmentedControl value={kind} disabled={!!made || !!again} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
         data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />
       <SegmentedControl value={os} onChange={(v) => setOs(v)}
         data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
       {!made ? (
-        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
+        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(again ? { again: true } : kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
       ) : (
         <>
           {link.error && <Text size="sm" c="red" role="alert">{sayError(link.error)}</Text>}
@@ -76,7 +71,6 @@ function MachineCard({ m }: { m: MachineRow }) {
   const keeper = useCall(keeperState, m.online ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
   const k = keeper.data;
-  const fire = fireCount(m, here);
   const scripts = m.kind === "scripts";
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
@@ -90,7 +84,6 @@ function MachineCard({ m }: { m: MachineRow }) {
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{m.os}</Text>}
-      {fire > 0 && <Badge color="red" variant="light" w="fit-content">пожар: {nSessions(fire)} ждут на точках архива</Badge>}
       <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
       <Group gap={6} wrap="nowrap">
         {!scripts && <Button size="compact-xs" variant="default" disabled={!m.online} onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}

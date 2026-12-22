@@ -1,7 +1,7 @@
 // «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии, с точками архива на их местах в ленте
 // и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
 import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
-import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, TextInput } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
@@ -20,7 +20,6 @@ import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts
 import { useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
-import { fireCount } from "./fleet/Machines.tsx";
 
 /** Ветки линии точек: точка с base, которая не стоит сразу за своей основой, — начало ветки; ответ — глубина отступа и основа. */
 export function branches(points: Array<{ point: string; base?: string }>): Record<string, { depth: number; from?: string }> {
@@ -290,8 +289,6 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
 export function Archive() {
   const { talk } = useParams();
   const go = useNavigate();
-  const machines = useFleet((f) => f.machines);
-  const sessions = useFleet((f) => f.sessions);
   const projects = useCall(peopleList, {});
   const ui = useArchiveUi();
   const [term] = useDebouncedValue(ui.q.trim(), 250);
@@ -302,8 +299,6 @@ export function Archive() {
   // сводка — от службы: всё, что лежит в архиве точек
   const stats = useCall(pointsStats, {});
   const st = stats.data ? statsLines(stats.data) : null;
-  // «пожар»: машины без связи, чьи сессии ждут на точках архива
-  const burning = Object.values(machines).map((m) => ({ m, n: fireCount(m, Object.values(sessions)) })).filter((x) => x.n > 0);
   const wide = useWide();
   const split = useSplit({ key: "archive.listw", initial: 340, min: 240, rest: 420, cssVar: "--list", label: "Ширина списка архива" }, !!talk && wide);
   return (
@@ -315,12 +310,6 @@ export function Archive() {
           <Select w="100%" size="xs" clearable placeholder="Проект" aria-label="Проект" data={(projects.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={ui.project} onChange={(project) => ui.set({ project })} />
         </div>
         <div className="scroll">
-          {burning.map(({ m, n }) => (
-            <div key={m.name} className="ban bad" style={{ margin: "8px 12px 0", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <Text size="sm" style={{ flex: "1 1 180px", minWidth: 0 }}><span className="mono">{m.name}</span> без связи с {day(m.since)}, {hhmm(m.since)} · {nSessions(n)} ждут на последних точках</Text>
-              <Button size="compact-xs" color="red" variant="light" onClick={() => go(`/machine/${m.name}`)}>Поднять на другой машине</Button>
-            </div>
-          ))}
           {st && !term && (
             <div className="sub" style={{ padding: "8px 14px 2px" }}>
               В архиве {st.total}

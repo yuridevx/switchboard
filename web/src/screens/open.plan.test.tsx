@@ -8,7 +8,6 @@ import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { Fire } from "./archive/Fire.tsx";
 import { Raise, type RaiseKind } from "./archive/Raise.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -97,7 +96,7 @@ describe("на какую машину поднимать", () => {
     fireEvent.click(screen.getAllByLabelText(label)[0]);
     return (await screen.findAllByRole("option")).map((o) => o.textContent.split(" ")[0]);
   };
-  it("«Поднять», «Перенести» и «Пожар» предлагают машины на связи, которые держат сессии; машины для скриптов среди них нет", async () => {
+  it("«Поднять» и «Перенести» предлагают машины на связи, которые держат сессии; машины для скриптов среди них нет", async () => {
     const { machines } = useFleet.getState(), scripts = Object.values(machines).filter((m) => m.online && m.kind === "scripts").map((m) => m.name);
     expect(scripts).toEqual(["mac"]);
     const s = await archived("site@laptop"), hold = Object.values(machines).filter((m) => m.online && !scripts.includes(m.name)).map((m) => m.name).sort();
@@ -106,9 +105,6 @@ describe("на какую машину поднимать", () => {
     cleanup();
     page(<Raise kind="move" s={s} onDone={() => {}} onClose={() => {}} />);
     expect((await offered("Машина")).sort()).toEqual(hold.filter((m) => m !== s.machine));
-    cleanup();
-    page(<Fire machine="base2" onClose={() => {}} />);
-    expect((await offered("Поднять на машине")).sort()).toEqual(hold);
   });
 });
 

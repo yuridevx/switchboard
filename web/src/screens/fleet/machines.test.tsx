@@ -1,14 +1,14 @@
 // Машины: установка, числа Host, экран машины.
 import { MantineProvider } from "@mantine/core";
-import { HostMetrics, type SessionRow } from "@sb/protocol";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { Route, Routes } from "react-router";
+import { HostMetrics } from "@sb/protocol";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "../../api.ts";
 import { journalWord } from "../../lib/journal.ts";
 import { hostLine, HostNumbers, seriesPoints, sessionsWord } from "../../lib/metrics.tsx";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Machine } from "../Machine.tsx";
-import { fireCount, installCommand } from "./Machines.tsx";
+import { installCommand } from "./Machines.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -16,7 +16,6 @@ vi.hoisted(() => {
 });
 
 describe("установка и журнал словами", () => {
-  const row = (callsign: string) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p" }, by: "~a@b.c", since: 0 }) as SessionRow;
   it("команда установки: со ссылкой на Keeper сама его скачивает; приглашение идёт в stdin, не аргументом; на Windows — служба, пароль второй строкой stdin", () => {
     const link = { url: "https://f.example/builds/412/keeper-linux-amd64?sig=1", file: "keeper-linux-amd64" };
     const linux = installCommand("linux", "https://fleet.example", "home:k1:secret", link);
@@ -33,11 +32,6 @@ describe("установка и журнал словами", () => {
     // без ссылки — как раньше: файл кладут руками
     expect(installCommand("linux", "https://fleet.example", "i")).toBe("chmod +x keeper-linux-amd64 && echo 'i' | ./keeper-linux-amd64 install --base https://fleet.example");
     expect(installCommand("windows", "https://fleet.example", "i")).toBe('$p = Read-Host "Пароль $env:USERNAME" -AsSecureString\n"i`n$([Net.NetworkCredential]::new(\'\', $p).Password)" | .\\keeper-windows-amd64.exe install --base https://fleet.example');
-  });
-  it("«пожар»: у машины без связи считаются все её сессии; у машины на связи — ноль", () => {
-    const sessions = [row("a@base2"), row("b@base2"), row("c@laptop")];
-    expect(fireCount({ name: "base2", online: false }, sessions)).toBe(2);
-    expect(fireCount({ name: "laptop", online: true }, sessions)).toBe(0);
   });
   it("строка журнала машины словами: запрос — имя, от кого, время, отказ с причиной; остальное — событие и сессия", () => {
     expect(journalWord({ msg: "request", type: "profile.view", from: "pult~a@b.c", ms: 1, ok: false, word: "no_profile", why: "base: такой папки нет" })).toMatch(/^запрос profile.view от pult~a@b.c · 1 мс · отказ .+: base: такой папки нет$/);
@@ -89,13 +83,37 @@ describe("экран машины", () => {
   beforeEach(() => fleetUp());
   afterEach(fleetDown);
   it("у машины на связи — её числа Host; у машины без связи блока нет", async () => {
-    page(<Routes><Route path="/machine/:name" element={<Machine />} /></Routes>, "/machine/laptop");
+    page(<Machine />, "/machine/laptop", "/machine/:name");
     await waitFor(() => expect(screen.getByText("Числа Host")).toBeTruthy());
     expect(screen.getByText("Очередь ввода")).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "Период рядов" })).toBeTruthy();
     cleanup();
-    page(<Routes><Route path="/machine/:name" element={<Machine />} /></Routes>, "/machine/base2");
+    page(<Machine />, "/machine/base2", "/machine/:name");
     await waitFor(() => expect(screen.getByText("Что на ней стояло")).toBeTruthy());
     expect(screen.queryByText("Числа Host")).toBeNull();
+  });
+});
+
+// чьё: договор «Машины и места», раздел 2 — что компьютер погиб, говорит человек: кнопкой у машины без связи
+describe("«Поставить заново»", () => {
+  it("у машины без связи: имя и вид заданы, приглашение уходит с again; у машины на связи кнопки нет", async () => {
+    await fleetUp();
+    try {
+      const asked = vi.spyOn(apiModule.api, "call");
+      page(<Machine />, "/machine/base2", "/machine/:name");
+      fireEvent.click(await screen.findByRole("button", { name: "Поставить заново" }));
+      expect((await screen.findByLabelText<HTMLInputElement>("Имя машины")).value).toBe("base2");
+      expect(screen.getByLabelText<HTMLInputElement>("Имя машины").disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Выдать приглашение" }));
+      expect(await screen.findByRole("button", { name: "Скопировать команду" })).toBeTruthy();
+      expect(asked.mock.calls.filter(([d]) => (d as { name: string }).name === "invite").map(([, input]) => input)).toEqual([{ addr: "@base2", again: true }]);
+      cleanup();
+      page(<Machine />, "/machine/laptop", "/machine/:name");
+      expect(await screen.findByText("Сейчас")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Поставить заново" })).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      fleetDown();
+    }
   });
 });
