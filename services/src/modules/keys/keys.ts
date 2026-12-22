@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -292,8 +292,7 @@ function extras(s: Stored) {
 const kindOf = (provider: string): AccountKind | undefined => (isAccount(provider) ? provider : undefined);
 /** Каналы аккаунта — по его виду: не записан — по счёту. */
 const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
-/** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
-const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
+const isOff = (s: Stored) => accountOff({ kind: kindOf(s.provider), channels: optsOf(s).channels });
 /** Адрес прокси из записи человека: годность судит правило договора (socksAddress) — то же, по которому машина соединяется.
  *  Значение в отказ не идёт: в нём пароль. */
 function proxyOf(name: string, value: string): string {

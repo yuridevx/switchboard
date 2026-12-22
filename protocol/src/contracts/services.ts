@@ -686,6 +686,9 @@ export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] =
 /** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей, лестницы и записи машины. */
 export const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
 
+/** Аккаунт выключен человеком: выключены все его каналы — его токеном к провайдеру не ходит никто. */
+export const accountOff = (a: Pick<AccountSeen, "kind" | "channels">): boolean => kindChannels(a).every((ch) => channelUse(a, ch).mode === "off");
+
 /** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
  *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
 export function channelDue(a: AccountSeen, channel: Channel, now: number): number {
