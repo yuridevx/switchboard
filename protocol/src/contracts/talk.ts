@@ -63,7 +63,7 @@ export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.
 export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
   denied: z.literal(true).optional(), why: z.string().optional(),
-}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
+}).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });

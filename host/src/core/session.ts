@@ -87,7 +87,10 @@ const RANK: Record<After["op"], number> = { restart: 1, move: 2, remove: 3 };
 const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
 
 /** Обещание, чей отказ вызывающий может не ждать: ошибка уже в журнале или идёт своей веткой. */
-export const quiet = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
+export function quiet<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {});
+  return p;
+}
 
 /** Сессия открыта, а её процесс до готовности не дошёл: сессия есть в списке и поднимается сама (один повтор) — отказ называет её. */
 export class OpenFailed extends Refusal {
@@ -562,7 +565,7 @@ export class Session {
       this.judge(run);
       run.open();
       this.rising?.ok();
-      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle");
+      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
       // «занята → свободна»: по нему пишутся время ответа, непрочитанное и итог родителю; ответила ли модель, шаги уже сказали
       if (run.joined && this.state === "starting" && !isBusy(next)) {
@@ -726,7 +729,7 @@ export class Session {
     // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
     const known = async (parts: Parts): Promise<void> => {
       if (kind === "attach" || parts.conflicts.length || this.building !== n) return;
-      await this.k.snapshot().catch((e: Error & { why?: string }) => Promise.reject(new Error(`посредник не принял сессию: ${e.why ?? e.message}`)));
+      await this.k.snapshot().catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
     };
     // способ раньше частей: перевод разговора с другого харнеса меняет номер разговора, а части запуска его читают
     const talk = this.rec.sessionId;

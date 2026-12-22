@@ -80,7 +80,7 @@ const NO_STATS = "контекст сжат";
 
 /** Ключ строки — от её записи: страница раньше и дочитанная история не сдвигают раскрытое; у строки живого куска — свой счётчик. */
 const push = (w: Work, r: Draft, list: Row[] = w.v.rows): Row => {
-  const row = { key: w.at !== undefined ? `${w.at}:${w.sub++}` : `l${++w.n}`, ...r } as Row;
+  const row = { key: w.at !== undefined ? `${w.at}:${w.sub++}` : `l${++w.n}`, ...r };
   list.push(row);
   return row;
 };
@@ -279,7 +279,7 @@ function task(w: Work, e: Chunk<"task">) {
   if (t.tool && !t.bg) return;
   const about = t.desc || e.text;
   const line: Draft = { k: "line", tone: words[1], icon: taskIcon(t.agent), text: words[0], ...(about ? { dim: ` · ${about}` } : {}) };
-  if (at >= 0) v.rows[at] = { key: v.rows[at]!.key, ...line } as Row;
+  if (at >= 0) v.rows[at] = { key: v.rows[at].key, ...line } as Row;
   else push(w, line);
 }
 
@@ -372,7 +372,7 @@ export function behind(past: readonly { talk: string; events: readonly Event[] }
   const views = past.map((p) => ({ talk: p.talk, v: fold(p.events) }));
   const rows = views.flatMap(({ talk, v }) => v.rows.map((row): Row => {
     const { uuid: _uuid, seq: _seq, end: _end, ...rest } = row as Row & { uuid?: string; seq?: number; end?: unknown };
-    return { ...rest, key: `${talk}:${row.key}` } as Row;
+    return { ...rest, key: `${talk}:${row.key}` };
   }));
   return { ...own, rows: [...rows, ...own.rows], tools: Object.assign({}, ...views.map((x) => x.v.tools), own.tools) };
 }

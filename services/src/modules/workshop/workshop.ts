@@ -955,7 +955,7 @@ on(CHECK, async (env, fleet, input, w) => {
       // «да» закрывает, когда тикет больше ничего не ждёт; другая проверка из ссылок — названное условие: без её «да» тикет открыт
       const others = (JSON.parse(t.links) as string[]).filter((l) => l.startsWith(checkLink("")) && l !== link).map((l) => l.slice(checkLink("").length));
       const yes = new Set((await d.all<{ name: string }>("SELECT name FROM answers WHERE n = ? AND word = 'yes'", t.n)).map((a) => a.name));
-      const number = (JSON.parse(t.links) as string[]).some((l) => l.startsWith(numberLink("")) && def!.numbers[l.slice(numberLink("").length)]);
+      const number = (JSON.parse(t.links) as string[]).some((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]);
       const holds = number || (await waiting(d, project, def, [t])).get(t.n)!.some((l) => !l.startsWith(link)) || others.some((o) => !yes.has(o));
       if (holds) { await d.batch([answer]); continue; }
       const fact = `проверка «${c.title}» прошла${text ? `: ${text}` : ""}`;

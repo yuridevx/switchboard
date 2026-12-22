@@ -48,7 +48,7 @@ export type ChatApi = {
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
-  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v as string)}"`).join("")}>\n${text}\n</fleet>`;
+  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -257,7 +257,7 @@ export function make(): Module {
     const now = host.clock.now();
     // новое дело запоминается всегда, в картину уходит не чаще предела; между ними его унесёт любая другая смена строки
     const fresh = !was || now - was.at >= DOING_GAP_MS;
-    doing.set(cs, { text, at: fresh ? now : was!.at });
+    doing.set(cs, { text, at: fresh ? now : was.at });
     if (fresh) s.sync();
   }
 

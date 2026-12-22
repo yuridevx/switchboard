@@ -26,7 +26,7 @@ export function spoken(md: string, open = false): string {
     if (said.trim()) out += said + "\n";
   }
   // строка, которая начинается со знака разметки, ждёт своего конца: это может быть код, таблица, список или заголовок
-  if (!code && /^\s*[^\s|`#>\-*+\d!\[]/.test(tail)) {
+  if (!code && /^\s*[^\s|`#>\-*+\d![]/.test(tail)) {
     const link = tail.lastIndexOf("[");
     const open = link >= 0 && !tail.includes(")", link);
     out += inline(open ? tail.slice(0, tail[link - 1] === "!" ? link - 1 : link) : tail);

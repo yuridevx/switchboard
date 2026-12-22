@@ -109,7 +109,7 @@ export function toolLook(tool: Call | undefined) {
   const known = TOOL_KINDS[name];
   const act = kind === "other" ? undefined : ACTION_LOOK[kind];
   return {
-    word: toolWord(name, kind), icon: known?.icon ?? act?.icon ?? "wrench", body: (act?.body ?? known?.body ?? "plain") as ToolBody,
+    word: toolWord(name, kind), icon: known?.icon ?? act?.icon ?? "wrench", body: (act?.body ?? known?.body ?? "plain"),
     open: known?.open ?? !!act?.open, sum: toolSummary(tool ?? {}),
   };
 }

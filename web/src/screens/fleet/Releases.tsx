@@ -140,7 +140,7 @@ export function Releases() {
     <Stack>
       <Group gap="md" align="center" wrap="wrap">
         <Text size="xl" fw={700}>Сборка {stable ?? "—"}</Text>
-        <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as "machines" | "builds")} data={[{ value: "machines", label: "По машинам" }, { value: "builds", label: "Сборки" }]} aria-label="Вид выпусков" />
+        <SegmentedControl size="xs" value={view} onChange={(v) => setView(v)} data={[{ value: "machines", label: "По машинам" }, { value: "builds", label: "Сборки" }]} aria-label="Вид выпусков" />
       </Group>
       {roll && <Rollout build={roll.build} files={filesOf(roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
       {view === "machines" ? (

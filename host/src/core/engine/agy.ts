@@ -271,7 +271,7 @@ export function agyEngine(a: AgyOpts): Engine {
       /** куски с вопросом агента, на который Host ещё не ответил */
       const open = new Set<number>();
       // процесса нет — его фоновых работ тоже
-      void hold.exited.then(() => { dropAsks(); if (bg.size) emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live) }), bg.clear(); over = true; wake(); free(); });
+      void hold.exited.then(() => { dropAsks(); if (bg.size) emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" })) }), bg.clear(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -562,7 +562,7 @@ export function agyEngine(a: AgyOpts): Engine {
         begun = false;
         last = "";
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
-        const gone = [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live);
+        const gone: Live[] = [...bg].map((id) => ({ t: "task", id, end: "gone" }));
         bg.clear(), running.clear(), (attached = []);
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
@@ -743,7 +743,7 @@ export function agyEngine(a: AgyOpts): Engine {
               // вызовы без итога к концу ответа идут фоном — фоновые работы сессии
               const fresh = [...running].filter(([id]) => !bg.has(id));
               for (const [id] of fresh) bg.add(id);
-              emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() }) as Live), ...remember({ bg: [...kept.bg, ...fresh.map(([id]) => id)], tail }) });
+              emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() })), ...remember({ bg: [...kept.bg, ...fresh.map(([id]) => id)], tail }) });
               free();
             }
             return {};

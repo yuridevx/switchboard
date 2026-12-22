@@ -47,7 +47,7 @@ function Card({ seat: { s, lamp }, room }: { seat: Seat; room: Room }) {
 const newest = (a: Seat, b: Seat) => (b.s.last ?? b.s.since) - (a.s.last ?? a.s.since);
 const RANK = { ask: 0, fail: 1, new: 2 } as Record<string, number>;
 /** Что зовёт человека; read — и законченное непрочитанное: по нему ходят j и k. */
-export const waitingOf = (rooms: Room[], read = false) => rooms.flatMap((room) => room.sessions.filter((x) => calls(x.lamp) || (read && x.lamp === "new")).map((seat) => ({ room, seat }))).sort((a, b) => RANK[a.seat.lamp]! - RANK[b.seat.lamp]! || newest(a.seat, b.seat));
+export const waitingOf = (rooms: Room[], read = false) => rooms.flatMap((room) => room.sessions.filter((x) => calls(x.lamp) || (read && x.lamp === "new")).map((seat) => ({ room, seat }))).sort((a, b) => RANK[a.seat.lamp] - RANK[b.seat.lamp] || newest(a.seat, b.seat));
 
 function TicketCard({ t, room, here }: { t: WsRow; room: Room; here?: true }) {
   const r = useRoute();
@@ -99,7 +99,7 @@ export function Sessions({ room }: { room: Room }) {
       </header>
       {asks.map(({ t }) => <TicketCard key={t.id} t={t} room={room} here />)}
       {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={held.get(x.s.callsign)?.stuck} />)}
-      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.word(held.get(x.s.callsign)!.waits[0]!.waits![0]!)} />)}</Fold>}
+      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.word(held.get(x.s.callsign)!.waits[0].waits![0])} />)}</Fold>}
       {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length && !wait.length}>
         {spaces.map((sp) => <Folder key={sp.prefix} sp={sp} room={room} />)}
         {rest.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
