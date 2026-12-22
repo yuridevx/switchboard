@@ -9,8 +9,8 @@ export const day = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day:
 
 /** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
 export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;
-/** Отдых непрерывной сессии: до какого часа или условия и что она проверит, проснувшись. */
-export const restWord = (r: { until: number; when?: string; text: string }) => `отдыхает до ${resetWord(r.until)}${r.when ? ` или ${r.when}` : ""} · ${r.text}`;
+/** Отдых непрерывной сессии: до какого часа или условия и что она проверит, проснувшись; отдых поставила машина — text пуст. */
+export const restWord = (r: { until: number; when?: string; text: string }) => `отдыхает до ${resetWord(r.until)}${r.when ? ` или ${r.when}` : ""}${r.text && ` · ${r.text}`}`;
 
 /** Сколько прошло: коротко, для строки списка. */
 export function ago(t: number, now = Date.now()) {

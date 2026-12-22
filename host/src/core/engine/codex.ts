@@ -25,7 +25,7 @@ import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { codexMemory } from "./codex-memory.ts";
 import { cutOf, lastDone, turnsOf } from "./codex-turns.ts";
-import { filledOf, formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { answersTo, filledOf, formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { Reply } from "./reply.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
@@ -444,7 +444,7 @@ export function codexEngine(a: CodexOpts): Engine {
           if (method === "item/tool/requestUserInput") {
             const qs = (p.questions ?? []) as Array<{ id: string; header?: string; question: string; options?: Array<{ label: string; description?: string }> | null }>;
             const answer = await conn.question((signal) => o.decide("AskUserQuestion", { questions: qs.map((q) => ({ question: q.question, header: q.header ?? "", options: q.options ?? [], multiSelect: false })) }, { toolUseID: id, signal }));
-            const given = answer.behavior === "allow" ? ((answer.updatedInput?.answers ?? {}) as Record<string, string>) : {};
+            const given = answersTo(qs, answer) ?? {};
             return { answers: Object.fromEntries(qs.filter((q) => given[q.question] !== undefined).map((q) => [q.id, { answers: [String(given[q.question])] }])) };
           }
           if (method === "mcpServer/elicitation/request") {

@@ -104,6 +104,23 @@ describe("архив: место точки в разговоре флота", (
     expect(foreign.result).toBeUndefined();
   });
 
+  // чьё: живой список 22 дек. — после отката у сессии новая память; сохранилась она — точка, снятая до отката, отвечала «памяти нет»
+  it.each([["новая память ещё не сохранялась", false], ["новая память уже сохранилась", true]])("точка до отката разговора находится по разговору и по позывному: %s", async (_when, saved) => {
+    const s = await stand();
+    at(T0);
+    await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
+    at(T0 + 1000);
+    if (saved) await save(s, "s2", "p2", { talk: "t-a", seq: 9 });
+    for (const named of [{ talk: "t-a" }, { session: "site@laptop" }]) {
+      expect((await s.ask("points.get", { ...named, point: "p1" })).result).toMatchObject({ session: { sid: "s1", talk: "t-a" }, point: { point: "p1", seq: 4 }, files: [{ path: "projects/site/s1.jsonl" }] });
+      // без имени точки — последняя, чьей бы памятью она ни была
+      expect((await s.ask("points.get", named)).result).toMatchObject({ session: { sid: saved ? "s2" : "s1" } });
+      const none = await s.ask("points.get", { ...named, point: "p9" });
+      expect(none).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("p9") });
+    }
+    expect(await s.ask("points.get", { talk: "t-нет", point: "p1" })).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("t-нет") });
+  });
+
   // чьё: код — points.list {sid}: разговор сессии — с последней точки, у точек — разговор и место
   it("каталог сессии: разговор сессии — тот, что она вела на последней точке; у каждой точки — её разговор и место", async () => {
     const s = await stand();

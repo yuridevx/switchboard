@@ -67,6 +67,7 @@ for (const [word, ref] of [["до", from], ["после", to]]) {
   code.drop();
   sides.push({ ...r, shots });
 }
+if (sides[0].chrome !== sides[1].chrome) throw new Error(`половины сняты разным Chrome: «до» — ${sides[0].chrome}, «после» — ${sides[1].chrome}. Запусти сравнение ещё раз`);
 const [was, now] = sides, there = path.join(out, "compare");
 fs.rmSync(there, { recursive: true, force: true });
 fs.mkdirSync(there, { recursive: true });

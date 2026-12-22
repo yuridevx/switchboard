@@ -95,6 +95,25 @@ const STILL = "*, *::before, *::after { transition: none !important; animation: 
 let free;
 const freePort = () => process.env.SHOTS_PORT ? Promise.resolve(Number(process.env.SHOTS_PORT)) : new Promise((done) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
+/** Шрифты с сайта Google — один раз на команду, у обеих сборок сравнения одни и те же. На один и тот же адрес он изредка (1 ответ из 40, 22 дек.)
+ *  отдаёт другой набор файлов: края букв у них свои, и половина сравнения, снятая на нём, отличалась на каждом экране. Не пришёл шрифт —
+ *  снимать нечего: системный вместо него показал бы не ту страницу. */
+const fonts = new Map();
+const font = async (route) => {
+  const url = route.request().url();
+  if (!fonts.has(url)) fonts.set(url, route.fetch().then(async (r) => {
+    if (!r.ok()) throw new Error(`ответ ${r.status()}`);
+    return { status: r.status(), headers: r.headers(), body: await r.body() };
+  }));
+  try {
+    await route.fulfill(await fonts.get(url));
+  } catch (e) {
+    lost.add(`шрифт не пришёл: ${new URL(url).host} — ${String(e.message).split("\n")[0]}`);
+    await route.abort().catch(() => {});
+  }
+};
+const lost = new Set();
+
 /** Действие начинается с тихого экрана, прокрученного к своему месту: нажатие посреди отрисовки ставило ленту то так, то этак. Правило одно на
  *  все действия списка, поэтому стоит у самих нажатий Playwright, а не в каждой строке. */
 const calm = new WeakMap();
@@ -114,7 +133,7 @@ function steady(locator) {
   }
 }
 
-/** Снять экраны сборки dist в папку out. only — часть имени, несколько — через запятую. Ответ: снимки по именам «экран.ширина.тема» и замечания. */
+/** Снять экраны сборки dist в папку out. only — часть имени, несколько — через запятую. Ответ: снимки по именам «экран.ширина.тема», замечания и версия Chrome. */
 export async function take({ dist, out, only = "" }) {
   const port = await (free ??= freePort());
   const server = await preview({ configFile: false, root: path.dirname(dist), preview: { port, strictPort: true }, build: { outDir: dist }, logLevel: "error" });
@@ -127,13 +146,6 @@ export async function take({ dist, out, only = "" }) {
   /** части, которые код страницы догружает сам: он называет их списком */
   const assets = path.join(dist, "assets"), entry = fs.readdirSync(assets).find((f) => /^index-.+\.js$/.test(f));
   const lazy = [...new Set(fs.readFileSync(path.join(assets, entry), "utf8").match(/assets\/[\w.-]+\.js/g))].filter((f) => !f.endsWith(entry)).map((f) => "/" + f);
-  /** шрифты — с сайта Google один раз на прогон: окно у каждого снимка своё, и каждое качало бы их заново */
-  const fonts = new Map();
-  const font = (route) => {
-    const url = route.request().url();
-    if (!fonts.has(url)) fonts.set(url, route.fetch().then(async (r) => ({ status: r.status(), headers: r.headers(), body: await r.body() })));
-    return fonts.get(url).then((r) => route.fulfill(r), () => route.abort());
-  };
 
   async function shot([name, route, act], [width, height, size], scheme) {
     const at = `${name}.${width}.${scheme}`, say = (what) => problems.push(`${at}: ${what}`);
@@ -145,12 +157,17 @@ export async function take({ dist, out, only = "" }) {
       // код страницы идёт, когда на месте шрифты и части, которые он догрузит сам: пришедшее позже первой раскладки сдвигает ленту, и встаёт она
       // каждый раз по-своему
       await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
-        await page.waitForFunction(() => document.fonts.size > 0);
-        await page.evaluate(([faces, urls]) => Promise.all([
-          ...faces.map((f) => document.fonts.load(f, "Aя1")),
-          ...urls.map((href) => new Promise((done) => document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href, onload: done, onerror: done })))),
-        ]), [FACES, lazy]);
-        await route.continue();
+        try {
+          await page.waitForFunction(() => document.fonts.size > 0);
+          await page.evaluate(([faces, urls]) => Promise.all([
+            ...faces.map((f) => document.fonts.load(f, "Aя1")),
+            ...urls.map((href) => new Promise((done) => document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href, onload: done, onerror: done })))),
+          ]), [FACES, lazy]);
+          await route.continue();
+        } catch (e) {
+          // шрифт не пришёл — прогон уже кончается отказом, и он назовёт причину сам
+          if (!lost.size) throw e;
+        }
       });
       page.setDefaultTimeout(8_000);
       const asked = new Set();
@@ -199,10 +216,12 @@ export async function take({ dist, out, only = "" }) {
   }
 
   const todo = SIZES.flatMap((s) => SCHEMES.flatMap((scheme) => SCREENS.filter(([name, , , size]) => only.split(",").some((x) => name.includes(x)) && (!size || size === s[2])).map((x) => [x, s, scheme])));
-  await Promise.all(Array.from({ length: PAGES }, async () => { for (let t; (t = todo.shift()); ) await shot(...t); }));
+  await Promise.all(Array.from({ length: PAGES }, async () => { for (let t; !lost.size && (t = todo.shift()); ) await shot(...t); }));
+  const chrome = browser.version();
   await browser.close();
   await new Promise((r) => server.httpServer.close(r));
-  return { names: names.sort(), problems: problems.sort() };
+  if (lost.size) throw new Error([...lost].join("; "));
+  return { names: names.sort(), problems: problems.sort(), chrome };
 }
 
 /** Что видно и без эталона: страница или блок едут вбок, срок у имени ресурса на «Плане» срезан. */

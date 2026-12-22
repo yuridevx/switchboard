@@ -840,6 +840,15 @@ describe("движок Codex: вопросы человеку", () => {
     await until(() => s.state === "idle", "ход кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
   });
+
+  // чьё: живая проверка поручений 22 дек. — отказ встроенному вопросу доходил пустым ответом, и дочь не знала, как спросить
+  it("задачу дала сессия: на встроенный вопрос Codex получает слова отказа ответом — кого и как спросить", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    expect((await st!.request("notice", { to: CS, kind: "task", ticket: "site-w7", text: "проверь трафик" }, "lead@laptop")).ok).toBe(true);
+    const answer = await st!.codex(CS).askUser("ask-1", [{ id: "city", header: "Город", question: "Город?", options: [{ label: "Рига", description: "" }] }]);
+    expect(answer).toEqual({ answers: { city: { answers: [expect.stringMatching(/^спроси lead@laptop сам: верни поручение со словами вопроса/)] } } });
+  });
 });
 
 describe("движок Codex: вызов инструмента сервера", () => {
