@@ -17,8 +17,11 @@ export function onAsleep(run: Sleeper): void {
 /** Кадр машине и её ответ; кадру без ответа — null. Машина без связи — слово offline, а заказанная — что сказал о кадре её хозяин. */
 export async function send(w: To, fleet: string, frame: Frame & { to: string }): Promise<Reply | null> {
   const r = await knock(w, fleet, frame);
-  return r?.error === "offline" ? ((await sleeper?.(w, fleet, frame)) ?? r) : r;
+  return asleep(r) ? ((await sleeper?.(w, fleet, frame)) ?? r) : r;
 }
+
+/** Адресат кадра не получил: его нет на связи. Кадр ушёл, а связь оборвалась до ответа — другое: повтор задвоил бы просьбу. */
+export const asleep = (r: Reply | null): boolean => r?.error === "offline" && !r.sent;
 
 /** Кадр машине, как она есть: без связи — слово offline. Мимо хозяина спящих ходит только он сам. Запрос Keeper идёт её Keeper, какой бы адрес
  *  машины ни назвал вызывающий. */

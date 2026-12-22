@@ -21,7 +21,8 @@ export type HireDriver = z.infer<typeof HireDriver>;
 
 /** Заказ глазами читателя. state: rising — компьютер создан и на связи ещё не был, up — был, asleep — компьютера нет, сессии сохранены. born — когда
  *  создан нынешний компьютер; spent — потрачено за этот месяц; waits — сколько сообщений ждут, пока он встанет; opens — позывные, которые с ним откроются:
- *  строки в картине флота у них до этого нет; why — почему не встал (до нового заказа попыток нет) или не уснул. */
+ *  строки в картине флота у них до этого нет; why — почему не встал (до нового заказа попыток нет), не поднят — предел денег: следующее письмо
+ *  попробует снова — или не уснул. */
 export const HireOrder = z.object({
   name: Name, driver: Name, size: Name, keep: HireKeep, repos: z.array(z.string()).optional(), project: z.string().optional(), owner: Person, by: z.string(),
   state: z.enum(["rising", "up", "asleep"]), since: z.number(), born: z.number().optional(), spent: z.number(), waits: z.number().optional(), opens: z.array(Callsign).optional(), why: z.string().optional(),

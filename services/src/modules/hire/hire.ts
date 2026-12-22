@@ -7,7 +7,7 @@ import {
   machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
-import { ask, knock, onAsleep } from "../../machine.ts";
+import { ask, asleep, knock, onAsleep } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { keeperLink } from "../builds/contract.ts";
@@ -34,14 +34,14 @@ const SCHEMA = [
   // предел месяца, доллары; пустой проект — весь флот
   "CREATE TABLE IF NOT EXISTS limits (project TEXT PRIMARY KEY, month REAL NOT NULL)",
   // base — адрес флота для нового компьютера; born, price, paid — о нынешнем компьютере: создан, цена часа, до какого часа посчитан; tries — сколько раз
-  // просили уснуть; met — был на связи; used — на нём были сессии; named — имя назвали, а не место на одну работу; why — почему не встал или не уснул
-  "CREATE TABLE IF NOT EXISTS orders (name TEXT PRIMARY KEY, driver TEXT NOT NULL, size TEXT NOT NULL, keep TEXT NOT NULL, repos TEXT, project TEXT, owner TEXT NOT NULL, by TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, born INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, met INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, named INTEGER NOT NULL DEFAULT 0, why TEXT)",
+  // просили уснуть; met — был на связи; used — были ли сессии: 1 — Host открыл, 2 — строка стояла в картине; named — имя назвали, а не место на одну работу; dead — не встал: до нового заказа попыток нет; why — почему не встал, не поднят или не уснул
+  "CREATE TABLE IF NOT EXISTS orders (name TEXT PRIMARY KEY, driver TEXT NOT NULL, size TEXT NOT NULL, keep TEXT NOT NULL, repos TEXT, project TEXT, owner TEXT NOT NULL, by TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, born INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, met INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, named INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0, why TEXT)",
   // кадры, которые ждут, пока компьютер встанет, — по порядку; sent — когда кадр отдан, а ответа на него ещё нет
   "CREATE TABLE IF NOT EXISTS waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, frame TEXT NOT NULL, sent INTEGER)",
   "CREATE TABLE IF NOT EXISTS spent (month TEXT NOT NULL, name TEXT NOT NULL, project TEXT NOT NULL, sum REAL NOT NULL, PRIMARY KEY (month, name, project))",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-type Order = { name: string; driver: string; size: string; keep: HireKeep; repos: string | null; project: string | null; owner: string; by: string; base: string; state: "up" | "asleep"; since: number; born: number; price: number; paid: number; tries: number; met: number; used: number; named: number; why: string | null };
+type Order = { name: string; driver: string; size: string; keep: HireKeep; repos: string | null; project: string | null; owner: string; by: string; base: string; state: "up" | "asleep"; since: number; born: number; price: number; paid: number; tries: number; met: number; used: number; named: number; dead: number; why: string | null };
 type Spent = { name: string; project: string; sum: number };
 /** Чем работает модуль — у запроса и у такта одно. */
 type World = Outside & { env: Env; fleet: string };
@@ -139,7 +139,7 @@ async function start(c: World, o: Order, now: number, who: Who = asService(o.own
   // предел, отметка «есть» и первый шаг счёта — одной пачкой: следующий заказ видит уже занятое
   const up: Order = { ...o, state: "up", price, paid: now }, [over, mine, left] = (await d.batch([
     [OVER, ...overOf(o, price, now)],
-    [`UPDATE orders SET state = 'up', since = ?7, born = ?7, price = ?6, paid = ?7, tries = 0, met = 0, why = NULL WHERE name = ?2 AND state = 'asleep' AND NOT EXISTS (${OVER}) RETURNING name`, ...overOf(o, price, now), now],
+    [`UPDATE orders SET state = 'up', since = ?7, born = ?7, price = ?6, paid = ?7, tries = 0, met = 0, dead = 0, why = NULL WHERE name = ?2 AND state = 'asleep' AND NOT EXISTS (${OVER}) RETURNING name`, ...overOf(o, price, now), now],
     ["SELECT 1 FROM orders WHERE name = ? AND state = 'asleep'", o.name],
     ...bill(up, def, now),
   ])) as unknown as [Over[], unknown[], unknown[]];
@@ -154,7 +154,7 @@ async function start(c: World, o: Order, now: number, who: Who = asService(o.own
     const why = e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e);
     // отказал — компьютера нет, и платить не за что; промолчал — мог и создать: счёт остаётся, компьютер добьёт сверка
     const back: Op[] = e instanceof Refusal && e.word === "timeout" ? [] : [["UPDATE spent SET sum = sum - ? WHERE month = ? AND name = ? AND project = ?", ((paidTo(up, def, now) - now) / HOUR) * price, monthOf(now), o.name, o.project ?? ""]];
-    await d.batch([["UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name], ...back]);
+    await d.batch([["UPDATE orders SET state = 'asleep', dead = 1, why = ? WHERE name = ?", why, o.name], ...back]);
     throw e instanceof Refusal ? e : new Refusal("provider", why);
   }
   await told(c, o, "hire.up", `компьютер ${o.name} заказан: ${o.driver}, ${o.size}${price ? `, ${dollars(price)} в час` : ""}`);
@@ -189,12 +189,12 @@ async function forget(c: World, o: Order, why: string): Promise<void> {
 /** Компьютер со связью: отдать ждавшее, усыпить свободный, убрать тот, где сессий не осталось. */
 async function live(c: World, o: Order, def: HireDriver, born: number, rows: SessionRow[], waits: number, now: number): Promise<void> {
   const d = db(c.env, c.fleet);
-  if (!o.met || (rows.length && !o.used)) await d.run("UPDATE orders SET met = 1, used = max(used, ?) WHERE name = ?", rows.length ? 1 : 0, o.name);
+  if (!o.met || (rows.length && o.used < 2)) await d.run("UPDATE orders SET met = 1, used = max(used, ?) WHERE name = ?", rows.length ? 2 : 0, o.name);
   if (!o.met) await changed(c, NAME);
-  if (waits) return deliver(c, o, rows, now);
+  if (waits) return deliver(c, o, now);
   const tries = Math.floor((now - born + LEAD_MS) / HOUR), hour = tries > o.tries;
-  // последнюю сессию убрали или за час ни одной не открыли — держать нечего
-  const empty = o.keep !== "always" && !rows.length && (!!o.used || hour);
+  // последнюю сессию убрали — строка её в картине уже стояла — или за час ни одной не открыли: держать нечего
+  const empty = o.keep !== "always" && !rows.length && (o.used === 2 || hour);
   // оплаченное кончается, а на следующий шаг предела не хватит — уснуть и посреди хода
   const broke = o.keep === "work" && now + LEAD_MS >= o.paid ? overWord(await d.all<Over>(OVER, ...overOf(o, (o.price * Math.max(stepMs(def), LEAD_MS)) / HOUR, now))) : null;
   if (!empty && !broke && !(o.keep === "work" && hour)) return;
@@ -228,9 +228,15 @@ async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true
   return got.saved ? { saved: true } : { busy: got.busy ?? "занят" };
 }
 
+/** Место без имени, на котором сессий нет, не было и никто не ждёт, — по записям и картине флота на этот миг, а не на начало такта. */
+async function vacant(c: World, { name }: Order): Promise<boolean> {
+  const free = await db(c.env, c.fleet).first("SELECT 1 FROM orders WHERE name = ?1 AND named = 0 AND used = 0 AND NOT EXISTS (SELECT 1 FROM waiting WHERE name = ?1)", name);
+  return !!free && !(await c.platform.sessions(c.fleet)).some((s) => machineOf(s.callsign) === name);
+}
+
 /** Отдать ждавшие кадры по порядку, каждый один раз: отмечен отданным раньше, чем ушёл, а снят с ответом — до него видно, какую сессию открывают. Пока
  *  на отданный ответа нет, следующий ждёт. Связи снова нет — кадр ждёт дальше на своём месте; исход неизвестен — не повторяется, отправитель узнаёт. */
-async function deliver(c: World, o: Order, rows: SessionRow[], now: number): Promise<void> {
+async function deliver(c: World, o: Order, now: number): Promise<void> {
   const d = db(c.env, c.fleet);
   // отдававший такт прервался, не дождавшись ответа
   for (const x of await d.all<{ frame: string }>("DELETE FROM waiting WHERE name = ? AND sent < ? RETURNING frame", o.name, now - SENT_MS)) await undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было");
@@ -238,15 +244,24 @@ async function deliver(c: World, o: Order, rows: SessionRow[], now: number): Pro
     const [x] = await d.all<{ id: number; frame: string }>("UPDATE waiting SET sent = ?1 WHERE id = (SELECT min(id) FROM waiting WHERE name = ?2) AND sent IS NULL RETURNING id, frame", now, o.name);
     if (!x) return;
     const f = JSON.parse(x.frame) as Frame & { to: string };
-    const r = await knock(c, c.fleet, f).catch((e: unknown): Reply => fail(f.id!, "timeout", `исход неизвестен: ${errFields(e).why}`));
-    if (r?.error === "offline") return d.run("UPDATE waiting SET sent = NULL WHERE id = ?", x.id);
+    const r = await knock(c, c.fleet, f).catch((e: unknown): Reply => fail(f.id!, "timeout", errFields(e).why));
+    if (asleep(r)) return d.run("UPDATE waiting SET sent = NULL WHERE id = ?", x.id);
     await d.run("DELETE FROM waiting WHERE id = ?", x.id);
     // сессия открыта, а задача до неё не дошла: открывшая ответ машины не видит — слово о сбое уходит ей
-    const why = r && (r.ok ? (r.result as { failed?: string } | undefined)?.failed : `${r.error}${r.why ? ` — ${r.why}` : ""}`);
-    // место на одну работу, и она не началась: пустой компьютер держать незачем — тот же исход, что «не встал»
-    if (r && !r.ok && f.type === sessionOpen.name && !o.named && !o.used && !rows.length && !(await d.first("SELECT 1 FROM waiting WHERE name = ?", o.name)) && (await putAway(c, o, now))) {
-      if (f.from !== o.by) await undelivered(c, f, why!);
-      return broken(c, o, `сессия не открылась: ${why}`);
+    const unknown = r?.error === "timeout" || !!r?.sent;
+    const why = r && (r.ok ? (r.result as { failed?: string } | undefined)?.failed : unknown ? `исход неизвестен: ${r.why}` : `${r.error}${r.why ? ` — ${r.why}` : ""}`);
+    if (f.type === sessionOpen.name) {
+      // открытая сессия — место занято с этой минуты, а не с ближайшего такта
+      if (r?.ok) await d.run("UPDATE orders SET used = max(used, 1) WHERE name = ?", o.name);
+      // без ответа неизвестно, открыта ли она: место держится, а решит картина — сессии нет и через час, уйдёт само
+      else if (!unknown && (await vacant(c, o))) {
+        // место на одну работу, и она не началась: пустой компьютер держать незачем — тот же исход, что «не встал». Снять его — только с его слова
+        const got = await settle(c, o, false);
+        if ("saved" in got && (await vacant(c, o)) && (await putAway(c, o, now))) {
+          if (f.from !== o.by) await undelivered(c, f, why!);
+          return broken(c, o, `машина отказала: ${why}`);
+        }
+      }
     }
     if (why) await undelivered(c, f, why);
   }
@@ -254,7 +269,7 @@ async function deliver(c: World, o: Order, rows: SessionRow[], now: number): Pro
 
 /** Не встал: второй попытки нет, пока не закажут снова или не напишут — нет, и письма ждать нечего. */
 async function broken(c: World, o: Order, why: string): Promise<void> {
-  await db(c.env, c.fleet).run("UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name);
+  await db(c.env, c.fleet).run("UPDATE orders SET state = 'asleep', dead = 1, why = ? WHERE name = ?", why, o.name);
   await dismiss(c, o.name, `компьютер ${o.name} не встал: ${why}`);
   await tell(c, o.by, `Компьютер ${o.name} не встал`, `${why}. Второй попытки не будет, пока его не закажут снова`);
   await told(c, o, "hire.failed", `компьютер ${o.name} не встал: ${why}`);
@@ -266,7 +281,12 @@ async function raise(c: World, o: Order, now: number): Promise<void> {
     await start(c, o, now);
   } catch (e) {
     if (!(e instanceof Refusal)) throw e;
-    if (e.word === "over_limit" && o.keep === "work") return dismiss(c, o.name, e.why ?? e.word);
+    // предел назовут новый или кончится месяц — следующее письмо поднимет: причина в записи, а попытки не запрещены
+    if (e.word === "over_limit" && o.keep === "work") {
+      await db(c.env, c.fleet).run("UPDATE orders SET why = ? WHERE name = ?", e.why ?? e.word, o.name);
+      await changed(c, NAME);
+      return dismiss(c, o.name, e.why ?? e.word);
+    }
     await broken(c, o, e.why ?? e.word);
   }
 }
@@ -282,7 +302,7 @@ async function quiet(c: World, o: Order, m: MachineRow | undefined, alive: boole
 }
 
 /** Нужен ли спящему компьютер: ему написали, его держат, или он застигнут под работой — ход, сброс лимита, непрерывный режим: будить её больше некому. */
-const wanted = (o: Order, rows: SessionRow[], waits: number, now: number) => !o.why && (!!waits || o.keep !== "work" || rows.some((s) => awake(s, now)));
+const wanted = (o: Order, rows: SessionRow[], waits: number, now: number) => !o.dead && (!!waits || o.keep !== "work" || rows.some((s) => awake(s, now)));
 
 on(NAME, async (env, fleet, _input, w) => {
   const c: World = { ...w, env, fleet }, { now } = w, d = db(env, fleet), defs = await driversOf(c);
@@ -330,7 +350,7 @@ onAsleep(async (w, fleet, f) => {
   if (!o) return null;
   const id = f.id ?? "", no = (word: string, why: string) => fail(id, word, why), def = contract.request(f.type);
   const c: World = { env, fleet, platform: w.platform, fetch: outbound, log };
-  if (o.state === "asleep" && o.why) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
+  if (o.state === "asleep" && o.dead) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
   const rows = (await w.platform.sessions(fleet)).filter((s) => machineOf(s.callsign) === name);
   const queued = (await d.all<{ frame: string }>("SELECT frame FROM waiting WHERE name = ?", name)).map((x) => JSON.parse(x.frame) as Frame);
   if (def?.name === sessionRemove.name && o.state === "asleep" && !queued.length && rows.length === 1 && rows[0]!.callsign === f.to) {
@@ -410,7 +430,7 @@ export const hire: Module = {
       }
       const there = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === name);
       if (there?.online) throw new Refusal("name_taken", `машина ${name} на связи: заказ ставит новый компьютер под этим именем, только когда её нет`);
-      const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, named: i.name ? 1 : 0, why: null };
+      const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, named: i.name ? 1 : 0, dead: 0, why: null };
       if (there && there.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("name_taken", `имя ${name} носит машина другого человека`);
       const [fresh] = await d.all("INSERT OR IGNORE INTO orders (name, named, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING name", o.name, o.named, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
       if (!fresh) throw new Refusal("name_taken", `компьютер ${name} уже заказан другой просьбой: правит его следующий hire_order с этим именем`);
