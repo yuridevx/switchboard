@@ -524,6 +524,22 @@ describe("движок agy", () => {
     expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
   });
 
+  // чьё: находка совета prod63 — сообщения человека подряд движок считал одним и номер второго не сверял
+  it("откат у agy к сообщению после хода, где модель слов не сказала: место найдено, счёт ходов верный", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "два", "три"].entries()) {
+      await say(text, n + 1);
+      if (text !== "два") agy.say("готово");
+      agy.end("end_turn");
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const ins = st!.talk().filter((r) => r.kind === "in");
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 3 } });
+    expect(await st!.request("session.rewind", { to: CS, upto: ins[2]!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "три" } });
+  });
+
   // чьё: находка совета о сборке 105 (16 дек.) и устав — «у всех операций должен быть лимит»: молчащий agy не держит ввод сессии без предела
   it("очистка у agy: session/close без ответа — по сроку отказ со словами в журнале, разговор прежний, следующее сообщение идёт в него же", async () => {
     await fleet();

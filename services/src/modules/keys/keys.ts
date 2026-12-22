@@ -98,7 +98,8 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
 type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "log" | "after">;
 
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
- *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
+ *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё
+ *  вместе с телом: ответ отдаётся прочитанным, замолчавший посреди него — та же ошибка, что не ответивший. */
 async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
   // строка истории флота о выходе аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
   // Удачный каталог напрямую строки не пишет: каталог спрашивают на каждый запрос моделей, и такая строка ничего не сообщает.
@@ -110,7 +111,7 @@ async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalo
       .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) })));
   };
   try {
-    const res = proxy ? await viaProxy(proxy, { url, ...ask }, ms).then((r) => new Response(r.body || null, { status: r.status })) : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) });
+    const res = proxy ? await viaProxy(proxy, { url, ...ask }, ms).then((r) => new Response(r.body || null, { status: r.status })) : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) }).then(async (r) => new Response((await r.text()) || null, { status: r.status }));
     told({ status: res.status });
     return res;
   } catch (e) {
