@@ -12,7 +12,7 @@ import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, Unreached, type Ticker } from "./muse/handle.ts";
+import { countTokens, messages, sendJson, Unreached } from "./muse/handle.ts";
 import { museVersion } from "./muse/headers.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
@@ -70,16 +70,6 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     versions.set(server, asked);
     return asked;
   }
-  /** Такт ping перевода — по часам посредника. */
-  const ticker: Ticker = {
-    setInterval(fn, ms) {
-      const h: { t?: unknown } = {};
-      const tick = () => (fn(), (h.t = o.clock.setTimeout(tick, ms)));
-      h.t = o.clock.setTimeout(tick, ms);
-      return h;
-    },
-    clearTimeout: (h) => o.clock.clearTimeout((h as { t?: unknown } | undefined)?.t),
-  };
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -237,7 +227,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           let last: { status: number; headers: Answered["headers"] } | undefined;
           let refused: string | undefined;
           try {
-            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
+            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock, (status, headers) => (last = { status, headers }));
           } catch (e) {
             if (!(e instanceof Unreached)) throw e;
             await hop(e.why);
