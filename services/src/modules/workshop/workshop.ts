@@ -1116,7 +1116,8 @@ export const workshop: Module = {
       const open = answer && !term && asking(def, was, !!(await d.first("SELECT n FROM terms WHERE n = ?", was.n)));
       const { closed: ended, ...reply } = open ? closing("done", `ответил человек ${answer.by}: ${cut(answer.text)}`, `ответил человек ${answer.by}`, "human") : { closed };
       if ("set" in reply) { Object.assign(sets, reply.set); Object.assign(data, reply.data); lines.push(...reply.lines); }
-      mayTerm({ ...was, ...sets });
+      // поручение вернули, а принять некому: на доску его положили правила, а не держатель — вопроса человеку он не задавал
+      if (passed?.kind !== "board" || acting.human || acting.serial === errand?.asker || term) mayTerm({ ...was, ...sets });
       if (term) lines.push({ text: termLine(term), sys: LINE.service });
       const before = passed && passed.kind !== "board" ? await wasOf(sh, was, errand) : undefined;
       if (!(await change(sh, was, { kind: open ? "close" : passed && passed.kind !== "board" ? passed.kind : i.do, by: me.addr, source: "ticket", set: sets, lines, data, term, ...(passed && passed.kind !== "board" ? { errand: passed.errand } : {}), also: (passed) => also.flatMap((x) => x(passed)), guard, closed: ended, mine }))) {
