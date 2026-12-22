@@ -975,8 +975,7 @@ export const workshop: Module = {
         }
       }
 
-      // закрытый чужой рукой тикет держателя не будит
-      if (!(await change(sh, was, { kind: i.do, by: me.addr, source: "ticket", set: sets, lines, data, also: (passed) => also.flatMap((x) => x(passed)), guard, closed, mine: mine || !!closed }))) {
+      if (!(await change(sh, was, { kind: i.do, by: me.addr, source: "ticket", set: sets, lines, data, also: (passed) => also.flatMap((x) => x(passed)), guard, closed, mine }))) {
         // тикет сменился между чтением и записью: второму из двух «взять» — отказ с именем держателя
         const s = await d.first<Stored>("SELECT * FROM tickets WHERE n = ?", was.n);
         if (i.do === "take" && s?.state === "taken") throw new Refusal("taken", `тикет ${id} уже взят: держит ${holderName(s.holder!, sessions)}`);

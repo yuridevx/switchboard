@@ -1233,6 +1233,28 @@ describe("мастерская: держатель ушёл", () => {
   });
 
   // чьё: находка 11 дек. (прод, сборка 95): кодер сам закрыл тикет, на который ссылался его же другой, — его разбудили строкой о своём действии
+  // чьё: решение хозяйки уборки 22 дек. — закрыл человек или хозяйка доски: держатель узнаёт побудкой, как о закрытии службой
+  it("взятый тикет закрыл или слил с другим не держатель — ему одна побудка с исходом; закрыл сам — побудки нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    busy(s, "coder@laptop"); // занятому — только его тикеты, без нового на досках
+    const taken = async (title: string) => {
+      const id = await post(s, "move-owner@laptop", title);
+      expect(await act(s, "coder@laptop", { do: "take", ticket: id })).toMatchObject({ ok: true });
+      wakes(s);
+      return id;
+    };
+    const dropped = await taken("Бот стоит у двери арены"), into = await post(s, "move-owner@laptop", "Двери арены");
+    expect(await s.ask("board.do", { do: "close", ticket: dropped, outcome: "dropped", line: "арену убрали" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`— твой ${dropped} «Бот стоит у двери арены» закрыт: снято — арену убрали`)] }]);
+    const twin = await taken("Бот стоит у двери");
+    expect(await act(s, "move-owner@laptop", { do: "merge", ticket: twin, into, line: "то же" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`— твой ${twin} «Бот стоит у двери» слит с ${into} — то же`)] }]);
+    const own = await taken("Пёс не падает");
+    expect(await act(s, "coder@laptop", { do: "close", ticket: own, outcome: "false", line: "падает" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
+  });
+
   it("держатель сам закрыл тикет, которого ждал его другой тикет: побудки нет, строка в тикете остаётся — от него", async () => {
     const { s } = await shop();
     await apply(s);

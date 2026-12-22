@@ -322,6 +322,8 @@ describe("мастерская: доски и тикет", () => {
       { kind: "take", session: "coder-2@laptop", ticket: id, board: "problems", state: "taken", holder: serial(2), text: "взял" },
       { kind: "move", ticket: id, board: "human", state: "taken", holder: serial(2) },
       { kind: "close", session: "", by: "~yuri@example.com", ticket: id, board: "human", state: "closed", outcome: "done", text: "закрыл: сделано" },
+      // тикет закрыли без держателя — ему побудка
+      { kind: "ticket", session: "coder-2@laptop", worker: "coder-2@laptop" },
     ]);
     expect(trail(s)[3]).not.toHaveProperty("holder");
   });
