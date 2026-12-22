@@ -191,6 +191,14 @@ describe("инструменты: одна таблица для страниц�
     for (const text of [`cat ${dir}/references/words.md`, `cat ${dir}/SKILL.md notes.md`, `cat notes.md ${dir}/SKILL.md`, `cat ${dir}/SKILL.md; ls`, `cat ${dir}/SKILL.md | head`, `rm ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", `/bin/bash -lc 'cd ${dir} && cat SKILL.md'`, `gc a.md,${dir}/SKILL.md`])
       expect([text, command(text).word]).toEqual([text, "Команда"]);
   });
+  // чьё: факт — приёмка 22 дек.: образцы, чьё время растёт как квадрат длины, на команде в 60 тысяч знаков стоили 2–4 секунды; карточку зовут на каждую строку ленты
+  it("длинная команда со словом SKILL.md разбирается сразу и остаётся командой", () => {
+    const big = (piece: string) => piece.repeat(Math.ceil(400_000 / piece.length)), file = "/home/me/skills/owner-word/SKILL.md";
+    for (const text of [
+      `/bin/bash -lc "cat > notes.md <<'EOF'\n${big(`cat ${file}\nsh -c 'echo' -x \\"y\\" `)}\nEOF"`,
+      `${big("sh -c '")}${file}`, `cat ${big("-n ")}${file} notes.md`, `cat ${big("-n 5 ")}${file}; ls`, `cat ${big('"a" ')}${file}`, `bash ${big("-l ")}cat ${file}`, big("cat skills/") + "SKILL.md",
+    ]) expect(toolLook({ name: "exec_command", kind: "command", input: { command: text } }).word).toBe("Команда");
+  });
   // чьё: факт — красный выкладки 10 дек. (шов «страница в браузере»): страница подписалась на ленту по открытию сокета зрителя, ответ модели
   // в ленту не пришёл. Договор провода: соединение принято только после hello.ok — до него вход кадров соединению не шлёт
   it("«на связи» — с первого кадра входа, а не с открытия сокета: вход отклонил hello — «на связи» не было вовсе", () => {
