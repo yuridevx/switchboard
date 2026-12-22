@@ -326,10 +326,12 @@ export const message = request("message", {
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional(), model: z.string().optional() }).loose(),
 });
 
-/** Служебное сообщение сессии от машины: итог хода дочери (result), вопрос дочери (question), событие со своей работой (news). Не инструмент: вид называет машина, а не модель. */
+/** Служебное сообщение сессии: итог хода дочери (result), вопрос дочери (question), событие со своей работой (news). Не инструмент: вид называет машина, а не модель.
+ *  ticket — поручение мастерской: его дали (task) либо вернули поручившей (result); шлют службы от имени того, кто дал или вернул. */
 export const notice = request("notice", {
   owner: "host-chat", target: "session", machineOnly: true,
-  input: z.object({ to: Callsign, kind: z.enum(["result", "question", "news"]), text: z.string(), ask: z.string().optional() }),
+  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "question", "news"]), text: z.string(), ask: z.string().optional(), ticket: z.string().optional() })
+    .refine((x) => x.kind !== "task" || !!x.ticket, "задачу даёт поручение: нужен номер тикета"),
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional() }).loose(),
 });
 

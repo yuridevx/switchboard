@@ -1,7 +1,7 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { changedKind, fleetList, GIST, GIST_ASK, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
-import { type Ctx, type Module, type SessionApi, unseen } from "./contract.ts";
+import { type Ctx, type Module, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
@@ -15,7 +15,6 @@ const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
 const humanText = (text?: string) => (text && !text.startsWith("<") ? text : undefined);
 
-const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 const midTurn = (s: Session) => s.state === "starting" || s.state === "busy" || s.state === "waiting";
 
 /** Отказ харнеса словом доходит как есть; прочая его ошибка — sdk_error с позывным и методом. */
@@ -62,9 +61,8 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
-  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника, — без отметки «с человеком»: новой
-   *  сессии человек ещё не писал, — и без непрерывного режима: его срок дан источнику. */
-  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, persist: _persist, ...same }: Spec) => same;
+  /** Документ, который берёт копия живой сессии: имя и заголовок тоже остаются у источника. */
+  const copied = ({ name: _name, title: _title, ...same }: Spec) => shared(same);
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
@@ -189,7 +187,7 @@ export function coreModule(k: Kernel): CoreModule {
     }
     // пришедшее с этого места берёт новая модель; отпускает ввод конец правки либо, когда просят суть, — конец смены
     if (moving) s.pause("move", true);
-    const alive = live(view);
+    const alive = isReady(view.state);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
     // смена харнеса: новый документ, номер разговора харнеса и место его памяти ложатся в строку сессии одной записью — и только потом
@@ -261,7 +259,7 @@ export function coreModule(k: Kernel): CoreModule {
   async function rewind({ to, upto, files, dry }: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx: Ctx) {
       const s = session(to);
       const api = s.facade(self);
-      if (!live(api)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
+      if (!isReady(api.state)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
       // откат поднимает новый процесс: у сессии на харнесе прежней сборки он встал бы другим харнесом с неоткаченной историей
       if (s.harness !== k.engine(s.rec.spec).harness) throw new Refusal("bad_input", `session.rewind ${to}: сессия идёт на харнесе ${s.harness}, а ключ её документа ведёт ${k.engine(s.rec.spec).harness} — откат после перезапуска`);
       const step = <T>(name: string, asked: Promise<unknown>) =>
@@ -392,7 +390,7 @@ export function coreModule(k: Kernel): CoreModule {
     },
     async "session.call"({ to, method, args }: { to: string; method: SdkMethod; args?: unknown }, ctx) {
       const s = session(to);
-      if (!live(s.facade(self))) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
+      if (!isReady(s.state)) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
       // сессия зовёт у другой сессии только действия из закрытого списка
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»

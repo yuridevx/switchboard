@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
 import { envelope } from "../chat/contract.ts";
 import { waitOr } from "../../core/clock.ts";
-import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, unseen } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
 
@@ -216,7 +216,7 @@ export function make(): Module {
       if (busy(s)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
       halting.delete(s.callsign);
     }
-    if (o.stop || o.move) await s.stop();
+    if (o.stop || o.move) await s.stop(o.move || undefined);
     return save(s, o.label);
   }
 
@@ -370,10 +370,9 @@ export function make(): Module {
       return { callsign: here.callsign };
     }
     // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
-    // Отметка «с человеком» и непрерывный режим — у той же сессии; копии человек ещё не писал и срока ей не давал
-    const { parent: _parent, human, persist, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
+    const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
-    const spec: Spec = { ...kept, ...(same && human ? { human } : {}), ...(same && persist !== undefined ? { persist } : {}), ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };
+    const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть
     const open = (doc: Spec) => host.open(doc, {

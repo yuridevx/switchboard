@@ -83,6 +83,13 @@ async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
  *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
+/** Кому из роли отдать поручение: свободному, иначе менее занятому живому, кроме but; с кем работает человек, тех не берут, и сессию под
+ *  поручение не открывают — держать его под именем роли некому. */
+export async function handsIn(sh: Shop, role: string, but: string | null): Promise<SessionRow | undefined> {
+  const able = (await byLoad(sh, role)).filter((x) => alive(x) && x.row!.state !== "stopping" && !withHuman(x) && x.row!.serial !== but);
+  return (able.find(free) ?? able[0])?.row;
+}
+
 /* ===== Ящик ===== */
 
 /** Ключ строки о событии: он у каждого события свой. Ключ числа вне цели — его имя: новая строка числа заменяет прежнюю. */
@@ -115,7 +122,7 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
  *  fresh — сколько там новых тикетов; heard — до какой строки хронологии ему уже сказано. Взятое: done — машина приняла, undo — отказала. */
 type News = { waits: string[]; held: number; own: string[]; board: string[]; fresh: number; heard: number; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
- *  ему не пересказывается. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
+ *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть. */
 async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promise<News> {
   const who = me.callsign, serial = me.row?.serial ?? "", now = Date.now(), sent = `${now}-${newId()}`;
@@ -128,7 +135,8 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
     take
       ? ["UPDATE pending SET role = role || ' ' || ?1 WHERE role IN (SELECT value FROM json_each(?2)) RETURNING rowid AS at, key, text", sent, boxes]
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
-    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1 ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
+    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${ticket} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on],
     [`${text} WHERE ${free} AND t.n <= ${ticket} AND l.rowid > ${line} AND l.by <> ?1
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
