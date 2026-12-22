@@ -23,16 +23,11 @@ const LEFT_MS = (POINT_S - 5) * 1000;
 export function make(): Module {
   let host: HostApi;
 
-  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет или определение мастерской не применено — досок нет. */
+  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет — досок нет. */
   async function onPanel(s: SessionApi): Promise<PanelRow | undefined> {
     const project = s.spec.project;
     if (!project) return undefined;
-    try {
-      return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
-    } catch (e) {
-      if ((e as Refusal).word === "no_workshop") return undefined;
-      throw e;
-    }
+    return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
   }
 
   /** Позывные живых дочерних сессий: свои называет ядро, остальные — картина флота. Своих из картины не берём: дочь, убранная этим же ходом,
