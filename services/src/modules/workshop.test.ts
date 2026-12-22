@@ -190,6 +190,9 @@ describe("мастерская: доски и тикет", () => {
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
     const { s, repo } = await shop();
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
+    // чьё: приёмка удаления фабрики 22 дек. — стук роли и «разбуди меня» без мастерской: отказ говорит, что таймера тоже нет
+    for (const knock of [{ role: "coder", text: "посмотри" }, { in: "20m", text: "проверь" }])
+      expect(await as(s, "coder@laptop", "role.knock", knock)).toMatchObject({ ok: false, error: "no_workshop", why: expect.stringMatching(/ни ролей, ни отложенного стука — таймера у его сессий тоже нет.*workshop_apply/) });
     await apply(s);
     await post(s, "Первый");
     const put = (def: unknown, sha: string) => void ((repo.files[FILE] = JSON.stringify(def)), (repo.sha = sha));

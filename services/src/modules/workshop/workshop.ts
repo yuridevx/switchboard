@@ -1595,7 +1595,8 @@ export const workshop: Module = {
 
     handle(roleKnock, async (i, ctx) => {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
-      const { def } = await applied(ctx.env, ctx.fleet, project);
+      const def = await defOf(ctx.env, ctx.fleet, project);
+      if (!def) throw new Refusal("no_workshop", `у проекта ${project} мастерской нет: ни ролей, ни отложенного стука — таймера у его сессий тоже нет. Сессии пиши message; завести мастерскую — workshop_apply {project}`);
       const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person;
       // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
       const role = i.role ?? roleOf(def.roles, me);
