@@ -3,9 +3,9 @@ import { pointsList, sessionOpen, type ArchSession, type InputOf, type SessionRo
 import { Button, Checkbox, Group, Select, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
-import { Failed, machineOfCall, useCall } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
-import { useFleet } from "../../store/fleet.ts";
+import { machineOfCall, useFleet } from "../../store/fleet.ts";
 import { sourceOf } from "./Raise.tsx";
 
 export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed"; word?: string };
