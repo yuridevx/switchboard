@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
-  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
+  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport, type View,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
 import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
@@ -802,8 +802,8 @@ export class Kernel {
   /** Прошлое разговора для другого харнеса: его записи текстом и размер контекста последнего ответа, токены. Записи — у машины (файл разговора —
    *  очередь истории: в нём и то, чего история ещё не приняла); начала разговора на машине уже нет — оно читается из истории флота.
    *  upto — до какого места включительно; cwd — папка сессии, которая его продолжит: по ней видно, на месте ли файлы сообщений. История не ответила — отказ словом: харнес при этом ещё не тронут. */
-  async past(talk: string | undefined, o: { upto?: number; cwd?: string } = {}): Promise<{ text: string; context: number; /** харнес последнего ответа модели */ harness?: string }> {
-    if (!talk) return { text: "", context: 0 };
+  async past(talk: string | undefined, o: { upto?: number; cwd?: string } = {}): Promise<View & { context: number; /** харнес последнего ответа модели */ harness?: string }> {
+    if (!talk) return { ...transcript([]), context: 0 };
     let records = this.talk.after(talk, 0);
     if (!records) {
       const head: TalkRecord[] = [];
@@ -826,7 +826,7 @@ export class Kernel {
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
     const u = last?.kind === "out" ? last.usage : undefined;
     const said = shown.findLast((r) => r.kind === "out" && !!r.harness);
-    return { text: transcript(shown, undefined, o.cwd === undefined ? undefined : (path) => existsSync(join(o.cwd!, path))).text, context: u ? contextOf(u) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
+    return { ...transcript(shown, undefined, o.cwd === undefined ? undefined : (path) => existsSync(join(o.cwd!, path))), context: u ? contextOf(u) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
   }
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {

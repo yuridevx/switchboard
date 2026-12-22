@@ -1,0 +1,33 @@
+// Мок флота: отвечает по договору. Что он говорит на экранах, держат тесты экранов.
+import { accountList, analyticsQuery, analyticsState, buildsKeeper, buildsList, CLAUDE, createApi, fleetList, type InputOf, keeperState, keysList, keysModels, ledgerRead, logQuery, machineDirs, machineJournal, obsHealth, obsRecent, obsSeries, obsStats, passes, peopleList, peopleSet, pointsList, pointsStats, prefsGet, profileList, profileView, reachBot, reachDevices, type RequestDef, rewriteGet, rulesTest, sessionCall, sessionHistory, sessionWatch, strategyGet, talkFind, whoami } from "@sb/protocol";
+import { describe, expect, it } from "vitest";
+import { createMock } from "./fleet.ts";
+
+const T = 1_800_000_000_000;
+const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
+
+describe("мок флота", () => {
+  it("чтения страницы отвечены по договору; неизвестный запрос — отказ unknown_request", async () => {
+    const m = quiet(), api = createApi(m.transport), to = "site@laptop", hour = { since: T - 3_600_000, until: T };
+    const read = <D extends RequestDef<any, any>>(def: D, input: InputOf<D>) => [def.name, () => api.call(def, input)] as const;
+    // форму ответа сверяет сам мок (call в mock/fleet.ts): ответ мимо схемы — отказ с именем поля
+    for (const [name, call] of [
+      read(whoami, {}), read(peopleList, {}), read(passes, {}), read(fleetList, {}), read(accountList, {}), read(profileList, { to: "@laptop" }), read(profileView, { to: "@laptop", pieces: ["base", "web"] }),
+      read(sessionHistory, { to }), read(sessionHistory, { talk: "talk-site@laptop" }), read(sessionWatch, { to }), read(sessionCall, { to, method: "contextUsage" }), read(talkFind, {}),
+      read(machineDirs, { to: "@laptop" }), read(machineJournal, { to: "@server" }), read(keeperState, { to: ".keeper@server" }),
+      read(buildsList, {}), read(buildsKeeper, { os: "windows" }), read(ledgerRead, {}), read(logQuery, { msg: "account." }), read(pointsList, {}), read(pointsStats, {}), read(reachDevices, {}), read(reachBot, {}), read(prefsGet, {}),
+      read(keysList, {}), read(keysModels, { name: CLAUDE }), read(rewriteGet, {}), read(rulesTest, { text: "x" }), read(analyticsQuery, { by: "model", since: "2026-11-01", until: "2026-11-07" }), read(analyticsState, {}),
+      read(obsRecent, {}), read(obsStats, hour), read(obsHealth, {}), read(obsSeries, { machine: "laptop", ...hour }), read(strategyGet, { from: 0, to: T }),
+    ]) await expect(call(), name).resolves.toBeDefined();
+    expect(await m.transport.call({ type: "nope.nope", id: "1" })).toMatchObject({ ok: false, error: "unknown_request" });
+  });
+  it("ответ мока — копия: следующая запись его не меняет", async () => {
+    const m = quiet();
+    const api = createApi(m.transport);
+    const was = await api.call(peopleList, {});
+    await api.call(peopleSet, { person: "~anya@example.com", projects: ["site", "infra"] });
+    const now = await api.call(peopleList, {});
+    expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
+    expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
+  });
+});

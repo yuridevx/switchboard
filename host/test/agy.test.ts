@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY, openPort } from "@sb/protocol";
+import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
 import type { Hold } from "../src/core/holders.ts";
@@ -1019,9 +1020,7 @@ describe("движок agy: точки хода хуками agy", () => {
   it("старт Host с прежним файлом хуков: в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     // свободный порт: прежний Host слушал его и вышел
-    const was = createServer();
-    const port = await openPort(was, 0);
-    await new Promise((r) => was.close(r));
+    const port = await testPort();
     const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = `http://127.0.0.1:${port}/agy/hook`;
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
@@ -1041,8 +1040,8 @@ describe("движок agy: точки хода хуками agy", () => {
   // файлом не держат
   it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    const was = createServer();
-    const port = await openPort(was, 0);
+    const port = await testPort(), was = createServer();
+    await openPort(was, port);
     writeFileSync(join(home, "hook-door.port"), String(port));
     // порт у другого процесса — Host не стартует и называет порт; сам на другой не уходит: у живых процессов в хуках стоит этот
     st = await stand({ home, modules: [], refused: true });
@@ -1053,6 +1052,16 @@ describe("движок agy: точки хода хуками agy", () => {
     st = await stand({ home, modules: [] });
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
     expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
+  });
+
+  // чьё: код — первый старт на машине: файла порта нет, адреса ещё никто не знает
+  it("первый старт: файла порта нет — дверь берёт порт сама, записывает его в файл и слушает", async () => {
+    st = await stand({ modules: [], start: false });
+    const file = join(st.home, "hook-door.port");
+    rmSync(file);
+    await st.kernel.start();
+    expect(hookDoor(st.home)).toBe(`http://127.0.0.1:${readFileSync(file, "utf8")}/agy/hook`);
+    expect((await fetch(hookDoor(st.home), { method: "POST", body: "{}" })).status).toBe(403);
   });
 
   // чьё: устав — «Каждая часть останавливается штатно»: дверь событий закрыта вместе с Host

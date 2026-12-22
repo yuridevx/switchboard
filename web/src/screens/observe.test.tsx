@@ -45,6 +45,17 @@ it("«Расход»: итог — сумма дней, в таблице стр
   await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(machines.map((m) => m.key)));
 });
 
+// чьё: заголовок Spend.tsx — «аналитика стоит в стороне: её отказ ничего не ломает»
+it("«Расход» без аналитики: сказано словами, что недоступно; «Повторить» возвращает числа", async () => {
+  apiModule.mock!.setAnalyticsDown(true);
+  page(<Spend />, "/spend");
+  await screen.findByText("Аналитика недоступна");
+  expect(screen.queryByRole("table")).toBeNull();
+  apiModule.mock!.setAnalyticsDown(false);
+  fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+  await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+});
+
 it("«Отказы»: сводка здоровья числами флота, строка на отказ; нажатие раскрывает причину и номер запроса", async () => {
   tab("refused");
   const { rows: refused } = await ask(obsRecent, { limit: 80 }), health = await ask(obsHealth, {});
