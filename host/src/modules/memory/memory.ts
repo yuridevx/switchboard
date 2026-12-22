@@ -18,7 +18,7 @@ import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
-import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
+import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, keyOf, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
@@ -83,8 +83,6 @@ const GREP_MS = 2_000;
 const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
 const re = new RegExp(pattern, "iu");
 parentPort.postMessage(texts.map((t) => t.split("\\n").flatMap((l, n) => (re.test(l) ? [[n + 1, l]] : []))));`;
-/** Ключ секции: имя, у безымянной — заголовок; так же её называют проверка ядра и слово человека. */
-const keyOf = (s: Section) => s.name || s.title;
 /** Секции записи со знаком по ключам — с подписью «состояние и слова»: по ней в истории находят коммит, который секцию такой сделал.
  *  Запись, закреплённая целиком, — одна часть с ключом "". */
 function signed(text: string): Map<string, { s: Section; sig: string }> {

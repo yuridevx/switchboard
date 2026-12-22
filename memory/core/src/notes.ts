@@ -3,7 +3,7 @@
 import { type Figure, pieces } from "./figure.ts";
 import { oneLine as flat } from "./markup.ts";
 import { ABOUT_MAX } from "./message.ts";
-import { type Head, type MemoryRecord, type Section, words } from "./record.ts";
+import { type Head, keyOf, type MemoryRecord, type Section, words } from "./record.ts";
 
 /** Замечание: sign — признак, path — файл, section — имя секции (у страницы сайта — блока), если замечание о ней. */
 export type Note = { sign: string; text: string; path: string; section?: string };
@@ -72,7 +72,7 @@ export type Around = {
 
 /** Замечания к записи path. Секции, которые ждут слова (🟡), человек читает глазами с телефона: у них меры карточки. */
 export function recordNotes(path: string, rec: MemoryRecord & { head: Head }, o: Around): Note[] {
-  const notes: Note[] = [], note = (sign: string, text: string, s?: Section) => notes.push({ sign, text, path, ...(s ? { section: s.name || s.title } : {}) });
+  const notes: Note[] = [], note = (sign: string, text: string, s?: Section) => notes.push({ sign, text, path, ...(s ? { section: keyOf(s) } : {}) });
   const all = [rec.lead, ...rec.sections].map((s) => ({ s, ...measure(s) }));
   const marked = all.filter((x) => x.s.state !== "work"), rest = all.filter((x) => x.s.state === "work");
   const names = rec.sections.map((s) => s.name).filter(Boolean);

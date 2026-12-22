@@ -7,7 +7,7 @@
 import { layout } from "./layout.ts";
 import type { Entry } from "./message.ts";
 import { type Note, recordNotes } from "./notes.ts";
-import { fixed, parse, type Section, sectionText, words } from "./record.ts";
+import { fixed, keyOf as key, parse, type Section, sectionText, words } from "./record.ts";
 import { siteNotes } from "./site.ts";
 
 export type { Note };
@@ -67,7 +67,6 @@ export type Verdict =
     };
 
 const WHOLE = "";
-const key = (s: Section) => s.name || s.title;
 const say = (l: { path: string; s: Section }[]) => l.map((x) => `«${x.s.title}» (${x.path}${x.s.name ? `#${x.s.name}` : ""})`).join("; ");
 const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
 
