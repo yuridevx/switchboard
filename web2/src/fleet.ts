@@ -1,5 +1,5 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, peopleList, type Picture, type SessionRow, takesMessages, workshopGet, type WsRow } from "@sb/protocol";
+import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, machineOf, peopleList, type Picture, type SessionRow, takesMessages, workshopGet, works, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
@@ -30,26 +30,27 @@ export function openFleet(): void {
 }
 
 export const nameOf = (callsign: string) => callsign.split("@")[0];
-export const machineOf = (callsign: string) => callsign.split("@")[1] ?? "";
 /** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
-export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign)]?.online !== false;
+export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign) ?? ""]?.online !== false;
 export const titleOf = (s: SessionRow) => s.spec.title ?? s.title ?? nameOf(s.callsign);
 
 /** Чего сессия хочет от человека: ответа, починки, чтения. Это же — цвет её лампы. */
-export type Lamp = "ask" | "fail" | "new" | "busy" | "idle" | "off";
+export type Lamp = "ask" | "fail" | "new" | "busy" | "rest" | "idle" | "off";
 export function lampOf(p: Picture, s: SessionRow): Lamp {
   const me = p.you?.person ?? "";
   if (asks(s, me) && onlineAt(p, s.callsign)) return "ask";
   if (s.state === "failed") return "fail";
   if (inTurn(s.state)) return "busy";
   if (me && s.unread?.includes(me)) return "new";
-  return takesMessages(s.state) ? "idle" : "off";
+  // ход кончен, а фон идёт — работает; отдыхает до своего часа — не свободна
+  if (works(s)) return "busy";
+  return s.rest ? "rest" : takesMessages(s.state) ? "idle" : "off";
 }
 /** Без человека не двинется: вопрос или сбой. Законченное и непрочитанное (new) — не зов, а итог. */
 export const calls = (l: Lamp) => l === "ask" || l === "fail";
 
 /** Проекты, у которых есть хоть одна сессия, — по имени: место проекта на табло не меняется от его занятости. workshop — определение мастерской
- *  применено: служба его отдала; отказ значит, что досок у проекта нет. */
+ *  применено, и доски в нём есть; служба отказала — досок у проекта нет. */
 export type Room = { id: string; name: string; workshop: boolean; sessions: Array<{ s: SessionRow; lamp: Lamp }> };
 export function useRooms(): Room[] {
   const p = useFleet();
@@ -57,7 +58,7 @@ export function useRooms(): Room[] {
   const seats = useMemo(() => Map.groupBy(Object.values(p.sessions), (s) => s.spec.project ?? ""), [p.sessions]);
   // определение лежит в папке проекта: нет папки — нет и мастерской, спрашивать не о чем
   const ids = (projects ?? []).filter((x) => x.repo && seats.has(x.id)).map((x) => x.id).sort(), defs = useReads(workshopGet, ids.map((project) => ({ project })));
-  const shops = ids.filter((_, i) => defs[i]?.data).join(" ");
+  const shops = ids.filter((_, i) => Object.keys(defs[i]?.data?.def.boards ?? {}).length).join(" ");
   return useMemo(() => [...seats].map(([id, list]): Room => ({
     id, name: projects?.find((x) => x.id === id)?.name ?? (id || "Без проекта"), workshop: shops.split(" ").includes(id) && !!id,
     sessions: list.map((s) => ({ s, lamp: lampOf(p, s) })).sort((a, b) => a.s.callsign.localeCompare(b.s.callsign)),

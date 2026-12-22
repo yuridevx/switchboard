@@ -1,5 +1,5 @@
 // Малые части экранов: лампа, имя модели, время, тост, текст ответа.
-import { modelFamily, modelVersion } from "@sb/protocol";
+import { modelFamily, modelVersion, type SessionRow, works } from "@sb/protocol";
 import { Children, isValidElement, lazy, memo, type ReactNode, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,7 +7,7 @@ import { type Lamp, titleOf, useFleet } from "./fleet.ts";
 import { href, useRoute } from "./route.ts";
 import { useToast } from "./toast.ts";
 
-const LAMP: Record<Lamp, string> = { ask: "ждёт ответа", fail: "сбой", new: "закончила, не прочитано", busy: "работает", idle: "свободна", off: "остановлена" };
+const LAMP: Record<Lamp, string> = { ask: "ждёт ответа", fail: "сбой", new: "закончила, не прочитано", busy: "работает", rest: "отдыхает", idle: "свободна", off: "остановлена" };
 export const LampDot = ({ lamp }: { lamp: Lamp }) => <i className="lamp" data-lamp={lamp} role="img" aria-label={LAMP[lamp]} />;
 
 /** Модель словами: «Opus 5.5», «Astra 6.3», «Neon High 4» — из её имени, без таблицы семейств. */
@@ -31,6 +31,10 @@ export const Ago = ({ at }: { at?: number }) => {
   const now = useNow();
   return at ? <time className="meta" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString("ru")}>{now - at < 60_000 ? "сейчас" : span(now - at)}</time> : null;
 };
+/** До какого часа: сегодня — час, иначе с днём. */
+const until = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : day(at));
+/** Чего сессия ждёт сама, без человека: сброса лимита аккаунта или своего часа. */
+export const pauseOf = (s: SessionRow): string | undefined => (s.wait ? `ждёт сброса лимита до ${until(s.wait)}` : !works(s) && s.rest ? `отдыхает до ${until(s.rest.until)}${s.rest.text && `: ${s.rest.text}`}` : undefined);
 export const day = (at: number) => new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /* ===== Тост ===== */

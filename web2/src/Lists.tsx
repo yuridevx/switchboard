@@ -6,14 +6,14 @@ import { questionsOf } from "./ask.ts";
 import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { heldBy, type Ticket, useShop } from "./shop.ts";
-import { Ago, LampDot, modelWord } from "./ui.tsx";
+import { Ago, LampDot, modelWord, pauseOf } from "./ui.tsx";
 
 type Seat = Room["sessions"][number];
 
 /** Строка сессии: кто, что делает сейчас, на какой модели и когда это было; stuck — её тикеты, которые стоят; waits — чего ждёт тот, что она держит. */
 export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Seat; room: Room; name?: boolean; stuck?: Ticket[]; waits?: string }) {
   const r = useRoute();
-  const line = lamp === "ask" || lamp === "busy" ? s.ask?.text ?? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
+  const pause = pauseOf(s), line = lamp === "ask" ? s.ask!.text : pause && lamp !== "new" && lamp !== "fail" ? pause : lamp === "busy" ? s.ask?.text ?? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
   return (
     <article className="row" aria-current={r.id === s.callsign ? "page" : undefined}>
       <LampDot lamp={lamp} />
@@ -83,9 +83,9 @@ export function Today({ rooms }: { rooms: Room[] }) {
 export function Sessions({ room }: { room: Room }) {
   const shop = useShop(room), held = heldBy(shop), asks = useHumanTickets([room]);
   const stands = (x: Seat) => !!held.get(x.s.callsign)?.stuck.length;
-  // зовёт → закончила → держит вставшее → работает
-  const rank = (x: Seat) => RANK[x.lamp] ?? (stands(x) ? 3 : 4);
-  const works = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stands(x);
+  // зовёт → закончила → держит вставшее → работает → отдыхает
+  const rank = (x: Seat) => RANK[x.lamp] ?? (stands(x) ? 3 : x.lamp === "rest" ? 5 : 4);
+  const works = (x: Seat) => x.lamp === "busy" || x.lamp === "rest" || x.lamp === "new" || calls(x.lamp) || stands(x);
   // открытая стоит там, где её открыли, пока не открыли другую: прочтение снимает «закончила», и строка ушла бы из-под руки.
   // Возврат к списку (телефон) места не снимает
   const { at, id } = useRoute(), [kept, keep] = useState<{ id?: string; rank?: number; seat?: Seat }>({});
@@ -104,7 +104,7 @@ export function Sessions({ room }: { room: Room }) {
     <div className="list">
       <header className="roomhead">
         <h2><a className="title" href={href({ at: "room", id: room.id })}>{room.name}</a></h2>
-        <p className="sum">{([["ask", "ждут вас", n(calls) + asks.length], ["stuck", "стоят", live.filter(stands).length], ["busy", "работают", n((l) => l === "busy")], ["idle", "свободны", free.length]] as const).map(([lamp, word, k]) => k > 0 && <span key={word}>{lamp === "stuck" ? <i className="mark-t" data-pace="stuck" /> : <LampDot lamp={lamp} />}{word} {k}</span>)}</p>
+        <p className="sum">{([["ask", "ждут вас", n(calls) + asks.length], ["stuck", "стоят", live.filter(stands).length], ["busy", "работают", n((l) => l === "busy")], ["rest", "отдыхают", n((l) => l === "rest")], ["idle", "свободны", free.length]] as const).map(([lamp, word, k]) => k > 0 && <span key={word}>{lamp === "stuck" ? <i className="mark-t" data-pace="stuck" /> : <LampDot lamp={lamp} />}{word} {k}</span>)}</p>
         <Lamps room={room} />
       </header>
       {asks.map(({ t }) => <TicketCard key={t.id} t={t} room={room} here />)}
@@ -152,7 +152,7 @@ export function Found({ rooms, q }: { rooms: Room[]; q: string }) {
 /** Что закончено за сутки — итогами по проектам: ответ на «что сделано», который не нужно спрашивать у сессии. */
 export function Digest({ rooms }: { rooms: Room[] }) {
   const since = Date.now() - 24 * 3_600_000;
-  const done = (x: Seat) => !!x.s.result && (x.lamp === "new" || (x.lamp === "idle" && (x.s.last ?? 0) > since));
+  const done = (x: Seat) => !!x.s.result && (x.lamp === "new" || ((x.lamp === "idle" || x.lamp === "rest") && (x.s.last ?? 0) > since));
   const by = rooms.map((room) => ({ room, seats: room.sessions.filter(done).sort((a, b) => Number(b.lamp === "new") - Number(a.lamp === "new") || newest(a, b)) })).filter((x) => x.seats.length);
   return (
     <div className="digest">

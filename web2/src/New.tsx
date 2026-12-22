@@ -1,8 +1,8 @@
 // Новая сессия: сначала задача, остальное уже выбрано — то, на чём шёл проект в прошлый раз.
-import { peopleList, sessionOpen } from "@sb/protocol";
+import { machineOf, peopleList, sessionOpen } from "@sb/protocol";
 import { useState } from "react";
 import { act, useRead } from "./api.ts";
-import { machineOf, type Room, useFleet } from "./fleet.ts";
+import { type Room, useFleet } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { EffortSelect, ModelSelect } from "./Talk.tsx";
 import { toast } from "./toast.ts";
@@ -12,7 +12,7 @@ export function NewSession({ rooms }: { rooms: Room[] }) {
   const f = useFleet(), r = useRoute();
   const machines = Object.values(f.machines).filter((m) => m.online && m.kind !== "scripts");
   const like = (id: string) => rooms.find((x) => x.id === id)?.sessions.map((x) => x.s).sort((a, b) => b.since - a.since)[0];
-  const first = (id: string) => { const s = like(id); return { project: id, machine: s ? machineOf(s.callsign) : (machines[0]?.name ?? ""), cwd: s?.spec.cwd ?? "~", key: s?.spec.key, model: s?.spec.model, effort: s?.spec.effort }; };
+  const first = (id: string) => { const s = like(id); return { project: id, machine: (s && machineOf(s.callsign)) ?? machines[0]?.name ?? "", cwd: s?.spec.cwd ?? "~", key: s?.spec.key, model: s?.spec.model, effort: s?.spec.effort }; };
   /** Имя по умолчанию — первое слово имён проекта: свободный номер к нему ставит машина. */
   const wordOf = (id: string) => like(id)?.spec.name.split("-")[0] ?? "";
   const [spec, setSpec] = useState(() => first(r.id || rooms[0]?.id || "")), [name, setName] = useState(() => r.name ?? wordOf(r.id || rooms[0]?.id || "")), [task, setTask] = useState(""), [busy, setBusy] = useState(false);
