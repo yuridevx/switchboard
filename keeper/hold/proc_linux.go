@@ -19,7 +19,8 @@ func Boot() string {
 // WaitGone — процесс вышел за срок d или такого номера нет. false без ошибки — не вышел за срок; ошибка — ОС не ответила, жив ли он.
 func WaitGone(pid int, d time.Duration) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
-	if err == unix.ESRCH {
+	// EINVAL — номер ещё занят, а процесса под ним уже нет: ОС его как раз убирает
+	if err == unix.ESRCH || err == unix.EINVAL {
 		return true, nil
 	}
 	if err != nil {

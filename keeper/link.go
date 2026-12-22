@@ -6,7 +6,7 @@ package main
 // мёртвое; обрыв или отказ при подключении — новое подключение с паузой от первой вдвое до предела, после принятого соединения — снова с
 // первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием; shell.run, shell.wait, shell.kill, shell.info — скрипты
 // (shell.go). Запросы: POST <адрес>/call с пропуском машины —
-// builds.plan при каждом принятом соединении и по plan.changed, один вопрос за раз; builds.link — ссылка на файл плана с частями
+// builds.plan при каждом принятом соединении и по plan.changed, один вопрос за раз; builds.link — ссылка на файл плана
 // по отпечатку, в момент скачивания; ledger.add — записи журнала флота.
 // Связь останавливается только словом остановки договора — пропуск не принят или пришёл второй Keeper этой машины: Keeper исполняет
 // сохранённый план и не стучится.
@@ -317,6 +317,8 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 		k.note("plan_none", "why", "сборка флоту не назначена", "trace", trace)
 	case p.Build <= 0:
 		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", "план без номера сборки", "trace", trace)
+	case p.Parts == nil:
+		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", errNoParts.Error(), "trace", trace)
 	default:
 		p.trace = trace
 		return p, trace

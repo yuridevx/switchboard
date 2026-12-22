@@ -5,7 +5,7 @@
 // проекта вглубь; карточка называется именем документа.
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
-import { docBook, docSay, message, type Part } from "@sb/protocol";
+import { message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -61,7 +61,7 @@ const tile = (id: string) => one(`.dkstrip [data-tile="${id}"]`);
 const tiles = () => all(".dkstrip .etile").map((x) => x.dataset.tile!);
 const bar = (name: string) => within(one(".dkbar")!).getByRole("button", { name });
 const key = (code: string, k: string) => fireEvent.keyDown(document.body, { code, key: k });
-const book = () => waitFor(() => apiModule.api.call(docBook, { project: "bot" }));
+const book = () => waitFor(() => apiModule.api.call(projectBook, { project: "bot" }));
 /** Телефон и «меньше движения» — ответы медиазапросов устройства; остальные запросы — как есть. Улёт карточки у happy-dom идёт
  *  по настоящему времени, а не по часам теста: при «меньше движения» его нет, слово говорится сразу. */
 function device({ phone = false, still = false }) {
@@ -72,7 +72,7 @@ function device({ phone = false, still = false }) {
 
 /** Секции документа, что ждут слова, — как их отдаёт реестр. */
 const asksOf = async (doc: string) => (await book()).parts.filter((p) => p.doc === doc && p.state === "ask");
-const yesOf = (ps: Part[]) => ps.map((p) => ({ ...(p.whole ? { doc: p.doc } : { part: p.id }), word: "yes" }));
+const yesOf = (ps: MemoryPart[]) => ps.map((p) => ({ record: p.doc, ...(p.whole ? { whole: true } : { section: p.name }), word: "yes" }));
 
 /** Открыть разбор «Ждёт слова» на карточке документа id: она открывается своей плиткой. У рамки карточки — подставное окно страницы. */
 async function open(id: string, to = docs) {
@@ -106,30 +106,30 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 describe("эталоны «Разбор карточками» — слово о карточке", () => {
-  it("эталон 43 · «Да» кнопкой: один doc.say «да» всем ждущим секциям документа, на виду другая карточка, плитки документа в колоде больше нет; сообщения сессии нет", async () => {
+  it("эталон 43 · «Да» кнопкой: один слово памяти «да» всем ждущим секциям документа, на виду другая карточка, плитки документа в колоде больше нет; сообщения сессии нет", async () => {
     // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.
     const asks = await asksOf("charter");
     const spy = vi.spyOn(apiModule.api, "call");
     await open("charter");
     fireEvent.click(bar("Да"));
-    await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
-    expect(called(spy, docSay)[0]).toEqual({ project: "bot", says: yesOf(asks) });
+    await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
+    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: yesOf(asks) });
     await waitFor(() => expect(shown()).toMatch(/.+/));
     expect(shown()).not.toBe("charter");
     // реестр перечитан: секции закреплены — документ из колоды ушёл
     await waitFor(() => expect(tile("charter")).toBeNull());
-    expect(called(spy, docSay)).toHaveLength(1);
+    expect(called(spy, projectSay)).toHaveLength(1);
     expect(called(spy, message)).toEqual([]);
   });
 
-  it("эталон 44 · клавиша F на документе целиком: doc.say «да» документу, на виду другая карточка; раскладка — любая", async () => {
+  it("эталон 44 · клавиша F на документе целиком: слово памяти «да» документу, на виду другая карточка; раскладка — любая", async () => {
     // чьё: слово пользователя 1 дек.
     const spy = vi.spyOn(apiModule.api, "call");
     await open("etalon-32");
     // русская раскладка: буква на клавише F — «а»
     key("KeyF", "а");
-    await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
-    expect(called(spy, docSay)[0]).toEqual({ project: "bot", says: [{ doc: "etalon-32", word: "yes" }] });
+    await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
+    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: [{ record: "etalon-32", whole: true, word: "yes" }] });
     await waitFor(() => expect(shown()).not.toBe("etalon-32"));
     expect(called(spy, message)).toEqual([]);
   });
@@ -150,7 +150,7 @@ describe("эталоны «Разбор карточками» — слово о
     key("KeyA", "a");
     await waitFor(() => expect(shown()).toBe(order[0]));
     // ни слова, ни комментария: все плитки ждут, порядок тот же, адрес тот же
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
     expect(called(spy, message)).toEqual([]);
     expect(tiles()).toEqual(order);
     expect(all(".dkstrip .etile").every((x) => x.classList.contains("ask"))).toBe(true);
@@ -175,7 +175,7 @@ describe("эталоны «Разбор карточками» — слово о
     await waitFor(() => expect(c.sent()).toHaveLength(4 * n));
     expect(c.sent().slice(2 * n)).toEqual(c.sent().slice(0, 2 * n));
     expect(shown()).toBe("charter");
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
   });
 
   it("эталон 47 · страница сказала «комментарий добавлен» о каждой секции карточки: секции «у агента» — плитка work, версия документа запомнена; на виду следующая карточка", async () => {
@@ -192,7 +192,7 @@ describe("эталоны «Разбор карточками» — слово о
     expect(JSON.parse(localStorage.getItem("sb2.ui.docs.sent.bot")!)).toEqual(Object.fromEntries(ids.map((id) => [id, charter.rev ?? 1])));
     expect(shown()).toMatch(/.+/);
     expect(shown()).not.toBe("charter");
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
   });
 
   it("эталон 48 · новая версия документа возвращает секцию «у агента» в разбор: плитка снова ждёт слова", async () => {
@@ -209,7 +209,7 @@ describe("эталоны «Разбор карточками» — слово о
     await waitFor(() => expect(called(spy, message).some((m) => m.to === "show@server" && m.text.includes("«Баг без места»: перерисуй визуально"))).toBe(true));
     await waitFor(async () => {
       mock.tick();
-      expect((await apiModule.api.call(docBook, { project: "bot" })).docs.find((d) => d.id === "charter")!.rev).toBeGreaterThan(rev);
+      expect((await apiModule.api.call(projectBook, { project: "bot" })).docs.find((d) => d.id === "charter")!.rev).toBeGreaterThan(rev);
     });
     await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"]!.state).toBe("idle"); });
     // секция в новой версии снова ждёт слова: плитка — «ждёт», запомненная версия — прежняя
@@ -220,7 +220,7 @@ describe("эталоны «Разбор карточками» — слово о
 });
 
 describe("эталоны «Разбор карточками» — жест вбок", () => {
-  it("эталон 49 · карточку увели вправо дальше порога: то же, что «Да» — doc.say, на виду другая карточка", async () => {
+  it("эталон 49 · карточку увели вправо дальше порога: то же, что «Да» — слово памяти, на виду другая карточка", async () => {
     // чьё: слово пользователя 1 дек.
     device({ still: true });
     const spy = vi.spyOn(apiModule.api, "call");
@@ -228,8 +228,8 @@ describe("эталоны «Разбор карточками» — жест вб
     const c = await open("charter");
     await c.post({ sb: "drag", dx: 150 });
     await c.post({ sb: "drop", dx: 150 });
-    await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
-    expect(called(spy, docSay)[0]).toEqual({ project: "bot", says: yesOf(asks) });
+    await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
+    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: yesOf(asks) });
     await waitFor(() => expect(shown()).not.toBe("charter"));
     expect(c.sent()).toEqual([]);
   });
@@ -243,7 +243,7 @@ describe("эталоны «Разбор карточками» — жест вб
     await c.post({ sb: "drop", dx: -150 });
     await waitFor(() => expect(c.sent()).toHaveLength(ids.length));
     expect(c.sent()).toEqual(ids.map((id) => ({ sb: "note", id, text: expect.stringMatching(/^не закрепляй/) })));
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
   });
 
   it("эталон 51 · короткий жест: пока ведут — карточка сдвинута; отпустили ближе порога — встала на место, ни слова, ни комментария", async () => {
@@ -256,7 +256,7 @@ describe("эталоны «Разбор карточками» — жест вб
     expect(one(".dkcard")!.style.transform).toBe("");
     // мок отвечает по часам теста: ждём ответа на чтение реестра — слово ушло бы раньше него
     await book();
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
     expect(c.sent()).toEqual([]);
     expect(shown()).toBe("charter");
   });
@@ -274,27 +274,27 @@ describe("эталоны «Разбор карточками» — телефо�
     expect(one(".tphead .tsess")!.getAttribute("aria-label")).toBe("Рабочая сессия");
   });
 
-  it("эталон 53 · клавиши разбора не уходят оболочке: G, затем F — адрес в «Документах», один doc.say; G, затем A — не «Архив»", async () => {
+  it("эталон 53 · клавиши разбора не уходят оболочке: G, затем F — адрес в «Документах», один слово памяти; G, затем A — не «Архив»", async () => {
     // чьё: код — находка второго прохода (у оболочки G, затем буква — переход по разделам)
     const spy = vi.spyOn(apiModule.api, "call");
     await open("charter", shelled);
     expect(one(".rail")).toBeTruthy();
     key("KeyG", "g");
     key("KeyF", "f");
-    await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
+    await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
     expect(at()).toBe("/docs/bot/page/wait");
     key("KeyG", "g");
     key("KeyA", "a");
     await book();
     expect(at()).toBe("/docs/bot/page/wait");
     expect(screen.queryByTestId("elsewhere")).toBeNull();
-    expect(called(spy, docSay)).toHaveLength(1);
+    expect(called(spy, projectSay)).toHaveLength(1);
   });
 });
 
 describe("эталоны «Карточка на слово человека» — документ сверху вниз", () => {
   // чьё: слово пользователя 3 дек. — «даю да на все дизайны»; секция «Карточка — документ сверху вниз»
-  const part = (id: string, doc: string, place: string, at: number): Part => ({ id, doc, place, title: id, text: id, state: "ask", src: { who: "a@b", at } });
+  const part = (id: string, doc: string, place: string, at: number): MemoryPart => ({ id, name: id, doc, place, title: id, text: id, state: "ask", src: { who: "a@b", at } });
 
   it("эталон 54 · колода: документ — одна карточка с секциями по порядку; больше шести — карточки по шесть; порядок — от корня вглубь, в месте — от старшего предложения", () => {
     const deep = part("d1", "deep", "fight/dodge", 1), late = [part("l1", "late", "", 9), part("l2", "late", "", 8)], early = part("e1", "early", "", 2);
@@ -320,7 +320,7 @@ describe("эталоны «Карточка на слово человека» �
     fireEvent.click(bar("Сказать своё"));
     await waitFor(() => expect(c.sent()).toHaveLength(1));
     expect(c.sent()[0]).toEqual({ sb: "c" });
-    expect(called(spy, docSay)).toEqual([]);
+    expect(called(spy, projectSay)).toEqual([]);
     expect(shown()).toBe("charter");
   });
 });

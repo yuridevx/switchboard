@@ -7,7 +7,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
 import { MODES, useCall, useMyPrefs } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer } from "../lib/ModelPicker.tsx";
+import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { holdsSessions, useFleet } from "../store/fleet.ts";
@@ -196,7 +196,7 @@ export function NewForm() {
       </div>
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
         <ModelPicker field value={model ? { key: model.key, model: model.model, ...(kept ? { effort: kept } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
-          face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
+          face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {providerWord(model.key)}</span> : null}</span> : <span className="muted">выберите модель</span>} />
         {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : from("effortLevel", "как у модели")} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
           value={level ?? null}
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}

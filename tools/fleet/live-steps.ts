@@ -16,7 +16,7 @@ await check(async (t: any) => {
       const info = await t.must("shell.info", { to: "@" + m });
       // оболочка — та, что у машины по умолчанию; запуск дольше ответа обвязка дожидается: исход не зависит от скорости машины
       const r = await t.shell(m, { script: "echo sb2-" + tag });
-      if (r.state !== "done" || !(r.out ?? r.stdout ?? "").includes("sb2-" + tag)) throw new Failed(`состояние ${r.state}, вывод: ${(r.out ?? "").slice(0, 80)}`);
+      if (r.state !== "done" || !(r.out ?? "").includes("sb2-" + tag)) throw new Failed(`состояние ${r.state}, вывод: ${(r.out ?? "").slice(0, 80)}`);
       return `${info.os}, вывод получен`;
     });
   }
