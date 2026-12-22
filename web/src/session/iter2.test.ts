@@ -105,7 +105,9 @@ describe("«Работа»: дерево и пара", () => {
     expect(Object.values(p.sessions).filter((s) => matches(p, s, f, [])).map((s) => s.callsign)).toEqual(["web@laptop"]);
   });
   it("знак строки: «?» у ждущей ответа, точка у непрочитанной, у прочитанной — ничего", () => {
-    expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1 }, unread: [ME] }), ME)).toBe("ask");
+    expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1, to: "pult" + ME }, unread: [ME] }), ME)).toBe("ask");
+    // чьё: слово из договора — ask.to: кому вопрос адресован; вопрос родителю или другому человеку этого человека не ждёт
+    for (const to of ["lead@laptop", "~anya@example.com", undefined]) expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1, ...(to ? { to } : {}) } }), ME)).toBeNull();
     expect(rowMark(row("a@laptop", { unread: [ME] }), ME)).toBe("new");
     expect(rowMark(row("a@laptop", { unread: ["~anya@example.com"] }), ME)).toBeNull();
   });
@@ -123,7 +125,7 @@ describe("пара в разговоре", () => {
     const rows = pairRows(row("lead@laptop", { state: "busy", doing: "Ждёт итог", account: "work@example.com", pieces: ["base"] } as never), row("wing@laptop", { state: "waiting" }));
     // аккаунта в панели сессии нет: его выбирает машина (слово пользователя 15 нояб.)
     expect(rows.map((r) => r[0])).toEqual(["Состояние", "Модель", "Кусочки", "Папка", "Открыта"]);
-    expect(rows[0]).toEqual(["Состояние", "Ждёт итог", "ждёт вас"]);
+    expect(rows[0]).toEqual(["Состояние", "Ждёт итог", "ждёт ответа"]);
   });
 });
 

@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { inTurn, isUp, CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -26,8 +26,6 @@ import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
-
-const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
 function Chip({ label, word, value, options, later, onPick, face, item, loud }: { label: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
@@ -65,7 +63,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   // теги проекта у сессии: только те, что есть в словаре устава
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
   const tagsWord = tags.length ? tags.map((x) => d.tags.find((t) => t.name === x)?.title ?? x).join(" + ") : "нет";
-  const live = isLive(s);
+  const live = isUp(s.state);
   return (
     <div className="docvals" role="group" aria-label="Документ сессии">
       <Chip label="Режим" word={modeWord} value={mode} options={MODES} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
@@ -186,8 +184,8 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
   const prefs = useMyPrefs();
   const pins = (prefs.values.pins as string[] | undefined) ?? [];
   const pinned = pins.includes(s.callsign);
-  const live = isLive(s) && !offline;
-  const midTurn = s.state === "busy" || s.state === "waiting";
+  const live = isUp(s.state) && !offline;
+  const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус и ведомый стоят в «ещё», кнопками остаются инспектор и кнопки сессии
   const wide = useWide();
   const wingOn = () => act(sessionUpdate, { to: s.callsign, patch: {}, pair: true });
@@ -208,8 +206,10 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
-            title: `Убрать ${s.callsign}?`, body: midTurn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
-            confirm: midTurn ? "Убрать после хода" : "Убрать", onConfirm: () => act(sessionRemove, { to: s.callsign, ...(midTurn ? { after_turn: true } : {}) }, midTurn ? "Сессия уберётся после хода" : undefined),
+            title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
+            confirm: turn ? "Убрать после хода" : "Убрать",
+            // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
+            onConfirm: () => act(sessionRemove, { to: s.callsign, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
           })}>Убрать сессию</Menu.Item>
         </Menu.Dropdown>
       </Menu>
@@ -221,7 +221,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
 /** Кнопки сессии — одни на большой разговор и на разговор-колонку: запустить или остановить, перезапустить, очистить разговор.
  *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет; пока она ждёт, у кнопки тот же знак, что у полей. Сразу — остановить и запустить. */
 function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
-  const live = isLive(s);
+  const live = isUp(s.state);
   const waits = !!s.later?.includes("restart");
   return (
     <>
@@ -255,7 +255,7 @@ function PairBar({ lead, wing, shown, both, onPick, onBack }: { lead: SessionRow
           <Lamp state={x.state} offline={offline} />
           <span className="pm-t"><b className="trunc">{x.title ?? x.spec.name}</b><span className="trunc muted"><span className="mono">{x.callsign}</span> · {nowWord(x, offline)}</span></span>
         </button>
-        {!isLive(x) && !offline && <Button size="compact-xs" leftSection={<IconPlayerPlay size={13} />} onClick={() => act(sessionStart, { to: x.callsign })}>Запустить</Button>}
+        {!isUp(x.state) && !offline && <Button size="compact-xs" leftSection={<IconPlayerPlay size={13} />} onClick={() => act(sessionStart, { to: x.callsign })}>Запустить</Button>}
       </div>
     );
   };
@@ -298,7 +298,7 @@ function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
         <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
       </div>
-      {!title && !isLive(s) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
+      {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}
     </div>
   );
@@ -327,7 +327,6 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   const files = what === "both";
   // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы»
   const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true });
-  const midTurn = s.state === "busy" || s.state === "waiting" || s.state === "starting";
   const d = dry.data;
   return (
     <Stack gap="sm">
@@ -336,7 +335,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
           <Text size="sm">Из разговора уйдёт ходов: <b>{d.gone}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>
-          {midTurn && <Text size="sm" c="orange" role="note">Текущий ход прервётся</Text>}
+          {inTurn(s.state) && <Text size="sm" c="orange" role="note">Текущий ход прервётся</Text>}
           {d.nofiles && <Text size="sm" role="note">Файлы к этому сообщению не вернуть: {d.nofiles}</Text>}
           {files && (
             <div className="card" style={{ gap: 2 }}>
@@ -450,7 +449,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
   }, [s.ask?.id, talk.loading]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
-  const live = isLive(s) && !offline;
+  const live = isUp(s.state) && !offline;
   const env = useMemo<FeedEnv>(() => ({
     canAct: live, me, waiting: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
