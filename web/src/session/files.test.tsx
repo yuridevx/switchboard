@@ -2,10 +2,7 @@
 // Эталон 24 (дизайн «Gemini во флоте: один разговор, любые харнесы»), часть файлов: файл и сайт флота узнаются у любого харнеса.
 import { SEND_TOOL, type SessionRow, SITE_TOOL } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { type Event, fold } from "../chat/fold.ts";
@@ -18,6 +15,7 @@ import { Md, Rows } from "./Feed.tsx";
 import "./Markdown.tsx";
 import "./Mermaid.tsx";
 import type { Talk } from "./talk.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -36,14 +34,8 @@ let mock: Mock;
 /** запросы страницы флоту: имя и ввод */
 let calls: Array<{ name: string; input: Record<string, unknown> }>;
 
-function page(ui: ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
-}
-
-beforeEach(() => {
-  apiModule.connect();
-  mock = apiModule.mock!;
+beforeEach(async () => {
+  mock = await fleetUp();
   calls = [];
   const call = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation(async (def: any, input: any, o?: any) => {
@@ -57,7 +49,7 @@ beforeEach(() => {
     return blob ? new Response(await blob.arrayBuffer()) : new Response(null, { status: 404 });
   });
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.unstubAllGlobals(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.unstubAllGlobals()));
 
 const session = (c: string): SessionRow => mock.state.sessions[c];
 const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });

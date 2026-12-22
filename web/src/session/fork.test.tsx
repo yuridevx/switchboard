@@ -10,19 +10,15 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
-import type { Mock } from "../mock/fleet.ts";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
-
-let mock: Mock;
-let link: { close(): void };
 // разговор короткий: два сообщения и два ответа — образец «docs» с рамками сайтов рисуется дороже самих проверок
 const SRC = "arch@laptop";
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
@@ -47,15 +43,8 @@ function opens() {
 }
 const at = () => screen.getByTestId("at").textContent;
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // страница слушает флот всё время: новая сессия приходит ей кадром
-  await waitFor(() => new Promise<void>((done) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) }); }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link.close(), mock.stop()));
+beforeEach(() => fleetUp("sample"));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("форк сессии из ленты", () => {
   it("у полученного сообщения, мышью: одно нажатие — новая сессия открыта, в ней разговор до сообщения, его текст стоит в поле ввода неотправленным; исходная цела", async () => {

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { act, isMock, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { confirmWipe } from "../../shell/Gate.tsx";
+import { nameIn } from "../../lib/names.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { ThisDevicePush } from "./Alerts.tsx";
 
@@ -121,7 +122,7 @@ export function Device() {
     <Stack>
       <div className="card">
         <dl className="kv" style={{ maxWidth: 420 }}>
-          <dt>Устройство</dt><dd className="mono">{(you?.addr ?? "").split("~")[0]}</dd>
+          <dt>Устройство</dt><dd className="mono">{nameIn(you?.addr ?? "")}</dd>
           <dt>Человек</dt><dd>{personWord(you?.person ?? "")}{you?.admin ? " · админ флота" : ""}</dd>
           <dt>Флот</dt><dd className="mono">{me.data?.fleet ?? "…"}</dd>
           <dt>Номер пропуска</dt><dd className="mono">{kid}</dd>

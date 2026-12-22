@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, sessionName, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -125,7 +125,7 @@ export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: {
 /** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. Записи сессии находит архив по её
  *  постоянному номеру: позывной мог раньше носить кто-то другой. */
 export function stopBackup(s: SessionRow) {
-  const name = s.callsign.slice(0, s.callsign.indexOf("@"));
+  const name = sessionName(s.callsign);
   openStep({
     title: "Не сохранять точки в архив", name: "backup",
     body: (close) => (
