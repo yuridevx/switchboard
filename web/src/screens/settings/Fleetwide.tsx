@@ -5,6 +5,7 @@ import { IconTrash } from "@tabler/icons-react";
 import { act } from "../../api.ts";
 import { Failed, personWord, useCall } from "../../common.tsx";
 import { Moved, useDraft } from "../../lib/draft.tsx";
+import { StackTable } from "../../lib/StackTable.tsx";
 import { useFleet } from "../../store/fleet.ts";
 
 type PriceRow = { model: string; input: number | ""; output: number | ""; cacheRead: number | ""; cacheWrite: number | "" };
@@ -62,20 +63,15 @@ export function Fleetwide() {
       </div>
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
-        <div className="table-wrap" style={{ border: 0 }}>
-          <Table verticalSpacing={5} horizontalSpacing="xs" className="stack">
-            <Table.Thead><Table.Tr><Table.Th>Модель или начало имени</Table.Th>{COLS.map(([, w]) => <Table.Th key={w}>{w}</Table.Th>)}<Table.Th /></Table.Tr></Table.Thead>
-            <Table.Tbody>
-              {rows.map((r, i) => (
-                <Table.Tr key={i}>
-                  <Table.Td><TextInput size="xs" className="mono" aria-label="Модель" disabled={!admin} value={r.model} onChange={(e) => setRow(i, { model: e.currentTarget.value })} /></Table.Td>
-                  {COLS.map(([k, w]) => <Table.Td key={k} data-l={w}><NumberInput size="xs" w={110} aria-label={`${w}: ${r.model}`} disabled={!admin} min={0} decimalScale={4} value={r[k]} onChange={(v) => setRow(i, { [k]: v === "" ? "" : Number(v) })} /></Table.Td>)}
-                  <Table.Td ta="right">{admin && <ActionIcon variant="subtle" color="red" aria-label={`Убрать цену ${r.model}`} onClick={() => setPrices(rows.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>}</Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </div>
+        <StackTable verticalSpacing={5} horizontalSpacing="xs" wrap={{ border: 0 }} head={["Модель или начало имени", ...COLS.map(([, w]) => w), ""]}>
+          {rows.map((r, i) => (
+            <Table.Tr key={i}>
+              <Table.Td><TextInput size="xs" className="mono" aria-label="Модель" disabled={!admin} value={r.model} onChange={(e) => setRow(i, { model: e.currentTarget.value })} /></Table.Td>
+              {COLS.map(([k, w]) => <Table.Td key={k} data-l={w}><NumberInput size="xs" w={110} aria-label={`${w}: ${r.model}`} disabled={!admin} min={0} decimalScale={4} value={r[k]} onChange={(v) => setRow(i, { [k]: v === "" ? "" : Number(v) })} /></Table.Td>)}
+              <Table.Td ta="right">{admin && <ActionIcon variant="subtle" color="red" aria-label={`Убрать цену ${r.model}`} onClick={() => setPrices(rows.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>}</Table.Td>
+            </Table.Tr>
+          ))}
+        </StackTable>
         {!rows.length && <Text size="sm" className="muted">Цен нет: расход считается только в токенах</Text>}
         {admin && (
           <Group>

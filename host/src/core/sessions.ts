@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, visible, within } from "@sb/protocol";
+import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -62,9 +62,9 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
-  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
-   *  новой сессии человек ещё не писал. */
-  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
+  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника, — без отметки «с человеком»: новой
+   *  сессии человек ещё не писал, — и без непрерывного режима: его срок дан источнику. */
+  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, persist: _persist, ...same }: Spec) => same;
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
@@ -90,7 +90,7 @@ export function coreModule(k: Kernel): CoreModule {
       // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
       .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
       .catch((e: unknown) => {
-        const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}`;
+        const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${say(e)}`;
         // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
         if ((e as Refusal).word !== "open_failed") k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
         // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
@@ -273,6 +273,8 @@ export function coreModule(k: Kernel): CoreModule {
       });
       const text = humanText(cut.text);
       const { gone, kept } = cut;
+      // с этим сообщением модель взяла вид, а места его в разговоре машина уже не знает: что было до него, не вернуть, и очистка вместо отката стёрла бы всё
+      if (upto && !kept && s.rec.view && s.place(upto) === undefined) throw new Refusal("no_history", `session.rewind ${to}: записи этого сообщения на машине уже нет — вернуть разговор до него нельзя`);
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
       const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
         if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
@@ -335,7 +337,7 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
-      const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${(e as Refusal).why ?? (e as Error).message}`);
+      const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${say(e)}`);
       let opened: { callsign: string } | { check: OpenCheck };
       try {
         opened = source

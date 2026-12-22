@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -58,9 +58,6 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
- *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
- *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
- *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
  *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
@@ -76,7 +73,6 @@ export const HARNESS = {
     question: (question, options) => tool("AskUserQuestion", { questions: [{ question, header: "Проверка", options: options.map((label) => ({ label, description: label })), multiSelect: false }] }),
     // без run_in_background: false вызов сразу отвечает «запущен», а слово субагента приходит уведомлением
     helper: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: false }),
-    late: () => false,
     written: (content) => content,
   },
   agy: {
@@ -88,7 +84,6 @@ export const HARNESS = {
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
-    late: (text) => text.startsWith("unknown tool:"),
     written: (content) => content,
   },
 };
@@ -104,7 +99,6 @@ HARNESS.codex = {
   fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
   asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
   helper: (name, prompt) => tool("spawn_agent", { task_name: name, message: prompt, fork_turns: "none" }),
-  late: () => false,
   written: (content) => content + "\n",
   // чтение и поиск Codex делает командами: род чтения и поиска он называет, только когда сам разобрал команду — у оболочки POSIX;
   // на Windows команда идёт в PowerShell и остаётся командой (проба на машине дев-флота 16 дек. 2026: commandActions — unknown)
@@ -216,7 +210,7 @@ export function kit(o) {
   const clock = o.clock ?? realClock;
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
-  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
+  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), sealed(JSON.stringify(c, null, 1))));
   const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
@@ -606,7 +600,12 @@ export function kit(o) {
       async edit(...then) {
         const h = await s.hold(...then);
         let why = "";
-        await wait(`снимок файлов к сообщению хода ${cs}`, async () => !(why = (await must("session.rewind", { to: cs, upto: h.uuid, files: true, dry: true })).nofiles ?? ""), () => `показ отката: ${why}`);
+        await wait(`снимок файлов к сообщению хода ${cs}`, async () => {
+          const r = await call("session.rewind", { to: cs, upto: h.uuid, files: true, dry: true });
+          // модель уже отвечает, а самого сообщения харнес в файл разговора ещё не дописал: это «ещё нет», а не отказ
+          if (!r.ok && r.error !== "not_found") throw new Error(`показ отката: ${r.error} ${r.why ?? ""}`);
+          return !(why = r.ok ? (r.result.nofiles ?? "") : (r.why ?? r.error));
+        }, () => `показ отката: ${why}`);
         await h.release();
         return h.uuid;
       },

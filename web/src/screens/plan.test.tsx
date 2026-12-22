@@ -1,33 +1,24 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — экраны: «Новая сессия», ClickHouse, нажатие на уведомление.
 import { CLAUDE, profileList, sessionOpen } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { Analytics } from "./Observe.tsx";
 import { worker } from "./sw-harness.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
+/** Адрес страницы: куда увело нажатие. */
+const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 let mock: Mock;
-const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
-// Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
-function page(ui: ReactNode, at = "/", path = "*") {
-  reads.clear(); // каждая отрисовка страницы теста читает заново
-  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 /** Подменить ответ одного запроса; остальное идёт в мок. */
 function stub(name: string, reply: (input: any) => unknown) {
   const real = apiModule.api.call.bind(apiModule.api);
@@ -35,20 +26,15 @@ function stub(name: string, reply: (input: any) => unknown) {
 }
 const opened = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => c[0] === sessionOpen).map((c) => c[1] as any);
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("новая сессия", () => {
   const AT = "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site");
 
   it("3 · имя и Enter — сессия открыта с этим именем, страница уходит в её разговор", async () => {
     // источник: слово пользователя «имя самое важное и 1 поле»
-    page(<NewForm />, AT);
+    page(<><At /><NewForm /></>, AT);
     const spy = vi.spyOn(apiModule.api, "call");
     const name = screen.getByLabelText("Имя");
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию|Открыть и отправить/ }).disabled).toBe(false));
@@ -68,7 +54,7 @@ describe("новая сессия", () => {
     expect(neighbour.length).toBeGreaterThan(1);
     const gone = neighbour.at(-1)!;
     const spy = stub("profile.list", () => ({ pieces: real.filter((p) => p.id !== gone) }));
-    page(<NewForm />, AT);
+    page(<><At /><NewForm /></>, AT);
     await waitFor(() => expect(document.querySelector('[aria-label="Что ставят кусочки"]')?.textContent?.length ?? 0).toBeGreaterThan(0));
     // модель новой сессии встаёт, когда ответил каталог: до этого открыть нельзя
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Открыть сессию" }).disabled).toBe(false));
@@ -80,7 +66,7 @@ describe("новая сессия", () => {
   it("6 · у флота нет ни аккаунта Claude, ни провайдера — открыть нельзя, причина словом", async () => {
     // источник: чьё: код
     stub("keys.list", () => ({ keys: [] }));
-    page(<NewForm />, AT);
+    page(<><At /><NewForm /></>, AT);
     // причина ведёт на вкладку, которая есть: аккаунты флота — «Флот → Аккаунты», ключи провайдеров — «Флот → Провайдеры» (shell/NewSession.tsx)
     const why = (await screen.findByRole("alert")).textContent ?? "";
     expect(why).toMatch(/^У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → (Аккаунты|Провайдеры)»/);
@@ -89,7 +75,7 @@ describe("новая сессия", () => {
 
   it("6а · модель новой сессии обязательна: документ называет провайдера и точную модель; поля «Аккаунт» в форме нет", async () => {
     // источник: слово пользователя 15 нояб. — «выбирать провайдера и модель из списка, а не создавать слот на каждую»; дизайн — аккаунт выбирает машина
-    page(<NewForm />, AT);
+    page(<><At /><NewForm /></>, AT);
     const spy = vi.spyOn(apiModule.api, "call");
     expect(screen.queryByLabelText(/Аккаунт|Очередь/)).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
@@ -104,7 +90,7 @@ describe("новая сессия", () => {
 
   it("7 · папки нет — кнопка «Создать папку и открыть», запрос уходит с mkdir", async () => {
     // источник: чьё: код
-    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/brand-new"));
+    page(<><At /><NewForm /></>, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/brand-new"));
     const spy = vi.spyOn(apiModule.api, "call");
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Создать папку и открыть" }).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Создать папку и открыть" }));

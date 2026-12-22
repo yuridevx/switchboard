@@ -51,6 +51,23 @@ test("причина отказа в строке есть и на проде; �
   assert.equal(sealed("ждал: итог хода rw-abc123@m1 · 20:50:11 · http://127.0.0.1:8787/work"), "ждал: итог хода rw-abc123@m1 · 20:50:11 · http://127.0.0.1:8787/work");
 });
 
+// чьё: находка code-chief 22 дек. — репозиторий открыт, а журнал выкладки и следы печатали аккаунты почтами; домены выдуманные, но не зарезервированные
+test("почты в журнале нет: вместо неё метка — у одной почты одна, у разных разная; чужое похожее цело", () => {
+  const [anna, oleg] = ["anna.ex@mail-one.com", "boleg.ex@mail-one.com"];
+  const line = sealed(`claude/${anna}: 429 → claude/${oleg}; человек ~${anna}, «сводка для ${oleg}»`);
+  assert.doesNotMatch(line, /mail-one|anna|oleg/);
+  const [a, b] = [...line.matchAll(/claude\/(…[0-9a-f]{4})/g)].map((m) => m[1]);
+  assert.notEqual(a, b);
+  assert.equal(line, `claude/${a}: 429 → claude/${b}; человек ~${a}, «сводка для ${b}»`);
+  // в адресе страницы, в тексте JSON и обрезанное проверкой посередине
+  for (const text of [`#/fleet/accounts?a=claude%2Fanna.ex%40mail-one.com`, JSON.stringify({ account: `gemini/${anna}`, by: "~" + oleg }), `сессия на chatgpt/anna.ex@mail-o`]) assert.doesNotMatch(sealed(text), /mail-o|anna|oleg/);
+  // строка журнала шагов: закрыто каждое слово, а не одна причина
+  const [kept] = stamp("аккаунты и модели", [step(`${anna}: кэш тёплый`, false, { cause: `окружение (${oleg})`, why: `сессия на ${anna}` })], 1, "", ctx);
+  assert.doesNotMatch(JSON.stringify(kept), /mail-one|anna|oleg/);
+  // адреса сессий и машин, выдуманные почты коробки и адрес git — не почты людей
+  for (const text of ["cm-lead-17bc43@m1 → .keeper@dev-lin", "claude/a@box.test и ~owner@fleet.test", "yuri@example.com", "git@github.com:team/roles.git", "@anthropic-ai/claude-agent-sdk@0.3.353"]) assert.equal(sealed(text), text);
+});
+
 // чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), правило 6 — в итоге прогона у красного шага слово причины обвязки
 test("счёт красных по словам причины: код провайдера в счёт не идёт; красная строка о самой проверке — «причина не установлена»", () => {
   const red = (cause) => step("шаг", false, cause ? { cause } : {});

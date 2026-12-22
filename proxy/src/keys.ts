@@ -2,8 +2,8 @@
 // Версия значения — tail: «ключ не принят» относится к версии, которой ушёл вызов, и новую не закрывает.
 // Перечитываются: при открытии канала с Host и по слову «ключи изменились» (clear), по сроку значения, по смене версии в лестнице (renewed)
 // и после отказа провайдера (refused). Значения нет — вызову отказ словом.
-import { keysValue, keyTail, Refusal, type Ladder, type Logger } from "@sb/protocol";
-import { say, type Fleet } from "./fleet.ts";
+import { keysValue, keyTail, Refusal, say, type Ladder, type Logger } from "@sb/protocol";
+import type { Fleet } from "./fleet.ts";
 
 /** Значение ключа: tail — его версия; base — адрес провайдера; until — когда спросить снова, мс; proxy — статический прокси аккаунта. */
 export type Value = { value: string; tail: string; base?: string; until?: number; proxy?: string };

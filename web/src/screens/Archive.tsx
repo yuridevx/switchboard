@@ -1,20 +1,21 @@
 // «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии, с точками архива на их местах в ленте
 // и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
-import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type PointGit, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, sessionName, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type PointGit, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
-import { act, api } from "../api.ts";
+import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
 import { Failed, useCall, useWide } from "../common.tsx";
 import { useModelWord } from "../lib/ModelPicker.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
+import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
+import { right, StackTable } from "../lib/StackTable.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
@@ -135,24 +136,19 @@ function Calls({ records, upto }: { records: readonly TalkRecord[]; upto?: numbe
   const modelWord = useModelWord();
   const go = useNavigate();
   return (
-    <div className="table-wrap" style={{ maxHeight: "60vh", overflowY: "auto" }}>
-      <Table verticalSpacing={4} horizontalSpacing="sm" className="stack">
-        <Table.Thead><Table.Tr><Table.Th>Когда</Table.Th><Table.Th>Модель</Table.Th><Table.Th ta="right">Ввод</Table.Th><Table.Th ta="right">Вывод</Table.Th><Table.Th ta="right">Из кэша</Table.Th><Table.Th ta="right">В кэш</Table.Th><Table.Th /></Table.Tr></Table.Thead>
-        <Table.Tbody>
-          {modelCalls(records, upto).map((x) => (
-            <Table.Tr key={x.seq}>
-              <Table.Td className="muted" style={{ whiteSpace: "nowrap" }}>{day(x.at)}, {hhmm(x.at)}</Table.Td>
-              <Table.Td data-l="Модель" className="mono">{modelWord(x.model)}</Table.Td>
-              <Table.Td data-l="Ввод" ta="right">{kilo(x.usage.in)}</Table.Td>
-              <Table.Td data-l="Вывод" ta="right">{kilo(x.usage.out)}</Table.Td>
-              <Table.Td data-l="Из кэша" ta="right">{kilo(x.usage.cached ?? 0)}</Table.Td>
-              <Table.Td data-l="В кэш" ta="right">{kilo(x.usage.written ?? 0)}</Table.Td>
-              <Table.Td ta="right"><Button size="compact-xs" variant="subtle" onClick={() => go(`/settings/proxy?talk=${encodeURIComponent(x.talk)}&seq=${x.seq}`)}>Правила</Button></Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </div>
+    <StackTable verticalSpacing={4} horizontalSpacing="sm" wrap={{ maxHeight: "60vh", overflowY: "auto" }} head={["Когда", "Модель", ...["Ввод", "Вывод", "Из кэша", "В кэш"].map(right), ""]}>
+      {modelCalls(records, upto).map((x) => (
+        <Table.Tr key={x.seq}>
+          <Table.Td className="muted" style={{ whiteSpace: "nowrap" }}>{day(x.at)}, {hhmm(x.at)}</Table.Td>
+          <Table.Td data-l="Модель" className="mono">{modelWord(x.model)}</Table.Td>
+          <Table.Td data-l="Ввод" ta="right">{kilo(x.usage.in)}</Table.Td>
+          <Table.Td data-l="Вывод" ta="right">{kilo(x.usage.out)}</Table.Td>
+          <Table.Td data-l="Из кэша" ta="right">{kilo(x.usage.cached ?? 0)}</Table.Td>
+          <Table.Td data-l="В кэш" ta="right">{kilo(x.usage.written ?? 0)}</Table.Td>
+          <Table.Td ta="right"><Button size="compact-xs" variant="subtle" onClick={() => go(`/settings/proxy?talk=${encodeURIComponent(x.talk)}&seq=${x.seq}`)}>Правила</Button></Table.Td>
+        </Table.Tr>
+      ))}
+    </StackTable>
   );
 }
 
@@ -162,32 +158,13 @@ const PAGE = 80, REACH = 200;
 /** Разговор из истории флота событиями ленты: отрезок с конца, earlier дочитывает предыдущий. reach — место найденной записи:
  *  она может лежать раньше прочитанного отрезка — дочитываем назад до её места; отказ дочитки её останавливает. */
 function useHistory(talk: string, reach?: number) {
-  const [events, setEvents] = useState<FeedEvent[]>([]);
-  const [more, setMore] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const first = useCall(sessionHistory, { talk, limit: PAGE });
-  useEffect(() => {
-    if (!first.data) return;
-    setEvents(placed(first.data.records, first.data.troubles));
-    setMore(first.data.cut);
-    setLoading(false);
-  }, [first.data]);
+  const far = (seq = 0) => reach !== undefined && seq > reach;
+  const h = usePages(sessionHistory, { talk, limit: PAGE }, (r) => (r.cut && r.records.length ? { before: r.records[0].seq, limit: far(r.records[0].seq) ? REACH : PAGE } : undefined));
+  const events = useMemo<FeedEvent[]>(() => h.pages.toReversed().flatMap((r) => placed(r.records, r.troubles)), [h.pages]);
   const records = useMemo(() => events.filter(isRecord), [events]);
-  const refused = useRef(false);
-  const earlier = async (limit = PAGE) => {
-    const before = records[0]?.seq;
-    if (before === undefined) return;
-    setLoading(true);
-    const r = await act(sessionHistory, { talk, before, limit });
-    refused.current = !r;
-    setLoading(false);
-    if (r) { setEvents((l) => [...placed(r.records, r.troubles), ...l]); setMore(r.cut); }
-  };
-  const reached = reach === undefined || !more || (records[0]?.seq ?? 0) <= reach;
-  useEffect(() => {
-    if (!reached && !loading && !refused.current) void earlier(REACH);
-  }, [reached, loading, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { events, records, more, loading: loading && !first.error, error: first.error, retry: first.refetch, earlier, reached };
+  const reached = !h.more || !far(records[0]?.seq);
+  useEffect(() => { if (!reached && !h.busy && !h.refused) h.earlier(); }, [reached, h.busy, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...h, events, records, reached };
 }
 
 function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: string; onBack: () => void }) {
@@ -195,7 +172,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const wide = useWide();
   const you = useFleet((f) => f.you), modelWord = useModelWord();
   // точки разговора — у архива; у разговора сессии без архива ответ пуст
-  const points = useQuery({ queryKey: [pointsList.name, { talk }], queryFn: () => api.call(pointsList, { talk }) });
+  const points = useCall(pointsList, { talk });
   const s = points.data?.sessions[0];
   const history = useHistory(talk, found?.hit?.seq);
   const { events, records } = history;
@@ -286,7 +263,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         <div className={`talk${s ? " with-insp" : ""}`} style={{ flex: 1 }}>
           <div className="feed" ref={feed}>
             <div className="feed-in">
-              {history.more && <Button size="compact-xs" variant="default" loading={history.loading} style={{ alignSelf: "center" }} onClick={() => void history.earlier()}>Раньше</Button>}
+              {history.more && <Button size="compact-xs" variant="default" loading={history.busy} style={{ alignSelf: "center" }} onClick={history.earlier}>Раньше</Button>}
               <FeedEnvProvider value={env}>
               {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div> : parts.map((part, i) => (
                 // всё, что после выбранной точки, приглушено: так выглядит разговор «на точке»
@@ -307,7 +284,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={s.callsign.split("@")[0]} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
+          <DeleteTyped name={sessionName(s.callsign)} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (

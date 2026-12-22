@@ -278,12 +278,12 @@ a { color: var(--accent); }
 <section id="log" data-block>
   <h2>Журнал</h2>
   <div class="grid2">
-    <div class="card"><h3>Строка выбора аккаунта</h3><pre>{"msg":"route","callsign":"site@laptop","account":"infirex","why":"новая сессия",
+    <div class="card"><h3>Строка выбора аккаунта</h3><pre>{"msg":"route","callsign":"site@laptop","account":"acc7","why":"новая сессия",
  "candidates":[
-  {"account":"infirex","rem":100,"hours":27,"warm":0,<b>"pressure":6.22</b>,"score":38.7},
-  {"account":"4kb5","rem":56,"hours":89,"warm":2,<b>"pressure":1.06</b>,"score":0.37}]}</pre></div>
+  {"account":"acc7","rem":100,"hours":27,"warm":0,<b>"pressure":6.22</b>,"score":38.7},
+  {"account":"acc2","rem":56,"hours":89,"warm":2,<b>"pressure":1.06</b>,"score":0.37}]}</pre></div>
     <div class="card"><h3>Строка переноса</h3><pre>{"msg":"account.moved","callsign":"site@laptop",
- "why":"контроллер: <b>давление выше</b>","text":"site: 4kb5 → infirex"}</pre></div>
+ "why":"контроллер: <b>давление выше</b>","text":"site: acc2 → acc7"}</pre></div>
   </div>
   <p class="cap">Обе строки уже идут в историю флота. В строке выбора у кандидата появляется давление и уходит признак «отстаёт»; причина переноса — новым словом.</p>
 </section>
@@ -292,7 +292,7 @@ a { color: var(--accent); }
   <h2>Эталоны</h2>
   <div class="et">
     <div><b>1</b><span>Неделя с 40 % на 18 ч и окно с 90 % на 36 ч: давление 3,7 и 4,2 — берётся второе.</span><span class="tag user">задание: длина окна не должна переворачивать порядок</span></div>
-    <div><b>2</b><span>Нетронутое окно на 27 ч рядом с неделей (60 % на 60 ч): давление 6,2 против 1,7 — берётся окно, с первой минуты, без порога длины.</span><span class="tag fact">прод: infirex, окно перед откатом</span></div>
+    <div><b>2</b><span>Нетронутое окно на 27 ч рядом с неделей (60 % на 60 ч): давление 6,2 против 1,7 — берётся окно, с первой минуты, без порога длины.</span><span class="tag fact">прод: acc7, окно перед откатом</span></div>
     <div><b>3</b><span>Окно потрачено на 92 %, до конца 12 ч; у недели потрачено 15 %, до конца 36 ч: новая сессия берёт неделю, тёплая с окна уходит на неё, обратно — нет.</span><span class="tag user">задание: дожжённое окно не держит флот</span></div>
     <div><b>4</b><span>5x с 40 % на 4 ч и 10x со 100 % на 150 ч: давление 16,8 против 1,1 — берётся 5x.</span><span class="tag user">задание: 5x перед апгрейдом не голодает</span></div>
     <div><b>5</b><span>45 % на 19 ч с шестью тёплыми сессиями и 50 % на 36 ч без них: счёт 2,3 против 5,4 — новая сессия берёт свободный.</span><span class="tag user">задание: перегруз</span></div>

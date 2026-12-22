@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CHATGPT, CODEX, harnessOf, hiddenBy, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, harnessOf, hiddenBy, ledgerAdd, say, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -37,7 +37,7 @@ const OWN_ENV = /^(CLAUDE|ANTHROPIC)_/i;
 const KEPT_ENV = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 /** Сколько знаков первого сообщения идёт в заголовок. */
 const TITLE_MAX = 80;
-const POINTS: PointName[] = ["fresh", "turn", "before", "after", "end"];
+const POINTS: PointName[] = ["before", "after", "end"];
 /** Посредник машины в адресах кадров и строках журнала: часть машины. */
 const PROXY = ".proxy";
 /** Кадры посредника в Host: приёмник сверяет каждый схемой договора. */
@@ -279,7 +279,7 @@ export class Kernel {
   private toProxy(c: Changed): void {
     if (!this.via?.door()) return;
     const word = c.kind === "keys" || c.kind === "rewrite" ? { what: c.kind } : c.kind === "limits" ? { what: c.kind, at: c.at ?? this.clock.now() } : undefined;
-    if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${(e as Refusal).why ?? (e as Error).message}` }));
+    if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${say(e)}` }));
   }
 
   // ───────────────────────── опции запуска ─────────────────────────
@@ -384,7 +384,7 @@ export class Kernel {
     return { launch, options: { ...other, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
   }
 
-  /** Точки хода сессии — одна пятёрка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
+  /** Точки хода сессии — одна тройка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
    *  по порядку списка модулей: тексты складываются; у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
    *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
@@ -400,15 +400,12 @@ export class Kernel {
       }
       return got;
     };
-    const texts = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["fresh"]>>) => (await ask(name, call)).flat();
     const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>) => (await ask(name, call, (r) => !!r)).find((r) => r);
     const has = (name: PointName) => subs.some(({ p }) => p[name]);
     const limits = Object.fromEntries(POINTS.map((n) => [n, Math.max(0, ...subs.map(({ p }) => p.limits?.[n] ?? 0))]).filter(([, max]) => max));
     return {
-      ...(has("fresh") ? { fresh: () => texts("fresh", (p) => p.fresh!()) } : {}),
-      ...(has("turn") ? { turn: () => texts("turn", (p) => p.turn!()) } : {}),
       ...(has("before") ? { before: (call) => word("before", (p) => p.before!(call)) } : {}),
-      ...(has("after") ? { after: (call) => texts("after", (p) => p.after!(call)) } : {}),
+      ...(has("after") ? { after: async (call) => (await ask("after", (p) => p.after!(call))).flat() } : {}),
       // служебный ход — просьба самого Host: модули его конца не судят
       ...(has("end") ? { end: () => (s.rec.service ? undefined : word("end", (p) => p.end!())) } : {}),
       limits,
@@ -519,7 +516,7 @@ export class Kernel {
     const via = (this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
-      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
+      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${say(e)}` })),
       closed: () => {
         drops++;
         for (const s of this.sessions.values()) s.torn();
@@ -683,7 +680,7 @@ export class Kernel {
   /** Сессия ушла из живых: посредник должен применить снимок без неё. Канала нет — снимок уйдёт первым делом при его открытии. */
   async settle(callsign: string): Promise<void> {
     if (!this.via?.door()) return void this.log.info("proxy_snapshot", { callsign, why: `${callsign}: посредник не на связи — снимок без неё уйдёт при открытии канала` });
-    await this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { callsign, word: (e as Refusal).word ?? "no_proxy", why: `${callsign}: снимок без неё посредник не подтвердил — ${(e as Refusal).why ?? (e as Error).message}; уйдёт при открытии канала` }));
+    await this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { callsign, word: (e as Refusal).word ?? "no_proxy", why: `${callsign}: снимок без неё посредник не подтвердил — ${say(e)}; уйдёт при открытии канала` }));
   }
 
   private ctx(m: Module, f: Frame): Ctx {

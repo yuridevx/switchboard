@@ -55,8 +55,9 @@ describe("чего лента не показывает дважды и не в�
   it("снято сообщение, текста которого машина не назвала, — строки нет", () => {
     expect(feed({ t: "queue", id: "m9", status: "cancelled" }).rows).toEqual([]);
   });
-  it("список дел субагента не подменяет список сессии", () => {
+  it("список дел — последний, что записала сессия; список субагента его не подменяет", () => {
     const todos = (content: string, under?: string): Ev => ({ ...reply([use(content, "TodoWrite", "todos", { todos: [{ content, status: "pending" }] })], T), ...(under ? { under } : {}) });
     expect(feed(todos("свой"), todos("чужой", "a1")).todos).toMatchObject([{ content: "свой" }]);
+    expect(feed(todos("прежний"), todos("свой")).todos).toMatchObject([{ content: "свой" }]);
   });
 });

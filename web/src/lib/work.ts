@@ -1,6 +1,6 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
 import { inTurn, type SessionRow } from "@sb/protocol";
-import { byUrgency, type Group, groupOf, isMine, machineOfCall, type Picture } from "../store/fleet.ts";
+import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, type Picture } from "../store/fleet.ts";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
@@ -25,16 +25,17 @@ export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): 
   return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || urgency(a, b));
 }
 
-/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
-export function groupsOf(rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Array<{ project: string; name: string; rows: SessionRow[] }> {
+type Rows = { project: string; name: string; rows: SessionRow[] };
+function grouped(rows: SessionRow[], key: (s: SessionRow) => string, name: (id: string) => string, rank: (id: string) => number): Rows[] {
   const by = new Map<string, SessionRow[]>();
-  for (const s of rows) {
-    const pr = s.spec.project ?? NO_PROJECT;
-    (by.get(pr) ?? (by.set(pr, []), by.get(pr)!)).push(s);
-  }
-  const rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
-  return [...by].map(([project, list]) => ({ project, name: names[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
+  for (const s of rows) by.set(key(s), [...(by.get(key(s)) ?? []), s]);
+  return [...by].map(([project, list]) => ({ project, name: name(project), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
 }
+/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
+export const groupsOf = (rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Rows[] =>
+  grouped(rows, (s) => s.spec.project ?? NO_PROJECT, (id) => names[id] ?? (id || "Без проекта"), (id) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6));
+/** Группы по машинам: тот же список, другой разрез. */
+export const groupsByMachine = (rows: SessionRow[]): Rows[] => grouped(rows, (s) => "@" + machineOfCall(s.callsign), (id) => id.slice(1), () => 0);
 
 /** Переставить: moved встаёт перед before; before null — в конец. */
 export function reorder(list: string[], moved: string, before: string | null): string[] {
@@ -42,14 +43,6 @@ export function reorder(list: string[], moved: string, before: string | null): s
   const at = before === null ? -1 : next.indexOf(before);
   if (at < 0) next.push(moved);
   else next.splice(at, 0, moved);
-  return next;
-}
-
-/** Сдвинуть элемент списка на шаг: вверх (-1) или вниз (1). */
-export function shift<T>(list: T[], item: T, d: -1 | 1): T[] {
-  const next = [...list], i = next.indexOf(item), j = i + d;
-  if (i < 0 || j < 0 || j >= next.length) return next;
-  [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
 
@@ -66,14 +59,14 @@ export function dropTarget(rects: Array<{ id: string; group: string; top: number
 export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
 
 /** Под кем сессия стоит в списке: родитель из её документа. Его ставит машина при открытии и снимает session.update с parent: null — тогда сессия стоит в корне проекта. */
-export const parentOf = (_p: Picture, s: SessionRow): string | undefined => (s.spec.parent && s.spec.parent !== s.callsign ? s.spec.parent : undefined);
+export const parentOf = (s: SessionRow): string | undefined => (s.spec.parent && s.spec.parent !== s.callsign ? s.spec.parent : undefined);
 
 /** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
  * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
 export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
   const here = new Set(rows.map((s) => s.callsign));
   const up = (s: SessionRow) => {
-    const u = parentOf(p, s);
+    const u = parentOf(s);
     return u && here.has(u) ? u : undefined;
   };
   const out: TreeRow[] = [];
@@ -110,20 +103,10 @@ export function heldBy(pool: SessionRow[], rows: TreeRow[]): SessionRow[] {
 export function whyMine(p: Picture, s: SessionRow, pins: string[]): string {
   const me = p.you;
   if (!me) return "";
-  if (s.by === me.addr || s.by === me.person || s.by.endsWith(me.person)) return "вы открыли";
+  if (openedBy(me, s)) return "вы открыли";
   const parent = p.sessions[s.by];
   if (parent && isMine(p, parent)) return `открыла ваша сессия ${parent.callsign}`;
   return pins.includes(s.callsign) ? "вы закрепили" : "";
-}
-
-/** Группы по машинам: тот же список, другой разрез. */
-export function groupsByMachine(rows: SessionRow[]): Array<{ project: string; name: string; rows: SessionRow[] }> {
-  const by = new Map<string, SessionRow[]>();
-  for (const s of rows) {
-    const m = machineOfCall(s.callsign);
-    (by.get(m) ?? (by.set(m, []), by.get(m)!)).push(s);
-  }
-  return [...by].map(([m, list]) => ({ project: "@" + m, name: m, rows: list })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
 /** Позывной в строке проекта: без начала, общего всем его именам, — оно ничего не различает. */

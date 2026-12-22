@@ -25,7 +25,6 @@ export class StreamTranslator {
   incompleteReason: string | null = null;
   usage: Json | null = null;
   error: { code?: string; message: string } | null = null;
-  responseId: string | null = null;
   maxStop: number;
   pendingSearches: Search[] = [];
   lastOutput: Json[] = [];
@@ -126,10 +125,6 @@ export class StreamTranslator {
     const out: Json[] = [];
     const st = this.items.get(ev.output_index);
     switch (ev.type) {
-      case "response.created":
-      case "response.in_progress":
-        this.responseId = ev.response?.id ?? this.responseId;
-        break;
       case "response.output_item.added": {
         const item = ev.item ?? {};
         if (item.type === "reasoning") {
@@ -221,7 +216,7 @@ export class StreamTranslator {
         this.error = { code: ev.code, message: ev.message ?? ev.error?.message ?? JSON.stringify(ev.error ?? ev) };
         break;
       default:
-        // response.content_part.*, *.done текста, границы частей сводки, response.subscription_usage и новое — нечего передавать
+        // response.created и in_progress, response.content_part.*, *.done текста, границы частей сводки, response.subscription_usage и новое — нечего передавать
         break;
     }
     return out;

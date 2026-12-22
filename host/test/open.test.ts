@@ -12,6 +12,7 @@ import { sha256 } from "../src/modules/files/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { make as persist } from "../src/modules/persist/persist.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -27,6 +28,8 @@ afterEach(async () => {
 
 const PULT = "pult~yuri@example.com";
 const CS = "site@laptop";
+/** Что дано самой сессии, а не её разговору: переносится с ней, копии не достаётся. */
+const HIS = { human: "~yuri@example.com", persist: Date.UTC(2027, 0, 1) };
 const user = (uuid: string, content: unknown) => ({ type: "user", uuid, message: { role: "user", content } });
 const bot = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { role: "assistant", content: [{ type: "text", text }] } });
 
@@ -312,7 +315,7 @@ describe("открытие из точки архива", () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n";
     const hash = sha256(Buffer.from(text));
     const store = await blobs(gzipSync(Buffer.from(text)));
-    st = await stand({ modules: [chat(), points()] });
+    st = await stand({ modules: [chat(), points(), persist()] });
     const asked: string[] = [];
     st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED }));
     st.link.answers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), ok(f.id!, {}));
@@ -321,7 +324,7 @@ describe("открытие из точки архива", () => {
     st.services.handlers["points.get"] = (f) => {
       gets.push(f);
       return {
-        session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+        session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir, ...HIS } },
         point: { point: f.point ?? "p8", at: 1, talk: "t-old", seq: f.point ? 7 : 5 },
         files: [{ path: "sid-x.jsonl", size: text.length, blocks: [{ hash, url: `${store.url}/b/${hash}` }] }],
       };
@@ -347,6 +350,8 @@ describe("открытие из точки архива", () => {
     expect(s.rec.sessionId).toBe("sid-x");
     // сессия та же: постоянный номер прежний — взятые ею тикеты остаются за ней
     expect(s.rec.serial).toBe(MOVED);
+    // и отметка «с человеком», и срок непрерывного режима — её же
+    expect(s.rec.spec).toMatchObject(HIS);
     // разговор флота прежний: первая запись этой машины — отметка открытия памятью на следующем месте, дальше — следующие места
     expect(s.rec.talk).toBe("t-old");
     expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude" }]);
@@ -361,7 +366,7 @@ describe("открытие из точки архива", () => {
   // «остановленная или удалённая сессия открывается так же, как живая, — родной памятью из последней точки»; дизайн «Gemini во флоте», эталон 7
   it("эталон 7 · подъём убранной сессии из точки с files: point — правки папки и память харнеса на месте, сессия открыта", async () => {
     const store = await blobs();
-    st = await stand({ modules: [chat(), points()] });
+    st = await stand({ modules: [chat(), points(), persist()] });
     // папка сессии — клон репозитория с несохранёнными правками: их держит пакет git точки
     const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, windowsHide: true });
     const origin = join(st.home, "origin.git");
@@ -389,7 +394,7 @@ describe("открытие из точки архива", () => {
     st.services.handlers["points.get"] = (f) => {
       expect(f).toMatchObject({ session: CS, point: saved.point });
       return {
-        session: { sid, machine: "laptop", callsign: CS, cwd: put.cwd, points: 1, last: 1, spec: put.spec },
+        session: { sid, machine: "laptop", callsign: CS, cwd: put.cwd, points: 1, last: 1, spec: { ...put.spec, ...HIS } },
         point: { point: saved.point, at: 1, git: put.git },
         files: (put.files as any[]).map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((h: string) => ({ hash: h, url: `${store.url}/b/${h}` })) })),
       };
@@ -410,6 +415,8 @@ describe("открытие из точки архива", () => {
     // по номеру во всех папках и взял бы старую (engine/memory.ts, memoryPlace)
     expect(readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(sid))).toEqual([]);
     const raised = st.kernel.sessions.get(CS)!;
+    // копии человек ещё не писал и срока непрерывного режима ей не давал
+    expect(Object.keys(raised.rec.spec).filter((k) => k in HIS)).toEqual([]);
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
   });

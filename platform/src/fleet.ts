@@ -47,6 +47,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
       CREATE TABLE IF NOT EXISTS kinds(name TEXT PRIMARY KEY, kind TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS gone(name TEXT PRIMARY KEY, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(callsign TEXT PRIMARY KEY, machine TEXT NOT NULL, row TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_machine ON sessions(machine);
       CREATE TABLE IF NOT EXISTS invites(kid TEXT PRIMARY KEY, by TEXT, challenge TEXT, client TEXT, back TEXT);
@@ -64,14 +65,15 @@ export class FleetObject extends DurableObject<Env> {
     return !!this.q<{ admin: number }>("SELECT admin FROM people WHERE person = ?", person)[0]?.admin;
   }
 
-  /** Правило «достаёт»: свои машины и машины тех, с кем общий проект; у админа — все. Считается только здесь. */
+  /** Правило «достаёт»: свои машины и машины тех, с кем общий проект; у админа — все. Считается только здесь. Убранная из флота машина (gone)
+   *  остаётся в нём со своим владельцем: в списках её нет и кадров ей нет, а переписку, журнал и точки архива её сессий читают те же люди. */
   private reach(person: string): Set<string> {
     let set = this.reachCache.get(person);
     if (set) return set;
     const rows = this.isAdmin(person)
-      ? this.q<{ name: string }>("SELECT name FROM machines")
+      ? this.q<{ name: string }>("SELECT name FROM machines UNION SELECT name FROM gone")
       : this.q<{ name: string }>(
-          `SELECT name FROM machines WHERE owner = ?1 OR owner IN
+          `SELECT name FROM (SELECT name, owner FROM machines UNION SELECT name, owner FROM gone) WHERE owner = ?1 OR owner IN
              (SELECT m2.person FROM members m1 JOIN members m2 ON m1.project = m2.project WHERE m1.person = ?1)`,
           person,
         );
@@ -266,6 +268,9 @@ export class FleetObject extends DurableObject<Env> {
     if (fresh && known) throw new Refusal("exists", person + " уже во флоте");
     // своё — любой; чужое и нового человека — админ
     if (person !== who.person && !who.admin) throw new Refusal("forbidden", "чужое приглашает админ флота");
+    // под именем машины лежит прошлое её сессий: имя убранной машины другому человеку отдаёт только админ
+    const past = kind === "machine" ? this.q<{ owner: string }>("SELECT owner FROM gone WHERE name = ?", machineOf(addr)!)[0] : undefined;
+    if (past && past.owner !== person && !who.admin) throw new Refusal("name_taken", "имя " + addr + " носила машина другого человека: под ним переписка её сессий. Возьмите другое имя");
     if (!known) this.q("INSERT INTO people(person, admin, at) VALUES(?, 0, ?)", person, Date.now());
     const out = await this.issue(fleet, addr, person, who.addr);
     // вид называет приглашение: запись вида ждёт машину под её именем; новое приглашение на то же имя её заменяет
@@ -295,6 +300,7 @@ export class FleetObject extends DurableObject<Env> {
     if (kindOf(rec.addr) === "machine") {
       const name = machineOf(rec.addr)!;
       this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, rec.person, now);
+      this.q("DELETE FROM gone WHERE name = ?", name);
       this.reachCache.clear();
       this.emit(name, { machines: [machineRow(this.machine(name)!)] });
     }
@@ -318,6 +324,7 @@ export class FleetObject extends DurableObject<Env> {
   private removeMachine(name: string): void {
     const viewers = this.viewers(name);
     this.q("DELETE FROM sessions WHERE machine = ?", name);
+    this.q("INSERT OR REPLACE INTO gone(name, owner) SELECT name, owner FROM machines WHERE name = ?", name);
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
     this.reachCache.clear();
@@ -502,6 +509,11 @@ export class FleetObject extends DurableObject<Env> {
 
   machines(): MachineRow[] {
     return this.q<MachineRec>(MACHINES + " ORDER BY m.name").map(machineRow);
+  }
+
+  /** Чья машина: имя → владелец. И убранные из флота: прошлое их сессий остаётся за владельцем. */
+  owners(): Record<string, string> {
+    return Object.fromEntries(this.q<{ name: string; owner: string }>("SELECT name, owner FROM machines UNION SELECT name, owner FROM gone").map((m) => [m.name, m.owner]));
   }
 
   /** Строки сессий флота — службам: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */

@@ -1,7 +1,7 @@
 // Экран «Архив» и проверка правил прокси на вызове из разговора — в отрисовке, на моке флота.
 // Договор: точка архива разговор не хранит. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
 // точки — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
-import { pointsDelete, pointsList, sessionHistory, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
+import { pointsDelete, pointsList, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-route
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
+import { pageDown } from "../test-page.ts";
 import { done, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
@@ -21,6 +21,7 @@ import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Archive } from "./Archive.tsx";
 import { callOf, callParts, ProxyRules } from "./settings/Proxy.tsx";
+import { fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -51,10 +52,7 @@ function page(at: string) {
 }
 
 beforeEach(async () => {
-  localStorage.clear();
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
+  mock = await fleetUp("sample");
   calls = [];
   sent = (_name, input) => input;
   const call = apiModule.api.call.bind(apiModule.api);
@@ -142,6 +140,27 @@ describe("архив: каталог разговоров", () => {
     await waitFor(() => expect(feed().textContent).toContain("Замени клиента оплаты"));
     expect(asked("session.history").at(-1)).toEqual({ talk: BILLING, before: 3, limit: 80 });
     expect(screen.queryByRole("button", { name: "Раньше" })).toBeNull();
+  });
+
+  // чьё: код — отказ дочитки её останавливает: лента не просит ту же страницу снова и снова
+  it("дочитка до найденной записи не удалась — запрос не повторяется сам; «Раньше» просит страницу снова", async () => {
+    let refuse = true;
+    sent = (name, input) => {
+      if (name !== "session.history") return input;
+      if (refuse && input.before !== undefined) throw new Error("история не ответила");
+      return { ...input, limit: 3 };
+    };
+    page("/archive");
+    await waitFor(() => expect(catalog().getByText("billing@laptop")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Поиск по архиву"), { target: { value: "ромашка" } });
+    await waitFor(() => expect(catalog().getByText("billing@laptop").closest(".row")!.querySelector("mark")).toBeTruthy());
+    fireEvent.click(catalog().getByText("billing@laptop"));
+    await waitFor(() => expect(failedReads(reads, []).join()).toContain("история не ответила"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Раньше" }).hasAttribute("data-loading")).toBe(false));
+    expect(asked("session.history")).toHaveLength(2);
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
+    await waitFor(() => expect(document.querySelector("[data-hit]")?.textContent).toContain("Проверь счёт для ООО «Ромашка»"));
   });
 });
 
@@ -356,15 +375,3 @@ describe("вызовы модели и правила прокси", () => {
 });
 
 // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор сессии архива — записи истории флота, а не содержимое точки
-describe("мок: разговоры сессий архива", () => {
-  it("разговор сессии архива читается записями по номеру разговора; разговора без записей в истории нет", async () => {
-    const { sessions } = await answer(apiModule.api.call(pointsList, {}));
-    const held = sessions.filter((s) => s.talk);
-    expect(held.length).toBeGreaterThan(5);
-    for (const s of held) {
-      const r = await answer(apiModule.api.call(sessionHistory, { talk: s.talk!, limit: 200 }));
-      expect([s.callsign, r.records.length > 0, r.records.every((x) => x.talk === s.talk)]).toEqual([s.callsign, true, true]);
-    }
-    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], cut: false });
-  });
-});

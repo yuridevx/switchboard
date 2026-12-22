@@ -2,6 +2,7 @@
 // Ход сессии с вызовом инструмента доходит до истории в ClickHouse записями: слово хода находится поиском по истории (talk.find),
 // записи хода стоят в истории разговора, а расход сессии считается из тех же записей; строка журнала платформы доходит до истории очередью журнала. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
 import { PROTO } from "@sb/protocol";
+import { FINDS, missed } from "../box/finds.mjs";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -69,6 +70,13 @@ await check(async (t) => {
     return `заголовок — «${String(mine.title).slice(0, 40)}…»`;
   });
 
+  // свои записи шаг кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя. Таблицу к этому шагу завели службы
+  if (process.env.SB2_BOX_CH) await t.step("поиск и каталог на известных записях: место, строка вокруг слова и заголовок — по случаю; чужой машины не видно", async () => {
+    const bad = await missed(new URL(process.env.SB2_BOX_CH), { fleet: t.fleet, machine: t.machine, tag: t.tag, ask: (fields) => t.must("talk.find", fields) });
+    if (bad.length) throw new Failed(bad.join("; "));
+    return `случаев ${FINDS.length} и каталог`;
+  });
+
   await t.step("строка журнала платформы находится запросом журнала флота", async () => {
     // платформа отказывает устройству во входе соединением Host машины и пишет об этом строку warn; путь строки — очередь журнала → службы → история
     // стучится своё устройство проверки, с меткой в адресе: строка отказа называет его в data.from, и чужой отказ на той же машине в то же окно своим не засчитается
@@ -87,5 +95,25 @@ await check(async (t) => {
       return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden" && l.data.from === own.addr);
     }, () => `строк «соединение не принято» с начала шага: ${seen}, отказа устройству ${own.addr} среди них нет`);
     return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word} · ${line.data.from}`;
+  });
+
+  // только в коробке: флот помнит убранную машину вместе с её прошлым насовсем, и на живом флоте каждый прогон оставлял бы по имени
+  if (t.lacks("mind")) await t.step("машину убрали из флота: в списке её нет, а разговор её сессии читается и находится поиском", async () => {
+    const name = `gone${t.tag}`, session = `past@${name}`, past = `t-gone-${t.tag}`;
+    const inv = await t.must("invite", { addr: `@${name}` });
+    t.defer(`машина ${name}`, (go) => go("revoke", { kid: inv.kid }));
+    const { key } = await t.must("redeem", { invite: inv.invite });
+    const at = Date.now(), file = `talk-${new Date(at).toISOString().slice(0, 10)}.jsonl`;
+    const line = JSON.stringify({ kind: "in", talk: past, seq: 1, at, session, id: past, text: `прошлое ${t.tag}` });
+    const put = await (await t.fetch(`${t.base}/call`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify({ type: "log.write", id: past, file, pos: 0, lines: [line] }) })).json();
+    if (!put.ok) throw new Failed(`запись машины не принята: ${put.error} ${put.why ?? ""}`);
+    const read = async () => (await t.must("session.history", { talk: past })).records.length;
+    await t.wait(`разговор ${past} в истории`, async () => (await read()) === 1);
+    await t.must("revoke", { kid: inv.kid });
+    if ((await t.must("fleet.list", {})).machines.some((m) => m.name === name)) throw new Failed(`машина ${name} осталась в списке`);
+    if ((await read()) !== 1) throw new Failed("разговор убранной машины пуст");
+    const { talks } = await t.must("talk.find", { session });
+    if (!talks.some((x) => x.talk === past && x.machine === name)) throw new Failed("поиск разговора убранной машины не находит");
+    return `${session} · запись читается и находится`;
   });
 });

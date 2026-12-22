@@ -1,12 +1,12 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
+import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
 import { toolLine } from "../analytics/contract.ts";
-import { GUIDES, GUIDES_MEMORY, RULES, RULES_MEMORY, RULES_OUT } from "./guide.ts";
+import { GUIDES, RULES, RULES_OUT } from "./guide.ts";
 
 /** Версии протокола MCP, которые сервер понимает; первая — та, что предлагается на незнакомую. */
 const KNOWN = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -51,7 +51,7 @@ export function toolsWithin(budget: number | undefined): ReturnType<typeof tools
  *  Список — функция кода сборки: отпечаток полного списка считается один раз на исполнитель. Предел называет клиент, поэтому
  *  отпечатков укороченного списка помнится один — последнего предела: чисел у клиентов флота одно, а чужое число памяти не копит.
  *  Зовётся только после сверки пропуска. */
-const digest = (list: unknown) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(list))).then((d) => [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+const digest = (list: unknown) => sha256hex(JSON.stringify(list)).then((h) => h.slice(0, 16));
 let whole: { bytes: number; print: Promise<string> } | undefined;
 let cut: { budget: number; print: Promise<string> } | undefined;
 export function toolsPrint(budget: number | undefined): Promise<string> {
@@ -147,13 +147,6 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
       known = true;
     }));
 
-  // сессия на памяти проекта получает инструкции и справку о памяти вместо документов: признак — ключ memory её документа у платформы.
-  // Смена ключа перезапускает процесс сессии — он подключается заново и читает текст снова
-  let memory: Promise<boolean> | null = null;
-  const onMemory = () =>
-    (memory ??= kindOf(as) !== "session" ? Promise.resolve(false) : within((deps.platform ?? env.PLATFORM).sessions(parsePass(key)!.fleet), READ_MS, "платформа не назвала сессии").then((rows) => rows.find((r) => r.callsign === as)?.spec.memory === true));
-  const guides = async () => ((await onMemory()) ? GUIDES_MEMORY : GUIDES);
-
   /** Одно сообщение JSON-RPC → ответ; уведомление — null. */
   async function answer(m: Rpc): Promise<unknown> {
     if (!m || typeof m !== "object" || typeof m.method !== "string") return rpcError(m?.id, -32600, "нет method");
@@ -163,17 +156,16 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         await checked();
         const asked = String(m.params?.protocolVersion ?? KNOWN[0]);
         // кто подключился, видно по пропуску: сессия флота приходит со своим позывным, человек со своим Claude — без него
-        const instructions = kindOf(as) !== "session" ? RULES_OUT : (await onMemory()) ? RULES_MEMORY : RULES;
+        const instructions = kindOf(as) !== "session" ? RULES_OUT : RULES;
         return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: KNOWN.includes(asked) ? asked : KNOWN[0], capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "switchboard", version: "2" }, instructions } };
       }
       case "resources/list":
         await checked();
-        return { jsonrpc: "2.0", id: m.id, result: { resources: (await guides()).map((g) => ({ uri: g.uri, name: g.name, mimeType: "text/markdown" })) } };
+        return { jsonrpc: "2.0", id: m.id, result: { resources: GUIDES.map((g) => ({ uri: g.uri, name: g.name, mimeType: "text/markdown" })) } };
       case "resources/read": {
         await checked();
-        const pages = await guides();
-        const g = pages.find((x) => x.uri === m.params?.uri);
-        if (!g) return rpcError(m.id, -32002, `страницы справки ${String(m.params?.uri)} нет; есть: ${pages.map((x) => x.uri).join(", ")}`);
+        const g = GUIDES.find((x) => x.uri === m.params?.uri);
+        if (!g) return rpcError(m.id, -32002, `страницы справки ${String(m.params?.uri)} нет; есть: ${GUIDES.map((x) => x.uri).join(", ")}`);
         return { jsonrpc: "2.0", id: m.id, result: { contents: [{ uri: g.uri, mimeType: "text/markdown", text: g.text }] } };
       }
       case "ping":

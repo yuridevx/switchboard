@@ -1,6 +1,6 @@
 // Файлы сессий: содержимое лежит в хранилище под своим хэшем SHA-256 — один раз на флот. Служба выдаёт подписанные ссылки
 // на загрузку и чтение (байты идут мимо Worker'а). Записей и базы у модуля нет.
-import { type FileIn, filesGet, filesPut, Refusal } from "@sb/protocol";
+import { type FileIn, filesGet, filesPut, Refusal, sha256hex } from "@sb/protocol";
 import { type Env, type Module, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 
@@ -9,7 +9,7 @@ const fileKey = (fleet: string, hash: string) => `files/${fleet}/${hash}`;
 
 /** Положить содержимое в хранилище флота под его хэшем; уже лежит — не трогается. Ответ — запись файла для сообщения или тикета. */
 export async function store(env: Env, fleet: string, name: string, body: Uint8Array): Promise<FileIn> {
-  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hash = await sha256hex(body as Uint8Array<ArrayBuffer>);
   const key = fileKey(fleet, hash);
   if (!(await env.FILES.head(key))) await env.FILES.put(key, body);
   return { name, hash, size: body.length };

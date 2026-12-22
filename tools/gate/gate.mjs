@@ -18,6 +18,8 @@
 // Харнес:
 // · Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //   точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// Машины:
+// · Кадр машине службы шлют одной дорогой — services/src/machine.ts: там адрес её части, предел ожидания и отказ.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -116,6 +118,17 @@ function harnessHooks(rel, text) {
   return bad;
 }
 
+/** Дорога служб к машине: метод deliver платформы зовёт только она. */
+const ROAD = "services/src/machine.ts";
+function roads(rel, text) {
+  if (!rel.startsWith("services/src/") || TEST.test(rel) || rel === ROAD) return [];
+  const bad = [];
+  each(rel, text, (n, at) => {
+    if (ts.isPropertyAccessExpression(n) && n.name.text === "deliver") bad.push(`${at(n)}: кадр машине мимо общей дороги (deliver) — зови ${ROAD}`);
+  });
+  return bad;
+}
+
 const moduleOf = (rel) => /^[^/]+\/src\/modules\/([^/]+)\//.exec(rel)?.[1] ?? null;
 
 /** Импорты файла пакета pkg; uses — пакеты, объявленные в его зависимостях. */
@@ -157,7 +170,7 @@ export function check(base = root) {
     const uses = usesOf(pkg, base);
     for (const rel of files(base, pkg, /\.(ts|tsx|mts)$/)) {
       const text = read(rel);
-      bad.push(...waits(rel, text), ...harnessHooks(rel, text), ...imports(rel, text, pkg, uses));
+      bad.push(...waits(rel, text), ...harnessHooks(rel, text), ...roads(rel, text), ...imports(rel, text, pkg, uses));
     }
   }
   return bad;

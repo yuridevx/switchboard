@@ -2,7 +2,7 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
+  compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
@@ -20,36 +20,6 @@ export type MockCtx = {
 };
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-
-/** Проверка правил на тексте — упрощённый движок мока: буквальный текст и регулярка, замена или удаление совпадения, строки, абзаца, блока. */
-export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { name: string }>, scope = "user", model = ""): { after: string; hits: Record<string, number>; flaws: Record<string, string> } {
-  const hits: Record<string, number> = {}, flaws: Record<string, string> = {};
-  let after = text;
-  for (const r of rules) {
-    if (r.on === false) continue;
-    if (!r.pattern) { flaws[r.name] = "нечего искать"; continue; }
-    if (r.scopes?.length && !r.scopes.includes(scope as never)) continue;
-    if (r.models?.length && !r.models.some((m) => new RegExp("^" + m.split("*").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$").test(model))) continue;
-    let re: RegExp;
-    try {
-      re = new RegExp(r.kind === "regex" ? r.pattern : r.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g" + (r.icase ? "i" : ""));
-    } catch (e) {
-      flaws[r.name] = "выражение не разобрано: " + (e as Error).message;
-      continue;
-    }
-    const to = r.action === "delete" ? "" : r.replacement ?? "";
-    const unit = r.unit ?? "match";
-    let n = 0;
-    if (unit === "match") after = after.replace(re, (...a) => (n++, r.kind === "regex" ? to.replace(/\$(\d)/g, (_, i) => a[Number(i)] ?? "") : to));
-    else if (unit === "block") { if (re.test(after)) (n = 1, after = to); }
-    else {
-      const sep = unit === "line" ? "\n" : "\n\n";
-      after = after.split(sep).flatMap((part) => (new RegExp(re.source, re.flags.replace("g", "")).test(part) ? (n++, r.action === "delete" ? [] : [to]) : [part])).join(sep);
-    }
-    hits[r.name] = n;
-  }
-  return { after, hits, flaws };
-}
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** пулы ресурсов: ресурс может стоять в нескольких (night, work и ChatGPT team — в двух); lab и crm — вне пулов */
@@ -341,7 +311,10 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "alerts.set": ({ type: _t, id: _i, ...set }) => ((alerts = set as AlertPrefs), {}),
     "rewrite.get": () => ({ rules }),
     "rewrite.set": (f) => ((rules = f.rules as ProxyRule[]), {}),
-    "rules.test": (f) => applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? ""),
+    "rules.test": (f) => {
+      const set = compileRules((f.rules as ProxyRule[] | undefined) ?? rules), hits: RuleHits = {};
+      return { after: set.apply(f.scope ?? "user", f.model ?? "", String(f.text), hits), hits, flaws: set.flaws };
+    },
 
     /* связь с людьми */
     "reach.key": () => ({ key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
@@ -349,7 +322,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (!/^https:\/\//.test(f.endpoint) || String(f.p256dh).length < 20 || String(f.auth).length < 8) throw new Refusal("bad_input", "подписка браузера не разобрана");
       // как у службы: новая подписка заменяет запись своего пропуска
       for (let i = devices.length - 1; i >= 0; i--) if (devices[i]!.kind === "webpush" && devices[i]!.kid === "k1a2b3") devices.splice(i, 1);
-      devices.push({ id: "d" + newId().slice(0, 4), kind: "webpush", person: ME, label: f.label ?? "Этот браузер", at: now(), kid: "k1a2b3", endpoint: f.endpoint });
+      devices.push({ id: "d" + newId().slice(0, 4), kind: "webpush", label: f.label ?? "Этот браузер", at: now(), kid: "k1a2b3", endpoint: f.endpoint });
       return { id: devices.at(-1)!.id };
     },
     "reach.bot": (f) => {

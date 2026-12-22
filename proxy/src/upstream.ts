@@ -8,8 +8,10 @@ import { pipeline, type Readable, type Transform } from "node:stream";
 import { proxyWord, within, type Timer } from "@sb/protocol";
 import { tunnel } from "./socks.ts";
 
-/** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
+/** Тишина провайдера или сервера инструментов дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
+/** Заголовки соединения — свои у каждой стороны: дальше посредник их не передаёт. */
+export const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 
 type Scheme = "http:" | "https:";
 /** Сигнал вызова — агенту своим полем запроса: штатный signal запроса Node агенту не передаёт, а рукопожатие с прокси должно оборваться
