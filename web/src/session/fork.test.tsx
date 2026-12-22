@@ -7,7 +7,7 @@ import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { usePending } from "../common.tsx";
@@ -26,11 +26,12 @@ let link: { close(): void };
 const SRC = "docs@laptop";
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 const Talk = () => <Conversation callsign={useParams().c!} />;
+const Back = () => { const go = useNavigate(); return <button onClick={() => void go(-1)}>Назад</button>; };
 function open() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MantineProvider><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${SRC}`]}>
-      <At /><Steps />
+      <At /><Back /><Steps />
       <Routes><Route path="/work/:c" element={<Talk />} /></Routes>
     </MemoryRouter></QueryClientProvider></MantineProvider>,
   );
@@ -152,6 +153,38 @@ describe("форк сессии из ленты", () => {
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
     expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC }, spec: { parent: null } });
     expect(sent[0].source.upto).toBeUndefined();
+  });
+
+  // чьё: закреплённая секция «Одно нажатие: всё как у исходной» — «Назад» возвращает в исходную на то же место ленты (слово владельца 11 дек.)
+  it("«Форк сессии» из меню, нажатый посреди ленты: «Назад» ставит исходную на то же место; нажатый у конца — в конец", async () => {
+    // раскладки у теста нет: окно ленты 300 с верхом на 100, строка ленты — 200
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? this.querySelector(".feed-in")!.children.length * 200 : 0; });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const row = this.closest(".feed-in > *"), box = this.closest<HTMLElement>(".feed");
+      const top = row && box ? 100 + [...row.parentElement!.children].indexOf(row) * 200 - box.scrollTop : box ? 100 : 0;
+      return { top, bottom: top + 200 } as DOMRect;
+    });
+    open();
+    const el = () => document.querySelector<HTMLElement>(".feed")!;
+    const forkAndBack = async () => {
+      fireEvent.click(within(screen.getByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
+      fireEvent.click(await screen.findByText("Форк сессии"));
+      await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+      fireEvent.click(screen.getByText("Назад"));
+      await waitFor(() => expect(at()).toBe(`/work/${SRC}`));
+      await screen.findAllByRole("button", { name: "Форк отсюда" });
+    };
+    await screen.findAllByRole("button", { name: "Форк отсюда" });
+    const end = el().scrollHeight;
+    el().scrollTop = 250;
+    fireEvent.scroll(el());
+    await forkAndBack();
+    await waitFor(() => expect(el().scrollTop).toBe(250));
+    el().scrollTop = end;
+    fireEvent.scroll(el());
+    await forkAndBack();
+    await waitFor(() => expect(el().scrollTop).toBeGreaterThanOrEqual(end - 300));
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 3 — копию разговора Antigravity умеет: кнопки форка у его сессии те же, что у Claude

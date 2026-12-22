@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Наблюдение первого класса и находки архива: ряды и числа Host, машины в сводке здоровья, оповещения о машине и сессии,
 // переход к найденной записи, сводка архива, время замера лимитов.
-import { accountList, CLAUDE, createApi, HostMetrics, keysList, machineMetrics, obsHealth, obsSeries, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
+import { accountList, CLAUDE, createApi, HostMetrics, keysList, obsHealth, obsSeries, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "./shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -48,7 +48,7 @@ describe("числа Host", () => {
     expect(pts[0]).toMatchObject({ p50: 0, p95: 0, calls: 0 });
   });
   it("сессии по состояниям — словами, только где кто-то есть", () => {
-    expect(sessionsWord({ idle: 2, busy: 1, failed: 0, waiting: 1 })).toBe("работает 1 · ждёт вас 1 · свободна 2");
+    expect(sessionsWord({ idle: 2, busy: 1, failed: 0, waiting: 1 })).toBe("работает 1 · ждёт ответа 1 · свободна 2");
     expect(sessionsWord({})).toBe("нет");
   });
   it("строка машины в сводке: только то, что есть — очередь, провайдер, сбои", () => {
@@ -64,7 +64,6 @@ describe("числа Host", () => {
   });
   it("мок отдаёт числа в форме договора: окно машины, ряд, машины в сводке здоровья", async () => {
     const api = quiet();
-    expect(HostMetrics.safeParse(await api.call(machineMetrics, { to: "@laptop" })).success).toBe(true);
     const s = await api.call(obsSeries, { machine: "laptop", since: T - 60 * MIN, until: T });
     expect(s.rows).toHaveLength(60);
     expect(s.rows[0]!.at).toBeLessThan(s.rows.at(-1)!.at);
@@ -72,7 +71,6 @@ describe("числа Host", () => {
     const h = await api.call(obsHealth, {});
     expect(h.hosts!.map((x) => x.machine).sort()).toEqual(h.hosts!.map((x) => x.machine).sort().filter((m) => m !== "base2"));
     expect(h.hosts!.length).toBe(h.machines.online);
-    await expect(api.call(machineMetrics, { to: "@base2" })).rejects.toMatchObject({ word: "offline" });
   });
 });
 

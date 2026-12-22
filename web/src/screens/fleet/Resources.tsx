@@ -4,11 +4,11 @@
 // Два вида экрана. «По пулам»: сверху проекты — каждому даны все ресурсы или пулы поимённо; ниже пулы с общим остатком и своими ресурсами
 // (ресурс стоит в любом числе пулов); внизу ресурсы вне пулов — их берут только проекты с отметкой «Все». «Все ресурсы» — списком по видам.
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
-import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
+import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KIND_WORD, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, isCap, KIND_WORD, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
+import { barRows, isCap, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
 import { hhmm, leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { WindowMeter } from "./WindowMeter.tsx";
@@ -109,7 +109,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   const [view, setView] = useState<"pools" | "all">("pools");
   const [fresh, setFresh] = useState("");
   const sessions = useFleet((f) => f.sessions);
-  const live = Object.values(sessions).filter((s) => s.account && s.state !== "stopped" && s.state !== "failed");
+  const live = Object.values(sessions).filter((s) => s.account && isUp(s.state));
   const now = Date.now();
   const count = (c: Column, ch: Channel) => live.filter((s) => s.account === c.name && (s.spec.key ?? CLAUDE) === c.kind && channelOf(s.spec.model, c.kind) === ch).length;
   // секция Claude есть всегда — в ней заводят аккаунт; секция другого вида — когда у флота есть его ресурсы

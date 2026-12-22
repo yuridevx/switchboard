@@ -2,13 +2,13 @@
 // поддельного держателя. Сам отвечает на initialize, thread/start, thread/resume, thread/settings/update, turn/start, turn/steer; ход ведёт
 // тест: куски ответа, рассуждение, вызовы инструментов и их итоги, счёт токенов, вопросы человеку и конец хода. На turn/interrupt сам
 // завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Действия над разговором: thread/turns/list отдаёт
-// ходы страницами, thread/revert убирает ходы с названного, thread/compact/start ведёт ход сжатия сам,
+// ходы страницами, thread/revert убирает ходы с названного: разговор идёт дальше новым куском, thread/compact/start ведёт ход сжатия сам,
 // thread/sample отвечает сбоку, mcpServerStatus/list и hooks/list — списками теста. Команда жива от начала до итога — и после конца хода:
 // thread/backgroundTerminals/list называет живые, terminate кончает названную. Порядок и формы уведомлений — записи пробы на настоящем
-// Codex 0.177.4 (15–16 дек. 2026). Память разговора — файл хода <папка данных>/sessions/…/rollout-…-<тред>.jsonl: появляется с первым ходом,
-// по ней thread/resume продолжает тред — как у настоящего, неизвестный тред — ошибка JSON-RPC.
+// Codex 0.177.4 (15–16 дек. 2026). Память разговора — куски <папка данных>/sessions/…/rollout-…-<тред>[_<кусок>].jsonl, первый появляется с первым
+// ходом; копия и откат называют основание — кусок и сколько его байт им принадлежит (опыт 22 дек. 2026, Codex 0.179.0). По памяти thread/resume продолжает тред — как у настоящего, неизвестный тред — ошибка JSON-RPC.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeHeld } from "./held.ts";
 import { signal, until } from "./signal.ts";
@@ -20,6 +20,15 @@ type Turn = { id: string; status: string; items: Array<Record<string, unknown>> 
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
 /** Счёт токенов вызова модели, как его называет thread/tokenUsage/updated (last). */
 export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInputTokens?: number; reasoningOutputTokens?: number };
+
+/** Первая строка куска. */
+type Head = { type: "session_meta"; payload: { id: string; history_base?: { thread_id: string; end_byte_offset: number } } };
+/** Папка дня внутри папки данных. */
+const DAY = join("sessions", "2026", "12", "16");
+let made = 0;
+/** Номер треда и куска: как у настоящего, растёт со временем. */
+const nextId = () => `019b0000-0000-7000-8000-${String(++made).padStart(12, "0")}`;
+const nameOf = (id: string, piece?: string) => `rollout-2026-12-16T00-00-00-${id}${piece ? `_${piece}` : ""}.jsonl`;
 
 export class FakeCodex extends FakeHeld {
   /** запросы клиента по порядку: метод и параметры */
@@ -46,6 +55,8 @@ export class FakeCodex extends FakeHeld {
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
   noThread = false;
   noCompact = false;
+  /** список ходов отказывает этими словами */
+  failTurns = "";
   /** серверы инструментов и хуки, как их отдаёт Codex */
   servers: Array<Record<string, unknown>> = [];
   hooks: Array<Record<string, unknown>> = [];
@@ -64,14 +75,42 @@ export class FakeCodex extends FakeHeld {
     return String(this.env.CODEX_HOME);
   }
 
-  /** Файл памяти треда. */
-  rollout(id: string): string {
-    return join(this.dir, "sessions", "2026", "12", "16", `rollout-2026-12-16T00-00-00-${id}.jsonl`);
+  /** Куски треда: имена их файлов, голова — последний. */
+  private pieces(id: string): string[] {
+    mkdirSync(join(this.dir, DAY), { recursive: true });
+    const own = readdirSync(join(this.dir, DAY)).filter((f) => f.includes(`-${id}.jsonl`) || f.includes(`-${id}_`));
+    return own.sort((a, b) => Number(a.includes("_")) - Number(b.includes("_")) || (a < b ? -1 : 1));
   }
 
   private known(id: string): boolean {
-    const root = join(this.dir, "sessions");
-    return existsSync(root) && readdirSync(root, { recursive: true }).some((f) => String(f).endsWith(`${id}.jsonl`));
+    return this.pieces(id).length > 0;
+  }
+
+  /** Цепочка куска от начала разговора: ходы и где каждый кончается — кусок и байт. Нет куска или в нём меньше нужного — ошибка, как у настоящего. */
+  private trail(file: string, upto = Infinity): Array<{ turn: Turn; piece: string; end: number }> {
+    const buf = readFileSync(join(this.dir, DAY, file)), own: Array<{ turn: Turn; piece: string; end: number }> = [];
+    if (upto !== Infinity && upto > buf.length) throw new Error("cutoff byte offset is past the source rollout");
+    const [first, ...lines] = buf.toString("utf8").split("\n").filter(Boolean);
+    const base = (JSON.parse(first!) as Head).payload.history_base;
+    let end = Buffer.byteLength(first!) + 1;
+    for (const l of lines) {
+      end += Buffer.byteLength(l) + 1;
+      if (end <= upto) own.push({ turn: JSON.parse(l) as Turn, piece: file.slice(-42, -6), end });
+    }
+    if (!base) return own;
+    const under = readdirSync(join(this.dir, DAY)).find((f) => f.endsWith(`${base.thread_id}.jsonl`));
+    if (!under) throw new Error(`invalid paginated history lineage for ${base.thread_id}: missing source rollout`);
+    return [...this.trail(under, base.end_byte_offset), ...own];
+  }
+
+  /** Новый кусок: копия или разговор после отката — на первых ходах цепочки, которые к нему относятся. */
+  private branch(name: string, id: string, on: Array<{ piece: string; end: number }>): void {
+    const last = on.at(-1);
+    this.lay(name, { type: "session_meta", payload: { id, ...(last ? { history_base: { thread_id: last.piece, end_byte_offset: last.end } } : {}) } }, []);
+  }
+
+  private lay(file: string, head: Head, turns: Turn[]): void {
+    writeFileSync(join(this.dir, DAY, file), [head, ...turns].map((x, ordinal) => JSON.stringify({ ...x, ordinal }) + "\n").join(""));
   }
 
   /** Идёт ли ход. */
@@ -108,30 +147,37 @@ export class FakeCodex extends FakeHeld {
     } else if (m.method === "initialize") this.reply(m.id, { userAgent: "switchboard/0.177.4 (stand)", codexHome: this.dir, platformFamily: "unix", platformOs: "linux" });
     else if (m.method === "thread/start") {
       if (this.noThread && this.sid) return this.fail(m.id, -32603, "thread start failed");
-      this.sid = randomUUID();
+      this.sid = nextId();
       this.reply(m.id, { thread: { id: this.sid, historyMode: p.historyMode ?? null, model: p.model ?? null } });
       this.note("thread/started", { thread: { id: this.sid } });
     } else if (m.method === "thread/resume") {
       if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
+      try {
+        this.mem(String(p.threadId));
+      } catch (e) {
+        return this.fail(m.id, -32600, (e as Error).message);
+      }
       this.sid = String(p.threadId);
       this.reply(m.id, { thread: { id: this.sid } });
     } else if (m.method === "thread/fork") {
       if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
-      this.sid = randomUUID();
-      // память копии — её собственный файл хода: ходы исходного, до места — по ход lastTurnId включительно
-      const src = this.mem(String(p.threadId)), at = p.lastTurnId ? src.findIndex((t) => t.id === p.lastTurnId) : src.length - 1;
-      this.keep(this.sid, src.slice(0, at + 1));
+      this.sid = nextId();
+      // ходы исходного копия берёт ссылкой, до места — по ход lastTurnId включительно
+      const src = this.trail(this.pieces(String(p.threadId)).at(-1)!), at = p.lastTurnId ? src.findIndex((t) => t.turn.id === p.lastTurnId) : src.length - 1;
+      this.branch(nameOf(this.sid), this.sid, src.slice(0, at + 1));
       this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId, turns: p.excludeTurns ? [] : this.mem(this.sid) } });
     } else if (m.method === "thread/settings/update") this.reply(m.id, {});
     else if (m.method === "thread/turns/list") {
+      if (this.failTurns) return this.fail(m.id, -32600, this.failTurns);
+      if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `thread ${p.threadId} is not materialized yet; thread/turns/list is unavailable before first user message`);
       // вид summary, он же по умолчанию: у хода — первое сообщение человека и последнее слово модели (проба 22 дек. 2026, codex 0.179.0)
       const brief = (t: Turn) => [t.items.find((i) => i.type === "userMessage"), t.items.findLast((i) => i.type === "agentMessage")].filter((i) => !!i);
       const all = this.mem(String(p.threadId)).map((t) => ({ ...t, items: p.itemsView === "notLoaded" ? [] : brief(t) }));
       this.page(m.id, p.sortDirection === "asc" ? all : all.reverse(), p);
     } else if (m.method === "thread/revert") {
-      const turns = this.mem(String(p.threadId)), at = turns.findIndex((t) => t.id === p.beforeTurnId);
+      const id = String(p.threadId), turns = this.trail(this.pieces(id).at(-1)!), at = turns.findIndex((t) => t.turn.id === p.beforeTurnId);
       if (at < 0) return this.fail(m.id, -32600, `turn not found: ${p.beforeTurnId}`);
-      this.keep(String(p.threadId), turns.slice(0, at));
+      this.branch(nameOf(id, nextId()), id, turns.slice(0, at));
       this.reply(m.id, { thread: { id: p.threadId } });
     } else if (m.method === "thread/compact/start") {
       if (this.noCompact) return this.fail(m.id, -32603, "compact failed");
@@ -175,23 +221,19 @@ export class FakeCodex extends FakeHeld {
     } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
   }
 
-  /** Ходы треда — из его файла памяти: у хода сообщения человека с номерами клиента и ответы. Файла нет — ходов нет. */
+  /** Ходы треда — из его памяти: у хода сообщения человека с номерами клиента и ответы. Памяти нет — ходов нет. */
   mem(id: string): Turn[] {
-    const file = this.rollout(id);
-    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Turn) : [];
+    const head = this.pieces(id).at(-1);
+    return head ? this.trail(head).map((t) => t.turn) : [];
   }
 
-  /** Память треда — файлом: строка на ход. */
-  private keep(id: string, turns: Turn[]): void {
-    mkdirSync(join(this.rollout(id), ".."), { recursive: true });
-    writeFileSync(this.rollout(id), turns.map((t) => JSON.stringify(t) + "\n").join(""));
-  }
-
-  /** Правка памяти треда. */
+  /** Правка памяти треда — его головы: строка на ход, прежних кусков она не касается. */
   private edit(id: string, fn: (turns: Turn[]) => void): void {
-    const turns = this.mem(id);
-    fn(turns);
-    this.keep(id, turns);
+    const file = this.pieces(id).at(-1) ?? nameOf(id), piece = file.slice(-42, -6), all = this.known(id) ? this.trail(file) : [];
+    const head: Head = this.known(id) ? (JSON.parse(readFileSync(join(this.dir, DAY, file), "utf8").split("\n")[0]!) as Head) : { type: "session_meta", payload: { id } };
+    const own = all.filter((t) => t.piece === piece).map((t) => t.turn);
+    fn(own);
+    this.lay(file, head, own);
   }
 
   /** Сообщение человека элементом хода: номер клиента — как его прислал клиент. */
@@ -237,6 +279,21 @@ export class FakeCodex extends FakeHeld {
     if (asked === "none") return this.item("item/completed", { type: "reasoning", id, summary: [], content: [] });
     this.note("item/reasoning/summaryTextDelta", { threadId: this.sid, turnId: this.turn, itemId: id, delta: text, summaryIndex: 0 });
     this.item("item/completed", { type: "reasoning", id, summary: [text], content: [] });
+  }
+
+  /** Субагент: запуск и конец — элементы хода главного, свой ход — события его треда (запись пробы 22 дек. 2026, 0.179.0-2). */
+  helper(call: string, thread: string, name: string) {
+    const aside = (method: string, p: Record<string, unknown>) => this.note(method, { ...p, threadId: thread, turnId: `turn-${thread}` });
+    const activity = (id: string, kind: string) => { for (const m of ["item/started", "item/completed"] as const) this.item(m, { type: "subAgentActivity", id, kind, agentThreadId: thread, agentPath: `/root/${name}`, model: kind === "started" ? "gpt-6-luna" : null }); };
+    activity(call, "started");
+    return {
+      say: (text: string) => aside("item/completed", { item: { type: "agentMessage", id: `msg-${thread}`, text } }),
+      run: (id: string, command: string, output: string) => { for (const method of ["item/started", "item/completed"]) aside(method, { item: { type: "commandExecution", id, command, commandActions: [], status: method === "item/started" ? "inProgress" : "completed", ...(method === "item/completed" ? { aggregatedOutput: output, exitCode: 0 } : {}) } }); },
+      began: (id: string, command: string) => aside("item/started", { item: { type: "commandExecution", id, command, commandActions: [], status: "inProgress" } }),
+      ended: (id: string, command: string, output: string) => aside("item/completed", { item: { type: "commandExecution", id, command, commandActions: [], status: "completed", aggregatedOutput: output, exitCode: 0 } }),
+      usage: (u: CodexUsage) => aside("thread/tokenUsage/updated", { tokenUsage: { last: { ...u, totalTokens: u.inputTokens + u.outputTokens } } }),
+      end: () => (aside("turn/completed", { turn: { status: "completed" } }), activity(`subagent-completed-${thread}`, "completed")),
+    };
   }
 
   /** Команда начата: жива, пока не кончена, — и после конца хода. Событие несёт номер её хода. */

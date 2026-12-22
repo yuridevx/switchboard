@@ -1,7 +1,8 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backWait, behind, buildParts, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
+import { behind, buildParts } from "@sb/protocol";
+import { backWait, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -94,9 +95,9 @@ test("части назначения — те, что называет сбор
   assert.deepEqual(buildParts(files.map(({ needs, ...f }) => (f.name === "proxy.tgz" ? f : { ...f, needs }))), { host: want.host, keeper: want.keeper });
   const proxy = (more = {}) => ({ name: "proxy", print: "p3", build: 37, state: "ready", ...more });
   assert.equal(behind(state({ parts: [...state().parts, proxy()] }), online, three), "");
-  assert.match(behind(state(), online, three), /часть proxy — не та/);
-  assert.match(behind(state({ parts: [...state().parts, proxy({ print: "p2" })] }), online, three), /часть proxy — не та/);
-  assert.match(behind(state({ parts: [...state().parts, proxy({ state: "failed" })] }), online, three), /часть proxy failed/);
+  assert.match(behind(state(), online, three), /Посредник — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ print: "p2" })] }), online, three), /Посредник — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ state: "failed" })] }), online, three), /Посредник failed/);
 });
 
 test("чего машине не хватает, называет предел; сбой, названный машиной, кончает ожидание сразу", async () => {

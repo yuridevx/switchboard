@@ -102,6 +102,18 @@ export const proxyChanged = request("proxy.changed", {
   input: z.union([z.object({ what: z.enum(["keys", "rewrite"]) }), z.object({ what: z.literal("limits"), at: z.number() })]), output: Empty,
 });
 
+/** Сколько посредник ждёт провайдера, исполняя proxy.fetch, — на всё вместе с прокси и телом ответа. Меньше срока запроса канала (READ_MS):
+ *  спросивший слышит причину, а не «посредник не ответил». */
+export const FETCH_MS = 8_000;
+/** Просьба службы ключей сходить к провайдеру через прокси аккаунта: сама она через прокси не ходит — среда Cloudflare не даёт назвать провайдеру
+ *  его имя (опыт 22 дек. 2026). Прокси назван всегда: пути напрямую у запроса нет. В headers и body — вход аккаунта: посредник держит их на один
+ *  запрос, в журнал и в слова отказа они не идут. Ответ провайдера, какой бы ни был его статус, — успех запроса; отказ — до провайдера не дошли. */
+export const proxyFetch = request("proxy.fetch", {
+  owner: "proxy", target: "proxy",
+  input: z.object({ url: z.string(), method: z.string(), headers: z.record(z.string(), z.string()), body: z.string().optional(), proxy: z.string() }),
+  output: z.object({ status: z.number().int(), body: z.string() }),
+});
+
 /* ===== Кадры посредник → Host ===== */
 
 /** Итог вызова модели: чей — serial сессии (адресуется по номеру, не по позывному) либо run разового запуска; каким аккаунтом (account) или ключом (key);

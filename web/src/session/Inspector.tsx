@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { CLAUDE, harnessOf, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, api, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, unableProps, useCall, useSessionCall } from "../common.tsx";
+import { AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -24,31 +24,7 @@ function Field({ label, value, onSave, disabled, mono, placeholder, note }: { la
   return <TextInput label={<>{label} {note}</>} className={mono ? "mono" : undefined} disabled={disabled} placeholder={placeholder} value={v} onChange={(e) => setV(e.currentTarget.value)} onBlur={save} onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" ? setV(value) : undefined)} />;
 }
 
-/** Пара в «Обзоре»: общие ряды, две колонки — ведущий и ведомый. */
-export function pairRows(lead: SessionRow, wing: SessionRow): Array<[string, string, string]> {
-  const row = (label: string, of: (s: SessionRow) => string): [string, string, string] => [label, of(lead), of(wing)];
-  return [
-    row("Состояние", (s) => (s.compacting ? "сжимает контекст" : (s.doing ?? STATE_WORD[s.state]))),
-    row("Модель", (s) => s.spec.model ?? "—"),
-    row("Кусочки", (s) => (s.spec.pieces ?? []).join(", ") || "нет"),
-    row("Папка", (s) => s.spec.cwd),
-    row("Открыта", (s) => ago(s.since)),
-  ];
-}
-
-function PairInfo({ s, other }: { s: SessionRow; other: SessionRow }) {
-  const lead = s.spec.wing ? s : other, wing = lead === s ? other : s;
-  const head = (x: SessionRow) => (x === s ? <span className="mono">{x.callsign}</span> : <Link className="mono" to={`/work/${x.callsign}`}>{x.callsign}</Link>);
-  return (
-    <dl className="pairkv" aria-label="Пара">
-      <dt /><dd className="head">ведущий</dd><dd className="head">▸ ведомый</dd>
-      <dt /><dd><Lamp state={lead.state} /> {head(lead)}</dd><dd><Lamp state={wing.state} /> {head(wing)}</dd>
-      {pairRows(lead, wing).map(([label, a, b]) => <span key={label} style={{ display: "contents" }}><dt>{label}</dt><dd>{a}</dd><dd>{b}</dd></span>)}
-    </dl>
-  );
-}
-
-function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
+function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
@@ -71,16 +47,13 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
           <Sortable ids={s.spec.pieces!} label={(id) => id} onOrder={(pieces) => void patchDoc(s, { pieces })} row={(id) => <span className="mono">{id}</span>} />
         </div>
       )}
-      {other && <PairInfo s={s} other={other} />}
       <dl className="kv">
-        {/* ведомого открыла ведущая: она названа один раз — в колонке пары выше */}
-        {!s.lead && <><dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd></>}
-        {!other && <><dt>Открыта</dt><dd>{ago(s.since)}</dd></>}
-        {s.spec.parent && !s.lead && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
-        {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{s.lead}</Link></dd></>}
-        {/* у пары кусочки стоят в её двух колонках выше */}
-        {!other && <><dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd></>}
-        {!other && (s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
+        <dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd>
+        <dt>Открыта</dt><dd>{ago(s.since)}</dd>
+        {s.spec.parent && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
+        <dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd>
+        {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
+        {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>
     </Stack>
   );
@@ -97,12 +70,11 @@ function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; er
 }
 
 function Context({ s }: { s: SessionRow }) {
-  const live = s.state !== "stopped" && s.state !== "failed";
-  const to = live ? s.callsign : null;
+  const to = isUp(s.state) ? s.callsign : null;
   const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
   const qc = useQueryClient();
   const again = () => qc.invalidateQueries({ queryKey: ["session.call"] });
-  if (!live) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
+  if (!to) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
   const u = ctx.data;
   const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
@@ -204,21 +176,15 @@ function Points({ s }: { s: SessionRow }) {
 const PAGE = 60;
 type Line = { t: number; part: string; level: string; msg: string };
 
-/** Журнал: фильтры общие; у пары — две колонки, ведущий и ведомый. */
-function Journal({ s, other }: { s: SessionRow; other?: SessionRow }) {
+/** Журнал машины о сессии: отбор по уровню и виду. */
+function Journal({ s }: { s: SessionRow }) {
   const [level, setLevel] = useState("all");
   const [kind, setKind] = useState("all");
-  const lead = other && !s.spec.wing ? other : s, wing = other ? (lead === s ? other : s) : undefined;
   return (
     <Stack gap={6} p="md">
       <SegmentedControl size="xs" value={level} onChange={setLevel} data={[{ value: "all", label: "Все" }, { value: "warn", label: "Предупреждения" }, { value: "error", label: "Ошибки" }]} />
       <SegmentedControl size="xs" value={kind} onChange={setKind} data={[{ value: "all", label: "Любые" }, { value: "stop", label: "Остановки" }, { value: "refuse", label: "Отказы" }]} />
-      {wing ? (
-        <div className="pairlog">
-          <div><Text size="xs" fw={600} className="mono trunc">{lead.callsign}</Text><JournalLines key={lead.callsign} s={lead} level={level} kind={kind} /></div>
-          <div><Text size="xs" fw={600} className="mono trunc">▸ {wing.callsign}</Text><JournalLines key={wing.callsign} s={wing} level={level} kind={kind} /></div>
-        </div>
-      ) : <JournalLines key={s.callsign} s={s} level={level} kind={kind} />}
+      <JournalLines key={s.callsign} s={s} level={level} kind={kind} />
     </Stack>
   );
 }
@@ -248,7 +214,7 @@ function JournalLines({ s, level, kind }: { s: SessionRow; level: string; kind: 
   );
 }
 
-export function Inspector({ s, other, view, tab, onTab }: { s: SessionRow; /** вторая сторона пары */ other?: SessionRow; view?: View; tab?: string; onTab?: (t: string) => void }) {
+export function Inspector({ s, view, tab, onTab }: { s: SessionRow; view?: View; tab?: string; onTab?: (t: string) => void }) {
   const [own, setOwn] = useState("doc");
   const value = tab ?? own;
   return (
@@ -260,10 +226,10 @@ export function Inspector({ s, other, view, tab, onTab }: { s: SessionRow; /** �
         <Tabs.Tab px={10} value="log">Журнал</Tabs.Tab>
       </Tabs.List>
       <div className="scroll">
-        <Tabs.Panel value="doc"><Overview key={s.callsign} s={s} other={other} /></Tabs.Panel>
+        <Tabs.Panel value="doc"><Overview key={s.callsign} s={s} /></Tabs.Panel>
         <Tabs.Panel value="ctx"><Context s={s} /></Tabs.Panel>
         <Tabs.Panel value="points"><Points s={s} /></Tabs.Panel>
-        <Tabs.Panel value="log"><Journal key={s.callsign} s={s} other={other} /></Tabs.Panel>
+        <Tabs.Panel value="log"><Journal key={s.callsign} s={s} /></Tabs.Panel>
       </div>
     </Tabs>
   );

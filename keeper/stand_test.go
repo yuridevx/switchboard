@@ -112,6 +112,7 @@ func TestMain(m *testing.M) {
 //	mute  — ввод не читает вовсе и сам не выходит: снимает его только «убей»;
 //	tail  — после закрытия ввода пишет хвост без перевода строки и выходит;
 //	quit  — выходит сам сразу после строки о старте, ввода не ждёт;
+//	env   — пишет имена своих переменных в файл KEEPER_TEST_ENV, по одному в строке, и выходит сам;
 //	cat   — без строки о старте: ввод уходит в вывод байт в байт, ввод закрыт — выход 0.
 func fakeApp() {
 	said := os.Getenv("KEEPER_TEST_SAID")
@@ -121,6 +122,15 @@ func fakeApp() {
 	}
 	if mode["cat"] {
 		io.Copy(os.Stdout, os.Stdin)
+		return
+	}
+	if mode["env"] {
+		names := ""
+		for _, kv := range os.Environ() {
+			name, _, _ := strings.Cut(kv, "=")
+			names += name + "\n"
+		}
+		os.WriteFile(os.Getenv("KEEPER_TEST_ENV"), []byte(names), 0o600)
 		return
 	}
 	fmt.Printf("app start pid %d\n", os.Getpid())
@@ -950,11 +960,8 @@ func (f *fleet) withKeeper(p map[string]any, file []byte) map[string]any {
 	return p
 }
 
-// partsPlan — план с частями: ревизия, части keeper и host, программы; прежние поля — сборка части host и те же файлы.
+// partsPlan — план: номер — сборки части host, ревизия, части keeper и host, программы.
 func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[string]any) map[string]any {
-	old := func(p map[string]any) map[string]any {
-		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
-	}
 	// программа стенда — в плане, когда её называет часть host: тест своей программы части не дал
 	for _, n := range host["needs"].([]any) {
 		if need := n.(map[string]any); standPrograms[need["name"].(string)] != nil && need["version"] == "1" {
@@ -963,7 +970,7 @@ func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[
 			programs = append(programs, g)
 		}
 	}
-	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
+	return map[string]any{"build": host["build"], "rev": rev, "parts": []any{keeper, host}, "programs": programs}
 }
 
 // withPart — тот же план с ещё одной частью: архив её сборки с src/main.ts роли mode лежит у флота; отпечаток кода — от сборки и роли,

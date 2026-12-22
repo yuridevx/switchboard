@@ -15,9 +15,15 @@
 
 .tool .st.wait { background: var(--st-waiting); }
 .reply-acts { display: flex; gap: 12px; align-self: flex-start; }
-.copy-reply { font-size: 12px; color: var(--muted); opacity: 0; }
-.reply:hover .copy-reply, .copy-reply:focus-visible { opacity: 1; }
-@media (hover: none) { .copy-reply { opacity: 1; } }
+.copy-reply { font-size: 12px; color: var(--muted); }
+/* действия у сообщения и у ответа — по наведению; наведения нет — на виду всегда */
+@media (hover: hover) {
+  .byhover { opacity: 0; }
+  :is(.reply, .me, .peer, .pcard):hover .byhover, .byhover:focus-visible { opacity: 1; }
+  /* пустой строки в сообщении скрытые кнопки не держат: ряд из них одних стоит под ним */
+  .me { position: relative; }
+  .me > .me-note:has(> .byhover):not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
+}
 .toolrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .toolrow .tool { flex: 0 1 auto; overflow: hidden; }
 .toolacts { display: flex; gap: 10px; font-size: 12.5px; flex: none; }
@@ -114,13 +120,6 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .attach .att .x:focus-visible { outline: 2px solid var(--st-busy); border-radius: 4px; }
 /* строка «вопрос видят» */
 .ask-seen { font-size: 12px; color: var(--muted); }
-/* пара в инспекторе: общие ряды, две колонки */
-.pairkv { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 3px 10px; font-size: 12.5px; margin: 0; }
-.pairkv dt { color: var(--muted); }
-.pairkv dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
-.pairkv .head { font-weight: 600; }
-.pairlog { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
-.pairlog > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* имя сессии — кнопка: нажатие открывает правку имени */
 .namebtn { all: unset; cursor: pointer; font-weight: 600; max-width: 100%; display: block; }
 .namebtn:hover { text-decoration: underline; }
@@ -191,24 +190,6 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 @media (max-width: 860px) { .run-main > .run-now, .run-n.steps { display: none; } .run-main .toolchip { width: auto; max-width: 96px; } .run-n.time { width: auto; } }
 /* кнопка «К последнему» не закрывает полосу ответа на вопросы */
 .feed-wrap:has(.askdone) .to-last { bottom: 92px; }
-
-/* шапка пары — одна на обоих: два участника с лампой, именем и тем, чем занят; показанный подчёркнут */
-.pairbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; border-bottom: 1px solid var(--line); min-height: 54px; min-width: 0; }
-.pairbar:has(> .narrow-only) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-@media (max-width: 860px) { .pairbar:has(> .narrow-only) { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); } }
-.pairbar > .narrow-only { align-self: center; margin-left: 6px; }
-/* половины шапки стоят над своими колонками; стрелка «ведёт» — на границе */
-.pm { min-width: 0; display: flex; align-items: center; gap: 6px; padding-right: 10px; position: relative; }
-.pm + .pm { border-left: 1px solid var(--line); }
-.pm + .pm::before { content: "▸"; position: absolute; left: -5px; top: 50%; transform: translateY(-50%); color: var(--muted); background: var(--mantine-color-body); font-size: 11px; line-height: 14px; pointer-events: none; z-index: 1; }
-.pm-who { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 9px; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; color: var(--muted); text-align: left; cursor: pointer; }
-.pm-who:hover { background: var(--surface-2); }
-.pm-who:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
-.pm.on .pm-who { color: var(--mantine-color-text); border-bottom-color: var(--mantine-color-text); }
-.pm-who .lamp { margin-top: 0; }
-.pm-t { display: flex; flex-direction: column; min-width: 0; }
-.pm-t b { font-weight: 600; }
-.pm-t > span { font-size: 12.5px; }
 
 /* действия под полем ввода: все значки в одном ряду */
 .docacts .mantine-ActionIcon-root { min-width: 28px; min-height: 28px; }

@@ -1,28 +1,19 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
-import type { SessionRow } from "@sb/protocol";
-import { byUrgency, isMine, machineOfCall, type Picture } from "../store/fleet.ts";
+import { inTurn, type SessionRow } from "@sb/protocol";
+import { byUrgency, type Group, groupOf, isMine, machineOfCall, type Picture } from "../store/fleet.ts";
 
-export const STATE_GROUPS: Array<[string, string, SessionRow["state"][]]> = [["wait", "Ждут вас", ["waiting", "failed"]], ["run", "Работают", ["busy", "starting"]], ["idle", "Свободны", ["idle"]], ["down", "Стоят", ["stopped", "stopping"]]];
+export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
 /** Фильтр списка. Встроенные — «Мои» и «Все»; свои человек собирает сам, они лежат в его настройках. */
 export type Filter = { id: string; name: string; who: "mine" | "all"; states?: string[]; projects?: string[]; machines?: string[]; /** кусочки профиля: подходит сессия с любым из названных */ pieces?: string[] };
 export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, { id: "all", name: "Все", who: "all" }];
 export const NO_PROJECT = "";
 
-/** Проект сессии: записан в её документе; иначе — проект того, кто дал ей задачу (родитель или сессия, которая её открыла). */
-export function projectOf(p: Picture, s: SessionRow, seen = new Set<string>()): string {
-  if (s.spec.project) return s.spec.project;
-  if (seen.has(s.callsign)) return NO_PROJECT;
-  seen.add(s.callsign);
-  const up = p.sessions[s.spec.parent ?? ""] ?? p.sessions[s.by];
-  return up ? projectOf(p, up, seen) : NO_PROJECT;
-}
-
 /** Подходит ли сессия под фильтр. Закреплённые входят в «Мои», даже если открыл их другой. */
 export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): boolean {
   if (f.who === "mine" && !isMine(p, s) && !pins.includes(s.callsign)) return false;
-  if (f.states?.length && !STATE_GROUPS.some(([id, , st]) => f.states!.includes(id) && st.includes(s.state))) return false;
-  if (f.projects?.length && !f.projects.includes(projectOf(p, s))) return false;
+  if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
+  if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
   if (f.pieces?.length && !f.pieces.some((x) => s.spec.pieces?.includes(x))) return false;
   return true;
@@ -30,15 +21,15 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
 
 /** Строки списка: закреплённые выше, затем свой порядок, затем срочность. */
 export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): SessionRow[] {
-  const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6;
-  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || byUrgency(a, b));
+  const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6, urgency = byUrgency(p.you?.person ?? "");
+  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || urgency(a, b));
 }
 
-/** Группы по проектам в порядке человека; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
-export function groupsOf(p: Picture, rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Array<{ project: string; name: string; rows: SessionRow[] }> {
+/** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
+export function groupsOf(rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Array<{ project: string; name: string; rows: SessionRow[] }> {
   const by = new Map<string, SessionRow[]>();
   for (const s of rows) {
-    const pr = projectOf(p, s);
+    const pr = s.spec.project ?? NO_PROJECT;
     (by.get(pr) ?? (by.set(pr, []), by.get(pr)!)).push(s);
   }
   const rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
@@ -71,17 +62,16 @@ export function dropTarget(rects: Array<{ id: string; group: string; top: number
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
 }
 
-/** Строка дерева списка: сессия, её глубина под родителем и ведомый, если она ведёт пару. */
-export type TreeRow = { s: SessionRow; depth: number; wing?: SessionRow; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
+/** Строка дерева списка: сессия и её глубина под родителем. */
+export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
 
 /** Под кем сессия стоит в списке: родитель из её документа. Его ставит машина при открытии и снимает session.update с parent: null — тогда сессия стоит в корне проекта. */
 export const parentOf = (_p: Picture, s: SessionRow): string | undefined => (s.spec.parent && s.spec.parent !== s.callsign ? s.spec.parent : undefined);
 
-/** Дерево списка: ведомый своей строкой не стоит — он виден в строке ведущего; дочерние идут под родителем с отступом. nested false — без отступов, пары всё равно одной строкой.
+/** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
  * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
 export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
   const here = new Set(rows.map((s) => s.callsign));
-  const hidden = (s: SessionRow) => !!s.lead && here.has(s.lead);
   const up = (s: SessionRow) => {
     const u = parentOf(p, s);
     return u && here.has(u) ? u : undefined;
@@ -91,34 +81,28 @@ export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: st
   const put = (s: SessionRow, depth: number, into?: SessionRow[]) => {
     if (seen.has(s.callsign)) return;
     seen.add(s.callsign);
-    const kids = nested ? rows.filter((c) => !hidden(c) && up(c) === s.callsign && !seen.has(c.callsign)) : [];
+    const kids = nested ? rows.filter((c) => up(c) === s.callsign && !seen.has(c.callsign)) : [];
     // под свёрнутой строкой: потомок в список не идёт, его держит свёрнутый предок
     if (into) return void (into.push(s), kids.forEach((c) => put(c, depth, into)));
-    const wing = s.spec.wing ? p.sessions[s.spec.wing] : undefined;
     const folded = kids.length && closed.includes(s.callsign) ? [] : undefined;
-    out.push({ s, depth, ...(wing ? { wing } : {}), ...(kids.length ? { kids: true as const } : {}), ...(folded ? { folded } : {}) });
+    out.push({ s, depth, ...(kids.length ? { kids: true as const } : {}), ...(folded ? { folded } : {}) });
     for (const c of kids) put(c, depth + 1, folded);
   };
-  for (const s of rows) if (!hidden(s) && !(nested && up(s))) put(s, 0);
+  for (const s of rows) if (!(nested && up(s))) put(s, 0);
   // круг «кто кого открыл» не теряет строк
-  for (const s of rows) if (!hidden(s)) put(s, 0);
+  for (const s of rows) put(s, 0);
   return out;
 }
 
-/** Что светится у свёрнутого — проекта или родителя: сессии, которые ждут человека, упали или работают. */
-export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => s.state === "waiting" || s.state === "failed" || s.state === "busy").slice(0, 8);
+/** Что светится у свёрнутого — проекта или родителя: сессии, у которых идёт ход, и упавшие. */
+export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => inTurn(s.state) || s.state === "failed").slice(0, 8);
 
-/** Строка списка, в которой стоит сессия: её собственная; у ведомого — строка ведущего; у спрятанной под свёрнутым родителем — строка этого родителя. */
-export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.wing?.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
+/** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
+export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
 
-/** Сессии за строками дерева: сами строки, ведомые их пар и дочерние, свёрнутые в родителя, — из тех, что есть в списке pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
+/** Сессии за строками дерева: сами строки и дочерние, свёрнутые в родителя, — в порядке списка pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
 export function heldBy(pool: SessionRow[], rows: TreeRow[]): SessionRow[] {
-  const by = new Map(pool.map((s) => [s.callsign, s]));
-  const held = new Set<string>();
-  for (const s of rows.flatMap((r) => [r.s, ...(r.folded ?? [])])) {
-    held.add(s.callsign);
-    if (s.spec.wing && by.get(s.spec.wing)?.lead === s.callsign) held.add(s.spec.wing);
-  }
+  const held = new Set(rows.flatMap((r) => [r.s, ...(r.folded ?? [])]).map((s) => s.callsign));
   return pool.filter((s) => held.has(s.callsign));
 }
 

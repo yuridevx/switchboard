@@ -1,5 +1,5 @@
 // Полоса отказов чтения: экран читает данные, чтение не прошло, а своего блока с причиной у экрана нет — строка наверху: запрос, адресат, причина.
-// Своего списка у полосы нет: она показывает кэш чтений страницы — запросы в отказе, у которых есть читатель. Чтение прошло или экран закрыт — строки нет.
+// Своего списка у полосы нет: она показывает кэш чтений страницы — запросы в отказе, у которых есть читатель, которому ответ нужен (не QUIET). Чтение прошло или экран закрыт — строки нет.
 // Отказ, чья причина уже стоит на экране блоком «Повторить», полоса не повторяет; когда связи нет, говорит полоса связи — одна на всё.
 import { CallError } from "@sb/protocol";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import { useInPlace } from "../common.tsx";
 export function failedReads(qc: QueryClient, inPlace: readonly unknown[]): string[] {
   const rows = qc
     .getQueryCache()
-    .findAll({ predicate: (q) => q.state.status === "error" && q.getObserversCount() > 0 })
+    .findAll({ predicate: (q) => q.state.status === "error" && q.observers.some((o) => !o.options.meta?.quiet) })
     .filter((q) => !inPlace.includes(q.state.error) && !(q.state.error instanceof CallError && q.state.error.word === "offline"))
     .map((q) => {
       const [name, input] = q.queryKey as [string, { to?: unknown } | null | undefined];

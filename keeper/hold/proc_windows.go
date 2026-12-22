@@ -75,19 +75,6 @@ func WaitGone(pid int, d time.Duration) (bool, error) {
 	}
 }
 
-// Terminate — остановить процесс средствами ОС: сигнала остановки в Windows нет — процесс завершается, его задание закрывается.
-func Terminate(pid int) { Kill(pid) }
-
-// Kill — снять процесс средствами ОС.
-func Kill(pid int) {
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
-	if err != nil {
-		return
-	}
-	windows.TerminateProcess(h, 1)
-	windows.CloseHandle(h)
-}
-
 // lockFile — исключительный замок ОС на файле; занят — errLocked. Замок живёт, пока файл открыт; потомкам он не достаётся.
 func lockFile(path string) (io.Closer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)

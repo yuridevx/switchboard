@@ -2,7 +2,7 @@
 import type { Ask, SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
+import { Inspector } from "./Inspector.tsx";
 import { draft, type Talk } from "./talk.ts";
 
 // страница без адреса флота говорит с моком; ?still — мок без своего таймера
@@ -133,6 +134,20 @@ describe("разговор на моке", () => {
     // строка сессии дошла до страницы кадром картины: знак — из неё
     useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] } as never);
     await waitFor(() => expect(screen.getByRole("button", { name: "Перезапустить сессию" }).querySelector(".after-turn")).toBeTruthy());
+  });
+
+  // чьё: дизайн «непрерываемый флот», секция «Обновление флота процесс не трогает»: что ждёт нового процесса — знак, страница читает его из строки
+  it("процесс пережил обновление флота: у кнопки перезапуска знак, в «Обзоре» словами — что встанет с новым процессом; нечему — ни знака, ни строки", async () => {
+    const row = (later?: string[]) => act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...mock.state.sessions["site@laptop"], later } }] } as never));
+    page(<><Conversation callsign="site@laptop" /><Inspector s={mock.state.sessions["site@laptop"]!} /></>);
+    const button = await screen.findByRole("button", { name: "Перезапустить сессию" });
+    expect(button.querySelector(".after-turn")).toBeNull();
+    expect(screen.queryByText("С новым процессом")).toBeNull();
+    row(["build", "sdk", "cwd"]);
+    await waitFor(() => expect(button.querySelector(".after-turn")).toBeTruthy());
+    cleanup();
+    page(<Inspector s={useFleet.getState().sessions["site@laptop"]!} />);
+    expect((await screen.findByText("С новым процессом")).nextElementSibling!.textContent).toBe("новая сборка, новая версия движка, папка");
   });
 
   it("лента, действующая модель в шапке, список дел и своё сообщение со статусом «в очереди» и отменой", async () => {
