@@ -528,7 +528,7 @@ describe("выпуски и машины", () => {
     const m = { online: true, build: 411 };
     expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412" } }), built(411, 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
     expect(rollState(m, 412, keeper(411), built(411, 412))).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
-    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412", state: "failed", why: "порт занят" } }), built(411, 412))).toEqual({ lamp: "failed", word: "сбой: посредник — порт занят · стоит сборка 412", done: false });
+    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412", state: "failed", why: "порт занят" } }), built(411, 412))).toEqual({ lamp: "failed", word: "сбой: Посредник — порт занят · стоит сборка 412", done: false });
   });
   it("ход раскатки, машина для скриптов: Host нет — сверяется отпечаток её Keeper с файлом Keeper сборки", () => {
     // ответ Keeper машины без Host: host.build 0 и «stopped», у строки картины сборки нет
