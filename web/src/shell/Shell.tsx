@@ -96,7 +96,7 @@ export function Shell() {
         </Tooltip>
       </nav>
       <main className="main">
-        {picture.link !== "open" && picture.rev > 0 && <OfflineBar />}
+        {picture.link !== "open" && picture.you && <OfflineBar />}
         {picture.link === "open" && <PushBar />}
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
