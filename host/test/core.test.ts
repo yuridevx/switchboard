@@ -81,7 +81,7 @@ describe("ядро Host", () => {
   it("у ключа документа и у запроса один хозяин: два — Host не стартует", async () => {
     const a: Module = { name: "a", spec: { slot() {} } };
     const b: Module = { name: "b", spec: { slot() {} }, requests: { "session.open": () => ({}) } };
-    st = await stand({ modules: [a, b] });
+    st = await stand({ modules: [a, b], refused: true });
     expect(st.error?.reasons.join("\n")).toMatch(/ключ документа slot: два хозяина — a и b/);
     expect(st.error?.reasons.join("\n")).toMatch(/запрос session.open: два хозяина — host и b/);
   });

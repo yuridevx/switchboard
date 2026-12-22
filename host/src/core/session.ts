@@ -194,14 +194,6 @@ export class Session {
     this.keep = k.disk.section<Kept>(KEEP, rec.serial);
     this.waiting = new Map(k.disk.inputs(rec.serial));
     this.said = new Set(this.waiting.keys());
-    // перезапуск без просившего в записи поставила прежняя сборка сама — сверкой набора запуска или правкой настроек. Просьбой он не
-    // был: процесс остаётся, ключи правки ждут нового процесса. Это чтение памяти прежней сборки о живом процессе, а не просьба
-    if (rec.after?.op === "restart" && !rec.after.by) {
-      const keys = [...new Set([...(rec.waits ?? []), ...(rec.after.keys ?? [])])];
-      rec.waits = keys.length ? keys : undefined;
-      rec.after = undefined;
-      k.log.info("restart_dropped", { callsign: rec.callsign, why: "перезапуск без просившего поставила прежняя сборка: процесс остаётся, правки ждут нового процесса", ...(keys.length ? { keys } : {}) });
-    }
     // операция «после хода» пережила подмену Host: её предел считается от времени постановки
     if (rec.after) this.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", n: 0, what: "after" });
   }

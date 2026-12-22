@@ -649,26 +649,6 @@ describe("счёт фоновых работ и подмена Host", () => {
   });
 });
 
-// чьё: стоп совета о выкладке на прод 11 дек.; дизайн «непрерываемый флот» — «сборка читает память прежней — только о живом процессе»
-describe("перезапуск без просившего из записи прежней сборки", () => {
-  it("новый Host его не исполняет: процесс тот же, ключи правки ждут нового процесса, в журнале строка с причиной", async () => {
-    const holders = new FakeHolders();
-    const first = keep(await stand({ holders }));
-    const { s } = await first.open("site");
-    await busy(first);
-    // так писала прежняя сборка: перезапуск по правке папки, без просившего
-    s.edit(() => (s.rec.after = { op: "restart", at: first.clock.now(), keys: ["cwd"] }));
-    await first.kernel.shutdown("подмена");
-    endTurn(first);
-    const st = keep(await stand({ holders, home: first.home }));
-    const again = st.kernel.sessions.get(CS)!;
-    await until(() => again.state === "idle" && again.launched === "attach", "подключение");
-    await st.proc(CS).settle();
-    expect([holders.spawns.length, again.rec.after, again.rec.waits, row(st).later]).toEqual([1, undefined, ["cwd"], ["cwd"]]);
-    expect(logged(st, "restart_dropped")).toMatchObject([{ callsign: CS, keys: ["cwd"] }]);
-  });
-});
-
 describe("очередь сессии: что ядро называет модулям", () => {
   // hostb-chat-7
   it("способ подъёма назван до события «стартует»: перезапуск после подключения модуль видит как resume, а не attach", async () => {

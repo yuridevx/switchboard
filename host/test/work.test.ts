@@ -22,11 +22,17 @@ const take = async (p: FakeProc) => {
 };
 const lines = (s: Stand) => s.journal().filter((l) => l.msg === "work");
 const projects = (s: Stand) => void (s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] }));
+/** Картина флота: названные дочерние сессии design и рядом чужая. */
+const away = (s: Stand, ...names: string[]) => {
+  const row = (callsign: string, parent: string) => ({ callsign, state: "idle", cwd: "~", parent });
+  s.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [row("other@server", "lead@server"), ...names.map((n) => row(n, "design@laptop"))] });
+};
 /** Сессия design проекта site, вне ролей мастерской: за ней ничего не числится. */
 const design = (s: Stand) => {
   projects(s);
   s.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
   s.services.handlers["site.list"] = () => ({ sites: [] });
+  away(s);
   return s.open("design", { project: "site" });
 };
 const LEAVE = { to: "design@laptop", after_turn: true };
@@ -76,7 +82,7 @@ describe("сессия убирает себя", () => {
   });
 
   // чьё: слово владельца 12 дек. (та же секция): правило — о мастерской; у проекта без определения досок нет
-  it("у проекта мастерской нет — держать нечему: вызов идёт; убирают другую сессию — точка не спрашивает служб", async () => {
+  it("у проекта мастерской нет и за сессией ничего не числится — вызов идёт; убирают другую сессию — точка не спрашивает служб", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await design(st);
     st.services.handlers["panel.get"] = () => {
@@ -87,6 +93,32 @@ describe("сессия убирает себя", () => {
     const asked = st.services.of("panel.get").length;
     expect((await remove("other@laptop")).deny).toBeUndefined();
     expect(st.services.of("panel.get")).toHaveLength(asked);
+  });
+
+  // чьё: слово владельца 12 дек. (та же секция: «живые дочерние сессии», «действует: сессии вне ролей») и сверка проверяющей 22 дек.
+  it.each([
+    ["в проекте с мастерской", { project: "site" }, false],
+    ["в проекте без мастерской", { project: "site" }, true],
+    ["без проекта", {}, false],
+  ] as const)("живая дочь держит сессию %s — и на этой машине, и на другой: отказ называет позывные; убраны — вызов идёт", async (_where, spec, bare) => {
+    st = await stand({ modules: [chat(), work()] });
+    projects(st);
+    st.services.handlers["panel.get"] = () => {
+      if (bare) throw new Refusal("no_workshop", "у проекта site определение мастерской не применено");
+      return { project: "site", workers: [] };
+    };
+    st.services.handlers["site.list"] = () => ({ sites: [] });
+    const { proc } = await st.open("design", spec);
+    await st.open("near", { ...spec, parent: "design@laptop" });
+    const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
+    const kid = (callsign: string) => `сессия ${callsign} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`;
+    away(st, "far@server", "near@laptop");
+    expect((await remove()).deny).toBe(`Сессия не убрана — за тобой: ${kid("near@laptop")}; ${kid("far@server")}. Сдай названное и вызови session_remove ещё раз.`);
+    // своя дочь убрана, а в картине флота её строка ещё стоит: держит только дальняя
+    await st.request("session.remove", { to: "near@laptop" });
+    expect((await remove()).deny).toBe(`Сессия не убрана — за тобой: ${kid("far@server")}. Сдай названное и вызови session_remove ещё раз.`);
+    away(st);
+    expect((await remove()).deny).toBeUndefined();
   });
 
   // чьё: сверка проверяющей с продом 12 дек. — закреплённая секция «Сдача: за сессией не остаётся ничего»

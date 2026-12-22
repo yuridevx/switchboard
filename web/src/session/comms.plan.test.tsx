@@ -2,19 +2,13 @@
 // Эталоны страницы дизайна «Связь сессий и знание о флоте»: входящее от флота рисуется из поля peer — отправитель и вид словом;
 // заполнение контекста берётся из строки сессии, запросов по таймеру у страницы сессии нет; в окне подъёма точки поле модели есть всегда.
 import { notice, pointsList, sessionCall, sessionOpen, type ArchSession } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Raise } from "../screens/archive/Raise.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 
 vi.hoisted(() => {
@@ -23,25 +17,12 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-// Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 /** Строка сессии в картине страницы: как её прислала бы машина. */
 const setRow = (callsign: string, patch: object) => flush(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...useFleet.getState().sessions[callsign]!, ...patch } }] } as never));
 const calls = (spy: { mock: { calls: unknown[][] } }, name: string, method?: string) => spy.mock.calls.filter(([def, input]) => (def as { name: string }).name === name && (!method || (input as { method?: string }).method === method));
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  localStorage.clear();
-  useUi.setState({ inspector: false });
-});
+// карточки входящих стоят в образце разговора мока
+beforeEach(async () => void (mock = await fleetUp("sample")));
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
 describe("эталоны страницы «Связь сессий»", () => {
