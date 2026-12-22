@@ -16,6 +16,7 @@ vi.hoisted(() => {
 // лента открытой сессии здесь не проверяется, а рисуется дольше списка
 vi.mock("../session/Conversation.tsx", () => ({ Conversation: () => null }));
 
+import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
