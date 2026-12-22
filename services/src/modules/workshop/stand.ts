@@ -38,10 +38,10 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
   const mark = (n: number, step: number): Op => ["INSERT INTO said (n, step, at) VALUES (?1, ?2, ?3) ON CONFLICT (n) DO UPDATE SET step = ?2, at = ?3", n, step, now];
   const log = (r: Root, word: string, who: string, text: string) =>
     history(sh, { msg: "stand", kind: word, who, text, data: { ticket: idOf(sh.project, r.t.n), board: r.t.board, behind: r.chain.length, stood: now - r.stands, to: who } });
-  /** Кого зовут на ступени: держателя, поручившую либо работника роли-хозяина. Самого держателя вторым не зовут; кто в этот проход побудку не принял, —
-   *  не зовут снова. */
-  const earOf = async (r: Root, to: Step["to"]): Promise<Worker | undefined> => {
-    if (to === "owner") return readyOf(sh, sh.def.boards[r.t.board]!.owner, (x) => deaf.has(x.callsign) || (!!x.row && x.row.serial === r.t.holder));
+  /** Кого зовут на ступени: держателя, поручившую либо работника роли-хозяина. Самого держателя вторым не зовут, поручившую — если ей
+   *  на её ступени уже сказано; кто в этот проход побудку не принял, — не зовут снова. */
+  const earOf = async (r: Root, to: Step["to"], step = 0): Promise<Worker | undefined> => {
+    if (to === "owner") return readyOf(sh, sh.def.boards[r.t.board]!.owner, (x) => deaf.has(x.callsign) || (!!x.row && (x.row.serial === r.t.holder || (step === STEP.asker && x.row.serial === r.asker))));
     const me = workerOf(sh, bySerial(sessions, to === "asker" ? r.asker : r.t.holder));
     return me && !deaf.has(me.callsign) ? me : undefined;
   };
@@ -52,7 +52,7 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
     let why = "";
     for (const { to, why: no } of r.steps) {
       if (STEP[to] <= (was?.step ?? 0)) continue;
-      const ear = no ? undefined : await earOf(r, to);
+      const ear = no ? undefined : await earOf(r, to, was?.step);
       if (ear) return { r, step: STEP[to], word: to as string, ear, why };
       why ||= no ?? "";
     }
@@ -82,7 +82,9 @@ export async function nudge(sh: Shop, roots: Root[], now: number): Promise<void>
   }
   // человеку — одно уведомление на проект в сутки: что стоит, сколько за ним и почему некому
   if (!off && people.length && now - (told.get(0)?.at ?? 0) >= DAY) {
-    const mine = people.slice(0, LINES_MAX);
+    // в двадцатку первыми идут те, о ком человеку ещё не говорили: иначе до остальных очередь не дошла бы никогда
+    const heardAt = ({ r }: Turn) => { const x = told.get(r.t.n); return x?.step === PERSON ? x.at : 0; };
+    const named = new Set([...people].sort((a, b) => heardAt(a) - heardAt(b)).slice(0, LINES_MAX)), mine = people.filter((x) => named.has(x));
     const lines = mine.map(({ r, why }) => `${span(now - r.stands)} — «${r.t.title}»${r.chain.length ? `, за ним ${r.chain.length}` : ""}${why ? `: ${why}` : ""}`);
     for (const to of await peopleOf(sh))
       await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: `Стоит без движения: ${people.length}`, text: lines.join("\n"), kind: "alert", force: true })
