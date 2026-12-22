@@ -15,7 +15,7 @@ vi.hoisted(() => {
 });
 
 import { Settings } from "../screens/Settings.tsx";
-import { More } from "./Find.tsx";
+import { Find, Keys, More } from "./Find.tsx";
 import { Shell } from "./Shell.tsx";
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 function shell(to: string) {
@@ -26,6 +26,9 @@ function shell(to: string) {
         <Route path="/" element={<Shell />}>
           <Route path="settings/:tab?" element={<Settings />} />
           <Route path="more" element={<More />} />
+          <Route path="find" element={<Find />} />
+          <Route path="keys" element={<Keys />} />
+          <Route path="work/:callsign" element={<textarea aria-label="Сообщение сессии" />} />
           <Route path="*" element={<div data-testid="screen" />} />
         </Route>
       </Routes>
@@ -82,5 +85,40 @@ describe("эталоны левого меню", () => {
       expect([to, lit()]).toEqual([to, [word]]);
       cleanup();
     }
+  });
+});
+
+// чьё: список «Клавиши» самой страницы; факт 23 дек. 2026, настоящий Chrome — на русской раскладке и из поля сообщения Ctrl+K молчал, «?» — всегда
+describe("клавиши оболочки", () => {
+  const at = () => screen.getByTestId("at").textContent;
+  const ctrlK = (el: Element, key = "k") => fireEvent.keyDown(el, { key, code: "KeyK", ctrlKey: true });
+
+  it("Ctrl+K открывает поиск, слово находит сессию, ввод открывает её разговор", async () => {
+    shell("/settings");
+    await waitFor(() => expect(rail()).toHaveLength(5));
+    ctrlK(document.body);
+    const field = await screen.findByRole("textbox", { name: "Найти" });
+    expect(at()).toBe("/find");
+    fireEvent.change(field, { target: { value: "docs@laptop" } });
+    expect(screen.getAllByRole("option").map((el) => el.querySelector(".sub")!.textContent.split(" ")[0])).toEqual(["docs@laptop"]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(at()).toBe("/work/docs@laptop");
+  });
+
+  it("поиск открывается и на русской раскладке, и из поля сообщения", async () => {
+    shell("/work/site@laptop");
+    ctrlK(await screen.findByLabelText("Сообщение сессии"), "л");
+    expect(at()).toBe("/find");
+  });
+
+  it("новая сессия — клавишей N на любой раскладке, но не из поля сообщения; «?» открывает список клавиш", async () => {
+    shell("/work/site@laptop");
+    const press = (el: Element, key: string, code: string, shiftKey = false) => fireEvent.keyDown(el, { key, code, shiftKey });
+    press(await screen.findByLabelText("Сообщение сессии"), "т", "KeyN");
+    expect(at()).toBe("/work/site@laptop");
+    press(document.body, "?", "Slash", true);
+    expect(at()).toBe("/keys");
+    press(document.body, "т", "KeyN");
+    expect(at()).toBe("/new");
   });
 });

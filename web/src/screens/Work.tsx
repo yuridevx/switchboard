@@ -9,6 +9,7 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { confirmDanger, Lamp as LampOf, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
+import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -281,7 +282,7 @@ export function Work() {
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
     if (next) open(next);
   };
-  useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => setFinding(true)]]);
+  useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => setFinding(true), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
   const still = useRef(false);
   useEffect(() => {

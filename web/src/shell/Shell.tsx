@@ -11,7 +11,7 @@ import { useScheme } from "../theme.ts";
 import { Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
-import { LAMP, NAV, REST } from "./nav.ts";
+import { KEY, LAMP, NAV, REST } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
 import { HOST, Steps, StepUrl } from "./Page.tsx";
 import { PushBar } from "./PushBar.tsx";
@@ -73,11 +73,13 @@ export function Shell() {
   const ui = useUi();
   const scheme = useScheme();
   useGoKeys();
+  // «?» — символ: у каждой раскладки он на своей клавише
   useHotkeys([
-    ["n", () => go(newPath())], ["т", () => go(newPath())],
-    ["i", () => ui.set({ inspector: !ui.inspector })], ["ш", () => ui.set({ inspector: !ui.inspector })],
-    ["shift+/", () => go("/keys")], ["mod+K", () => go("/find")],
+    ["n", () => go(newPath()), KEY], ["i", () => ui.set({ inspector: !ui.inspector }), KEY],
+    ["shift+?", () => go("/keys")],
   ]);
+  // поиск зовут и из поля сообщения: набранное остаётся черновиком
+  useHotkeys([["mod+K", () => go("/find"), KEY]], []);
   const inTalk = /^\/(work|archive)\/.+/.test(loc.pathname);
   // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
   const path = "/" + (loc.pathname.split("/")[1] ?? "");
