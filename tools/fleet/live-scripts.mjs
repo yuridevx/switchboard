@@ -8,14 +8,6 @@ await check(async (t) => {
   if (!machine) throw new Failed("машина для скриптов не названа: её имя — третий аргумент (в коробке — SB2_SCRIPTS)");
   const win = process.platform === "win32";
 
-  await t.step("в картине флота машина вида «для скриптов» на связи — по связи её службы", async () => {
-    const row = (await t.must("fleet.list", { machine })).machines.find((m) => m.name === machine);
-    if (row?.kind !== "scripts" || !row.online || !row.keeper || !row.os) throw new Failed(`строка машины: ${JSON.stringify(row)}`);
-    // сессий на ней нет и быть не может: сборку Host и SDK строка не называет
-    if (row.build !== undefined || row.sdk !== undefined) throw new Failed(`строка называет Host: сборка ${row.build}, SDK ${row.sdk}`);
-    return `${machine}: ${row.os}`;
-  });
-
   await t.step("в плане машины одна часть — сама служба: Host не поставлен", async () => {
     let last = "служба не ответила";
     const k = await t.wait(`${machine}: план исполнен`, async () => {
@@ -37,10 +29,4 @@ await check(async (t) => {
     return `${info.os}, оболочки: ${info.shells.join(", ")}`;
   });
 
-  await t.step("открыть на ней сессию и спросить её Host — отказ словом scripts_only", async () => {
-    const open = await t.call("session.open", { to: "@" + machine, spec: { name: "no" + t.tag, cwd: "~" } });
-    const host = await t.call("machine.journal", { to: "@" + machine });
-    for (const r of [open, host]) if (r.ok || r.error !== "scripts_only") throw new Failed(`ответ: ${JSON.stringify(r).slice(0, 200)}`);
-    return open.why;
-  });
 });

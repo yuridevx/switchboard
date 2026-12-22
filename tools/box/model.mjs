@@ -114,7 +114,6 @@ export function answer(body) {
   const said = step.say
     .replace(/\{итог (\d+)\}/g, (_, n) => { const k = steps.slice(0, Number(n)).filter((s) => "tool" in s).length - 1; return toolUses[k] ? resultOf(after, toolUses[k].id) : ""; })
     .replace(/\{прошлый итог\}/g, () => { const last = before.flatMap(uses).at(-1); return (last && resultOf(before, last.id)) || "нет"; })
-    .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length))
     .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
   return text(said);
 }
