@@ -72,7 +72,7 @@ export class Hold extends EventEmitter {
   /** начало строки ввода без перевода строки */
   private rest: Buffer[] = [];
   /** начало строки вывода длиннее предела: её куски без перевода строки, номер последнего — она уходит отводу и stdout целиком */
-  private head: { seq: number; bytes: Buffer[] } | undefined;
+  private head: { seq: number; size: number; bytes: Buffer[] } | undefined;
   private restSize = 0;
   /** номер последней строки ввода, отданной держателю */
   private in = 0;
@@ -171,13 +171,14 @@ export class Hold extends EventEmitter {
           // отвод — раньше stdout: читатель stdout получит кусок, о котором отвод уже знает
           if (this.onUnit(seq, bytes) !== false) this.stdout.write(Buffer.from(bytes));
         };
-        // кусок без перевода строки посреди вывода — начало длинной строки: он сам ничего не порождает и подтверждается сразу, иначе
-        // держатель упёрся бы в предел неподтверждённого; строка уходит, когда придёт её конец. Хвост перед выходом — так же, с выходом
+        // кусок без перевода строки посреди вывода — начало длинной строки: она уходит, когда придёт её конец, хвост перед выходом — с выходом.
+        // Начало не подтверждается: подтверждение накопительное и сняло бы с держателя всё до него, чего ядро ещё не сохранило
         const last = unit.bytes[unit.bytes.length - 1];
         if (!exit && last !== 10) {
-          (this.head ??= { seq: 0, bytes: [] }).bytes.push(Buffer.from(unit.bytes));
-          this.head.seq = unit.seq;
-          this.ack(unit.seq);
+          const head = (this.head ??= { seq: 0, size: 0, bytes: [] });
+          head.bytes.push(Buffer.from(unit.bytes));
+          (head.seq = unit.seq), (head.size += unit.bytes.length);
+          if (head.size >= HOLD.lineMax) return this.refuse("too_large", `строка вывода не кончилась за ${HOLD.lineMax} байт`, true);
         } else if (this.head) {
           const head = this.head;
           this.head = undefined;

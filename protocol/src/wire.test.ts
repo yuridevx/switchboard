@@ -109,6 +109,8 @@ describe("договор машины", () => {
     expect([unit.seq, new TextDecoder().decode(unit.bytes)]).toEqual([tail.seq, tail.text]);
     expect(() => holdFrames(() => {})(holdFrame("o").fill(0xff, 1, 5))).toThrow(/больше/);
     expect(HOLD.unitMax + 8).toBe(HOLD.frameMax);
+    expect(HOLD.lineMax).toBe(2 * HOLD.unitMax);
+    expect(HOLD.lineMax).toBeLessThanOrEqual(HOLD.bufferMax);
     expect(Math.min(HOLD.bufferMax, HOLD.inputMax)).toBeGreaterThanOrEqual(HOLD.frameMax);
   });
 

@@ -274,7 +274,7 @@ describe("клиент держателя: вывод, подтверждени�
   });
 
   // чьё: прод 21 дек. — строка вывода Codex длиннее 16 МиБ; договор держателя — длинная строка идёт кусками без перевода строки
-  it("строка длиннее предела кусками: отвод и stdout получают её целой под номером последнего куска; начало подтверждено сразу; хвост перед выходом — с выходом", async () => {
+  it("строка длиннее предела кусками: отвод и stdout получают её целой под номером последнего куска; начало не подтверждено; хвост перед выходом — с выходом", async () => {
     const w = await wire();
     const { h, out, units } = client(w.file);
     await until(() => w.got.length === 1, "ключ у держателя");
@@ -282,15 +282,35 @@ describe("клиент держателя: вывод, подтверждени�
     await h.hello;
     w.unit(1, "нач");
     w.unit(2, "ало ");
-    await until(() => w.said().length === 3, "начало подтверждено");
-    expect([units, out, w.said().slice(1)]).toEqual([[], [], [`${F.ack}1`, `${F.ack}2`]]);
     w.unit(3, "конец\n");
     await until(() => units.length === 1, "строка у отвода");
+    h.ack(3);
+    await until(() => w.said().at(-1) === `${F.ack}3`, "подтверждение у держателя");
+    expect(w.said().slice(1), "подтверждает только ядро, когда сохранит строку целиком").toEqual([`${F.ack}3`]);
     expect([units, out.join("")]).toEqual([[[3, "начало конец\n"]], "начало конец\n"]);
     w.unit(4, "хвост");
     w.exit({ seq: 5, code: 0, signal: null, stderr: "", left: 0 });
     await h.exited;
     expect([units.at(-1), out.join("")]).toEqual([[4, "хвост"], "начало конец\nхвост"]);
+  });
+
+  // чьё: находка совета prod61 (Neon) — склейка без предела растила память единственного на машине Host
+  it("строка в два куска доходит целой и при несохранённом выводе до неё; строка, не кончившаяся за два куска, — процесс снят словом too_large", async () => {
+    const w = await wire();
+    const { h, units } = client(w.file);
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet();
+    await h.hello;
+    const piece = "a".repeat(HOLD.unitMax);
+    // самая длинная строка одним куском, ядро её ещё не подтвердило, — на предел следующей она не влияет
+    w.unit(1, piece.slice(1) + "\n");
+    w.unit(2, piece);
+    w.unit(3, piece.slice(1) + "\n");
+    await until(() => units.length === 2, "длинная строка у отвода");
+    expect(units.map(([seq, line]) => [seq, line.length])).toEqual([[1, HOLD.unitMax], [3, 2 * HOLD.unitMax]]);
+    for (const seq of [4, 5]) w.unit(seq, piece);
+    expect(await h.exited).toMatchObject({ code: null, word: "too_large" });
+    await until(() => w.said().includes(F.kill), "процесс снят");
   });
 
   it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; остаток группы — в выходе", async () => {
