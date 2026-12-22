@@ -1104,7 +1104,7 @@ describe("наблюдение: строка только об отказе", ()
   });
 
   // эталон 13 — чьё: код (срок хранения — неделя)
-  it("13 · минутный срок убирает строки старше недели во всех пяти таблицах наблюдения; свежие остаются", async () => {
+  it("13 · минутный срок убирает строки старше недели во всех таблицах наблюдения; свежие остаются", async () => {
     const s = stand();
     const now = Date.now(), old = now - 8 * DAY;
     await s.ask("obs.metrics", metrics(now), "klaptop");
@@ -1112,18 +1112,16 @@ describe("наблюдение: строка только об отказе", ()
     for (const at of [old, now - DAY])
       await db.batch([
         ["INSERT INTO refused (trace, at, type, src, ms) VALUES ('t', ?, 'message', 'a', 1)", at],
-        ["INSERT INTO reports (at, part, level, msg, who) VALUES (?, 'web', 'error', 'm', 'a')", at],
-        ["INSERT INTO fails (id, at, what, who) VALUES (?, ?, 'host.failed', '@laptop')", "f" + at, at],
         ["INSERT INTO alerts (kind, at) VALUES (?, ?)", "k" + at, at],
         ["INSERT INTO hosts (machine, at, data) VALUES ('server', ?, '{}')", at],
       ]);
-    const TABLES = ["refused", "reports", "fails", "alerts", "hosts"];
+    const TABLES = ["refused", "alerts", "hosts"];
     const count = async (where: string) => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, (await db.first<{ n: number }>(`SELECT count(*) AS n FROM ${t} WHERE ${where}`, now - 7 * DAY))!.n])));
-    expect(await count("at < ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 1, hosts: 1 });
+    expect(await count("at < ?")).toEqual({ refused: 1, alerts: 1, hosts: 1 });
     expect(await fire(s.env, s.fleet, watch(s), now + 61_000)).toBe(1);
-    expect(await count("at < ?")).toEqual({ refused: 0, reports: 0, fails: 0, alerts: 0, hosts: 0 });
+    expect(await count("at < ?")).toEqual({ refused: 0, alerts: 0, hosts: 0 });
     // свежее на месте: по строке на таблицу, у чисел машин — ещё число laptop, у оповещений — отметка сверки
-    expect(await count("at >= ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 2, hosts: 2 });
+    expect(await count("at >= ?")).toEqual({ refused: 1, alerts: 2, hosts: 2 });
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 });

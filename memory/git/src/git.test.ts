@@ -504,3 +504,16 @@ it("слова коммита со словом человека называю�
 it("git памяти сбрасывает на диск и объекты россыпью: каждая команда идёт с core.fsync=committed, настроек машины для этого не нужно", async () => {
   expect((await runner({ cwd: a.clone, env: ENV, limit: 30_000 }).ok(["config", "--get", "core.fsync"])).out.trim()).toBe("committed");
 });
+
+// чьё: находка pmx6r0757-w583 — копия с отказанной записью спорила с веткой часами, а о каких файлах спор, получение не называло
+it("неотправленный коммит копии спорит с веткой: получение называет файлы спора, меток в копию не ставит, копия — на прежнем коммите", async () => {
+  put(a, NOTE, PORTS.replace("8080", "7070"));
+  expect((await write(a, { message: () => "запись a", judge: async () => ({ ok: false }) as never })).state).toBe("refused");
+  const was = (await receive(a)).at;
+  put(b, NOTE, PORTS.replace("8080", "9090"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+  const got = await receive(a);
+  expect([got.files, got.at]).toEqual([[NOTE], was]);
+  expect(get(a, NOTE)).toContain("7070");
+  expect(get(a, NOTE)).not.toContain("<<<<<<<");
+});

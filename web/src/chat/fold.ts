@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, type FeedEvent, type FileNote, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, contextOf, type FeedEvent, type FileNote, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { TASK_END } from "./words.ts";
@@ -152,7 +152,7 @@ function answer(w: Work, r: Rec<"out">) {
     }
     if (r.usage) {
       w.steps++;
-      w.ctx = r.usage.in + (r.usage.cached ?? 0) + (r.usage.written ?? 0);
+      w.ctx = contextOf(r.usage);
     }
   }
   if (r.under && r.model) toolOf(v, r.under).model ??= r.model;
