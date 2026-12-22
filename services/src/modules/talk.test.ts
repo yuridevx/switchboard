@@ -19,7 +19,7 @@ function clickhouse(s: Stand) {
     const lines = () => String(init?.body).split("\n").map((l) => JSON.parse(l) as Row);
     if (q.startsWith("INSERT INTO sb2_talk")) for (const r of lines()) talk.set([r.fleet, r.talk, r.seq].join("|"), r);
     if (q.startsWith("INSERT INTO sb2_log")) for (const r of lines()) log.set([r.fleet, r.machine, r.file, r.pos, r.n].join("|"), r);
-    if (!q.startsWith("SELECT")) return new Response("");
+    if (!/^(SELECT|WITH) /.test(q)) return new Response("");
     const mine = [...talk.values()].filter((r) => r.fleet === p.get("param_fleet"));
     const listed = () => (p.get("param_machines") ?? "[]").slice(1, -1).split(",").map((x) => x.slice(1, -1));
     if (q.includes("GROUP BY k, m")) {
@@ -39,21 +39,25 @@ function clickhouse(s: Stand) {
     }
     if (q.startsWith("SELECT machine, count()"))
       return Response.json({ data: [...new Set(mine.map((r) => String(r.machine)))].map((machine) => ({ machine, rows: String(mine.filter((r) => r.machine === machine).length), last: String(Math.round(Math.max(...mine.filter((r) => r.machine === machine).map((r) => Number(r.at))) * 1000)) })) });
+    // каталог и поиск: разговоры машин из параметра, со словом — только те, где оно есть; затем тексты названных мест. Размышление модели —
+    // части think записи ответа: их текст база держит колонкой think
+    const word = p.get("param_q")?.toLowerCase();
+    const thinkOf = (r: Row) => (r.kind === "out" ? ((JSON.parse(String(r.data)) as { parts?: Array<{ t: string; text?: string }> }).parts ?? []).filter((x) => x.t === "think").map((x) => x.text ?? "").join("\n") : "");
+    const inText = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
     if (q.includes("GROUP BY talk")) {
-      // каталог и поиск: разговоры машин из параметра, со словом — только те, где оно есть
-      const machines = (p.get("param_machines") ?? "[]").slice(1, -1).split(",").map((x) => x.slice(1, -1));
-      const word = p.get("param_q")?.toLowerCase();
-      // размышление модели — части think записи ответа из колонки data: запрос ищет и по ним
-      const thinkOf = (r: Row) => (r.kind === "out" && q.includes("'think'") ? ((JSON.parse(String(r.data)) as { parts?: Array<{ t: string; text?: string }> }).parts ?? []).filter((x) => x.t === "think").map((x) => x.text ?? "").join("\n") : "");
-      const inText = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
-      const has = (r: Row) => inText(r) || (!!word && thinkOf(r).toLowerCase().includes(word));
-      const seen = mine.filter((r) => machines.includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
+      const has = (r: Row) => inText(r) || (!!word && q.includes("(think, {q:String})") && thinkOf(r).toLowerCase().includes(word));
+      const seen = mine.filter((r) => listed().includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
       const data = [...new Set(seen.map((r) => String(r.talk)))].map((t) => {
         const rows = seen.filter((r) => r.talk === t).sort((a, b) => Number(a.seq) - Number(b.seq));
-        const hit = rows.find(has);
-        return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: String(rows.at(-1)!.seq), title: rows.find((r) => r.kind === "in")?.text ?? "", hit: hit?.seq ?? 0, hitText: hit ? (inText(hit) ? hit.text : thinkOf(hit)) : "", hitThink: hit && !inText(hit) ? 1 : 0, found: !!hit };
-      }).filter((r) => !word || r.found).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
+        return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: rows.at(-1)!.seq, first: rows.find((r) => r.kind === "in")?.seq ?? 0, hit: rows.find(has)?.seq ?? 0 };
+      }).filter((r) => !word || r.hit).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
       return Response.json({ data });
+    }
+    if (q.includes("IN {places:")) {
+      return Response.json({ data: mine.filter((r) => p.get("param_places")!.includes(`('${r.talk}',${r.seq})`)).map((r) => {
+        const said = inText(r) || !word ? String(r.text) : thinkOf(r), at = said.toLowerCase().indexOf(word ?? "");
+        return { talk: r.talk, seq: r.seq, head: String(r.text).slice(0, 120), thought: inText(r) ? 0 : 1, line: said.slice(Math.max(0, at - 60), at + (word ?? "").length + 60) };
+      }) });
     }
     if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
       // слово по номеру: входящая запись сессии или отметка ответа с этим номером
