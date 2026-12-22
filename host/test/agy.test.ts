@@ -975,7 +975,6 @@ describe("движок agy: точки хода хуками agy", () => {
     mkdirSync(join(dir, "config"), { recursive: true });
     writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
     st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
     const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
     expect(commands).toHaveLength(4);
@@ -993,13 +992,12 @@ describe("движок agy: точки хода хуками agy", () => {
     const port = await openPort(was, 0);
     writeFileSync(join(home, "hook-door.port"), String(port));
     // порт у другого процесса — Host не стартует и называет порт; сам на другой не уходит: у живых процессов в хуках стоит этот
-    st = await stand({ home, modules: [] });
+    st = await stand({ home, modules: [], refused: true });
     expect(st.error?.message).toContain(`на порту ${port} не открылась`);
     await st.stop();
     expect(readFileSync(join(home, "hook-door.port"), "utf8")).toBe(String(port));
     await new Promise((r) => was.close(r));
     st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
     expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
   });
@@ -1018,7 +1016,6 @@ describe("движок agy: точки хода хуками agy", () => {
       writeFileSync(file, body);
     }
     st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
     const door = hookDoor(home);
     expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
     expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(true);

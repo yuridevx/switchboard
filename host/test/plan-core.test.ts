@@ -85,7 +85,9 @@ describe("план v2: запуск Host", () => {
 
   it("start модуля бросил — Host не стартует: check_failed с именем модуля, соединения с флотом нет", async () => {
     const bad: Module = { name: "bad", start() { throw new Error("порт занят"); } };
-    st = await stand({ modules: [bad] });
+    // стенд, который сбоя не ждёт, падает сам и называет причину
+    await expect(stand({ modules: [bad] })).rejects.toThrow("Host не встал — bad: порт занят");
+    st = await stand({ modules: [bad], refused: true });
     expect(st.error).toBeDefined();
     expect(st.journal().filter((l) => l.word === "check_failed").some((l) => String(l.why).includes("bad") && String(l.why).includes("порт занят"))).toBe(true);
     expect(st.link.state).toBe("closed");
