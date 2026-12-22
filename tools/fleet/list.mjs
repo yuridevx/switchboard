@@ -24,6 +24,9 @@ const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env
 /** Пара «ключ/модель» — на что сменить; место Claude Code — пробных сессий списка, как у «движка». */
 const seatOf = (e) => `${e.SB2_KEY}/${e.SB2_MODEL}`;
 
+/** Матрица смены харнеса, одно направление: длинная проверка идёт частями, у каждой свои сессии и свой бюджет. */
+const moves = (name, args, env, where, needs) => [["", "talk"], [": ждёт", "wait"], [": прошлое", "past"]].map(([word, part]) => [`смена: ${name}${word}`, "live-matrix.mjs", args, { ...env, SB2_PART: part }, where, HEAVY, needs]);
+
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */
 export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" }) => [
@@ -57,7 +60,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // память проекта, правку которой ждут посреди хода, и кусочек с памятью кладёт коробка: на живом флоте проверка идёт только в ней
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
   // смена харнеса, матрица случаев по направлениям; прежний харнес — окружением, как у «движка», новый — аргументами. Остальные пять — в конце списка
-  ["смена: claude → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", HEAVY, ["agy"]],
+  ...moves("claude → agy", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", ["agy"]),
   // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy приходит машине планом
   ["движок agy: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
@@ -166,13 +169,13 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Шаг зависит от её находчивости и программ на машине: идёт только в полном списке
   ["движок codex: видео", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "video", ...CODEX }, "руками", QUIET, ["codex", "mind"]],
   // остальные направления матрицы смены харнеса: первое стоит выше, на месте прежнего «перевода между харнесами»
-  ["смена: agy → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], AGY, "коробка руками", HEAVY, ["agy"]],
-  ["смена: claude → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], {}, "коробка руками", HEAVY, ["codex"]],
-  ["смена: codex → claude", "live-matrix.mjs", [fleet, device, machine, "claude", seatOf(process.env)], CODEX, "коробка руками", HEAVY, ["codex"]],
-  ["смена: codex → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], CODEX, "коробка руками", HEAVY, ["agy", "codex"]],
-  ["смена: agy → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", HEAVY, ["agy", "codex"]],
+  ...moves("agy → claude", [fleet, device, machine, "claude", seatOf(process.env)], AGY, "коробка руками", ["agy"]),
+  ...moves("claude → codex", [fleet, device, machine, "codex", seatOf(CODEX)], {}, "коробка руками", ["codex"]),
+  ...moves("codex → claude", [fleet, device, machine, "claude", seatOf(process.env)], CODEX, "коробка руками", ["codex"]),
+  ...moves("codex → agy", [fleet, device, machine, "agy", seatOf(AGY)], CODEX, "коробка руками", ["agy", "codex"]),
+  ...moves("agy → codex", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", ["agy", "codex"]),
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
-  ["смена: claude → codex, младшая модель", "live-matrix.mjs", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", HEAVY, ["codex", "mind"]],
+  ...moves("claude → codex, младшая модель", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", ["codex", "mind"]),
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;

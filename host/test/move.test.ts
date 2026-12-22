@@ -9,6 +9,7 @@ import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type Ta
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import type { Module } from "../src/core/contract.ts";
 import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
@@ -754,6 +755,24 @@ describe("своя память до места, остальное — из р�
     await s.restart(PULT);
     await told("Ещё раз");
     expect(first()).toBe("Ещё раз");
+  });
+
+  // чьё: тикет pmx6r0757-w713 — перенос сразу после смены модели уносил память без записей, которых новая модель ещё не взяла, и молчал
+  it("перенос сразу после возврата на прежнюю модель: отказ словом, сессия не тронута; первое сообщение отвечено — перенос идёт", async () => {
+    await fleet({ modules: [points()] });
+    st!.services.handlers["points.put"] = () => ({ upload: {}, done: true });
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Слово: ГРАНАТ", "Запомнила");
+    await to(GPT);
+    await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    await to(CLAUDE);
+    const runs = st!.sdk.last(CS), move = () => st!.request("points.save", { to: CS, move: true }, PULT);
+    expect(await move()).toMatchObject({ ok: false, error: "not_ready", why: expect.stringContaining("дождитесь ответа и перенесите снова") });
+    expect([s.state, s.rec.view?.after !== undefined, st!.sdk.last(CS) === runs]).toEqual(["idle", true, true]);
+    await told("Назови оба");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ и БЕРЁЗА" }])]);
+    expect(await move()).toMatchObject({ ok: true, result: { talk: s.rec.talk } });
+    expect(s.state).toBe("stopped");
   });
 
   // чьё: договор смены, «Правило» — отметка очистки скрыла записи до ухода: память первой негодна

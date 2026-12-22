@@ -7,9 +7,9 @@ import { DeleteTyped } from "../../lib/DeleteTyped.tsx";
 import { createMock, type Mock } from "../../mock/fleet.ts";
 import { placed } from "../../session/talk.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
-import { bareOf, branches, cutByPoints, modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
+import { branches, cutByPoints, modelCalls, runsOfRecord, statsLines } from "../Archive.tsx";
 import { fireInput, fireList, fireRun } from "./Fire.tsx";
-import { checkWord, nearFirst, raiseInput, stepsOf } from "./Raise.tsx";
+import { nearFirst, raiseInput, stepsOf } from "./Raise.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -33,26 +33,17 @@ describe("точки, папка, подъём", () => {
     // чьё: код — у двух точек на одном месте в ленте стоит последняя
     expect(cut([{ point: "a", seq: 12 }, { point: "b", seq: 12 }]).map(([, point]) => point)).toEqual(["b", undefined]);
   });
-  it("проверка папки словами: клон, ветка точки, правки, чужие сессии, другой репозиторий — отказ", () => {
-    const c = (folder: any, o = {}) => ({ folder, dir: "~/p", files: 0, branch: "sb/point", sessions: [] as string[], ...o });
-    expect(checkWord(c("empty"), "point")).toEqual({ word: "~/p: папки нет — будет клон репозитория на ветке sb/point.", bad: false });
-    expect(checkWord(c("same"), "point").word).toMatch(/встанет ветка точки sb\/point/);
-    expect(checkWord(c("same"), "keep").word).toMatch(/Файлы папки не трогаются/);
-    expect(checkWord(c("dirty", { files: 3 }), "point").word).toMatch(/несохранённые правки \(3 файла\)/);
-    expect(checkWord(c("shared", { sessions: ["docs@laptop"] }), "point").word).toMatch(/работают docs@laptop/);
-    expect(checkWord(c("other"), "point").bad).toBe(true);
-  });
   it("ввод подъёма по виду: перенос — без точки и с move; копия — с именем; откат — на своей машине", () => {
     // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма: источник и точка в source, отличия новой сессии в spec
-    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site", files: "point" as const, point: "p3" };
+    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site", point: "p3" };
     const source = { session: "site@laptop" };
-    expect(raiseInput("move", s, f)).toEqual({ to: "@server", spec: {}, source: { ...source, move: true, files: "point" } });
+    expect(raiseInput("move", s, f)).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
     // аккаунта в подъёме нет: провайдер и модель — из документа точки, аккаунт выбирает машина
-    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source: { ...source, point: "p3", files: "point" } });
-    expect(raiseInput("rollback", s, { ...f, files: "keep" })).toEqual({ to: "@laptop", spec: {}, source: { ...source, point: "p3", files: "keep" } });
-    expect(raiseInput("raise", s, { ...f, name: "site", point: undefined })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true, files: "point" } });
+    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source: { ...source, point: "p3" } });
+    expect(raiseInput("rollback", s, f)).toEqual({ to: "@laptop", spec: {}, source: { ...source, point: "p3" } });
+    expect(raiseInput("raise", s, { ...f, name: "site", point: undefined })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
     // архив знает разговор флота сессии — её называют им, а не позывным
-    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true, point: "p3", files: "point" });
+    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true, point: "p3" });
     // в spec — только то, чем новая сессия отличается от источника: та же модель не называется, другая — с провайдером
     const doc = { ...s, key: "claude", model: "claude-fable-5-2" };
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-fable-5-2" }).spec).toEqual({ name: "site-copy" });
@@ -61,16 +52,13 @@ describe("точки, папка, подъём", () => {
     expect(stepsOf("rollback", s, "laptop", false).length).toBe(2);
     expect(stepsOf("move", s, "server", true).length).toBe(3);
   });
-  it("подъём: проба только проверяет; откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
+  it("подъём: откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
     const m = quiet(), api = ask(m);
     // сессию архива называют разговором флота: его находит каталог разговоров, точки и их места отдаёт архив
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const { sessions: [arch], points } = await api.call(pointsList, { talk });
     const source = { talk: arch.talk! }, p2 = points!.find((p) => p.point === "p2")!;
     expect(p2).toMatchObject({ talk: source.talk, seq: expect.any(Number) });
-    const dry = await api.call(sessionOpen, { to: "@server", spec: {}, source, dry: true });
-    expect(dry).toEqual({ check: { folder: "same", dir: "~/projects/site", files: 0, branch: "sb/point", sessions: [] } });
-    expect(m.state.sessions["site@server"]).toBeUndefined();
     await expect(api.call(sessionOpen, { to: "@laptop", spec: {}, source: { ...source, point: "p2" } })).rejects.toMatchObject({ word: "running" });
     await api.call(sessionStop, { to: "site@laptop" });
     const before = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;
@@ -144,10 +132,6 @@ describe("точки, папка, подъём", () => {
 });
 
 describe("линия точек", () => {
-  const row = (callsign: string, backup?: boolean) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...(backup ? { backup } : {}) }, by: "~a@b.c", since: 0 }) as SessionRow;
-  it("сводка: какие живые сессии точек не сохраняют", () => {
-    expect(bareOf([row("z@l"), row("a@l", true), row("b@l")])).toEqual(["b@l", "z@l"]);
-  });
   it("ветки линии точек: точка с основой не из предыдущей — ветка с отступом; продолжение ветки держит отступ", () => {
     const t = branches([{ point: "p1" }, { point: "p2", base: "p1" }, { point: "p3", base: "p2" }, { point: "p4", base: "p1" }, { point: "p5", base: "p4" }]);
     expect(t.p2).toEqual({ depth: 0 });
@@ -205,7 +189,7 @@ describe("подъём из архива", () => {
   });
   it("перенос живой сессии идёт с move и без точки: прежняя машина снимает свежую", () => {
     const s = { sid: "s1", machine: "laptop", callsign: "site@laptop", points: 3, last: T, cwd: "~/p" };
-    expect(raiseInput("move", s, { machine: "server", name: "site", cwd: "~/p", files: "point", point: "p2" })).toEqual({ to: "@server", spec: {}, source: { session: "site@laptop", move: true, files: "point" } });
+    expect(raiseInput("move", s, { machine: "server", name: "site", cwd: "~/p", point: "p2" })).toEqual({ to: "@server", spec: {}, source: { session: "site@laptop", move: true } });
   });
 });
 

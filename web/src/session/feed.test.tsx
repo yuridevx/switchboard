@@ -90,11 +90,11 @@ describe("HTML-документ в ответе", () => {
 describe("точки в инспекторе", () => {
   afterEach(cleanup);
   const T = 1_800_000_000_000;
-  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами и когда повтор", () => {
+  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами", () => {
     expect(pointsHead([], {}).word).toBe("Точек пока нет");
-    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило", archiveRetryAt: T + 600_000 });
+    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило" });
     expect(h.word).toMatch(/^2 точки · последняя .* · 2,0 МБ$/);
-    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило · повтор в \d\d:\d\d$/);
+    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило$/);
     expect(pointsHead([{ at: T }], {}).error).toBeUndefined();
   });
 });

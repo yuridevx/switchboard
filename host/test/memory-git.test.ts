@@ -445,7 +445,7 @@ describe("новый процесс прежнего разговора: пам�
     expect(heads(await said("дальше"))).toEqual([NEWS, undefined]);
     await st!.turn(CS);
     expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [] });
+    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [{ path: `${sessionId}.jsonl`, size: 0, blocks: [] }] });
     expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
     await until(() => session().state === "idle", "поднята на памяти точки");
     const got = await said("ещё");

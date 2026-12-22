@@ -10,16 +10,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// proc — оболочка запуска в своей группе процессов: снятие гасит группу целиком.
+// proc — оболочка запуска в своей группе процессов: снятие гасит её целиком.
 type proc struct {
 	pid int
 	cmd *exec.Cmd
 }
 
-func startProc(argv []string, dir string, env []string, stdin, out *os.File) (*proc, error) {
+// startProc — запустить оболочку; group — группа ОС, в которой она рождается, пусто — группа Keeper.
+func startProc(argv []string, dir string, env []string, stdin, out *os.File, group string) (*proc, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, env, stdin, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if group != "" {
+		fd, err := os.Open(group)
+		if err != nil {
+			return nil, err
+		}
+		defer fd.Close()
+		bornIn(cmd.SysProcAttr, fd)
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
