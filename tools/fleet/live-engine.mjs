@@ -561,6 +561,8 @@ await check(async (t) => {
     await b.idle();
     await b.turn(script(say(cut)));
     await b.idle();
+    // новая память сохранена раньше возврата: сессии сохраняются сами, и точка до отката уже не в последней записи архива
+    await t.must("points.save", { to: b.callsign });
     await t.must("session.stop", { to: b.callsign });
     await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
     const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });
