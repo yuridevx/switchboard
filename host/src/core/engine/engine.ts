@@ -91,6 +91,11 @@ export function formed(method: SdkMethod, value: unknown): unknown {
   const at = r.error.issues[0]!;
   throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
 }
+/** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
+export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
+  if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
+  return formed("contextUsage", { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
+}
 
 /** Один запуск процесса харнеса глазами ядра. */
 export type Wire = {
