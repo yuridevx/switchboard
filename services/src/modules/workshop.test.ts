@@ -2,8 +2,8 @@
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
 import { contract, sha256hex, type ProjectSystem, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
-import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
 import { GUIDES } from "./mcp/guide.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
@@ -21,25 +21,15 @@ const DEF = {
 const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
 const session = (callsign: string, n: number): SessionRow => ({ callsign, serial: serial(n), state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
 
-/** Флот с проектом-мастерской «site»: файл workshop.json лежит в репозитории ролей рядом с factory.json; три сессии проекта. */
+/** Флот с проектом-мастерской «site» и тремя сессиями; файл запроса числа лежит рядом с определением: его при применении читает книга метрик. */
 const CH = { CH_URL: "https://ch.test:8443/" };
-async function shop(def: unknown = DEF): Promise<{ s: Stand; file: { text: string; sha: string } }> {
-  const file = { text: JSON.stringify(def), sha: "c1" };
-  const s = await factoryFleet({ text: "", sha: "c1" }, CH);
-  const net = s.state.net;
-  s.state.net = (url, init) => {
-    const path = new URL(url).pathname;
-    if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
-    if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
-    // файл запроса числа лежит рядом с определением: его при применении читает книга метрик
-    if (path === "/repos/team/roles/contents/numbers/idle-share.sql") return Response.json({ content: Buffer.from("SELECT 4").toString("base64"), encoding: "base64" });
-    return net(url, init);
-  };
-  lead(s, "workshop");
+async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
+  const repo: Repo = { files: { [FILE]: JSON.stringify(def), "numbers/idle-share.sql": "SELECT 4" }, sha: "c1" };
+  const s = await repoFleet(repo, CH);
   // пароль базы подключения — ключ этого проекта: его при применении сверяет книга метрик
   await s.ask("keys.set", { name: "falcon_r", protocol: "clickhouse", value: "pa55", project: "site" });
   s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
-  return { s, file };
+  return { s, repo };
 }
 /** Кто ведёт проект; папка проекта в git — в его записи. */
 const lead = (s: Stand, system: ProjectSystem) => void (s.state.projects = s.state.projects.map((p) => ({ ...p, system, repo: "team/roles" })));
@@ -212,11 +202,11 @@ describe("мастерская: доски и тикет", () => {
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
-    const { s, file } = await shop();
+    const { s, repo } = await shop();
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
     await apply(s);
     await post(s, "Первый");
-    const put = (def: unknown, sha: string) => void ((file.text = JSON.stringify(def)), (file.sha = sha));
+    const put = (def: unknown, sha: string) => void ((repo.files[FILE] = JSON.stringify(def)), (repo.sha = sha));
     put({ ...DEF, roles: { ...DEF.roles, judge: { ...ROLE, boards: ["problems", "review"] } } }, "c2");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "roles.judge.boards: доски review нет в boards" });
     put({ ...DEF, boards: { human: DEF.boards.human }, roles: { coder: { ...ROLE, boards: [] } }, numbers: {} }, "c3");
@@ -230,12 +220,12 @@ describe("мастерская: доски и тикет", () => {
   });
 
   it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {
-    const { s, file } = await shop();
+    const { s, repo } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1" } });
     const applied = (await s.ask("workshop.get", { project: "site" })).result;
     // папка снята с записи проекта: новое определение не читается, прежнее действует
     s.state.projects = s.state.projects.map(({ repo: _, ...p }) => p);
-    file.sha = "c2";
+    repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
     // папка названа — папкой кусочка: файл читается из неё, в записи «откуда применено» — она и commit
