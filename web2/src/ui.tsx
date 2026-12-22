@@ -37,6 +37,17 @@ const until = (at: number) => (new Date(at).toDateString() === new Date().toDate
 export const pauseOf = (s: SessionRow): string | undefined => (s.wait ? `ждёт сброса лимита до ${until(s.wait)}` : !works(s) && s.rest ? `отдыхает до ${until(s.rest.until)}${s.rest.text && `: ${s.rest.text}`}` : undefined);
 export const day = (at: number) => new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/** Итог сессии одной строкой без разметки. Машина шлёт его началом ответа в одну строку: заголовки и списки стоят посреди неё, таблица — до конца. */
+export const plain = (md: string): string => md
+  .replace(/(^|\s)\|(?:[^|]*\|)+.*$/s, "")
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+  .replace(/\*\*|`+/g, "")
+  .replace(/(^|\s)\*(\S[^*]*)\*(?=[\s.,;:!?)]|$)/g, "$1$2")
+  .replace(/(^|[^\d\s]\s+)(?:#{1,6}|[-*+])\s+/g, "$1")
+  // номер пункта — в начале или за концом предложения: «12 из 12. Осталось» — число, а не пункт
+  .replace(/(^|[.:;!?]\s+)\d+[.)]\s+/g, "$1")
+  .replace(/\s+/g, " ").trim();
+
 /* ===== Тост ===== */
 export const Toast = () => {
   const t = useToast();

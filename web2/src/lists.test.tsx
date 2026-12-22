@@ -6,6 +6,7 @@ import { connect } from "./api.ts";
 import type { Room } from "./fleet.ts";
 import { Sessions } from "./Lists.tsx";
 import { testWire } from "./test-wire.ts";
+import { plain } from "./ui.tsx";
 
 let wire: ReturnType<typeof testWire>;
 vi.mock("./mock/wire.ts", () => ({ mockWire: () => wire.transport }));
@@ -75,4 +76,13 @@ test("отдыхающая — своей строкой после работа
   expect(rows()).toEqual(["busy", "rest"]);
   expect(document.querySelector(".sum")!.textContent).toContain("отдыхают 1");
   expect(screen.getByText("отдыхает до 23:59: сверю числа")).toBeTruthy();
+});
+
+// чьё: слово code-front 22 дек. — итоги «Сделано за сутки» одной строкой без разметки; первые два — живые итоги дев-флота
+test("итог без разметки: жирное, код, список, ссылка, заголовок и таблица знаков не оставляют; дефис и числа целы", () => {
+  expect(plain("ограничение журнала 7 днями помогло. **Что нужно от вас:** - **Сверить заказы** п")).toBe("ограничение журнала 7 днями помогло. Что нужно от вас: Сверить заказы п");
+  expect(plain("Дубликаты в `protocol` и `host` убраны. | Точные повторы | Было | Стало | |---|---|")).toBe("Дубликаты в protocol и host убраны.");
+  expect(plain("## Готово: 1. правка в [очереди](src/queue.ts). 2. тест *зелёный*, mcp__fleet__message цел")).toBe("Готово: правка в очереди. тест зелёный, mcp__fleet__message цел");
+  expect(plain("**Релиз** на стенде, возвраты — 12 из 12. Осталось письмо")).toBe("Релиз на стенде, возвраты — 12 из 12. Осталось письмо");
+  expect(plain("Было 40 - 3 = 37, а cat a | sort цел — «кто-то» тоже")).toBe("Было 40 - 3 = 37, а cat a | sort цел — «кто-то» тоже");
 });
