@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CALL_MS, Refusal } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
-import { make as work } from "../src/modules/work/work.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -407,23 +406,7 @@ describe("файлы: сессия поднимает сайт", () => {
   });
 });
 
-describe("файлы: тикет, история, предел", () => {
-  // чьё: дизайн «Фабрика», принят словом пользователя 19 нояб. («делай»): обращение службы компьютера с файлом теперь событие правила входа — файл кладут
-  // в хранилище службы (эталоны входов), тикет несёт имя, хэш и размер; на машине — тот же шаг, что у файлов сообщения: файл в папку и уведомление
-  it("эталон 14 · файлы тикета: шаг приходит сессии со строкой уведомления о них, файл — в папке сессии, хэш сверен", async () => {
-    st = await stand({ modules: [chat(), files(), work()] });
-    const store = await storage(st);
-    const { proc } = await st.open("site");
-    const f = uploaded(store, "df.txt", "/ 99%");
-    expect((await st.request("work.give", { to: "@laptop", name: "site", ticket: "site-7", on: "disk", key: "c:", text: "Тикет site-7: место кончается", files: [f] }, ".factory")).ok).toBe(true);
-    await until(() => proc.inputs.length === 1, "шаг во вводе");
-    expect(proc.inputs[0]!.message.content).toBe(`<fleet from=".factory" kind="ticket" ticket="site-7" on="disk" key="c:">\nТикет site-7: место кончается\n\nЗагружены файлы в папку сессии:\n- uploads/df.txt · 5 байт · sha256 ${f.hash}\n</fleet>`);
-    expect(readFileSync(join(st.dir, "uploads", "df.txt"), "utf8")).toBe("/ 99%");
-    // содержимого в хранилище нет — работа не дана, отказ словом: служба поставит тикет в «стоп»
-    expect(await st.request("work.give", { to: "@laptop", name: "site", ticket: "site-8", text: "Тикет site-8", files: [{ name: "нет.txt", hash: "f".repeat(64), size: 3 }] }, ".factory")).toMatchObject({ ok: false });
-    expect(proc.inputs).toHaveLength(1);
-  });
-
+describe("файлы: история, предел", () => {
   it("эталон 23 · запись разговора: сообщение человека с файлом — текст человека без строки уведомления и те же имя, хэш, размер, что в ленте", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);

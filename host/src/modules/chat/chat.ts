@@ -37,15 +37,10 @@ type Running = Extract<Live, { t: "task" }>;
 const down = (s: SessionApi) => s.state === "stopped" || s.state === "failed" || s.state === "stopping";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Поля тега сверх вида: номер вопроса; ключ обращения; номер тикета, имя шага и правило входа. */
-export type Attrs = Omit<Tag, "kind">;
+/** Поля тега сверх вида: номер вопроса. */
+type Attrs = Omit<Tag, "kind">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
-  /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
-   *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
-  asked(callsign: string, from: string): void;
-  /** С сессией работает человек: он ей написал и ещё не сказал «дальше сама» — ключ human её записи. */
-  human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
   word(callsign: string): { who: string; words: string; id?: string } | null;
@@ -242,9 +237,6 @@ export function make(): Module {
     took(s, id);
   }
 
-  /** С сессией работает человек: отметка её записи. */
-  const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
-
   /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
   function word(cs: string): { who: string; words: string; id?: string } | null {
     const s = host.session(cs);
@@ -271,7 +263,7 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human, word } satisfies ChatApi,
+    api: { word } satisfies ChatApi,
     start(h) {
       host = h;
     },

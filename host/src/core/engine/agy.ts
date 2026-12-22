@@ -30,7 +30,7 @@ const BINARY = /^Showing binary file\b/;
 /** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
-const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — тикет себе со сроком";
+const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — стук себе: role_knock {in, text}";
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
@@ -735,7 +735,7 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
           if (name === "Stop") {
-            const words = await p.end?.({ again: !!event.continuationActive, ...(last ? { last } : {}), pending: false });
+            const words = await p.end?.();
             if (words) return { decision: "continue", reason: words };
             // ответ кончен; держит ли agy ход ради фона, видно только по тому, что ответа на prompt нет — сообщение пойдёт новым ходом
             if (busy && !interrupted) {

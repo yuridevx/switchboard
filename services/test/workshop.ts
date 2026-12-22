@@ -1,6 +1,6 @@
 // Стенд «Мастерской»: флот с проектом «site», приложением GitHub и репозиторием team/roles — определение проекта читается из него.
 import { expect } from "vitest";
-import type { Frame, ProjectSystem, Reply, SessionRow, WsBoard, WsTicket } from "@sb/protocol";
+import type { Frame, Reply, SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import type { Env, Outside } from "../src/env.ts";
 import { type Stand, stand } from "./stand.ts";
 
@@ -21,9 +21,9 @@ export type Repo = { files: Record<string, string>; sha: string };
 export const FILE = "workshop.json";
 
 /** Флот с проектом «site» (участники — Юра и Аня), приложением GitHub и репозиторием ролей. Определение не применено. */
-export async function repoFleet(repo: Repo, env?: Partial<Env>, system: ProjectSystem = "workshop"): Promise<Stand> {
+export async function repoFleet(repo: Repo, env?: Partial<Env>): Promise<Stand> {
   const s = stand(undefined, env ? { env } : {});
-  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system, ...(system === "workshop" ? { repo: REPO } : {}) }];
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], repo: REPO }];
   const key = await pem(), contents = `/repos/${REPO}/contents/`;
   s.state.net = (url) => {
     const path = new URL(url).pathname;
