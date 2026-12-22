@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, kindOf, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, kindOf, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -246,13 +246,12 @@ export function make(): Module {
   /** С сессией работает человек: отметка её записи. */
   const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
 
-  /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
+  /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
   function word(cs: string): { who: string; words: string; id?: string } | null {
     const s = host.session(cs);
     const turn = s?.info.turn;
     if (!turn) return null;
-    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
-    return r?.kind === "in" ? { who: r.from!, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
+    return s.tail(turn.since - 1)?.map(wordOf).findLast((w) => w) ?? null;
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */

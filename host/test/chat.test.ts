@@ -253,6 +253,17 @@ describe("chat", () => {
     expect(api.word(CS)).toBeNull();
     await take(2);
     expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с", id: expect.any(String) });
+
+    // в том же ходе сессия спросила: ответ человека позже его сообщения — слово это ответ; ответ сессии-родителя словом человека не становится
+    const asks = async (id: string, by: string) => {
+      void proc.ask("AskUserQuestion", { questions: [{ question: "Закрепить?", options: [{ label: "Да" }] }] }, id);
+      await until(() => !!(s.row() as { ask?: unknown }).ask, "вопрос в строке");
+      expect((await st!.request("answer", { to: CS, ask: id, answer: "Да" }, by)).ok).toBe(true);
+    };
+    await asks("q-1", PULT);
+    expect(api.word(CS)).toEqual({ who: PULT, words: "Закрепить? → Да", id: "q-1" });
+    await asks("q-2", "lead@server");
+    expect(api.word(CS)).toMatchObject({ id: "q-1" });
     await end();
   });
 
