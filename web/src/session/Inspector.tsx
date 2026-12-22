@@ -1,7 +1,6 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, sessionName, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
-import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -11,7 +10,6 @@ import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessi
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
-import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
@@ -40,7 +38,6 @@ function Overview({ s }: { s: SessionRow }) {
         <Switch label={<>Размышлять перед ответом <AfterTurn on={later.includes("thinking")} /></>} disabled={off} checked={!!s.spec.thinking} onChange={(e) => patchDoc(s, { thinking: e.currentTarget.checked })} />
         <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       </>}
-      <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s))} />
       {(s.spec.pieces?.length ?? 0) > 1 && !off && (
         <div>
           <Text size="sm" fw={500} mb={4}>Порядок кусочков <AfterTurn on={later.includes("pieces")} /></Text>
@@ -123,28 +120,11 @@ function Context({ s }: { s: SessionRow }) {
   );
 }
 
-/** Заголовок вкладки «Точки» по точкам, новые первыми: сколько их, когда последняя и сколько она весит; сбой последней точки — словами и когда повтор. */
-export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: { archiveError?: string; archiveRetryAt?: number }): { word: string; error?: string } {
+/** Заголовок вкладки «Точки» по точкам, новые первыми: сколько их, когда последняя и сколько она весит; сбой последней точки — словами. */
+export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: { archiveError?: string }): { word: string; error?: string } {
   const last = points[0];
   const word = last ? `${nPoints(points.length)} · последняя ${day(last.at)}, ${hhmm(last.at)}${last.bytes ? ` · ${bytesWord(last.bytes)}` : ""}` : "Точек пока нет";
-  return row.archiveError ? { word, error: `Последняя точка не сохранилась: ${row.archiveError}${row.archiveRetryAt ? ` · повтор в ${hhmm(row.archiveRetryAt)}` : ""}` } : { word };
-}
-
-/** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. Записи сессии находит архив по её
- *  постоянному номеру: позывной мог раньше носить кто-то другой. */
-export function stopBackup(s: SessionRow) {
-  const name = sessionName(s.callsign);
-  openStep({
-    title: "Не сохранять точки в архив", name: "backup",
-    body: (close) => (
-      <DeleteTyped name={name} body="Точки этой сессии в архиве будут удалены сразу, без отмены. Поднять её на другой машине станет не из чего."
-        onDelete={async () => {
-          if (!(await patchDoc(s, { backup: false }))) return;
-          await act(pointsDelete, { serial: s.serial }, "Точки удалены из архива");
-          close();
-        }} />
-    ),
-  });
+  return row.archiveError ? { word, error: `Последняя точка не сохранилась: ${row.archiveError}` } : { word };
 }
 
 function Points({ s }: { s: SessionRow }) {
