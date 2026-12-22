@@ -79,7 +79,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
       - name: настройки флота

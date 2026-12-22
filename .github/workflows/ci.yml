@@ -65,7 +65,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: matrix.part != 'keeper' && runner.os == 'Linux' && steps.deps.outputs.cache-hit != 'true'
       # Windows: только зависимости своей части — распаковка большого кэша там дольше установки; пакеты памяти берут Host и службы
@@ -143,7 +144,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
       # проверка «установка службы машины» ставит службу пользователя: ей нужен systemd пользователя раннера
@@ -231,7 +233,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
       # браузер проверок на Windows — свой chrome-headless-shell из Playwright (см. launchBrowser)
