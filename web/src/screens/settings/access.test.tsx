@@ -1,12 +1,12 @@
 // Кто входит во флот: пропуска и люди — действия, которые меняют доступ. Каждое видно по запросу, а отзыв и удаление сперва спрашивают.
 // чьё: разметка тестов pmx6r0757-w588 — до неё этих экранов не открывал или этих кнопок не нажимал ни один тест.
 import { invite, passes, peopleRemove, peopleSet, revoke, type PassRow } from "@sb/protocol";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import type { Mock } from "../../mock/fleet.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { fleetUp, page } from "../../test-fleet.tsx";
+import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Passes } from "./Passes.tsx";
 import { People } from "./People.tsx";
 
@@ -20,7 +20,7 @@ beforeEach(async () => {
   mock = await fleetUp();
   spy = vi.spyOn(apiModule.api, "call");
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const sent = (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1]);
 const you = () => useFleet.getState().you!;

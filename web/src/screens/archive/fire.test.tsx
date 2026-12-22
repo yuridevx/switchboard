@@ -2,11 +2,10 @@
 // здесь — что это видит и нажимает человек.
 // чьё: разметка тестов pmx6r0757-w588 — до неё экран не открывал ни один тест, а впереди его перепись (w629).
 import { sessionOpen } from "@sb/protocol";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import type { Mock } from "../../mock/fleet.ts";
-import { fleetUp, page } from "../../test-fleet.tsx";
+import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Fire } from "./Fire.tsx";
 
 vi.hoisted(() => {
@@ -14,9 +13,8 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-let mock: Mock;
-beforeEach(async () => void (mock = await fleetUp()));
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(() => fleetUp());
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 it("отмеченные сессии ушедшей машины уходят на выбранную; без точек — названы отдельно; ничего не отмечено — поднять нельзя; ход виден до «Готово»", async () => {
   const closed = vi.fn(), spy = vi.spyOn(apiModule.api, "call");

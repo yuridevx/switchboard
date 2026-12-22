@@ -2,13 +2,13 @@
 // Эталоны страницы дизайна «Связь сессий и знание о флоте»: входящее от флота рисуется из поля peer — отправитель и вид словом;
 // заполнение контекста берётся из строки сессии, запросов по таймеру у страницы сессии нет; в окне подъёма точки поле модели есть всегда.
 import { notice, pointsList, sessionCall, sessionOpen, type ArchSession } from "@sb/protocol";
-import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Raise } from "../screens/archive/Raise.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 
 vi.hoisted(() => {
@@ -23,7 +23,7 @@ const calls = (spy: { mock: { calls: unknown[][] } }, name: string, method?: str
 
 // карточки входящих стоят в образце разговора мока
 beforeEach(async () => void (mock = await fleetUp("sample")));
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Связь сессий»", () => {
   it("входящее от флота — карточка своего вида: слово вида, отправитель-ссылка на его разговор; у тикета — номер и правило входа; у вопроса видно, чем на него ответили", async () => {

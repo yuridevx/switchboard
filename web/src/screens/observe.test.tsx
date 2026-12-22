@@ -7,8 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
 import { num } from "../lib/time.ts";
-import type { Mock } from "../mock/fleet.ts";
-import { fleetUp, page } from "../test-fleet.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Observe } from "./Observe.tsx";
 import { Spend } from "./Spend.tsx";
 
@@ -18,14 +17,14 @@ vi.hoisted(() => {
 });
 
 /** ask — вопрос самого теста: мимо шпиона, чтобы запросы экрана не смешались с его запросами; часы теста, пока ответа нет, двигает waitFor. */
-let mock: Mock, spy: { mock: { calls: unknown[][] } }, ask: typeof apiModule.api.call;
+let spy: { mock: { calls: unknown[][] } }, ask: typeof apiModule.api.call;
 beforeEach(async () => {
-  mock = await fleetUp();
+  await fleetUp();
   const real = apiModule.api.call.bind(apiModule.api);
   ask = ((def: never, input: never) => waitFor(() => real(def, input))) as typeof ask;
   spy = vi.spyOn(apiModule.api, "call");
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Чем экран спросил последний раз: тем же спрашивает и тест. */
 const asked = (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).at(-1)?.[1] as never;
