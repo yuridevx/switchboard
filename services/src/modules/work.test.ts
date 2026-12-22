@@ -117,7 +117,8 @@ describe("мастерская: события служб", () => {
       spy.mockRestore();
     }
     const warns = logged.map((l) => JSON.parse(l) as { msg: string; level: string; key?: string; word?: string }).filter((l) => l.msg === "событие службы не легло на доску мастерской");
-    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "memory/fixed/plan", word: "no_rule" });
+    // журнал общий на процесс: рядом может стоять строка соседнего события, поэтому своя узнаётся по ключу
+    expect(warns).toContainEqual(expect.objectContaining({ level: "warn", key: "memory/fixed/plan", word: "no_rule" }));
     expect(await board(s)).toEqual([]);
   });
 });
