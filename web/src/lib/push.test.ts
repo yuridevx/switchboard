@@ -111,7 +111,7 @@ describe("уведомления", () => {
     vi.stubGlobal("Notification", { permission: "granted" });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => reg } });
     try {
-      await api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/old", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
+      await api.call(reachSubscribe, { endpoint: "https://fcm.googleapis.com/fcm/send/old", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
       await expect(renewPush(api, "k1a2b3")).rejects.toThrow("служба пушей не ответила");
       expect(now).toBeNull();
       expect(await pushState()).toBe("off");
@@ -137,7 +137,7 @@ describe("уведомления", () => {
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub, subscribe } }) } });
     try {
       // запись пропуска k1a2b3 у службы — с прежним адресом
-      await api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
+      await api.call(reachSubscribe, { endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
       await renewPush(api, "k1a2b3");
       expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.endpoint)).toEqual(["https://fcm.googleapis.com/fcm/send/b"]);
       expect(unsubscribe).not.toHaveBeenCalled();

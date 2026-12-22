@@ -63,7 +63,7 @@ export const HOUSES: House[] = [
   { id: "brand", name: "Бренд", machine: "hz-1", cwd: "~/brand", quiet: 5,
     seats: [{ name: "brand-lead", title: "Ведущая: темы и черновики", unread: true, result: "Пять черновиков ждут слова. Первый — про то, как мы убрали 40 % кода и ничего не сломали: в нём есть число и история." }, { name: "brand-research", title: "Поиск: случаи из истории", result: "Нашла четыре случая с числами. Самый сильный — сбой, который заметила сессия, а не человек." }, { name: "brand-photo", title: "Обложки" }], crowd: [["brand-memcheck", 2]] },
   { id: "reports", name: "Отчёты", machine: "win-1", cwd: "D:/reports", quiet: 8,
-    seats: [{ name: "reports-month", title: "Отчёт за месяц", ask: { kind: "permission", text: "Удалить папку с черновиками прошлого месяца", tool: "Bash", input: { command: "rm -r drafts/2026-11" } } }, { name: "reports-tax", title: "Сверка счетов", busy: true, now: "сверяю 214 счетов с выпиской" }], crowd: [["reports-scan", 6]] },
+    seats: [{ name: "reports-month", title: "Отчёт за месяц", ask: { kind: "permission", text: "Удалить папку с черновиками прошлого месяца", input: { command: "rm -r drafts/2026-11" } } }, { name: "reports-tax", title: "Сверка счетов", busy: true, now: "сверяю 214 счетов с выпиской" }], crowd: [["reports-scan", 6]] },
   // большой живой проект: 88 сессий, работают 16 — размер, на котором список обязан читаться
   { id: "stock", name: "Склад", machine: "hz-2", cwd: "~/stock", quiet: 6,
     seats: [

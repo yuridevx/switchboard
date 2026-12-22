@@ -29,7 +29,7 @@ describe("«Уведомления»", () => {
     const opened = () => settled(renewPush(apiModule.api, "k1a2b3"));
     try {
       // это устройство записано у службы: мок ставит записи номер пропуска k1a2b3
-      await settled(apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }));
+      await settled(apiModule.api.call(reachSubscribe, { endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }));
       const called = vi.spyOn(apiModule.api, "call");
       page(<Alerts />, "/settings/alerts");
       fireEvent.click(within((await screen.findByText("это устройство")).closest(".line") as HTMLElement).getByLabelText(/^Убрать/));
@@ -56,7 +56,7 @@ describe("«Уведомления»", () => {
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } });
     try {
       let sent = false;
-      void apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: sub.endpoint, p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
+      void apiModule.api.call(reachSubscribe, { endpoint: sub.endpoint, p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
       await waitFor(() => expect(sent).toBe(true));
       const call = apiModule.api.call.bind(apiModule.api);
       const refused = vi.fn();

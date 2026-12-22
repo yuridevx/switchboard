@@ -15,7 +15,7 @@ export const reachSend = request("reach.send", {
 export const reachKey = request("reach.key", { owner: "reach", target: "service", input: Empty, output: z.object({ key: z.string() }) });
 export const reachSubscribe = request("reach.subscribe", {
   owner: "reach", target: "service",
-  input: z.object({ kind: z.literal("webpush"), endpoint: z.string(), p256dh: z.string(), auth: z.string(), label: z.string().optional() }), output: z.object({ id: z.string() }),
+  input: z.object({ endpoint: z.string(), p256dh: z.string(), auth: z.string(), label: z.string().optional() }), output: z.object({ id: z.string() }),
 });
 export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow) }) });
 /** device — номер устройства из reach.devices. Поле id здесь не работает: это имя занято конвертом кадра. */

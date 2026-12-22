@@ -54,7 +54,7 @@ export const pointsList = request("points.list", {
   output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), cut: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит и когда линии точек редели в последний раз. */
-export const ArchStats = z.object({ sessions: z.number(), points: z.number(), blocks: z.number(), bytes: z.number(), sweep: z.object({ at: z.number(), points: z.number(), blocks: z.number() }).optional() });
+export const ArchStats = z.object({ sessions: z.number(), points: z.number(), bytes: z.number() });
 export const pointsStats = request("points.stats", {
   owner: "archive", target: "service", tool: "Обзор архива сессий: число сессий, точек и блоков, размер, последняя уборка — всего и по машинам.", example: {}, reads: true,
   input: z.object({ machine: z.string().optional() }),

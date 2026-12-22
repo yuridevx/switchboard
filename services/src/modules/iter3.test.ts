@@ -55,13 +55,13 @@ describe("архив: каталог и обзор", () => {
     expect(await s.ask("points.list", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
-  it("обзор архива: сессии, точки, блоки и размер — всего и по машинам, только своим", async () => {
+  it("обзор архива: сессии, точки и размер — всего и по машинам, только своим", async () => {
     const s = stand();
     await save(s, "s-a", "p1", [{ uuid: "a1", text: "раз" }]);
     await save(s, "s-a", "p2", [{ uuid: "a2", text: "два" }]);
     await save(s, "s-o", "p1", [{ uuid: "o1", text: "три" }], { as: "kolegm" });
-    const all = (await s.ask("points.stats", {})).result as { sessions: number; points: number; blocks: number; bytes: number; machines: { machine: string; sessions: number; points: number }[] };
-    expect(all).toMatchObject({ sessions: 2, points: 3, blocks: 3 });
+    const all = (await s.ask("points.stats", {})).result as { sessions: number; points: number; bytes: number; machines: { machine: string; sessions: number; points: number }[] };
+    expect(all).toMatchObject({ sessions: 2, points: 3 });
     expect(all.bytes).toBeGreaterThan(0);
     expect(all.machines.map((m) => [m.machine, m.sessions, m.points])).toEqual([["laptop", 1, 2], ["oleg-mac", 1, 1]]);
     const anya = (await s.ask("points.stats", {}, "kanya1")).result as typeof all;
@@ -90,7 +90,7 @@ describe("вход: страница с другого источника", () =
 /* ===== Наблюдение ===== */
 
 const metrics = (at: number, extra: Partial<HostMetrics> = {}): HostMetrics => ({
-  at, build: 5, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0, ...extra,
+  at, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0, ...extra,
 });
 async function vapid(): Promise<string> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"])) as CryptoKeyPair;
@@ -99,7 +99,7 @@ async function vapid(): Promise<string> {
 async function subscribe(s: Stand, as: string) {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const p256dh = b64u(new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer));
-  await s.ask("reach.subscribe", { kind: "webpush", endpoint: "https://push.example/sub/" + as, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
+  await s.ask("reach.subscribe", { endpoint: "https://push.example/sub/" + as, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
 }
 const pushes = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith("https://push.example/")).length;
 
@@ -109,7 +109,7 @@ describe("наблюдение: числа Host", () => {
     const t = Date.now();
     expect(await s.ask("obs.metrics", metrics(t), "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     for (const [i, at] of [t - 120_000, t - 60_000, t].entries()) expect((await s.ask("obs.metrics", metrics(at, { queue: i }), "klaptop")).ok).toBe(true);
-    await s.ask("obs.metrics", metrics(t, { queue: 7, store: { n: 40, p50: 2, p95: 9 } }), "kolegm");
+    await s.ask("obs.metrics", metrics(t, { queue: 7 }), "kolegm");
     const series = (await s.ask("obs.series", { machine: "laptop" })).result as { rows: HostMetrics[] };
     expect(series.rows.map((r) => r.queue)).toEqual([0, 1, 2]);
     expect(series.rows[2]!.provider).toEqual({ n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 });
@@ -117,10 +117,6 @@ describe("наблюдение: числа Host", () => {
     expect(await s.ask("obs.series", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     const h = (await s.ask("obs.health")).result as { hosts: (HostMetrics & { machine: string })[] };
     expect(h.hosts.map((x) => [x.machine, x.queue]).sort()).toEqual([["laptop", 2], ["oleg-mac", 7]]);
-    // запись хранилища служба хранит и отдаёт как пришла — рядом и сводкой; строка без поля остаётся без него
-    expect(h.hosts.find((x) => x.machine === "oleg-mac")!.store).toEqual({ n: 40, p50: 2, p95: 9 });
-    expect(((await s.ask("obs.series", { machine: "oleg-mac" }, "kolegm")).result as { rows: HostMetrics[] }).rows[0]!.store).toEqual({ n: 40, p50: 2, p95: 9 });
-    expect(series.rows[2]!.store).toBeUndefined();
     // Аня не достаёт до машины Олега: его чисел в её сводке нет
     const anya = (await s.ask("obs.health", {}, "kanya1")).result as typeof h;
     expect(anya.hosts.map((x) => x.machine)).toEqual(["laptop"]);

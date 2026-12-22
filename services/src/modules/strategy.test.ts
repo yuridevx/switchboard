@@ -81,8 +81,8 @@ describe("план подписок: ресурс в ответе плана", (
     const R = D0 + 36 * HOUR;
     await ok(week(s, R, D0));
     now(D0 + 20 * HOUR);
-    expect(await plan(s)).toEqual({ account: A, kind: "claude", lanes: lanes(around(R)) });
-    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes([]) });
+    expect(await plan(s)).toEqual({ account: A, lanes: lanes(around(R)) });
+    expect(await plan(s, B)).toEqual({ account: B, lanes: lanes([]) });
     // неделя сменилась: идущее окно — следующее
     now(R + HOUR);
     expect(lane(await plan(s)).find((w) => w.from <= R + HOUR && w.to > R + HOUR)).toEqual({ from: R, to: R + WEEK });
@@ -312,7 +312,7 @@ describe("план подписок: платёж и кенсел", () => {
     await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
     expect(await key(s)).toMatchObject({ paid: PAID + DAY, tail: "new2", channels: { fable: { mode: "auto" }, other: { mode: "first" } } });
     await ok(week(s, R, PAY + HOUR, B));
-    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes(around(R)) });
+    expect(await plan(s, B)).toEqual({ account: B, lanes: lanes(around(R)) });
   });
 });
 

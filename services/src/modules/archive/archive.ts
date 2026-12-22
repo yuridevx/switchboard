@@ -24,8 +24,6 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
   // постоянный номер сессии Host, с которым клали последнюю точку: по нему пометка «идёт сейчас»
   "CREATE TABLE IF NOT EXISTS serials (sid TEXT PRIMARY KEY, serial TEXT NOT NULL)",
-  // последняя уборка линии точек: когда и сколько убрано
-  "CREATE TABLE IF NOT EXISTS sweeps (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER, points INTEGER, blocks INTEGER)",
 ];
 const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAME, SCHEMA, machine);
 
@@ -211,10 +209,7 @@ export const archive: Module = {
       const until = expiries(all);
       const expired = all.filter((p) => until.get(p.point) != null && until.get(p.point)! <= now).map((p) => p.point);
       if (expired.length)
-        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then(async (blocks) => {
-          await db(ctx.env, ctx.fleet, machine).run("INSERT OR REPLACE INTO sweeps (one, at, points, blocks) VALUES (1, ?, ?, ?)", Date.now(), expired.length, blocks);
-          ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks });
-        }));
+        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then((blocks) => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks })));
       return { upload: {}, done: true };
     }),
 
@@ -271,16 +266,12 @@ export const archive: Module = {
           const got = await db(ctx.env, ctx.fleet, machine).batch([
             ["SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM sessions"],
             ["SELECT count(*) AS points FROM points"],
-            ["SELECT count(DISTINCT hash) AS blocks FROM refs"],
-            ["SELECT at, points, blocks FROM sweeps WHERE one = 1"],
           ]);
-          const sweep = got[3]![0] as { at: number; points: number; blocks: number } | undefined;
-          return { machine, sessions: got[0]![0]!.sessions as number, bytes: got[0]![0]!.bytes as number, points: got[1]![0]!.points as number, blocks: got[2]![0]!.blocks as number, ...(sweep ? { sweep } : {}) };
+          return { machine, sessions: got[0]![0]!.sessions as number, bytes: got[0]![0]!.bytes as number, points: got[1]![0]!.points as number };
         }),
       );
-      const sum = (k: "sessions" | "points" | "blocks" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
-      const last = machines.flatMap((m) => (m.sweep ? [m.sweep] : [])).sort((a, b) => b.at - a.at)[0];
-      return { sessions: sum("sessions"), points: sum("points"), blocks: sum("blocks"), bytes: sum("bytes"), ...(last ? { sweep: last } : {}), machines: machines.filter((m) => m.sessions || m.points) };
+      const sum = (k: "sessions" | "points" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
+      return { sessions: sum("sessions"), points: sum("points"), bytes: sum("bytes"), machines: machines.filter((m) => m.sessions || m.points) };
     }),
 
     handle(pointsGet, async (i, ctx) => {

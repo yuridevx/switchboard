@@ -72,7 +72,7 @@ const ACTIONS: Record<Exclude<SdkMethod, "compact" | "restart">, [sdk: string, r
     parts: r?.categories?.filter((c: any) => c.tokens > 0).map((c: any) => ({ name: CONTEXT_PARTS[c.id] ?? c.id ?? c.name, tokens: c.tokens })),
   })],
   // настройки сервера наружу не уходят: в заголовках сервера флота лежит пропуск машины
-  mcpStatus: ["mcpServerStatus", (r) => r?.map?.((m: any) => ({ name: m.name, status: m.status, error: m.error, tools: m.tools?.length, scope: m.scope }))],
+  mcpStatus: ["mcpServerStatus", (r) => r?.map?.((m: any) => ({ name: m.name, status: m.status, error: m.error, tools: m.tools?.length }))],
   permissionRules: ["listPermissionRules", (r) => r?.state?.rules?.map((x: any) => ({ rule: x.rule, behavior: x.behavior, source: x.source }))],
   hooks: ["getHooksListing", (r) => r?.hooks?.map((h: any) => ({ event: h.event, matcher: h.matcher || undefined, text: h.displayText }))],
   agents: ["supportedAgents", (r) => r?.map?.((a: any) => ({ name: a.name, about: a.description || undefined }))],

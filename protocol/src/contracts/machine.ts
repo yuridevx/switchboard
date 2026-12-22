@@ -60,14 +60,11 @@ export const machineJournal = request("machine.journal", {
 /** Числа Host за минуту: сессии по состояниям, очередь ввода, время ответа провайдера (до первых заголовков), сбои и возобновления процессов. */
 export const HostMetrics = z.object({
   at: z.number(),
-  build: z.number().optional(),
   /** сколько сессий в каждом состоянии */
   sessions: z.record(z.string(), z.number()),
   /** сообщений, ждущих во вводе всех сессий */
   queue: z.number(),
   provider: z.object({ n: z.number(), p50: z.number(), p95: z.number(), failed: z.number(), retries: z.number() }),
-  /** записи хранилища Host за окно: число и время записи базы, мс; у строки Host прежней сборки поля нет */
-  store: z.object({ n: z.number(), p50: z.number(), p95: z.number() }).optional(),
   /** процесс claude вышел сам; из них возобновлено */
   crashes: z.number(),
   resumes: z.number(),
@@ -96,8 +93,6 @@ export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 export const CHANGED = {
   /** ключи флота и их порядок */
   keys: { owner: "keys", named: false },
-  /** список репозиториев флота */
-  repos: { owner: "github", named: false },
   /** правила переписывания запросов к моделям */
   rewrite: { owner: "rewrite", named: false },
   /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */

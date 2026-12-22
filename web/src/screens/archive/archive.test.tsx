@@ -147,7 +147,7 @@ describe("архив: найденная запись и сводка", () => {
   it("сводка архива: всего и по машинам, пустые машины не показаны, большие первыми", async () => {
     const st = await quiet().call(pointsStats, {});
     expect(st.machines.reduce((n, m) => n + m.sessions, 0)).toBe(st.sessions);
-    const lines = statsLines({ sessions: 3, points: 12, blocks: 30, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, blocks: 4, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, blocks: 26, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, blocks: 0, bytes: 0 }] });
+    const lines = statsLines({ sessions: 3, points: 12, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, bytes: 0 }] });
     expect(lines.total).toMatch(/^3 сесси.* · 12 точ.* · /);
     expect(lines.machines.map((m) => m.machine)).toEqual(["b", "a"]);
     expect(lines.machines[0].line.startsWith("b: 2 сесси")).toBe(true);

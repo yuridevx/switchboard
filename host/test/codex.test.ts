@@ -803,7 +803,7 @@ describe("движок Codex: вопросы человеку", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл Codex раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "exec_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "exec_command" });
       expect(s.state).toBe("waiting");
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
@@ -846,7 +846,7 @@ describe("движок Codex: вызов инструмента сервера",
     await say("напиши соседу", 1);
     const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
     await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
-    expect(row().ask).toMatchObject({ kind: "permission", tool: "mcp__fleet__message" });
+    expect(row().ask).toMatchObject({ kind: "permission", title: "mcp__fleet__message" });
     expect(asking.state).toBe("waiting");
     expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
     expect(await asked).toEqual({ action: "decline" });

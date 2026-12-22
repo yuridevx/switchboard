@@ -54,7 +54,7 @@ describe("вопрос сессии", () => {
     expect(pending()).toEqual(["site@laptop: отвечено «hotfix»"]);
   });
   it("разрешение: слова для человека; отказ — с причиной; «Весь ввод» раскрывает ввод инструмента", () => {
-    page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", tool: "Bash", input: { command: "rm -rf dist", timeout: 5 }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] })} />);
+    page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist", timeout: 5 }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] })} />);
     expect(screen.getByRole("button", { name: "Разрешить" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Разрешать всегда" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Весь ввод" }));

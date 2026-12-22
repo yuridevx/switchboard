@@ -143,7 +143,7 @@ export class Kernel {
   readonly log: Logger;
   /** папка журнала машины */
   readonly journalDir: string;
-  /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
+  /** счётчики окна: сбои и возобновления процессов, время провайдера — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
   /** очередь запусков: конец последнего занятого оборота цикла событий */
   private lane: Promise<void> = Promise.resolve();
@@ -191,7 +191,7 @@ export class Kernel {
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
-      this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
+      this.disk = new Disk(join(o.home, "store"));
     } catch (e) {
       // причина — в журнал машины: при лежащем Host агент читает её оттуда
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
@@ -1063,12 +1063,11 @@ export class Kernel {
   // ───────────────────────── Host глазами модуля ─────────────────────────
 
   hostFacade(m: Module): HostApi {
-    const { home, build } = this.o;
+    const { home } = this.o;
     return {
       machine: this.machine,
       dataDir: home,
       journalDir: this.journalDir,
-      build,
       log: this.log.with({ module: m.name }),
       signal: this.abort.signal,
       door: () => {
