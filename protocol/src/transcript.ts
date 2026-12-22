@@ -43,6 +43,13 @@ function lineOf(r: TalkRecord, has: (path: string) => boolean): string {
   return [`[итог ${r.id}${how}] ${text}`, ...(r.pics?.length ? ["[в итоге была картинка]"] : [])].join("\n");
 }
 
+/** Суть из записей одного хода вместе с его концом: ход начат просьбой машины, чужих сообщений в нём нет, кончился ответом. Иначе — обычный ход. */
+export function gistOf(turn: TalkRecord[]): string | undefined {
+  const end = turn.at(-1), asked = turn.filter((r) => r.kind === "in" && !r.under);
+  if (!asked.length || !asked.every((r) => r.kind === "in" && r.tag?.kind === GIST) || end?.kind !== "end" || end.stop !== "done") return undefined;
+  return turn.flatMap((r) => (r.kind === "out" && !r.under ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : [])).join("\n").trim() || undefined;
+}
+
 type Turn = { from: number; to: number; gist: boolean; answered: boolean };
 /** Ходы разговора: ход кончается записью конца либо сменой процесса — тогда конца у него нет; что стоит после последней — ход, который не кончился. */
 function turnsOf(records: TalkRecord[]): Turn[] {
