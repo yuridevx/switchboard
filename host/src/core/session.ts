@@ -1045,8 +1045,7 @@ export class Session {
   call(name: string, args: unknown[]): Promise<unknown> {
     const { sessionId: id, cwd: dir } = this.rec;
     const wire = this.run?.wire;
-    // заголовок живого разговора ставит процесс; остальные вопросы о разговоре процесса не требуют
-    if (name === "renameSession" && wire) return able(() => wire.call(name, args));
+    // вопросы о разговоре процесса не требуют
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? able(() => wire.call(name, args)) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 

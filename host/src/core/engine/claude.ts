@@ -21,8 +21,6 @@ export type ClaudeSdk = {
 };
 
 const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
-/** Функции SDK о разговоре: id сессии и папку подставляет движок. */
-const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
 /** Сообщение памяти Claude: что из него нужно месту отката. */
 type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
@@ -483,7 +481,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           q.close();
         },
         call(name, args) {
-          if (name === "renameSession") return q.renameSession(args[0], current);
           // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
           if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
           return q[name](...args);
@@ -526,11 +523,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
-      if (!SESSION_FNS.has(name)) return undefined;
-      const last = args.at(-1);
-      const named = typeof last === "object" && last !== null;
-      const options = { dir: cwd, ...(named ? last : {}) };
-      if (name !== "getSessionMessages") return sdk.functions[name]!(id, ...(named ? args.slice(0, -1) : args), options);
+      const options = { dir: cwd, ...(args[0] as Record<string, unknown> | undefined) };
+      if (name === "getSessionInfo") return sdk.functions.getSessionInfo!(id, options);
+      if (name !== "getSessionMessages") return undefined;
       // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером
       return wholeConversation(sdk.functions, id, options).then((all) => {
         const at = upto && Array.isArray(all) ? all.findIndex((m: { uuid?: string }) => m.uuid === upto) : -1;
