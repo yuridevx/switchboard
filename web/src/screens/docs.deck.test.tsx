@@ -6,11 +6,8 @@
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
 import { message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -19,42 +16,24 @@ vi.hoisted(() => {
 });
 
 import * as apiModule from "../api.ts";
-import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { useUi } from "../common.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { Shell } from "../shell/Shell.tsx";
 import { Docs } from "./Docs.tsx";
 import { cardsOf } from "./docs/deck.tsx";
+import { all, At, at, called, docs, DOCS, frameOf, one } from "../test-docs.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
-const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
-const at = () => screen.getByTestId("at").textContent;
-const DOCS = ["docs/:project?", "docs/:project/at/*", "docs/:project/page/:page", "docs/:project/tag/:tag"];
-function wrap(ui: ReactNode, to: string) {
-  reads.clear(); // каждая отрисовка страницы теста читает заново
-  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}><At />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
-}
-/** Экран «Документы» — теми же адресами, что в приложении. */
-const docs = (to: string) => wrap(
-  <><Steps /><Routes>
-    {DOCS.map((p) => <Route key={p} path={"/" + p} element={<Docs />} />)}
-    <Route path="*" element={null} />
-  </Routes></>, to);
 /** Экран «Документы» под оболочкой приложения: панель разделов и её клавиши G → буква. */
-const shelled = (to: string) => wrap(
-  <Routes>
+const shelled = (to: string) => page(
+  <><At /><Routes>
     <Route path="/" element={<Shell />}>
       {DOCS.map((p) => <Route key={p} path={p} element={<Docs />} />)}
       <Route path="*" element={<div data-testid="elsewhere" />} />
     </Route>
-  </Routes>, to);
+  </Routes></>, to);
 
-const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
-const one = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T & HTMLElement>(sel);
-const all = <T extends Element = HTMLElement>(sel: string) => [...document.querySelectorAll<T & HTMLElement>(sel)];
 /** Какая карточка на виду. */
 const shown = () => one("[data-deck]")?.dataset.deck;
 const tile = (id: string) => one(`.dkstrip [data-tile="${id}"]`);
@@ -83,27 +62,16 @@ async function open(id: string, to = docs) {
 }
 /** Рамка карточки id, что на виду: её окно — подставное; post — сообщение экрану от страницы, sent — что экран сказал странице. */
 async function card(id: string) {
-  const frame = await waitFor(() => { const el = one<HTMLIFrameElement>(`.dkcard[data-card="${id}"] iframe[name="sb-card"]`); expect(el).toBeTruthy(); return el!; });
+  const f = await frameOf(`.dkcard[data-card="${id}"] iframe[name="sb-card"]`);
   expect(shown()).toBe(id);
-  const win = { postMessage: vi.fn() };
-  Object.defineProperty(frame, "contentWindow", { configurable: true, value: win });
-  const post = (data: object) => act(() => void dispatchEvent(new MessageEvent("message", { data, source: win as unknown as Window })));
-  return { frame, win, post, sent: () => win.postMessage.mock.calls.map((c) => c[0] as { sb: string; id: string | null; text: string }) };
+  return f;
 }
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-  // значения устройства живут и в памяти страницы: чистка хранилища их не сбрасывает
-  setLocal("docs.md.source", false);
+  mock = await fleetUp();
   setLocal("docs.project", "bot");
-  setLocal("docs.chat.bot", "");
-  setLocal("docs.sent.bot", {});
-  useUi.setState({ inspector: false });
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны «Разбор карточками» — слово о карточке", () => {
   it("эталон 43 · «Да» кнопкой: один слово памяти «да» всем ждущим секциям документа, на виду другая карточка, плитки документа в колоде больше нет; сообщения сессии нет", async () => {
@@ -154,7 +122,7 @@ describe("эталоны «Разбор карточками» — слово о
     expect(called(spy, message)).toEqual([]);
     expect(tiles()).toEqual(order);
     expect(all(".dkstrip .etile").every((x) => x.classList.contains("ask"))).toBe(true);
-    expect(at()).toBe("/docs/bot/page/wait");
+    expect(at().textContent).toBe("/docs/bot/page/wait");
   });
 
   it("эталон 46 · D и S — готовый комментарий странице карточки о каждой её ждущей секции: «перерисуй…» и «не закрепляй…»; слова нет, карточка та же", async () => {
@@ -267,7 +235,7 @@ describe("эталоны «Разбор карточками» — телефо�
     // чьё: дизайн «Разбор карточками», принят 1 дек.
     device({ phone: true });
     docs("/docs");
-    await waitFor(() => expect(at()).toBe("/docs/bot/page/wait"));
+    await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/wait"));
     await waitFor(() => expect(all(".dkcard")).toHaveLength(1));
     expect(one(".tchat")).toBeNull();
     expect(one(".tphead .tsess")).toBeTruthy();
@@ -282,11 +250,11 @@ describe("эталоны «Разбор карточками» — телефо�
     key("KeyG", "g");
     key("KeyF", "f");
     await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
-    expect(at()).toBe("/docs/bot/page/wait");
+    expect(at().textContent).toBe("/docs/bot/page/wait");
     key("KeyG", "g");
     key("KeyA", "a");
     await book();
-    expect(at()).toBe("/docs/bot/page/wait");
+    expect(at().textContent).toBe("/docs/bot/page/wait");
     expect(screen.queryByTestId("elsewhere")).toBeNull();
     expect(called(spy, projectSay)).toHaveLength(1);
   });
