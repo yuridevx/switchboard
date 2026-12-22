@@ -1,9 +1,9 @@
 // Часы мастерской: такт роли, проход по стоящим и срокам, проверки по расписанию, отложенный стук.
-import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP } from "@sb/protocol";
+import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP, type WorkshopDef } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { on, set } from "../clock/contract.ts";
-import { applied, asking, checksOf, cut, holderName, idOf, LINE, NAME, numberOf, ours, parse, placeIn, placeOf, quietly, running, shop, shopOf, STAND, type Stored, waiting } from "./base.ts";
+import { on, set, sync } from "../clock/contract.ts";
+import { applied, asking, checksOf, cut, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shop, shopOf, STAND, type Stored, waiting, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { ran } from "./links.ts";
 import { nudge } from "./stand.ts";
@@ -12,14 +12,22 @@ import { change, closing } from "./ticket.ts";
 import { type Knock, knocked, rouse, tick } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
-export const TICK = "workshop.tick";
+const TICK = "workshop.tick";
 /** Вид правила часов: отложенный стук. Имя вида в хранилище часов прежнее: под ним стоят ждущие таймеры. */
 const KNOCK = "workshop.kick";
 /** Правила часов тактов проекта: по правилу на роль с расписанием. */
-export const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
+const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
 /** Проход проверки проекта с расписанием: открытые тикеты со ссылкой на неё спрашиваются её командой. */
-export const CHECK = "workshop.check";
-export const checkTimers = (project: string) => `${NAME}/${project}/check/`;
+const CHECK = "workshop.check";
+const checkTimers = (project: string) => `${NAME}/${project}/check/`;
+
+/** Правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием */
+export async function scheduled(p: Place, def: WorkshopDef, now: number): Promise<void> {
+  const terms = <T extends { every?: string }>(of: [string, T | undefined][], input: (name: string) => object) => new Map(of.flatMap(([name, x]) => (x?.every ? [[name, { every: termMs(x.every), input: { project: p.project, ...input(name) } }] as const] : [])));
+  await sync(p.env, p.fleet, TICK, tickTimers(p.project), terms(Object.entries(def.roles).map(([role, r]) => [role, r.wake]), (role) => ({ role })), now);
+  await sync(p.env, p.fleet, CHECK, checkTimers(p.project), terms(Object.entries(def.checks), (check) => ({ check })), now);
+  await watched(p);
+}
 
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };

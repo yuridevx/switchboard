@@ -1,14 +1,13 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitPiece, termMs, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitPiece, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
-import { sync } from "../clock/contract.ts";
 import { file, fleetRepos } from "../github/contract.ts";
-import { applied, db, history, NAME, ours, paused, placeIn, said, saved, shop, shopOf, taken, watched } from "./base.ts";
+import { applied, db, history, NAME, ours, paused, placeIn, said, saved, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
-import { CHECK, checkTimers, TICK, tickTimers } from "./rounds.ts";
+import { scheduled } from "./rounds.ts";
 import { boxesFor, exact, resumed } from "./wake.ts";
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
@@ -137,11 +136,7 @@ export const defineHandlers: Bound[] = [
       place, got.commit, now, ctx.who.addr, JSON.stringify(def),
     );
     await d.batch([boxesFor(Object.keys(def.roles)), persist === undefined ? ["DELETE FROM persist"] : ["INSERT INTO persist (one, text) VALUES (1, ?1) ON CONFLICT (one) DO UPDATE SET text = ?1", persist]]);
-    // правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием
-    const terms = <T extends { every?: string }>(of: [string, T | undefined][], input: (name: string) => object) => new Map(of.flatMap(([name, x]) => (x?.every ? [[name, { every: termMs(x.every), input: { project, ...input(name) } }] as const] : [])));
-    await sync(ctx.env, ctx.fleet, TICK, tickTimers(project), terms(Object.entries(def.roles).map(([role, r]) => [role, r.wake]), (role) => ({ role })), now);
-    await sync(ctx.env, ctx.fleet, CHECK, checkTimers(project), terms(Object.entries(def.checks), (check) => ({ check })), now);
-    await watched(p);
+    await scheduled(p, def, now);
     // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
     // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
     // Позывной занят сессией другого проекта — её не трогаем и работника не открываем: причина в ответе, остальные роли применяются

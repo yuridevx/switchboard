@@ -4,16 +4,16 @@ import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopOf, type Stored, waiting } from "./base.ts";
+import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored, waiting } from "./base.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
 
 /** Пост службы по ключу — соседу по службам: тикет на доску от её адреса; пока тикет ключа открыт, событие — строка «повтор N» в нём.
  *  Ответ — номер тикета и счёт событий ключа. Доски нет в определении — отказ no_board. */
 export async function post(env: Env, w: Outside, fleet: string, project: string, key: string, f: Fresh): Promise<{ id: string; count: number }> {
-  const { def } = await applied(env, fleet, project);
-  if (!def.boards[f.board]) throw new Refusal("no_board", `доски ${f.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
-  const sh = shopOf(placeOf(env, w, fleet, project), def), p = await keyed(sh, key, f, Date.now());
+  const sh = await shopIn(env, w, fleet, project);
+  boardIn(sh, f.board);
+  const p = await keyed(sh, key, f, Date.now());
   await spread(sh, p, f.by, f.line ?? f.title);
   return { id: idOf(project, p.t.n), count: p.t.count };
 }
@@ -48,8 +48,8 @@ export async function settle(env: Env, w: Outside, fleet: string, project: strin
  *  ждёт ближайшей побудки роли, одна на число — новая заменяет прежнюю; wake — число только что ушло от цели: роль будят сейчас, строка
  *  уходит этой побудкой. Без line — число в цели: ждущая строка снята. Ответ — кого разбудили. Число никто не назвал — ничего не происходит. */
 export async function numberSaid(env: Env, w: Outside, fleet: string, project: string, number: string, o: { line?: string; wake?: boolean }): Promise<string[]> {
-  const { def } = await applied(env, fleet, project), sh = shopOf(placeOf(env, w, fleet, project), def), { line } = o;
-  const roles = Object.entries(def.roles).filter(([, r]) => r.wake?.numbers?.includes(number)).map(([role]) => role), woken: string[] = [];
+  const sh = await shopIn(env, w, fleet, project), { line } = o;
+  const roles = Object.entries(sh.def.roles).filter(([, r]) => r.wake?.numbers?.includes(number)).map(([role]) => role), woken: string[] = [];
   if (line === undefined) await sh.d.run("DELETE FROM pending WHERE key = ?", number);
   else for (const role of roles) await put(sh, role, line, number);
   if (line === undefined || !o.wake) return woken;
@@ -62,10 +62,8 @@ export async function numberSaid(env: Env, w: Outside, fleet: string, project: s
 
 /** Строка службы в открытые тикеты со ссылкой link — соседу по службам: что случилось с тем, на что тикет ссылается (у числа сменили
  *  цель). Держателя не будит: строка придёт ему со следующей сводкой. Ответ — номера тикетов. */
-export async function lined(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string }): Promise<string[]> {
-  const { def } = await applied(env, fleet, project);
-  return linked(shopOf(placeOf(env, w, fleet, project), def), { links: [o.link], text: o.line, by });
-}
+export const lined = async (env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string }): Promise<string[]> =>
+  linked(await shopIn(env, w, fleet, project), { links: [o.link], text: o.line, by });
 
 /** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
 export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: string, project: string, prefix: string): Promise<{ id: string; holder?: string; links: string[] }[]> {
@@ -108,14 +106,13 @@ export async function hookable(ctx: Ctx, named: string | undefined, name: string
  *  держателей: так приходит исход проверок запроса из CI. Иначе событие будит роль; с ключом оно ещё и тикет по ключу на первой доске роли:
  *  повтор — строка со счётчиком в нём. Ответ — номер тикета, если событие легло в тикет. */
 export async function hooked(env: Env, w: Outside, fleet: string, e: { project: string; name: string; key?: string; text: string; links?: string[]; by: string; trace: string }): Promise<{ id?: string }> {
-  const { def } = await applied(env, fleet, e.project);
-  const role = hookRole(def, e.project, e.name), sh = shopOf(placeOf(env, w, fleet, e.project, e.trace), def);
+  const sh = await shopIn(env, w, fleet, e.project, e.trace), role = hookRole(sh.def, e.project, e.name);
   const first = cut(e.text.split("\n")[0]!.trim() || `событие ${e.name}`, WS_TITLE_MAX - 1);
   if (!e.key && e.links?.length) {
     const ids = await linked(sh, { links: e.links, text: first, source: "hook" });
     if (ids.length) return { id: ids[0] };
   }
-  const board = def.roles[role]!.boards[0];
+  const board = sh.def.roles[role]!.boards[0];
   if (!e.key || !board) {
     await rouse(sh, role, "hook", `— событие ${e.name}: ${cut(e.text)}`);
     return {};
@@ -129,9 +126,8 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
 export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
   try {
-    const { def } = await applied(env, fleet, e.project);
-    const roles = Object.entries(def.roles).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(def.roles, e.author) !== name);
-    const sh = shopOf(placeOf(env, w, fleet, e.project, e.trace), def);
+    const sh = await shopIn(env, w, fleet, e.project, e.trace), { roles: all } = sh.def;
+    const roles = Object.entries(all).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(all, e.author) !== name);
     for (const [role] of roles) await rouse(sh, role, e.when, `— ${e.text} Автор: ${e.author}.`);
   } catch (x) {
     w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });

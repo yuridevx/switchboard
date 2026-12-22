@@ -3,7 +3,7 @@
 import { errFields, forHuman, HUMAN, newId, prOf, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
-import { cut, type Edit, edit, history, hot, idOf, LINE, NAME, numberOf, OUTCOME, peopleOf, said, type Shop, type Stored, waiting, watched } from "./base.ts";
+import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, numberOf, OUTCOME, peopleOf, said, type Shop, type Stored, waiting, watched } from "./base.ts";
 import { type Fact, factOf, ring } from "./links.ts";
 import { toHolder } from "./wake.ts";
 
@@ -38,8 +38,8 @@ export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string
     ["INSERT INTO keys (key, n) SELECT ?, n FROM tickets WHERE rev = ? ON CONFLICT (key) DO UPDATE SET n = excluded.n", key, rev],
     [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, ${LINE.again} FROM tickets WHERE ${open} AND count > 1 AND rev <> ?`, now, f.by, f.line ?? f.title, key, key, rev],
     // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
-    ...(prev?.state === "closed" ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, f.by, `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, rev] as Op] : []),
-    ...(f.line ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE rev = ?", now, f.by, f.line, rev] as Op] : []),
+    ...(prev?.state === "closed" ? [lineOp({ text: `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, sys: LINE.service }, f.by, now, ["rev = ?", rev])] : []),
+    ...(f.line ? [lineOp({ text: f.line, sys: LINE.words }, f.by, now, ["rev = ?", rev])] : []),
     ...facts.map((x): Op => factOf(x, now, [open, key, key])),
   ]);
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
@@ -108,7 +108,7 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; word?
     return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
   await d.batch(hit.flatMap((t): Op[] => [
-    ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, by, textOf(t)],
+    lineOp({ text: textOf(t), sys: LINE.service }, by, now, ["n = ?", t.n]),
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
     ...(o.word ? [factOf({ link: t.link, word: o.word }, now, ["n = ?", t.n])] : []),
   ]));

@@ -2,7 +2,7 @@
 import { boardGet, panelGet, type PanelRow, pileOf, Refusal, type SessionRow, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, type Env, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, holderName, idOf, ours, ownOf, parse, placeIn, roleIn, type Row, ROW, shop, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, boardIn, holderName, idOf, ours, ownOf, parse, placeIn, roleIn, type Row, ROW, shop, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Stand, standings } from "./standing.ts";
@@ -64,7 +64,7 @@ export const readHandlers: Bound[] = [
       return { ticket };
     }
     const { def } = await applied(ctx.env, ctx.fleet, project);
-    if (i.board !== undefined && !def.boards[i.board]) throw new Refusal("no_board", `доски ${i.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
+    if (i.board !== undefined) boardIn({ def }, i.board);
     const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>("SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome");
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
     const errands = await errandsOf(d), { open, waits, stand } = await standings(p, def, sessions, errands), rows = open.filter((s) => i.board === undefined || s.board === i.board);
