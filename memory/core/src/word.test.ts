@@ -21,7 +21,7 @@ it("«снять» закреплённую секцию — она снова �
   expect(next).not.toContain("нарушена");
   expect(states(next)).toEqual([["port", "work"], ["color", "ask"], ["Прод", "work"]]);
   // судья записи по слову человека снятие пропускает и называет секцию снятой; без слова — отказ
-  const write = (word: boolean) => check({ was: [{ path: "memory/ports.md", text: REC }], now: [{ path: "memory/ports.md", text: next }], paths: ["memory/ports.md"], removed: [], writes: true, ...(word ? { word: { who: "~a@b.c", words: "снять" } } : {}) });
+  const write = (word: boolean) => check({ was: [{ path: "memory/ports.md", text: REC }], now: [{ path: "memory/ports.md", text: next }], paths: ["memory/ports.md"], removed: [], writes: true, ...(word ? { word: true } : {}) });
   expect(write(true)).toMatchObject({ ok: true, dropped: [{ name: "port", title: "Порт стенда" }], fixed: [] });
   expect(write(false)).toMatchObject({ ok: false, refusal: { word: "fixed_missing" } });
 });

@@ -28,6 +28,8 @@ const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
+/** Идущее сохранение сессии: чьё и какого разговора флота — убранную сессию по ним находит открытие из архива. */
+type Saving = { callsign: string; talk?: string; last: Promise<unknown> };
 /** Сколько ждём конца хода после прерывания перед точкой. */
 const INTERRUPT_MS = 30_000;
 /** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
@@ -96,7 +98,11 @@ export function make(): Module {
   /** размеры считаются по одной сессии на оборот цикла событий: срок у всех приходит в один миг, а папка памяти бывает в десятки тысяч файлов */
   let scales = Promise.resolve();
   /** точки одной сессии идут по очереди */
-  const queue = new Map<string, Promise<unknown>>();
+  const queue = new Map<string, Saving>();
+  /** последние точки убранных сессий, ещё не дописанные: они читают память разговора с диска */
+  const leaving = new Set<Saving>();
+  /** Все начатые точки дописаны — и у сессий, которых уже нет. */
+  const written = () => Promise.allSettled([...queue.values(), ...leaving].map((q) => q.last));
   /** точка прервала ход и ждёт его конца */
   const halting = new Map<string, () => void>();
   const markOf = (s: SessionApi) => s.store<Mark>();
@@ -191,7 +197,7 @@ export function make(): Module {
 
   /** Точка: снимок — сразу, в архив — по очереди сессии. Что изменится после снимка, — следующей точке. */
   function save(s: SessionApi, label?: string): Promise<{ point: string; same?: boolean }> {
-    const before = queue.get(s.callsign);
+    const before = queue.get(s.callsign)?.last;
     const turn = (async () => {
       const t0 = host.clock.now(), since = due.get(s.callsign)?.at;
       calm(s.callsign);
@@ -219,7 +225,7 @@ export function make(): Module {
         }
       }
     })();
-    queue.set(s.callsign, turn);
+    queue.set(s.callsign, { callsign: s.callsign, talk: s.info.talk, last: turn });
     return turn;
   }
 
@@ -313,6 +319,8 @@ export function make(): Module {
   async function source({ source: src, spec, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
     if (src.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
     const named = src.talk ? { talk: src.talk } : { session: src.session! };
+    // сессию убрали, а её последняя точка ещё пишется: открывать надо её, а не предыдущую, и память этого разговора пока читает она
+    for (const q of leaving) if (src.talk ? q.talk === src.talk : q.callsign === src.session) await q.last.catch(() => {});
     // перенос решает хозяин сессии: архив сверяет человека, начавшего его
     const got = await host.call(pointsGet, { ...named, ...(src.point ? { point: src.point } : {}), ...(src.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
       // точек нет — памяти харнеса взять неоткуда; запасного способа нет
@@ -385,7 +393,7 @@ export function make(): Module {
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
-    if (here) await queue.get(here.callsign)?.catch(() => {});
+    if (here) await queue.get(here.callsign)?.last.catch(() => {});
     const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
@@ -448,9 +456,11 @@ export function make(): Module {
       // последняя точка читает память с диска
       removed(cs) {
         calm(cs);
-        const last = queue.get(cs)?.catch(() => {});
+        const q = queue.get(cs);
         queue.delete(cs);
-        return last;
+        if (!q) return;
+        leaving.add(q);
+        return q.last.catch(() => {}).finally(() => leaving.delete(q));
       },
     },
     requests: {
@@ -465,7 +475,7 @@ export function make(): Module {
       }
     },
     async save() {
-      await Promise.allSettled(queue.values());
+      await written();
       for (const s of host.sessions()) {
         if (!isBusy(s.state) && !due.has(s.callsign) && markOf(s).get()?.point) continue;
         // под ключом документа память прежнего харнеса не поднять: новый процесс ей нужен здесь
@@ -476,7 +486,7 @@ export function make(): Module {
     async stop() {
       down = true;
       for (const callsign of [...due.keys()]) calm(callsign);
-      await Promise.allSettled(queue.values());
+      await written();
     },
   };
 }
