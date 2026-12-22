@@ -604,6 +604,33 @@ describe("суть перед сменой: последний ход прежн
     expect(st!.link.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
   });
 
+  // чьё: приёмка запроса — второй выбор вытеснял ждущую смену вместе с её пометкой, и ввод оставался придержан навсегда
+  it("пока пишется суть, модель выбрали ещё раз: суть одна, смена одна, ждавшее сообщение берёт новая модель", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await two();
+    const proc = await asksGist(GEMINI), had = proc.inputs.length;
+    expect((await st!.request("message", { to: CS, text: "И шапку" }, PULT)).ok).toBe(true);
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+    gistEnds(proc, "СУТЬ: готово");
+    await until(() => st!.agy(CS)?.prompts.length === 1, "сообщение у новой модели");
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt as any[])).toContain("\nСУТЬ: готово\n");
+    expect([proc.inputs.length, marksOf(s.rec.talk).length, s.rec.after]).toEqual([had, 1, undefined]);
+  });
+
+  // чьё: приёмка запроса — Host сменился, пока пишется суть: операция лежит в записи сессии
+  it("подмена Host, пока пишется суть: смена доходит, суть у новой модели", async () => {
+    await fleet();
+    await st!.open("site", CLAUDE);
+    await two();
+    await asksGist(GEMINI);
+    await swapped();
+    gistEnds(st!.proc(CS), "СУТЬ: готово");
+    await until(() => !!st!.agy(CS) && st!.kernel.sessions.get(CS)!.state === "idle", "перевод");
+    await toldAgy("Дальше", 1);
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt as any[])).toContain("\nСУТЬ: готово\n");
+  });
+
   it("разговор в один ход суть не просит: он и так идёт дословно", async () => {
     await fleet();
     const { proc } = await st!.open("site", CLAUDE);
