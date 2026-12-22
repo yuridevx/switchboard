@@ -447,22 +447,30 @@ describe("план v2: точки сами", () => {
     expect(existsSync(s.rec.cwd)).toBe(false);
   });
 
-  // чьё: договор «Машины и места», раздел 1 — «сохраняются все»: перемена, которую прежний Host не успел сохранить, не теряется
-  it("Host ушёл раньше срока снимка: следующий снимает точку тем же сроком, хотя сессия больше не менялась", async () => {
+  // чьё: договор «Машины и места», третий проход архитектора — сессия, чей снимок отстал, ждать своей следующей перемены не должна
+  it("новый Host: разговор ушёл дальше места точки или прежняя сборка места не записала — снимок не позже 2 минут после старта; точка на месте — снимка нет", async () => {
     st = await stand({ modules: [points()] });
     accept();
     const { s } = await st.open("site");
-    await until(() => st!.services.of("points.put").length === 1, "точка при открытии");
+    await st.turn(CS);
     expect((await st.request("session.stop", { to: CS })).ok).toBe(true);
-    await until(() => st!.journal().filter((l) => l.msg === "point").length === 2, "точка остановленной");
-    expect((await st.request("session.update", { to: CS, patch: { title: "Сайт" } })).ok).toBe(true);
-    const home = st.home;
-    await st.stop();
-    st = await stand({ home, modules: [points()] });
-    accept();
-    await st.clock.due(SAVE_MS);
-    await until(() => st!.services.of("points.put").length === 1, "точка нового Host");
-    expect((st.services.of("points.put")[0] as any).serial).toBe(s.rec.serial);
+    expect((await st.request("points.save", { to: CS })).ok).toBe(true);
+    const home = st.home, mark = () => st!.kernel.disk.section<Record<string, unknown>>("host-points", s.rec.serial);
+    const next = async () => {
+      await st!.stop();
+      st = await stand({ home, modules: [points()] });
+      accept();
+    };
+    await next();
+    expect(st.clock.pending()).not.toContain(SAVE_MS);
+    for (const old of [{ point: "p1" }, { point: "p1", digest: "d", seq: s.rec.seq! - 1 }]) {
+      mark().set(old);
+      await next();
+      await st.clock.due(SAVE_MS);
+      await until(() => st!.services.of("points.put").length === 1, "точка нового Host");
+      expect((st.services.of("points.put")[0] as any).serial).toBe(s.rec.serial);
+      await until(() => mark().get()?.seq === s.rec.seq, "место точки записано");
+    }
   });
 
   // устав: graceful shutdown — «доводит или отдаёт текущее»

@@ -25,8 +25,8 @@ type PointFile = { path: string; blocks: string[]; size: number };
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
 /** Сколько ждём конца хода после прерывания перед точкой. */
 const INTERRUPT_MS = 30_000;
-/** Раздел сессии: последняя точка и отпечаток её файлов; dirty — после неё сессия менялась; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
-type Mark = { point?: string; digest?: string; dirty?: true; error?: string; origin?: string };
+/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
+type Mark = { point?: string; digest?: string; seq?: number; error?: string; origin?: string };
 type SaveOpts = { label?: string; stop?: boolean; interrupt?: boolean; move?: boolean };
 
 async function readAt(f: FileHandle, at: number, size: number): Promise<Buffer> {
@@ -96,7 +96,6 @@ export function make(): Module {
   /** Сессия изменилась: снимок — не позже SAVE_MS от первой несохранённой перемены. */
   function changed(s: SessionApi): void {
     if (down || due.has(s.callsign)) return;
-    if (!markOf(s).get()?.dirty) setMark(s, (m) => ({ ...m, dirty: true }));
     due.set(s.callsign, { at: host.clock.now(), timer: host.clock.setTimeout(() => {
       const now = host.session(s.callsign);
       if (now) auto(now);
@@ -121,6 +120,7 @@ export function make(): Module {
         // место точки в разговоре флота: по нему её находят при открытии и по нему откат скрывает записи после неё
         ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq } : {}),
       },
+      seq: s.info.seq,
     };
   }
 
@@ -151,7 +151,7 @@ export function make(): Module {
       const second = await host.call(pointsPut, { ...frame, commit: true });
       if (!second.done) throw new Refusal("store_failed", `${s.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }
-    setMark(s, (m) => ({ ...m, point, digest }));
+    setMark(s, (m) => ({ ...m, point, digest, seq: shot.seq }));
     return { point };
   }
 
@@ -178,7 +178,7 @@ export function make(): Module {
       } finally {
         rmSync(tmp, { recursive: true, force: true });
         const was = markOf(s).get()?.error;
-        setMark(s, ({ dirty: _dirty, error: _error, ...m } = {}) => ({ ...m, ...(error || due.has(s.callsign) ? { dirty: true as const } : {}), ...(error ? { error } : {}) }));
+        if (was !== error) setMark(s, (m) => ({ ...m, error }));
         if (host.session(s.callsign)) {
           if (error) changed(s);
           if (was !== error) s.sync();
@@ -367,10 +367,10 @@ export function make(): Module {
     },
     start(h) {
       host = h;
-      // прежний Host ушёл, не сохранив: точка — тем же сроком
+      // прежний Host ушёл, не сохранив разговор до конца, или места точки не записал: снимок — тем же сроком
       for (const s of host.sessions()) {
         const m = markOf(s).get();
-        if (!m?.point || m.dirty) changed(s);
+        if (m?.error || (m?.seq ?? -1) < s.info.seq) changed(s);
       }
     },
     async stop() {
