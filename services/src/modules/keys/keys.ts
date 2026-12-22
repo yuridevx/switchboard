@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -58,6 +58,9 @@ const OPENAI_TOKEN = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
+/** Срок этого файла — короче, чем машина ждёт ответа служб (READ_MS): GitHub молчит — открытие сессии отказывает его словами, а не «службы не
+ *  ответили» (дев-флот 22 дек. 2026). Своей копии каталога нет: такой случай один, на рабочем флоте за 43 дня — ни одного. */
+const CHATGPT_CATALOG_MS = READ_MS - 2_000;
 /** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
 const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
 /** Срок обмена токена: короче, чем машина ждёт ответ служб. */
@@ -251,9 +254,9 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   let res: Response;
   const own = ownGpt(base);
   try {
-    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CATALOG_MS) });
+    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CHATGPT_CATALOG_MS) });
   } catch (e) {
-    throw new Refusal("catalog_failed", `каталог ${name}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Refusal("catalog_failed", `каталог ${name}: ${own ? "сервер" : "GitHub"} не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) throw new Refusal("catalog_failed", `каталог ${name}: репо OpenAI ответило ${res.status}`);
   const list = ((await res.json().catch(() => null)) as { models?: Codex[] } | null)?.models;
