@@ -27,7 +27,7 @@ export async function enter(text: string): Promise<void> {
 
 const SAY: Record<string, string> = {
   offline: "Нет связи", forbidden: "Нет права", stopped: "Сессия остановлена", timeout: "Флот не ответил вовремя", taken: "Уже взято другим",
-  bad_key: "Пропуск не принят", revoked: "Пропуск отозван", bad_invite: "Приглашение не принято", already_answered: "На вопрос уже ответили",
+  bad_key: "Пропуск не принят", revoked: "Пропуск отозван", bad_invite: "Приглашение не принято", bad_input: "Не принято", already_answered: "На вопрос уже ответили",
   unknown_question: "Вопрос уже снят", no_account: "Нет годного аккаунта", not_supported: "Харнес сессии этого не умеет", no_dir: "Такой папки нет",
 };
 export const sayError = (e: unknown): string => (e instanceof CallError ? [SAY[e.word] ?? e.word, e.why].filter(Boolean).join(": ") : e instanceof Error ? e.message : String(e));

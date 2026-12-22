@@ -127,11 +127,11 @@ function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow;
 }
 
 const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", ticket: "тикет", wake: "побудка" };
-function Entry({ x, me, s, onDraft, resend }: { x: Item; me: string; s?: SessionRow; onDraft(text: string): void; resend(text: string): void }) {
+function Entry({ x, me, s, onDraft, resend }: { x: Item & { past?: boolean }; me: string; s?: SessionRow; onDraft(text: string): void; resend(text: string): void }) {
   const f = useFleet(), [full, setFull] = useState(false);
   if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;
   if (x.t === "said") return <div className="said"><p>{x.q}</p><b>{x.a}</b></div>;
-  if (x.t === "turn") return <Turn x={x} s={s} />;
+  if (x.t === "turn") return <Turn x={x} s={s} past={x.past} />;
   const mine = !x.from || x.from.endsWith(me), from = f.sessions[x.from], long = !mine && x.text.length > 280;
   const lost = x.wait && x.wait !== "sending" && x.wait !== "queued";
   return (
@@ -142,7 +142,7 @@ function Entry({ x, me, s, onDraft, resend }: { x: Item; me: string; s?: Session
       {x.files?.map((file) => <span key={file.name} className="meta">{file.name}</span>)}
       <footer className="meta">
         {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={() => resend(x.text)}>Ещё раз</button></> : null}
-        {!x.wait && s && mine && <span className="hover">
+        {!x.wait && !x.past && s && mine && <span className="hover">
           <button className="quiet" onClick={() => void act(sessionRewind, { to: s.callsign, upto: x.key }).then((r) => r && onDraft(r.text ?? x.text))}>Откатить сюда</button>
           <button className="quiet" onClick={() => void fork(s, (x.seq ?? 1) - 1, x.text)}>Форк отсюда</button>
         </span>}
@@ -166,7 +166,7 @@ function StepRow({ s }: { s: Step }) {
   );
 }
 
-function Turn({ x, s }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow }) {
+function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow; past?: boolean }) {
   const f = useFleet(), now = useNow(), live = !!x.live, [open, setOpen] = useState<boolean>();
   const done = x.steps.filter((p) => p.kind !== "note").reduce((n, p) => n + p.count, 0);
   // идёт — видны последние шаги; кончено — работа одной строкой, на виду ответ
@@ -185,7 +185,7 @@ function Turn({ x, s }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow }) {
       {x.stop === "interrupted" && <p className="mark">прервано</p>}
       {x.ms !== undefined && x.text && s && <footer className="meta hover">
         <button className="quiet" onClick={() => void navigator.clipboard.writeText(x.text).then(() => toast("Скопировано"))}>Копировать</button>
-        <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>
+        {!past && <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>}
         <Ago at={x.from + x.ms} />
       </footer>}
     </section>

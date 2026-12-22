@@ -76,6 +76,23 @@ test("«Раньше», нажатое дважды, дочитывает отр
   expect(t.now.more).toBe(false);
 });
 
+const copy = (from: string, upto: number) => rec(1, { kind: "mark", what: "open", harness: "claude", way: "own", from, upto });
+test("копия показывает прошлое источника до места копии, и источника источника — тоже; откатить оттуда нельзя", async () => {
+  wire.state.talks = { a: words(1, 90), b: [copy("a", 85), ...words(2, 5)] };
+  // отметку копии принёс кадр: история о свежей копии ещё не знает
+  const t = await talk();
+  await act(async () => wire.feed(copy("b", 3)));
+  expect(t.texts()).toEqual(range(2, 3));
+  await act(async () => wire.feed(word(2, "own", "своё")));
+  await act(async () => t.now.older());
+  expect(t.texts()).toEqual([...range(6, 85), ...range(2, 3), "своё"]);
+  await act(async () => t.now.older());
+  expect(t.texts()).toEqual([...range(1, 85), ...range(2, 3), "своё"]);
+  expect(t.now.more).toBe(false);
+  expect(t.now.items.map((x) => !!x.past)).toEqual([...Array(87).fill(true), false]);
+  expect(new Set(t.now.items.map((x) => x.key)).size).toBe(88);
+});
+
 test("своё сообщение — одна строка, что бы ни пришло раньше: ответ флота или слово машины", async () => {
   for (const first of ["ответ", "машина"]) {
     wire.state.history = wire.state.machine = words(1, 1);
