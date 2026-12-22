@@ -461,9 +461,12 @@ export function coreModule(k: Kernel): CoreModule {
     project,
   };
 
-  /** Ведомый не замыкает круг: стоп, запуск и снятие идут по цепочке ведомых, и по кругу они шли бы без конца.
+  /** Режим — из тех, что держит харнес сессии. Ведомый не замыкает круг: стоп, запуск и снятие идут по цепочке ведомых, и по кругу они шли бы без конца.
    *  Цепочка — по записям этой машины; имя в правку не входит, так что позывной — имя документа на этой машине. */
   self.doc = (spec, keys) => {
+    // режим, которого у харнеса нет, — отказ со словами его движка: молча он стал бы другим режимом. Смена провайдера меняет и харнес
+    const can = keys.includes("mode") || keys.includes("key") ? k.engine(spec).able.modes[spec.mode ?? "all"] : true;
+    if (can !== true) throw new Refusal("not_supported", can);
     if (!keys.includes("wing")) return;
     const me = `${spec.name}@${k.machine}`;
     for (let at = spec.wing; at; at = k.sessions.get(at)?.rec.spec.wing) {

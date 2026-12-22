@@ -229,6 +229,42 @@ await check(async (t) => {
     return "вопросов 0";
   });
 
+  await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
+    const got = [];
+    for (const mode of ["plan", "edits", "auto", "ask"]) {
+      const r = await t.call("session.update", { to: a.callsign, patch: { mode } }), now = (await a.row()).spec.mode;
+      if (r.ok && now !== mode) throw new Failed(`режим ${mode} принят, а в документе ${now}`);
+      if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
+      if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
+      got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);
+    }
+    return got.join(" · ");
+  });
+
+  // у Codex инструмент вопроса есть только в его режиме плана, которого app-server не отдаёт
+  if (H.question && t.lacks("mind")) await partAsk("вопрос модели человеку: встаёт вопросом с вариантами, ответ доходит до модели словами", async () => {
+    const sent = await a.send(script(H.question("Город?", ["riga-" + tag, "vilnius-" + tag]), say("выбрано: {итог 1}")));
+    const ask = await t.wait("вопрос в строке сессии", async () => (await a.row())?.ask);
+    if (ask.kind !== "question" || ask.options?.length !== 2) throw new Failed(`вопрос: ${short(ask, 200)}`);
+    await t.must("answer", { to: a.callsign, ask: ask.id, answer: { answers: { "Город?": "vilnius-" + tag } } });
+    const reply = await a.ended(sent);
+    if (!reply.has("vilnius-" + tag)) throw new Failed(`ответ до модели не дошёл · ${reply.quote}`);
+    return `вопрос «${ask.text}» · ответ у модели`;
+  });
+
+  // agy хода субагентов клиенту не шлёт (движок, «чего agy не несёт»): показать нечего
+  if (H.helper && t.lacks("mind")) await partAsk("субагент: его команда и слова — записями под вызовом, которым он запущен; итог вызова — его последнее слово", async () => {
+    const s = await t.session({ name: "eng-sub" }), word = "sub-" + tag;
+    const uuid = await s.send(script(H.helper("probe", script(H.command("echo " + word), say("final-" + tag))), say("главный кончил")));
+    await s.ended(uuid);
+    const call = await t.wait("вызов субагента", async () => (await s.records()).flatMap((r) => (r.kind === "out" && !r.under ? r.parts : [])).find((p) => p.t === "call" && p.kind === "agent"));
+    const all = await t.wait("итог субагента", async () => { const rs = await s.records(); return rs.some((r) => r.kind === "tool" && r.id === call.id && String(r.text).includes("final-" + tag)) && rs; });
+    const his = all.filter((r) => r.under === call.id);
+    if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
+    if (!his.some((r) => r.kind === "out" && r.usage)) throw new Failed("счёта вызовов субагента нет");
+    return `записей субагента ${his.length} · вызовов со счётом ${his.filter((r) => r.kind === "out" && r.usage).length}`;
+  });
+
   /* ===== точки хода модулей ===== */
   await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
     // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора

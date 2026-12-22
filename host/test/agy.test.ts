@@ -224,7 +224,7 @@ describe("движок agy", () => {
     await s.restart(PULT);
     const second = st!.agy(CS);
     expect(second.args).not.toContain("--dangerously-skip-permissions");
-    expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);
+    expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model", "session/set_mode"]);
     expect(second.of("session/resume")[0]).toMatchObject({ sessionId: first.sid, cwd: s.rec.cwd });
     expect(s.rec.sessionId).toBe(first.sid);
 
@@ -471,16 +471,14 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, не исполняется — причина в журнале, во ввод ничего не ушло", async () => {
+  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, — тоже отказ с причиной, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS)!.prompts.length;
     const before = lines();
     expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
-    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
-    await until(() => st!.journal().some((l) => l.msg === "agy.compact"), "причина несжатия в журнале");
-    expect(st!.journal().filter((l) => l.msg === "agy.compact")).toMatchObject([{ level: "warn", callsign: CS }]);
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не объявил команду сжатия") });
     // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
     expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
@@ -713,8 +711,41 @@ describe("движок agy", () => {
     expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
     expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
     expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toEqual([]);
-    // сжатие большого разговора на границе работ: команду agy в этом разговоре не объявил — приказ не исполнен, причина в журнале
-    expect(st!.journal().filter((l) => l.msg === "agy.compact").length).toBeGreaterThan(0);
+    // сжатие большого разговора на границе работ: команду agy в этом разговоре не объявил — модулю отказ, причина в журнале
+    expect(st!.journal().filter((l) => l.word === "not_supported" && String(l.why).includes("не объявил команду сжатия")).length).toBeGreaterThan(0);
+  });
+
+  // чьё: закреплено «Не умеет — отказ с причиной, без обходов»; факт — проба 22 дек., agy 1.6.1: режимы default, accept-edits и plan он меняет на
+  // ходу, на auto отвечает отказом
+  it("режимы у agy: «правки» и «план» — его режимами, при открытии и на ходу; «авто» — отказ с причиной, документ прежний", async () => {
+    await fleet();
+    const { s } = await st!.open("site", { ...GEMINI, mode: "edits" });
+    const agy = st!.agy(CS), modes = () => agy.of("session/set_mode").map((p) => p.modeId);
+    expect([agy.args.includes("--dangerously-skip-permissions"), modes()]).toEqual([false, ["accept-edits"]]);
+    expect(await st!.request("session.update", { to: CS, patch: { mode: "plan" } }, PULT)).toMatchObject({ ok: true, result: { now: ["mode"], later: [] } });
+    expect(modes()).toEqual(["accept-edits", "plan"]);
+    expect(await st!.request("session.update", { to: CS, patch: { mode: "auto" } }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("авто") });
+    expect(s.rec.spec.mode).toBe("plan");
+  });
+
+  // чьё: слово владельца — «один разговор, любые харнесы»; факт — проба 22 дек., agy 1.6.1: вопрос модели он шлёт формой, если клиент её объявил, иначе — текстом
+  it("вопрос модели agy — тот же вопрос человеку, что у Claude Code; ответ уходит вариантами и своими словами; ход прерван — отмена", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    expect(agy.of("initialize")[0].clientCapabilities.elicitation).toEqual({ form: {} });
+    await say("спроси", 1);
+    const qs = [{ question: "Город?", options: ["Рига", "Вильнюс"] }, { question: "Что взять?", options: ["чай", "кофе"], multi: true }, { question: "Когда?", options: ["утром", "вечером"] }];
+    const answer = agy.askUser("ask-1", qs);
+    await until(() => row()?.ask?.id === "ask-1", "вопрос в строке");
+    expect(row()!.ask).toMatchObject({ kind: "question", text: "Город?", options: [{ label: "Рига" }, { label: "Вильнюс" }] });
+    expect((await st!.request("answer", { to: CS, ask: "ask-1", answer: { answers: { "Город?": "Вильнюс", "Что взять?": "чай, кофе, мёд", "Когда?": "завтра" } } }, PULT)).ok).toBe(true);
+    expect(await answer).toEqual({ action: "accept", content: { q1: "2", q2: ["1", "2"], q2_other: "мёд", q3_other: "завтра" } });
+    const second = agy.askUser("ask-2", qs.slice(0, 1));
+    await until(() => row()?.ask?.id === "ask-2", "второй вопрос");
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    agy.end("cancelled");
+    expect(await second).toEqual({ action: "cancel" });
   });
 
   // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»

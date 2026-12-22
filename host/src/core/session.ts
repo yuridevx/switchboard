@@ -1062,6 +1062,8 @@ export class Session {
     const can = this.engine.able.acts[method];
     if (can !== true) throw unable(can);
     if (method !== "compact" && method !== "clear") return this.run ? able(() => this.run!.wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
+    const barred = this.run?.wire.barred?.(method);
+    if (barred) throw unable(barred);
     // слова приказа — в запись разговора; харнесу идёт сам приказ (Input.order)
     this.input(`/${method}`, { order: method, priority: whenOf(args[0], method === "compact" ? "next" : "now") });
     return method === "compact" ? formed(method, {}) : undefined;

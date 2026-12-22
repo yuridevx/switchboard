@@ -976,6 +976,41 @@ describe("движок Codex: действия над разговором", () 
     expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
   });
 
+  // чьё: закреплено «Одно действие — три харнеса» — работа субагента записями разговора; факт — проба 22 дек., 0.179.0-2
+  it("субагент Codex: запуск — вызов, его слова, команды и счёт — записями под этим вызовом, конец — итог вызова; ответ главного с ними не смешан; подмена Host связь не теряет", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("поручи", 1);
+    await cx.settle();
+    const sub = cx.helper("call_1", "t-sub", "probe");
+    cx.say("жду");
+    sub.run("c-9", "echo раз", "раз");
+    sub.usage({ inputTokens: 50, outputTokens: 9, reasoningOutputTokens: 4 });
+    await cx.settle();
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.launched === "attach", "подключение");
+    sub.say("субагент кончил");
+    sub.usage({ inputTokens: 60, outputTokens: 3 });
+    sub.end();
+    cx.usage({ inputTokens: 100, outputTokens: 5 });
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    const got = st!.talk();
+    expect(got.find((r) => r.kind === "out" && r.parts[0]?.t === "call")).toMatchObject({ parts: [{ t: "call", id: "call_1", kind: "agent", input: { description: "probe", model: "gpt-5.5" } }] });
+    expect(got.filter((r) => r.under === "call_1").map((r) => (r.kind === "out" ? [r.parts.map((p) => (p.t === "call" ? p.id : p.text)).join(), r.usage?.out] : [r.kind, (r as { text?: string }).text]))).toEqual([["c-9", undefined], ["tool", "раз"], ["", 9], ["субагент кончил", 3]]);
+    expect(got.find((r) => r.kind === "tool" && r.id === "call_1")).toMatchObject({ text: "субагент кончил" });
+    expect(got.filter((r) => r.kind === "out" && !r.under).flatMap((r) => (r.kind === "out" ? r.parts.map((p) => (p.t === "text" ? p.text : p.t)) : []))).toEqual(["call", "жду"]);
+    expect(got.at(-1)).toMatchObject({ kind: "end", text: "жду" });
+  });
+
+  it("режимов «план», «правки» и «авто» у Codex нет — отказ с причиной, а не «спрашивать» молча", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    for (const mode of ["plan", "edits", "auto"]) expect(await st!.request("session.update", { to: CS, patch: { mode } }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("два режима") });
+    expect(st!.kernel.sessions.get(CS)!.rec.spec.mode).not.toBe("plan");
+  });
+
   // чьё: дизайн «Паритет харнесов», кусок 7 — усилие мысли и режим разрешений Codex берёт живому треду, со следующего хода
   it("настройки у Codex: усилие мысли из документа сессии идёт с первым ходом; правка усилия и режима — запросом живому треду без нового процесса; после «спрашивать» вызов инструмента сервера — вопрос человеку", async () => {
     await fleet();
