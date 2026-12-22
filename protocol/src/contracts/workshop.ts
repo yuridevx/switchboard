@@ -161,6 +161,18 @@ export type WsLine = z.infer<typeof WsLine>;
 /** Срок тикета: час и что будет сделано, когда он придёт. */
 export const WsTerm = z.object({ at: z.number(), or: z.string() });
 export type WsTerm = z.infer<typeof WsTerm>;
+/** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
+ *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
+export const WsPieces = z.object({
+  done: z.number().optional(), dropped: z.number().optional(), dup: z.number().optional(), false: z.number().optional(),
+  ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
+});
+export type WsPieces = z.infer<typeof WsPieces>;
+/** Дорога дела: left — сколько незакрытых тикетов идёт подряд по самой длинной цепочке ожиданий от его кусков, и через чужие дела; pace — за сколько мс
+ *  на доске дела тикет проходил от «взял» до «сделано», медиана суток; за сутки не сделано ничего — поля нет. on — номер тикета цепочки, который ждёт того,
+ *  что от темпа не зависит: слова человека, события, проверки или своего срока — дню конца взяться неоткуда. */
+export const WsRoad = z.object({ left: z.number(), pace: z.number().optional(), on: z.string().optional() });
+export type WsRoad = z.infer<typeof WsRoad>;
 /** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
  *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие.
  *  waits — чего открытый тикет ждёт: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она отвечает «рано»; считается
@@ -168,11 +180,12 @@ export type WsTerm = z.infer<typeof WsTerm>;
  *  root — у ждущего тикет: номер того, на ком держится цепочка; behind — сколько тикетов ждут этого, прямо и по цепочке, каждый один раз; ноль —
  *  поля нет; stands — с какого часа (мс) стоит тот, кто цепочку держит.
  *  asker — у поручения: позывной сессии, которая дала тикет держателю и сама его примет; passes — сколько было передач. Обычный тикет — полей нет.
+ *  pieces — счёт кусков: есть у тикета со ссылками на тикеты; road — у дела: у тикета с двумя кусками и больше, который сам не кусок другого дела.
  *  round — круг тикета в чтении досок: сколько раз его проверка ответила «нет» после «рано» (правка не удержала число); кругов не было — поля нет. */
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
-  asker: z.string().optional(), passes: z.number().optional(),
+  asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
@@ -182,16 +195,8 @@ export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t
 /** С какого часа тикет стоит, если стоит и сейчас. Доска прочитана раньше, а row, строка сессии держателя, живая: он взялся за дело — тикет уже не
  *  стоит. Держатель ждёт ответа или лимита либо его в картине нет — верно то, что сказала служба. */
 export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">): number | undefined => (row && atWork(row) ? undefined : t.stands);
-/** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
- *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
-export const WsPieces = z.object({
-  done: z.number().optional(), dropped: z.number().optional(), dup: z.number().optional(), false: z.number().optional(),
-  ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
-});
-export type WsPieces = z.infer<typeof WsPieces>;
-/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки.
- *  pieces — счёт его кусков: есть у тикета со ссылками на тикеты. */
-export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()), pieces: WsPieces.optional() });
+/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
+export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()) });
 export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });

@@ -15,6 +15,7 @@ import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
 import { ticketPath } from "../session/index.ts";
+import { Deeds } from "./WorkshopDeeds.tsx";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { foremost, Marks, standing, Stands } from "./WorkshopStands.tsx";
@@ -186,6 +187,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
           {mine.length > 3 && <Link className="linkish fnote" to={path(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
         </section>
       )}
+      <Deeds byId={byId} waits={(t) => waitWord(t, titles, (w) => waitHuman(w, def))} />
       <Stands rows={stands} to={ticketPath} says={(t) => <>{out(t)}{says(t)}</>} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">

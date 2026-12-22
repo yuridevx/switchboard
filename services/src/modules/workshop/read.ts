@@ -1,11 +1,11 @@
 // Чтение досок и панели работы: своих записей у них нет — всё складывается в момент вопроса.
-import { boardGet, panelGet, type PanelRow, pileOf, Refusal, type SessionRow, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
-import { type Bound, type Env, handle } from "../../env.ts";
+import { boardGet, panelGet, type PanelRow, Refusal, type SessionRow, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
+import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
 import { applied, boardIn, holderName, idOf, ours, ownOf, parse, placeIn, roleIn, type Row, ROW, shop, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { type Stand, standings } from "./standing.ts";
+import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
 import { workersOf } from "./wake.ts";
 
 export const rowOf = (project: string, s: Row, sessions: SessionRow[], errand?: Errand): WsRow => ({
@@ -19,28 +19,14 @@ const shown = (is: Waits) => ({ ...(is.waits.length ? { waits: is.waits } : {}),
 /** На чём держится тикет — в том же чтении: за ним никого — поля нет. */
 const chained = (project: string, is: Stand) => ({ ...(is.root === undefined ? {} : { root: idOf(project, is.root) }), ...(is.behind.length ? { behind: is.behind.length } : {}), ...(is.stands === undefined ? {} : { stands: is.stands }) });
 
+/** Куски и дорога дела — в том же чтении. */
+const parted = (project: string, is?: Deed) => (is ? { pieces: is.pieces, ...(is.road ? { road: { ...is.road, ...(is.road.on === undefined ? {} : { on: idOf(project, is.road.on) }) } } : {}) } : {});
+
 /** Круг тикета: сколько раз его проверки с расписанием ответили «нет» после «рано» — правка не удержала число. Счёт лежит у ответов
  *  проверок; кругов нет — тикета в ответе нет. */
 async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
   const rows = await d.all<{ n: number; r: number }>("SELECT n, sum(rounds) AS r FROM answers WHERE rounds > 0 AND n IN (SELECT value FROM json_each(?)) GROUP BY n", JSON.stringify(ns));
   return new Map(rows.map((a) => [a.n, a.r]));
-}
-
-/** Счёт кусков дела — тикетов этого проекта из его ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски),
- *  round — открытые куски на повторном круге. Читается у самих кусков в момент вопроса; ссылок на тикеты нет — счёта нет. */
-async function piecesOf(env: Env, fleet: string, d: Db, project: string, links: string[]): Promise<WsPieces | undefined> {
-  const ns = links.flatMap((l) => ownOf(project, l) ?? []);
-  if (!ns.length) return undefined;
-  const rows = await d.all<Pick<Stored, "n" | "state" | "outcome" | "links">>("SELECT n, state, outcome, links FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns));
-  const open = rows.filter((t) => t.state !== "closed");
-  const waits = await waiting(d, project, (await applied(env, fleet, project)).def, open), rounds = await roundsOf(d, open.map((t) => t.n));
-  const count: WsPieces = {};
-  for (const t of rows) {
-    const k = t.state === "closed" ? t.outcome! : pileOf({ state: t.state, ...waits.get(t.n) });
-    count[k] = (count[k] ?? 0) + 1;
-  }
-  const round = open.filter((t) => rounds.get(t.n)).map((t) => idOf(project, t.n));
-  return { ...count, ...(round.length ? { round } : {}) };
 }
 
 export const readHandlers: Bound[] = [
@@ -53,12 +39,12 @@ export const readHandlers: Bound[] = [
       const s = found![0] as unknown as Stored | undefined;
       if (!s) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
       // чего ждёт открытый тикет — тем же правилом, что доска и панель: и ответ «рано» проверки с расписанием
-      const errands = await errandsOf(d), all = s.state === "closed" ? undefined : await standings(p, (await applied(ctx.env, ctx.fleet, project)).def, sessions, errands);
-      const open = all?.waits.get(s.n), stand = all?.stand.get(s.n);
-      const round = (await roundsOf(d, [s.n])).get(s.n);
-      const pieces = await piecesOf(ctx.env, ctx.fleet, d, project, JSON.parse(s.links) as string[]);
+      // закрытый без кусков открывается, не читая определения
+      const errands = await errandsOf(d), alone = s.state === "closed" && !(JSON.parse(s.links) as string[]).some((l) => ownOf(project, l) !== undefined), def = alone ? undefined : (await applied(ctx.env, ctx.fleet, project)).def;
+      const all = def && await standings(p, def, sessions, errands), rounds = await roundsOf(d, [s.n, ...(all?.open ?? []).map((t) => t.n)]);
+      const open = all?.waits.get(s.n), stand = all?.stand.get(s.n), round = rounds.get(s.n), deed = all && (await deedsOf(p, def, [s], all, rounds)).get(s.n);
       const ticket: WsTicket = {
-        ...rowOf(project, s, sessions, errands.get(s.n)), ...(open ? shown(open) : {}), ...(stand ? chained(project, stand) : {}), ...(round ? { round } : {}), ...(pieces ? { pieces } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
+        ...rowOf(project, s, sessions, errands.get(s.n)), ...(open ? shown(open) : {}), ...(stand ? chained(project, stand) : {}), ...(round ? { round } : {}), ...parted(project, deed), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
         lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
       };
       return { ticket };
@@ -67,11 +53,11 @@ export const readHandlers: Bound[] = [
     if (i.board !== undefined) boardIn({ def }, i.board);
     const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>("SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome");
     // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
-    const errands = await errandsOf(d), { open, waits, stand } = await standings(p, def, sessions, errands), rows = open.filter((s) => i.board === undefined || s.board === i.board);
-    const rounds = await roundsOf(d, rows.map((s) => s.n));
+    const errands = await errandsOf(d), all = await standings(p, def, sessions, errands), { open, waits, stand } = all, rows = open.filter((s) => i.board === undefined || s.board === i.board);
+    const rounds = await roundsOf(d, open.map((s) => s.n)), deeds = await deedsOf(p, def, rows, all, rounds);
     const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
       name, title: b.title, about: b.about, owner: b.owner,
-      tickets: rows.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions, errands.get(s.n)), ...shown(waits.get(s.n)!), ...chained(project, stand.get(s.n)!), ...(rounds.get(s.n) ? { round: rounds.get(s.n)! } : {}) })),
+      tickets: rows.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions, errands.get(s.n)), ...shown(waits.get(s.n)!), ...chained(project, stand.get(s.n)!), ...(rounds.get(s.n) ? { round: rounds.get(s.n)! } : {}), ...parted(project, deeds.get(s.n)) })),
       closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
     }));
     return { boards };

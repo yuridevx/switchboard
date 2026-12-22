@@ -44,6 +44,7 @@ export function workshopHandlers(c: MockCtx): H {
       machine: "Запрос меры: numbers/route-xp.sql\nВыборка: 50 героев, 24 ч до 13:30 UTC\nВарианты: оставить (+39 мин на попытку), снять (смертей у Геонора +9 %), цель «уровень зоны +2».",
     }),
     t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, {
+      pieces: { done: 3, work: 2, wait: 2, ready: 1 }, road: { left: 4, pace: 2 * 60 * MIN },
       holder: `move-owner${M}`,
       gist: "За сутки бот 14 раз стоял у закрытой двери арены дольше минуты.",
       ready: "застреваний у двери за сутки — 0",
@@ -58,6 +59,7 @@ export function workshopHandlers(c: MockCtx): H {
       machine: "Журнал: route_seg_w, zone G1_8, 14 строк stuck>60s\nПуть: дверь арены помечена непроходимой до события arena_open — событие приходит раньше смены клетки.\nПравка: bot/Falcon.Move/Doors.cs, сцена door-sealed-01.",
     }),
     t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, {
+      pieces: { work: 1, ready: 1 }, road: { left: 2 },
       behind: 1,
       by: `judge-crowd${M}`, holder: `coder-2${M}`, gist: "2,2 % выстрелов уходят в стену: линия огня считается без дверей арены.", ready: "выстрелов сквозь стену — около 0",
       lines: [{ at: at(70), by: `judge-crowd${M}`, text: "нашёл: ≈140 выстрелов в стену за полчаса" }, { at: at(22), by: `coder-2${M}`, text: "взял", sys: true }],
@@ -72,6 +74,7 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "example/arena#618"],
     }),
     t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
+      pieces: { done: 5, work: 1 }, road: { left: 1, pace: 2 * 60 * MIN },
       by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
       gist: "Смертей в час в худшей зоне — 8,6 при пороге 7,7 (Деревня Огама).", ready: "смертей в час ≤ 7,7",
       lines: [
@@ -93,7 +96,7 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(1090), by: `move-owner${M}`, text: "нашёл: 24 умения Зверя без программы" }],
     }),
     t(63, "problems", "Карточки боссов: перевод на новые таблицы", "taken", 1080, 1000, { by: `move-owner${M}`, holder: `fight-owner${M}`, links: [`${WORKSHOP_PROJECT}-w62`], root: `${WORKSHOP_PROJECT}-w62`, behind: 1 }),
-    t(64, "problems", "Прогон десяти боссов на новых карточках", "taken", 1070, 980, { by: `move-owner${M}`, holder: `boss-run${M}`, links: [`${WORKSHOP_PROJECT}-w63`], root: `${WORKSHOP_PROJECT}-w62` }),
+    t(64, "problems", "Прогон десяти боссов на новых карточках", "taken", 1070, 980, { by: `move-owner${M}`, holder: `boss-run${M}`, links: [`${WORKSHOP_PROJECT}-w63`], root: `${WORKSHOP_PROJECT}-w62`, pieces: { done: 1, wait: 2, ready: 1 }, road: { left: 3, pace: 2 * 60 * MIN, on: `${WORKSHOP_PROJECT}-w62` } }),
     // поручения: у держателя, на приёмке у поручившей, на доске человека. Поля поручения стоят только здесь
     t(65, "problems", "Проверь правку двери: бот не стоит после смерти героя", "taken", 64, 9, {
       by: `move-owner${M}`, asker: `move-owner${M}`, holder: `coder-2${M}`, passes: 3,
@@ -175,7 +178,15 @@ export function workshopHandlers(c: MockCtx): H {
   const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w63`]: [`${WORKSHOP_PROJECT}-w62`], [`${WORKSHOP_PROJECT}-w64`]: [`${WORKSHOP_PROJECT}-w63`], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "example/arena#618"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
   /** как у служб: круг — сколько раз проверка тикета ответила «нет» после «рано» */
   const rounds: Record<string, number> = { [`${WORKSHOP_PROJECT}-w60`]: 2 };
-  const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });
+  /** как у служб: счёт кусков — тикетов из ссылок: закрытые по исходам, открытые по стопкам, на круге — поимённо; у дел пробы он назван прямо */
+  const piecesOf = (t: WsTicket): { pieces?: WsPieces } => {
+    const parts = t.links.flatMap((l) => tickets.filter((x) => x.id === l)), pieces: WsPieces = {};
+    if (t.pieces || !parts.length) return t.pieces ? { pieces: t.pieces } : {};
+    for (const x of parts) { const k = x.outcome ?? pileOf({ state: x.state, waits: waits[x.id], term: x.term }); pieces[k] = (pieces[k] ?? 0) + 1; }
+    const round = parts.filter((x) => !x.outcome && rounds[x.id]).map((x) => x.id);
+    return { pieces: { ...pieces, ...(round.length ? { round } : {}) } };
+  };
+  const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links, ...r }: WsTicket): WsRow => ({ ...r, ...piecesOf({ ...r, links } as WsTicket), ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   };
@@ -222,11 +233,7 @@ export function workshopHandlers(c: MockCtx): H {
       if (f.ticket !== undefined) {
         const ticket = tickets.find((x) => x.id === f.ticket);
         if (!ticket) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
-        // как у служб: счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам, на круге — поимённо
-        const parts = ticket.links.flatMap((l) => tickets.filter((x) => x.id === l)), pieces: WsPieces = {};
-        for (const x of parts) { const k = x.outcome ?? pileOf(row(x)); pieces[k] = (pieces[k] ?? 0) + 1; }
-        const round = parts.filter((x) => !x.outcome && rounds[x.id]).map((x) => x.id);
-        return { ticket: { ...ticket, ...(parts.length ? { pieces: { ...pieces, ...(round.length ? { round } : {}) } } : {}) } };
+        return { ticket: { ...ticket, ...piecesOf(ticket) } };
       }
       // как у служб: проект без своего определения — на встроенном
       if (f.project !== WORKSHOP_PROJECT) return { boards: [{ name: HUMAN, title: "Задачи", about: "Работа проекта", owner: HUMAN, tickets: [], closed: {} }] };

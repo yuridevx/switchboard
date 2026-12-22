@@ -72,7 +72,7 @@ describe("«Мастерская»", () => {
     const names: string[] = [], call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (names.push(def.name), call(def, input, o))) as never);
     open("/workshop/arena");
-    await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "stands", "main", "walls", "piles"]));
+    await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "deeds", "stands", "main", "walls", "piles"]));
     expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected"), x.getAttribute("href")]).slice(0, 2)).toEqual([["Обзор", "true", "/workshop/arena"], ["Доски", "false", "/workshop/arena/boards"]]);
     expect([...new Set(names)].filter((n) => /^(board|panel|book|ticket)\./.test(n)).sort()).toEqual(["board.get", "book.get", "panel.get"]);
     expect(controls(document.querySelector(".wover")!)).toBe(0);
@@ -290,6 +290,26 @@ describe("«Мастерская»", () => {
     expect(document.querySelector("[data-no-def]")).toBeNull();
   });
 
+  // чьё: просьба владельца 22 дек. — план, остаток и срок видны без вопроса; слова срока и порядок — хозяйка страницы
+  it("«Дела»: сколько сделано, кто ведёт и срок по темпу; раньше кончится — выше; без срока — почему", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 22, 12, 0) });
+    try {
+      open("/workshop/arena");
+      const said = async () => waitFor(() => { const all = [...document.querySelectorAll("[data-deed]")]; expect(all).toHaveLength(4); return all.map((x) => [x.getAttribute("data-deed"), x.querySelector("[data-done]")!.textContent, x.querySelector("[data-till]")?.textContent, x.querySelector(".fnote")!.textContent]); });
+      expect(await said()).toEqual([
+        ["arena-w60", "5 из 6", "≈ к 14:00", "crowd-owner · 1 часть, 2 ч"],
+        ["arena-w52", "3 из 8", "≈ к 20:00", "move-owner · 4 части подряд, по 2 ч"],
+        ["arena-w64", "1 из 4", undefined, "fight-owner · ждёт: Таблицы опасностей собраны на прошлой версии игры"],
+        ["arena-w57", "0 из 2", "срок —", "coder-2 · 2 части подряд, за сутки ничего не закрыто"],
+      ]);
+      // чтение старое, часы ушли: срок — от нынешнего часа, прошедшего на странице нет
+      vi.setSystemTime(new Date(2026, 11, 22, 21, 0));
+      cleanup();
+      open("/workshop/arena");
+      expect((await said()).slice(0, 2).map((x) => x[2])).toEqual(["≈ к 23:00", "≈ к ср 05:00"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
   it("на доске три стопки: можно брать, в работе, ждёт — ждущий лежит в «ждёт», взят он или нет, и называет, чего ждёт и сколько; доска человека — первой", async () => {
     open("/workshop/arena/boards");
@@ -329,12 +349,12 @@ describe("«Мастерская»", () => {
     await waitFor(() => expect(ids("problems").length).toBe(8));
     expect(controls(document.querySelector(".wboards")!)).toBe(0);
     boards.unmount();
-    for (const [id, state] of [["arena-w59", "свободен"], ["arena-w52", "взял move-owner"], ["arena-w49", "закрыт: сделано — число: попаданий при кувырке 38 → 9 из 44"]] as const) {
+    for (const [id, state, pieces] of [["arena-w59", "свободен", "куски: 1 в работе"], ["arena-w52", "взял move-owner", "куски: 3 сделано · 1 можно брать · 2 в работе · 2 ждёт"], ["arena-w49", "закрыт: сделано — число: попаданий при кувырке 38 → 9 из 44", undefined]] as const) {
       const page = open(`/workshop/arena/t/${id}`);
       const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
       expect(body.querySelector(".wstate")!.textContent).toContain(state);
       // дело отвечает счётом своих кусков — тикетов из ссылок; тикет без таких ссылок строки не несёт
-      expect(body.querySelector("[data-pieces]")?.textContent).toBe(id === "arena-w59" ? "куски: 1 в работе" : undefined);
+      expect(body.querySelector("[data-pieces]")?.textContent).toBe(pieces);
       expect(controls(body)).toBe(0);
       page.unmount();
     }

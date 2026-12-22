@@ -107,6 +107,8 @@ export const SCREENS = [
   ["workshop-panel", "/workshop/arena/panel"],
   ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
+  // поручение вернулось поручившей — карточкой в ленте
+  ["errand-back", "/work/lead@laptop", async (p) => { await p.getByRole("group", { name: /^Поручение вернулось/ }).scrollIntoViewIfNeeded(); }],
   ["observe", "/observe/refused"],
   ["observe-failed", "/observe/refused", async (p) => { await p.locator("tbody tr").first().click({ force: true }); }],
   ["observe-series", "/observe/series", async (p, quiet) => { await quiet(); }],
