@@ -165,7 +165,7 @@ func TestExitSavedButNotAckedIsConfirmedAndHostRaised(t *testing.T) {
 func TestShellDefaultsAndUnknownShell(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"script": "echo hi", "cwd": "~", "wait": 600}))
-	if r["state"] != "done" || strings.TrimSpace(fmt.Sprint(r["stdout"])) != "hi" {
+	if r["state"] != "done" || strings.TrimSpace(fmt.Sprint(r["out"])) != "hi" {
 		t.Fatalf("запуск без названной оболочки (%s): %v", runtime.GOOS, r)
 	}
 	refusedWith(t, s.shellAsk("shell.run", person, map[string]any{"shell": "zsh9", "script": "true"}), "no_shell")
@@ -177,7 +177,7 @@ func TestShellLimitsOfAnswer(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "wait": 600,
 		"script": "printf начало\nhead -c 250000 /dev/zero | tr '\\0' x\nhead -c 300000 /dev/zero > \"$SB_OUT/big\"\nprintf ok > \"$SB_OUT/small\"\n"}))
-	if out := fmt.Sprint(r["stdout"]); r["state"] != "done" || len(out) != 200_000 || strings.Trim(out, "x") != "" {
+	if out := fmt.Sprint(r["out"]); r["state"] != "done" || len(out) != 200_000 || strings.Trim(out, "x") != "" {
 		t.Fatalf("вывод больше предела: состояние %v, знаков %d", r["state"], len(out))
 	}
 	files := map[string]string{}

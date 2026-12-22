@@ -441,6 +441,9 @@ describe("мастерская: будильники роли", () => {
     runs();
     expect(await close(id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверка «код в стволе» ответила «нет» — код 1: не сведено: 2 коммита сверх origin/main · abc1234 чиню дверь") });
     expect(runs()).toMatchObject([{ to: ".keeper@laptop", from: ".workshop", shell: "bash", script: `bash tools/landed.sh ${id} coder@laptop`, timeout: 60, cwd: "~/bot" }]);
+    // чьё: договор команды — код 75 — «рано»: судить нечего; отказ тот же, слово — ответ проверки, а не «нет»
+    [code, out] = [75, "12 минут из 30\n"];
+    expect(await close(id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверка «код в стволе» ответила «рано»: 12 минут из 30") });
     // «да»: закрыт, факт — проверка и первая строка её вывода
     [code, out] = [0, "сведено: origin/main содержит всё\n"];
     expect(await close(id)).toMatchObject({ ok: true, result: { state: "closed" } });

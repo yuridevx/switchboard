@@ -1,7 +1,7 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
-import { CALL_REPLY, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
-import type { ModulePoints, PermissionResult } from "../contract.ts";
+import { CALL_REPLY, Refusal, type EngineRecord, type Live, type Mode, type SdkMethod, type SessionState } from "@sb/protocol";
+import type { MemoryFile, ModulePoints, PermissionResult, Placed } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
 
@@ -56,11 +56,11 @@ export function lineOwners(): { expect(sign: string, id: string): void; of(line:
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
-/** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
- *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
+/** Действие над живым разговором, которое исполняет движок: действия договора session.call, кроме restart (процесс
+ *  перезапускает само ядро), и два действия ядра — clear (харнес начинает разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
  *  Как действие дать харнесу — методом процесса (Wire.act) или приказом во вводе (Input.order), — знает движок.
  *  У compact и clear args[0] — когда (When): не назван — compact за идущим ходом, clear сейчас. */
-export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+export type CallMethod = Exclude<SdkMethod, "restart"> | "clear" | "restoreFiles";
 /** Действия, которые идут харнесу приказом через очередь ввода сессии, а не живому процессу: сжать разговор и начать его заново.
  *  Очередь переживает перезапуск процесса и держит порядок (When). */
 export type Order = "compact" | "clear";
@@ -71,7 +71,7 @@ export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v =
 /** Что харнес умеет: по каждому действию над разговором и по каждой настройке — true либо причина словами, почему нет. Запись полная:
  *  движок, пропустивший действие или настройку, не собирается. Отказ «харнес не умеет» со словами причины говорит ядро (session.ts) —
  *  до движка такое действие не доходит. */
-export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string> };
+export type Able = { acts: Record<CallMethod, true | string>; tunes: Record<keyof Tuning, true | string>; /** режимы разрешений договора: документ с режимом, которого у харнеса нет, ядро не принимает */ modes: Record<Mode, true | string> };
 /** Харнес не умеет того, чего запись Able знать не может: метода по имени (Wire.call) или функции, пропавшей из его программы.
  *  Причина — словами; отказом её делает ядро, там же, где отказ по записи. */
 export class Unable extends Error {}
@@ -106,6 +106,8 @@ export type Wire = {
   call(name: string, args: unknown[]): Promise<unknown>;
   /** действие договора session.call: ответ приведён к форме метода и сверен с ней. Действие, которого харнес не умеет (Engine.able), сюда не приходит */
   act(method: Exclude<CallMethod, Order>, args: unknown[]): Promise<unknown>;
+  /** почему приказ сейчас не исполнить, хотя харнес его умеет (Engine.able): причина словами — просивший получает отказ, а не «принято» */
+  barred?(order: Order): string | undefined;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом. Настройка, которой у харнеса нет (Engine.able), сюда не приходит */
   tune(t: Tuning): Promise<boolean>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
@@ -116,11 +118,11 @@ export type Wire = {
  *  append — добавка к системному промпту; proxy — адрес двери посредника машины: туда харнес шлёт вызовы модели; secrets — секреты посредника
  *  для этого запуска по имени, чей секрет (договор SecretId): секрет самой сессии — под её номером, остальные — те, что назвал движок;
  *  model — имя модели для процесса; window — её окно, токены;
- *  free — «разрешено всё»;
+ *  mode — режим разрешений документа;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
  *  points — точки хода сессии, сведённые ядром из точек модулей в одну пятёрку: как дать точку харнесу, знает движок. */
 export type Launching = {
-  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; free: boolean;
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; mode: Mode;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
   points: ModulePoints;
@@ -170,16 +172,16 @@ export interface Engine {
   readonly secrets?: readonly string[];
   /** Что харнес умеет из действий над разговором и настроек; чего нет — с причиной. */
   readonly able: Able;
-  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. Дверь закрывается при остановке Host. */
+  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. */
   open?(): Promise<void>;
-  close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
-  /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
-   *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его номером, и разговоры его субагентов; памяти нет — ничего не делает. */
-  readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string; drop(id: string): Promise<void> };
+  /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); place — куда и что из файлов снимка
+   *  лечь, чтобы разговор встал в рабочей папке, и под каким номером он встанет: кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его
+   *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
+  readonly memory: { files(id: string, cwd: string): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

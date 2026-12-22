@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
-import { modelWord } from "../common.tsx";
 import { done, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
@@ -344,7 +343,7 @@ describe("вызовы модели и правила прокси", () => {
     const rows = [...table.querySelectorAll("tbody tr")];
     // записи ответа разговора — на местах 2, 5 и 7; стоимости в списке нет
     expect(rows.length).toBe(3);
-    expect([...rows[0]!.querySelectorAll("td")].slice(1, 6).map((td) => td.textContent)).toEqual([modelWord("claude-fable-5-2"), "1 тыс", "420", "36 тыс", "3 тыс"]);
+    expect([...rows[0]!.querySelectorAll("td")].slice(1, 6).map((td) => td.textContent)).toEqual(["Fable 5.2", "1 тыс", "420", "36 тыс", "3 тыс"]);
     expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["Когда", "Модель", "Ввод", "Вывод", "Из кэша", "В кэш", ""]);
     fireEvent.click(within(rows[2] as HTMLElement).getByRole("button", { name: "Правила" }));
     await waitFor(() => expect(at()).toBe(`/settings/proxy?talk=${BILLING}&seq=7`));

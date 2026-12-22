@@ -116,7 +116,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();
-      const { text } = await k.past(src.rec.talk, taken);
+      const { text } = await k.past(src.rec.talk, { cwd: spec.cwd === undefined ? src.rec.cwd : k.folder(spec.cwd), ...(taken !== undefined ? { upto: taken } : {}) });
       const other = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
         opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
@@ -156,11 +156,11 @@ export function coreModule(k: Kernel): CoreModule {
     const { window } = await k.checkSpec(patch, s, dropped);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
     // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
-    // Перевод ждёт конца хода: до него документ прежний — вызовы идущего хода идут прежнему провайдеру. Ожидание — отложенная операция
+    // Перевод ждёт конца хода и фоновых работ, как перезапуск: до него документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
     const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
-    if (moving && midTurn(s)) {
+    if (moving && !s.free) {
       s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
@@ -168,7 +168,7 @@ export function coreModule(k: Kernel): CoreModule {
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
     // историю запрос берёт вне очереди сессии; разговор больше окна новой модели — отказ до всякой записи: окно назвала проверка документа
-    const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
+    const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk, { cwd })) } : undefined;
     /** номер вложения с историей: перевод не состоялся — оно снимается */
     const history = randomUUID();
     if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
@@ -404,6 +404,12 @@ export function coreModule(k: Kernel): CoreModule {
     title: text,
     parent: () => {},
     project,
+  };
+
+  /** Режим — из тех, что держит харнес сессии: молча он стал бы другим режимом. Смена провайдера меняет и харнес. */
+  self.doc = (spec, keys) => {
+    const can = keys.includes("mode") || keys.includes("key") ? k.engine(spec).able.modes[spec.mode ?? "all"] : true;
+    if (can !== true) throw new Refusal("not_supported", can);
   };
 
   /** Проект не назван — дочь встаёт в проект сессии, которая её открыла. */

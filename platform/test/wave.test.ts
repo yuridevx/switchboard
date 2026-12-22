@@ -237,7 +237,7 @@ describe("картина для модели: фильтры", () => {
   it("fleet.list отбирает сессии по проекту и по состоянию", async () => {
     const t = await trio();
     const hl = await host(t.fleet, "laptop", t.laptop);
-    hl.send({ type: "machine.hello", build: 1, sessions: [{ ...row("site@laptop"), state: "busy", spec: { name: "site", cwd: "~/p", project: "site" } }, { ...row("docs@laptop"), state: "idle" }] });
+    hl.send({ type: "machine.hello", build: 1, sessions: [{ ...row("site@laptop"), state: "busy", spec: { name: "site", cwd: "~/p", project: "site" } }, { ...row("docs@laptop"), state: "idle", later: ["build", "sdk"] }] });
     const py = await page(t.fleet, t.yuri);
     await py.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("docs@laptop"));
     const list = async (f: Record<string, unknown>) => ((await ask(t.fleet, t.yuri, { type: "fleet.list", ...f })).result as { sessions: SessionRow[] }).sessions.map((s) => s.callsign);
@@ -245,6 +245,8 @@ describe("картина для модели: фильтры", () => {
     expect(await list({ state: "busy" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site", state: "idle" })).toEqual([]);
+    // чьё: дизайн «непрерываемый флот», секция «Обновление флота процесс не трогает»: что ждёт нового процесса, читает и картина флота
+    expect((await ask(t.fleet, t.yuri, { type: "fleet.list" })).result).toMatchObject({ sessions: expect.arrayContaining([expect.objectContaining({ callsign: "docs@laptop", later: ["build", "sdk"] })]) });
     // состояние — перечень: опечатка — отказ словом, а не пустой список
     expect(await ask(t.fleet, t.yuri, { type: "fleet.list", state: "bussy" })).toMatchObject({ ok: false, error: "bad_input" });
   });

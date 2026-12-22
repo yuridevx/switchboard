@@ -18,6 +18,10 @@ export const useLink = create<LinkMeta>(() => ({ state: "connecting", seen: 0 })
 
 let link: Link | null = null;
 
+const stale = () => useFleet.setState({ stale: true });
+// куска прежней сборки на адресе уже нет. Без связи кусок не грузится и у нынешней сборки: тогда говорит полоса связи
+window.addEventListener("vite:preloadError", () => useFleet.getState().link === "open" && stale());
+
 /** Открыть соединение заново: при входе и по кнопке «Сейчас». */
 export function openPage(): void {
   link?.close();
@@ -31,6 +35,7 @@ export function openPage(): void {
     },
     onState: (state, why) => {
       useFleet.getState().setLink(state);
+      if (why === "proto") stale();
       useLink.setState({ state, why, ...(state === "open" ? { retryAt: undefined } : {}) });
     },
     onPause: (ms) => useLink.setState({ retryAt: Date.now() + ms }),

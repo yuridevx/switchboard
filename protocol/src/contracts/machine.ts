@@ -87,7 +87,7 @@ export const pointsSave = request("points.save", {
 
 export const shellRun = request("shell.run", {
   owner: "keeper", target: "keeper",
-  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out.", example: {"to":"@server","script":"df -h","wait":30},
+  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out — всё, что напечатано, по порядку; нужен чистый вывод — уведи ошибки сама: 2>файл.", example: {"to":"@server","script":"df -h","wait":30},
   input: z.object({ to: MachineAddr, ...ShellRunIn.shape }),
   output: Run,
 });
@@ -141,10 +141,6 @@ export const HostMetrics = z.object({
   resumes: z.number(),
 });
 export type HostMetrics = z.infer<typeof HostMetrics>;
-export const machineMetrics = request("machine.metrics", {
-  owner: "host-machine", target: "machine", tool: "Числа Host машины за последнюю минуту: сессии по состояниям, очередь ввода, время ответа провайдера, сбои процессов.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine, output: HostMetrics,
-});
 
 /* ===== Keeper ===== */
 

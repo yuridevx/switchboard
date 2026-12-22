@@ -16,7 +16,7 @@ await check(async (t: any) => {
       const info = await t.must("shell.info", { to: "@" + m });
       // оболочка — та, что у машины по умолчанию; запуск дольше ответа обвязка дожидается: исход не зависит от скорости машины
       const r = await t.shell(m, { script: "echo sb2-" + tag });
-      if (r.state !== "done" || !(r.out ?? r.stdout ?? "").includes("sb2-" + tag)) throw new Failed(`состояние ${r.state}, вывод: ${(r.out ?? "").slice(0, 80)}`);
+      if (r.state !== "done" || !(r.out ?? "").includes("sb2-" + tag)) throw new Failed(`состояние ${r.state}, вывод: ${(r.out ?? "").slice(0, 80)}`);
       return `${info.os}, вывод получен`;
     });
   }
@@ -70,11 +70,11 @@ await check(async (t: any) => {
   });
 
   /* Числа Host в наблюдении */
-  await stepOne("числа Host: машина отвечает на запрос, служба наблюдения несёт её последнее окно", async () => {
-    const now = await t.must("machine.metrics", { to: "@" + machine });
-    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время
-    const mine = await t.wait("окно машины в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string }) => x.machine === machine));
-    return `сессий ${(Object.values(now.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${now.queue}; в сводке — окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
+  await stepOne("числа Host: служба наблюдения несёт последнее окно машины", async () => {
+    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время. Окно Host называет его сборку:
+    // первое число за машину шлёт и сама коробка — без сборки, и работу Host оно не доказывает
+    const mine = await t.wait("окно Host в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string; build?: number }) => x.machine === machine && x.build));
+    return `сессий ${(Object.values(mine.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, сборка ${mine.build}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
   });
 
   /* Кусочки: правка пришла с другой машины — работающая сессия перечитывает скилы */
