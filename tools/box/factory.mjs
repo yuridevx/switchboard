@@ -7,7 +7,7 @@ import { say, tool, turn } from "../fleet/turn.mjs";
 /** Проект коробки, у которого применяется определение, его пост-сторож и пост с проверкой «сдал». */
 export const PROJECT = "box", POST = "watch", STRICT = "strict";
 /** Правила входа: QUIET — проверка возвращает 0; FOUND — проверка возвращает 1 и печатает FOUND_OUT. Срок обоих — RULE_EVERY_S секунд. */
-export const QUIET = "quiet", FOUND = "found", FOUND_OUT = "lost=4", RULE_EVERY_S = 10;
+export const QUIET = "quiet", FOUND = "found", FOUND_OUT = "lost=4", RULE_EVERY_S = 5;
 /** Правило с адресом для событий снаружи: сторож сдаёт его тикет заметкой DOOR_NOTE. */
 export const DOOR = "door", DOOR_NOTE = "событие разобрано";
 /** Правило без входа — то, которым машина сообщает «ответила не та модель»: сторож зовёт человека, тикет остаётся открытым. */
