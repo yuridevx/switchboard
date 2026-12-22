@@ -1,7 +1,7 @@
 // Живая проверка «новый компьютер под прежним именем»: node tools/fleet/live-again.mjs [флот] [устройство]
 // Проверка ставит в коробке свою машину, ведёт на ней сессию и убивает компьютер — служба, Host, процессы сессий и папка флота разом, посреди
 // хода или между ходами, — а потом ставит новый под тем же именем: приглашение again. Сессия обязана вернуться сама: тот же постоянный номер,
-// в разговоре нет двух записей с одним местом, и модель знает всё, что приняла история. Харнес — ключом (SB2_KEY), убийств — SB2_KILLS (1).
+// места разговора не заняты дважды, и модель знает всё, что приняла история. Харнес — ключом (SB2_KEY), убийств — SB2_KILLS (1).
 // Идёт только на флоте в коробке: компьютер, который убивают, — папка на этом.
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -66,9 +66,8 @@ await check(async (t) => {
   });
 
   const words = [];
-  let lost = 0, twins = 0;
-  /** Записи разговора в истории флота. */
-  const history = async () => (await t.must("session.history", { talk, limit: 200 })).records;
+  const lost = [];
+  let twins = 0;
   await t.step(`компьютер погиб ${KILLS} раз — сессия вернулась сама: потерянных записей 0, двойников 0`, async () => {
     const seen = { [WHERE[0]]: 0, [WHERE[1]]: 0, [WHERE[2]]: 0 };
     let slow = 0;
@@ -76,13 +75,13 @@ await check(async (t) => {
       const where = WHERE[KILLS === 1 ? 1 : n % WHERE.length], word = "kept-" + randomBytes(3).toString("hex");
       const { end } = await s.turn(turn(say(word)));
       if (where === "после снимка") await t.must("points.save", { to: s.callsign });
-      if (where === "посреди хода") {
-        await s.hold();
-      } else await s.history(end.seq);
+      if (where === "посреди хода") await s.hold();
+      else await s.history(end.seq);
       kill();
       fs.rmSync(s.cwd, { recursive: true, force: true });
-      const had = await history();
-      if (JSON.stringify(had).includes(word)) words.push(word);
+      const had = (await t.must("session.history", { talk, limit: 200 })).records;
+      // чего нет ни в истории, ни в снимке, погибло вместе с компьютером: такое слово не в счёт
+      if (where === "после снимка" || JSON.stringify(had).includes(word)) words.push(word);
       const at = Date.now();
       await install(true);
       await online();
@@ -93,14 +92,14 @@ await check(async (t) => {
       if (rows.length !== 1 || rows[0].callsign !== s.callsign) throw new Failed(`сессия с номером ${serial}: ${rows.map((r) => r.callsign).join(", ") || "нет"}`);
       const ask = words.slice(-3), reply = await s.turn(turn(say(ask.map((w) => `{в контексте ${w}}`).join(" | "))));
       const gone = ask.filter((w) => !reply.has(w));
-      if (gone.length) console.log(`  убийство ${n + 1}, ${where}: модель не знает ${gone.join(", ")}`);
-      lost += gone.length;
-      // двойник — второе место с тем же номером и то же сообщение, принятое дважды
-      const { records } = await s.history(reply.end.seq), seqs = records.map((r) => r.seq), ids = records.filter((r) => r.kind === "in" && r.id).map((r) => r.id);
-      twins += seqs.length - new Set(seqs).size + ids.length - new Set(ids).size;
+      for (const w of gone) lost.push(`${w} — убийство ${n + 1}, ${where}`);
+      // двойник — сообщение, принятое дважды, и место, занятое второй раз: история держит на месте одну запись, и новая стёрла бы прежнюю
+      const { records } = await s.history(reply.end.seq), ids = records.filter((r) => r.kind === "in" && r.id).map((r) => r.id);
+      const now = new Map(records.map((r) => [r.seq, JSON.stringify(r)]));
+      twins += ids.length - new Set(ids).size + had.filter((r) => now.has(r.seq) && now.get(r.seq) !== JSON.stringify(r)).length;
       seen[where]++;
     }
-    if (lost || twins) throw new Failed(`потерянных записей ${lost}, двойников ${twins} из ${KILLS} убийств`);
+    if (lost.length || twins) throw new Failed(`убийств ${KILLS}: потерянных записей ${lost.length}, двойников ${twins}${lost.length ? ` · модель не знает: ${lost.join("; ")}` : ""}`);
     return `${Object.entries(seen).filter(([, n]) => n).map(([w, n]) => `${w} — ${n}`).join(", ")}; самое долгое возвращение ${(slow / 1000).toFixed(1)} с`;
   });
 }, { budgetMs: Math.max(210_000, KILLS * 60_000) });

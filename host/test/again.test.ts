@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SessionRow, TalkRecord } from "@sb/protocol";
+import { VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -82,7 +82,7 @@ const shipped = async (c: Cloud, st: Stand, what: string) => {
 const snapshot = async (c: Cloud, st: Stand, cs = CS) => {
   await st.clock.due(SAVE_MS);
   const { serial, seq } = st.kernel.sessions.get(cs)!.rec;
-  await until(() => c.saved.some((p) => p.serial === serial && p.seq === seq && p.files.length > 1), `снимок ${cs}`);
+  await until(() => c.saved.some((p) => p.serial === serial && (p.seq ?? 0) === seq && p.files.length > 1), `снимок ${cs}`);
 };
 
 describe("новый компьютер под прежним именем", () => {
@@ -120,13 +120,36 @@ describe("новый компьютер под прежним именем", () 
     expect(heard(now).split("второе из очереди")).toHaveLength(2);
     expect(heard(now).split(NOTICE)).toHaveLength(2);
     // взятое до смерти приходит только пересказом — внутри вида, вместе с ответом после снимка; своим сообщением — нет
-    expect(heard(now)).toContain("сделано после снимка");
+    expect(heard(now)).toContain(VIEW_LAG);
+    expect(heard(now)).toContain("[ты] сделано после снимка");
     expect(now.proc(CS).inputs.map((i) => i.uuid)).not.toContain(first);
     await now.turn(CS, [answer("a3", "слово было гранат")]);
     await shipped(c, now, "слово было гранат");
     const seqs = c.told.filter((r) => r.talk === talk).map((r) => r.seq);
     expect(new Set(seqs).size).toBe(seqs.length);
     expect(Math.min(...c.told.slice(c.told.findIndex((r) => r.kind === "mark" && r.what === "open")).map((r) => r.seq))).toBe(last + 1);
+  });
+
+  // чьё: эталон 3 «Машин и мест»; находка живой проверки 22 дек. — первая точка снята до первого слова, номера разговора в ней не было
+  it("снимок застал сессию до первого слова: сказанное после него идёт в тот же разговор и доходит до модели", async () => {
+    const c = await cloud(), was = await c.computer();
+    const { s } = await was.open("site");
+    await until(() => c.saved.some((p) => p.serial === s.rec.serial), "снимок при открытии");
+    await send(was, "запомни слово ГРАНАТ");
+    await was.settle(CS);
+    await was.turn(CS, [answer("a1", "запомнил ГРАНАТ")]);
+    await shipped(c, was, "запомнил ГРАНАТ");
+    const { talk, seq } = s.rec;
+    expect(c.saved.every((p) => p.seq === undefined)).toBe(true);
+    await c.dead(was);
+
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    expect(now.kernel.sessions.get(CS)!.rec.talk).toBe(talk);
+    expect(now.kernel.sessions.get(CS)!.rec.seq).toBeGreaterThan(seq!);
+    await send(now, "какое слово?");
+    await until(() => heard(now).includes("какое слово?"), "сообщение дошло");
+    expect(heard(now)).toContain("запомнил ГРАНАТ");
   });
 
   // чьё: договор «Машины и места», раздел 2 — «был открыт ход — уведомление начинает следующий ход само»

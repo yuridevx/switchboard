@@ -907,10 +907,11 @@ export class Kernel {
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
     const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
-      // разговор флота у новой сессии и у копии свой — он заводится первой записью
       // прошлое вёл другой харнес либо в памяти его нет: запуск даст вид с начала — разговор называет отметка «открыт»
       ...(o.opened?.way === "history" ? { view: { after: 0 } } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
+    // разговор флота у новой сессии и у копии свой
+    s.talkId();
     // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — его называет источник
     const pastTalk = o.opened && o.opened.way !== "history" ? o.opened.from : undefined;
     const pastUpto = o.opened?.at?.() ?? o.opened?.upto;

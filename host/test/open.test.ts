@@ -311,6 +311,26 @@ describe("открытие из точки архива", () => {
     expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
   });
 
+  // чьё: тикет pmx6r0757-w713 — память сессии короче разговора: новая модель ещё не взяла того, что было без неё
+  it("перенос сразу после смены модели: записи, которых модель не взяла, приходят ей на новой машине с первым сообщением", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text: `${JSON.stringify(user("u1", "привет"))}\n`, rec: { view: { after: 3 } } });
+    for (const type of ["points.save", "session.remove"]) st.link.answers[type] = (f) => ok(f.id!, type === "points.save" ? { point: "p9" } : {});
+    const said = [{ kind: "in", id: "g1", from: PULT, text: "слово БЕРЁЗА" }, { kind: "out", harness: "codex", model: "gpt-6-astra", parts: [{ t: "text", text: "записала" }] }, { kind: "end", stop: "done" }];
+    Object.assign(st.services.handlers, {
+      "points.get": () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 7 }, files }),
+      "session.history": (f: any) => ({ talk: f.talk, records: said.map((r, i) => ({ ...r, talk: "t-old", seq: 5 + i, at: 1, session: "docs@server" })), cut: false }),
+    });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: true });
+    await st.request("message", { to: "docs@laptop", text: "Назови слово" }, PULT);
+    await until(() => JSON.stringify(st!.proc("docs@laptop")?.inputs ?? []).includes("Назови слово"), "сообщение дошло");
+    const heard = JSON.stringify(st.proc("docs@laptop").inputs);
+    expect(heard).toContain("слово БЕРЁЗА");
+    expect(heard).toContain("[другая модель] записала");
+    expect(st.sdk.last("docs@laptop")!.options).toMatchObject({ resume: "sid-x" });
+  });
+
   // слово пользователя 2 дек. — «Claude → Claude, Gemini → Gemini — нейтив формат»; дизайн «Gemini во флоте: один разговор, любые харнесы», эталон 8
   it("эталон 8 · перенос с другой машины: память харнеса на месте до запуска, процесс возобновляет тот же разговор харнеса, разговор флота прежний и продолжается со следующего места; прежней — session.remove", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", store = await blobs();

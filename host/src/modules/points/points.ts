@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
 import { envelope } from "../chat/contract.ts";
 import { waitOr } from "../../core/clock.ts";
-import type { Ctx, HostApi, Landing, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
 
@@ -353,8 +353,8 @@ export function make(): Module {
     if (here && here.state !== "stopped" && here.state !== "failed") throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     // своей памяти копия не берёт, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
     // до места точки даст запуск — из разговора, который называет отметка «открыт». Откат на месте ведёт тот же харнес — та же сессия
-    const foreign = !here && other(got, given), { view } = ((await rowsOf(got))?.session ?? {}) as { view?: { msg?: string } };
-    const bare = !here && (foreign || (!!view && view.msg === undefined) || !got.files.some(isMemory));
+    const foreign = !here && other(got, given), rows = await rowsOf(got);
+    const bare = !here && (foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory));
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути

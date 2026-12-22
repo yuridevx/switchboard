@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, fleetTool, GIST, holdSent, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
-import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
+import { type InputOpts, type Module, type SessionApi, type Store, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
@@ -263,7 +263,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -727,7 +727,7 @@ export class Session {
       if (has === undefined) k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — запуск ${kind}, как просили` });
       if (has === false) start = rec.fork ? "fork" : "spawn";
     }
-    const pending = rec.view?.msg === undefined ? rec.view : undefined;
+    const pending = unseen(rec) ? rec.view : undefined;
     const after = start === "spawn" ? 0 : start === "resume" ? pending?.after : undefined;
     if (after === undefined) return { start };
     const { records, stale } = rec.talk && (rec.seq ?? 0) > after ? await k.past(rec.talk, { after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) }) : { records: [], stale: false };
@@ -751,7 +751,7 @@ export class Session {
    *  токенов. */
   private show(past: TalkRecord[], room?: number): void {
     const { rec } = this;
-    const v = transcript(past, room, (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0);
+    const v = transcript(past, room, (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
     else rec.view = undefined;
     if (rec.open && !v.gist && v.of) rec.open = { ...rec.open, carried: { records: v.records, of: v.of } };
@@ -1235,7 +1235,7 @@ export class Session {
    *  а не копией снова. */
   private turnTo(id: string): void {
     const { rec } = this;
-    const seq = rec.view && rec.view.msg === undefined ? rec.view.after : (rec.seq ?? 0);
+    const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
     rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq }];
     rec.sessionId = id;
     rec.fork = rec.upto = rec.replaced = undefined;
@@ -1542,8 +1542,9 @@ export class Session {
     this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: this.harness, way: "own", by, text });
   }
 
-  /** Разговор флота, который сессия ведёт: номер выдаётся с первой записью. */
-  private talkId(): string {
+  /** Разговор флота, который сессия ведёт. Номер выдаётся при открытии, раньше первой точки архива: точка без него подняла бы сессию в другом
+   *  разговоре. У сессии прежней сборки, которая ещё ничего не сказала, — с первой записью. */
+  talkId(): string {
     if (!this.rec.talk) {
       this.rec.talk = `t-${randomUUID()}`;
       this.rec.seq = 0;

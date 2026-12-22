@@ -78,7 +78,7 @@ export interface SessionApi {
   /** memory — разговор харнеса, который сессия ведёт с этого запуска: его память уже на месте; не назван — прежний */
   start(memory?: string): Promise<void>;
   /** строки сессии в базе Host — из них она встаёт на другой машине: запись, разделы по хозяевам, принятый ввод по порядку */
-  rows(): { session: unknown; section: Record<string, unknown>; input: unknown[] };
+  rows(): { session: { view?: { msg?: string } }; section: Record<string, unknown>; input: unknown[] };
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -105,6 +105,9 @@ export interface SessionApi {
 /** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом
  *  или возвратом к точке. Посреди процесса о том же говорят отметки разговора compact и clear. */
 export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || !gave.includes(s.info.sessionId);
+
+/** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. row — запись сессии. */
+export const unseen = (row: { view?: { msg?: string } }): boolean => !!row.view && row.view.msg === undefined;
 
 export type Ctx = {
   /** отправитель: устройство человека, сессия или машина */

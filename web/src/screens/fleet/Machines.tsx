@@ -29,7 +29,7 @@ export function installCommand(os: MachineOs, base: string, inviteText: string, 
     : `${get}chmod +x ${file} && echo '${inviteText}' | ./${file} install --base ${base}`;
 }
 
-/** Приглашение машины с командой установки. again — машина уже во флоте, а компьютера больше нет: новый встаёт под её именем, того же вида. */
+/** Приглашение машины с командой установки. again — машина уже во флоте, а компьютера больше нет: новый встаёт под её именем, того же вида: спрашивать о них нечего. */
 export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: () => void }) {
   const [name, setName] = useState(again?.name ?? "");
   const [made, setMade] = useState("");
@@ -42,10 +42,10 @@ export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: ()
   const where = os === "windows" ? " в PowerShell от администратора" : os === "darwin" ? " в Терминале" : "";
   return (
     <Stack gap="sm">
-      <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made || !!again} autoFocus={!again} />
+      {!again && <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made} autoFocus />}
       {/* вид несёт приглашение: после выдачи он не меняется. Host под macOS не собирается — macOS бывает только машиной для скриптов */}
-      <SegmentedControl value={kind} disabled={!!made || !!again} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
-        data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />
+      {!again && <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
+        data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />}
       <SegmentedControl value={os} onChange={(v) => setOs(v)}
         data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
       {!made ? (
