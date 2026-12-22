@@ -48,7 +48,7 @@ test("прод: идут только строки со словом «прод�
 test("у каждой строки поле «где идёт» — из известных слов; дорожка — одна из четырёх; названия не повторяются", () => {
   for (const r of list) {
     assert.ok(words(r).length > 0 && words(r).every((w) => PLACES.includes(w)), `${r[0]}: «${r[4]}»`);
-    assert.ok([QUIET, HEAVY, NOISY, ALONE].includes(r[5]), `${r[0]}: дорожка ${r[5]}`);
+    for (const lane of typeof r[5] === "string" ? [r[5]] : words(r).map((w) => r[5][w === HAND ? FLEET : w])) assert.ok([QUIET, HEAVY, NOISY, ALONE].includes(lane), `${r[0]}: дорожка ${lane}`);
   }
   assert.equal(new Set(names(list)).size, list.length);
 });
@@ -61,6 +61,13 @@ test("тихая строка не называет вторую машину", 
 // чьё: решение ведущей 4 дек. — в волне тихих сессия agy начинала ход без инструментов флота и индекса документов: 2 красных из 46 запусков main
 test("«движок agy: точки хода» идёт по одной, до волны тихих", () => {
   assert.equal(list.find((r) => r[0] === "движок agy: точки хода")[5], ALONE);
+});
+
+// чьё: решение хозяйки проверок 22 дек. — по одной они идут из-за тесноты коробки Windows; на флоте держали шесть минут пути списка
+test("действия над разговором: в коробке по одной, на флоте — рядом с другими тяжёлыми", () => {
+  const lanes = (place) => select(list, { place, all: true }).filter((r) => r[0].endsWith("действия над разговором")).map((r) => r[5]);
+  assert.deepEqual(lanes(BOX), [ALONE, ALONE, ALONE]);
+  assert.deepEqual(lanes(FLEET), [HEAVY, HEAVY, HEAVY]);
 });
 
 // чьё: код — работа CI делит список между коробками (SB2_SHARD)
