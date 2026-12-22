@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ok, Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
@@ -89,12 +90,12 @@ const taken = async (h: Harness, n: number) => {
   h.took?.();
   await until(() => s().state === "busy", "ход идёт");
 };
-const rest = async (term: string, text: string) => st!.request("session.rest", { to: CS, in: term, text }, CS);
+const rest = async (term: string, text: string, when?: unknown) => st!.request("session.rest", { to: CS, in: term, text, ...(when ? { when } : {}) }, CS);
 /** Сессия в режиме на 8 часов, первый ход идёт. */
-async function going(h = claude, till = 8 * HOUR): Promise<number> {
+async function going(h = claude, till = 8 * HOUR, spec: Record<string, unknown> = {}): Promise<number> {
   await fleet();
   const persist = now() + till;
-  await st!.open("site", { ...h.spec, persist }, PULT);
+  await st!.open("site", { ...h.spec, persist, ...spec }, PULT);
   await until(() => s().state === "idle", "сессия готова");
   await say(h, "удаляй дубликаты");
   return persist;
@@ -186,6 +187,91 @@ describe("непрерывный режим", () => {
     st!.clock.advance(1000);
     await taken(claude, 2);
     expect(claude.inputs()[1]).toContain("Отдых назван не был");
+  });
+
+  // эталоны 3, 4, 5 — чьё: слово владельца 22 дек., «отдыхает до часа или до условия с обязательным тайм лимитом или метрики»
+  const MERGED = { run: "merged 412", for: "30s", every: "5m", title: "запрос #412 слит" };
+  /** Keeper машины отвечает на команду условия по порядку. */
+  const keeper = (...runs: { code: number; out?: string }[]) => {
+    st!.link.answers["shell.run"] = (f) => ok(f.id!, { run: "r1", state: runs[0]!.code ? "failed" : "done", out: "", ...runs.shift()!, files: [] });
+  };
+  const asked = () => st!.link.of("shell.run");
+
+  it("3 · условие: «рано» дважды, потом «да» — один ввод в этот миг; час больше не будит", async () => {
+    await going();
+    keeper({ code: 75 }, { code: 75 }, { code: 0, out: "MERGED" });
+    expect((await rest("3h", "следующий кусок", MERGED)).ok).toBe(true);
+    await claude.answer("жду слияния");
+    expect(row().rest).toMatchObject({ until: now() + 3 * HOUR, when: "запрос #412 слит" });
+    for (const n of [1, 2]) {
+      expect(asked()).toHaveLength(n - 1);
+      await st!.clock.due(5 * MIN);
+      await until(() => asked().length === n, "команда спрошена");
+    }
+    expect(asked()[0]).toMatchObject({ to: "@laptop", script: "merged 412", timeout: 30, cwd: s().rec.cwd });
+    await st!.clock.due(5 * MIN);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» выполнено, вывод: MERGED");
+    expect(claude.inputs()[1]).toContain("Проверить: следующий кусок");
+    await claude.answer("взяла");
+    await quiet(claude, 59 * MIN);
+    expect(asked()).toHaveLength(3);
+  });
+
+  it("4 · проверка сломалась — ввод с её выводом; проверка, чей ответ пришёл после начала хода, никого не будит", async () => {
+    await going();
+    keeper({ code: 2, out: "gh: not found" });
+    await rest("3h", "а", MERGED);
+    await claude.answer("жду");
+    await st!.clock.due(5 * MIN);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» сломано");
+    expect(claude.inputs()[1]).toContain("gh: not found");
+    delete st!.link.answers["shell.run"];
+    await rest("3h", "б", MERGED);
+    await claude.answer("жду");
+    await st!.clock.due(5 * MIN);
+    const late = await until(() => asked()[1], "команда спрошена");
+    await say(claude, "как дела?");
+    st!.link.deliver(ok(late.id!, { run: "r2", state: "done", code: 0, out: "", files: [] }) as never);
+    await rest("3h", "в");
+    await claude.answer("хорошо");
+    await quiet(claude, 2 * HOUR);
+  });
+
+  it("5 · число проекта перешло цель — один ввод по кадру книги; кадр без перехода и кадр чужого проекта — тихо; числа нет — отказ словом", async () => {
+    let out = false;
+    const book = () => ({ now: now(), connections: [], numbers: [{ name: "errors", title: "Ошибок в час", owner: "dev", goal: "≤ 0", every: "5m", value: out ? 3 : 0, at: now(), ...(out ? { out } : {}) }] });
+    await fleet();
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st!.services.handlers["book.get"] = (f) => { if (f.project !== "site") throw new Refusal("no_workshop", "мастерской нет"); return book(); };
+    await st!.open("site", { ...claude.spec, persist: now() + 8 * HOUR, project: "site" }, PULT);
+    await say(claude, "следи");
+    expect(await rest("3h", "а", { number: "deaths" })).toMatchObject({ ok: false, error: "no_number" });
+    expect((await rest("3h", "откат", { number: "errors" })).ok).toBe(true);
+    await claude.answer("слежу");
+    expect(row().rest).toMatchObject({ when: "число «Ошибок в час» ушло от цели" });
+    const read = () => st!.services.of("book.get").length;
+    const frame = async (what: string, reads: number) => {
+      const n = read();
+      st!.link.deliver({ type: "changed", from: ".book", what });
+      await until(() => read() === n + reads, "книга спрошена");
+      await quiet(claude, 0);
+    };
+    await frame("book/site", 1);
+    await frame("book/other", 0);
+    out = true;
+    st!.link.deliver({ type: "changed", from: ".book", what: "book/site" });
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("число «Ошибок в час» ушло от цели: 3 при цели ≤ 0");
+    // назад в цель — тоже переход; кадр потерян в обрыве связи — книга читается, когда связь принята заново
+    await rest("3h", "б", { number: "errors" });
+    await claude.answer("чиню");
+    out = false;
+    st!.link.drop();
+    st!.link.open();
+    await taken(claude, 3);
+    expect(claude.inputs()[2]).toContain("число «Ошибок в час» вернулось в цель: 0 при цели ≤ 0");
   });
 
   // чьё: слово владельца — «остановили — стоит до вашего слова»
