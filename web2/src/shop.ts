@@ -3,6 +3,7 @@ import { bookGet, boardGet, type BookNumber, HUMAN, numberLink, type OutputOf, p
 import { useMemo } from "react";
 import { useRead } from "./api.ts";
 import type { Room } from "./fleet.ts";
+import { day } from "./ui.tsx";
 
 export type Ticket = WsRow & { boardTitle: string };
 /** Чего ждут: слова и тикет, если ждут тикета. */
@@ -33,7 +34,7 @@ export function jamsOf(tickets: Map<string, Ticket>, word: (key: string) => stri
 type Def = OutputOf<typeof workshopGet>;
 export type Shop = {
   boards: WsBoard[]; tickets: Map<string, Ticket>; numbers: BookNumber[]; def?: Def["def"]; paused: boolean; error?: string;
-  word(key: string): string; pace(t: WsRow): WsPace;
+  word(key: string): string; /** чего ждёт тикет: первая ссылка, а без неё — срок */ wait(t: WsRow): string; pace(t: WsRow): WsPace;
 };
 
 export function useShop(room: Room): Shop {
@@ -46,9 +47,10 @@ export function useShop(room: Room): Shop {
     const word = (key: string): string => {
       const pr = prOf(key);
       return tickets.get(key)?.title ?? (pr ? `запрос ${pr.split("#")[1]}` : key.startsWith("number:") ? `число: ${numbers.find((n) => numberLink(n.name) === key)?.title ?? key.slice(7)}`
-        : key.startsWith("check:") ? def?.def.checks[key.slice(6)]?.title ?? "проверка" : key.startsWith("wait:") ? key.slice(5).replaceAll("-", " ") : key);
+        : key.startsWith("check:") ? def?.def.checks[key.slice(6)]?.title ?? "проверка" : key);
     };
-    return { boards, tickets, numbers, def: def?.def, paused: !!def?.paused, error: got.error, word, pace: (t) => paceOf(t, (c) => busy.has(c)) };
+    const wait = (t: WsRow) => (t.waits?.length ? word(t.waits[0]) : t.term ? `до ${day(t.term.at)}: ${t.term.or}` : "");
+    return { boards, tickets, numbers, def: def?.def, paused: !!def?.paused, error: got.error, word, wait, pace: (t) => paceOf(t, (c) => busy.has(c)) };
   }, [got.data, got.error, book, def, room]);
 }
 
