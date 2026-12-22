@@ -734,7 +734,7 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
     if ("why" in r) throw no(`проверка «${c.title}» не запущена: ${r.why}`);
     const { got, word, out } = r;
     if (word !== "pass")
-      throw no(`проверка «${c.title}» ответила «нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
+      throw no(`проверка «${c.title}» ответила ${word === "early" ? "«рано»" : `«нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}`}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
     passed.push(`проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`);
   }
   if (passed.length) return passed.join("; ");
