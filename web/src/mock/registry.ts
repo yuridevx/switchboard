@@ -5,7 +5,7 @@
 // каждого проекта, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
 // Части документа — закреплённые и предложенные — лежат здесь (Seed); свободная часть его версии для агента — текст:
 // у главных документов он написан (botFree, SB_FREE), у сотен — складывается по виду (freeOf).
-import { under, type Entity, type EntityState, type Held, type KindDef, type Part, type PlaceDef, type Ref, type TagDef } from "@sb/protocol";
+import { under, type EntityState, type Held, type KindDef, type MemoryDoc, type MemoryPart, type PlaceDef, type Ref, type TagDef } from "@sb/protocol";
 
 /** Виды устава обоих проектов, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
  *  когда закрепляемое не ложится ни в один документ. Платформа этих имён не знает: это слова устава. */
