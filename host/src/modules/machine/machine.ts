@@ -270,7 +270,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           const dirs = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
           // недавние — папки сессий этой машины
           const recent = [...new Set(host.sessions().map((s) => tildePath(s.info.cwd, home)))];
-          return { path, dirs, recent, git: existsSync(join(full, ".git")) };
+          return { path, dirs, recent };
         } catch (e) {
           const { code } = e as NodeJS.ErrnoException;
           if (!code || !WORDS[code]) throw e;
