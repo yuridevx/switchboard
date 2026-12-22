@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны экрана «Документы»: он читает память проекта — записи папки в git — у службы памяти; слово человека, текст, журнал и поиск
 // идут туда же. Мок флота: проект Switchboard; у проекта «Сайт» папки в git нет.
-import { projectBook, projectGrep, projectLog, projectSay, projectText } from "@sb/protocol";
+import { peopleList, projectBook, projectGrep, projectLog, projectSay, projectText, workDictionary } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -97,6 +97,19 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
     expect(called(spy, projectBook)).toEqual([]);
     expect(called(spy, projectLog)).toEqual([]);
+  });
+
+  // чьё: приёмка хозяйки доски «Уборка», 22 дек. — пока список проектов не пришёл, о папке памяти говорить рано
+  it("список проектов ещё идёт — строки «нет папки памяти» нет; пришёл — она на экране", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === peopleList) await held; return real(def as never, input as never); }) as never);
+    app("/docs/site/at");
+    await waitFor(() => expect(reads.getQueryState([workDictionary.name, { project: "site" }])?.status).toBe("success"));
+    expect(document.body.textContent).not.toContain("нет папки памяти");
+    await act(async () => release());
+    await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
   });
 
   // чьё: закреплённая секция «слово по ссылке на сообщение»: «в журнале остаются слова дословно и разговор, в котором человек их сказал»

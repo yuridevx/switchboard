@@ -4,15 +4,14 @@
 // (замок: меняет только слово человека, держит проверка), предложена (жёлтая, ждёт слова) или свободна (агент меняет сам).
 // Закреплённое и есть источник: у части видно, чьим словом и в каком разговоре она закреплена. Документ можно закрепить целиком —
 // тогда агент его только уточняет. Документ без закреплённого свободен: такой срез — одноразовый.
-// У документа три вида: страница; версия для агента — текст, который складывает служба; связи и журнал — что его страница
-// показывает и где показаны его части, схема вида, версии и что с ним делали. Оглавление места для агента складывается само —
-// из имён и описаний документов. Экран — три колонки одной работы.
+// У документа три вида: страница; версия для агента — сам файл записи; связи и журнал — на что он ссылается, кто на него и что с ним
+// делали. Экран — три колонки одной работы.
 // Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах; документы, которых сотни, — в месте;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  isUp, PART_WORD, docList, docsSite, fixed, message, peopleList, projectSay, siteDb, siteGet, under, workDictionary,
+  isUp, PART_WORD, docsSite, fixed, message, peopleList, projectSay, siteDb, siteGet, under, workDictionary,
   type EntityState, type KindDef, type MemoryDoc, type MemoryPart, type SessionRow,
 } from "@sb/protocol";
 import { Menu } from "@mantine/core";
@@ -176,26 +175,26 @@ function PageHead({ up, title, lead, children }: { up: string[]; title: string; 
     </header>
   );
 }
-/** Шапка места: путь мест над именем — по нему идут вверх; справа — то, что ставит место. */
-function Head({ up, title, about, children }: { up: string[]; title: string; /** что это за место — строкой из реестра */ about?: string | null; children?: React.ReactNode }) {
+/** Шапка места: путь мест над именем — по нему идут вверх. */
+function Head({ up, title, about }: { up: string[]; title: string; /** что это за место — строкой из реестра */ about?: string | null }) {
   const t = useDocs();
   return (
     <header className="thead">
       {up.length > 0 && <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>}
-      <div className="thead-row"><h2>{title}</h2><span className="grow" />{children}</div>
+      <div className="thead-row"><h2>{title}</h2></div>
       {about && <p className="tdesc">{about}</p>}
     </header>
   );
 }
 
-/** Виды одного и того же: страница — для человека; версия для агента — текст; у документа ещё связи и журнал. */
+/** Виды документа: страница — для человека; версия для агента — текст; связи и журнал. */
 type View = "page" | "agent" | "info";
-function Views({ value, pick, info }: { value: View; pick: (v: View) => void; /** третий вид есть только у документа */ info?: boolean }) {
+function Views({ value, pick }: { value: View; pick: (v: View) => void }) {
   return (
     <span className="tforms" role="tablist" aria-label="Вид">
       <button type="button" role="tab" aria-selected={value === "page"} aria-label="Страница" title="Страница — для человека" onClick={() => pick("page")}><IconPhoto size={16} stroke={1.6} /></button>
-      <button type="button" role="tab" aria-selected={value === "agent"} aria-label="Версия для агента" title="Версия для агента — текст, который складывает служба" onClick={() => pick("agent")}><IconMarkdown size={16} stroke={1.6} /></button>
-      {info && <button type="button" role="tab" aria-selected={value === "info"} aria-label="Связи и журнал" title="Связи и журнал: что показывает, где показан, схема вида, версии, откуда что взялось" onClick={() => pick("info")}><IconHistory size={16} stroke={1.6} /></button>}
+      <button type="button" role="tab" aria-selected={value === "agent"} aria-label="Версия для агента" title="Версия для агента — текст, который читает сессия" onClick={() => pick("agent")}><IconMarkdown size={16} stroke={1.6} /></button>
+      <button type="button" role="tab" aria-selected={value === "info"} aria-label="Связи и журнал" title="Связи и журнал: что показывает, где показан, схема вида, версии, откуда что взялось" onClick={() => pick("info")}><IconHistory size={16} stroke={1.6} /></button>
     </span>
   );
 }
@@ -251,14 +250,11 @@ function DocCard({ v }: { v: MemoryDoc }) {
   );
 }
 
-/** Место: что закреплено в его документах, сами документы и то, что лежит внутри. Второй вид места — оглавление для агента:
- *  служба складывает его сама из имён и описаний документов. */
+/** Место: что закреплено в его документах, сами документы и то, что лежит внутри. */
 function Place({ at }: { at: string }) {
   const t = useDocs(), rank = useRank();
   const [kindPick, setKind] = useLocal("docs.kind", "");
   const [tag, setTag] = useState("");
-  const [view, setView] = useState<View>("page");
-  const index = useCall(docList, view === "agent" ? { project: t.project, place: at } : null);
   // документы, которых сотни: плиткой и списком, сначала те, что требуют внимания
   const things = useMemo(() => t.rows.filter((r) => t.many(r.kind)).sort((a, b) => byState(a, b) || a.title.localeCompare(b.title, "ru")), [t.rows, t.kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   const below = things.filter((e) => under(at, e.place));
@@ -278,8 +274,7 @@ function Place({ at }: { at: string }) {
   // закреплённое выше действует и здесь: по знаку на место — от ближнего к проекту, состояния плиткой
   const ups = [...up].reverse().map((place) => [place, t.said.filter((s) => s.place === place && !s.whole).sort(byPart)] as const).filter(([, held]) => held.length);
   const docOf = (s: MemoryPart) => t.rows.find((r) => r.id === s.doc);
-  const head = <Head up={up} title={t.titleOf(at)} about={t.places.find((g) => g.path === at)?.about}><Views value={view} pick={setView} /></Head>;
-  if (view === "agent") return <div className="tplace-agent" data-at={at || "~"}><div className="thub thub-head">{head}</div><AgentText id={`at:${at}`} md={index.data?.index} /></div>;
+  const head = <Head up={up} title={t.titleOf(at)} about={t.places.find((g) => g.path === at)?.about} />;
   return (
     <div className="scroll thub" data-at={at || "~"}>
       {head}
@@ -427,7 +422,7 @@ function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m: object
         )}
         {asks.length > 1 && <button type="button" className="tall" onClick={() => t.say(asks.map((s) => sayOf(s, "yes")))}>Да на все: {asks.length}</button>}
         <button type="button" className="twhole" aria-pressed={locked} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
-        <Views value={view} pick={setView} info />
+        <Views value={view} pick={setView} />
       </PageHead>
       {!url ? <div className="hole" hidden={view !== "page"} />
         : <iframe ref={frame} key={`${url} ${row.hash}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
@@ -591,7 +586,8 @@ export function Docs() {
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
-  if (!pick || !words) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит
+  if (!people.data || !pick || !words) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) ?? view : undefined;

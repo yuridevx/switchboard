@@ -1,12 +1,12 @@
 // Мок флота — записи памяти двух больших проектов (страницы — web/public/mock-site): их секции, связи и журнал, и рабочие сессии — те,
 // с кем человек говорит на экране «Документы»: какая из сессий проекта работает, выбирает он. Реестр, журнал, поиск и текст отдаёт
-// служба памяти — мок memory.ts, он берёт записи отсюда полкой (shelf); здесь же — оглавление места для агента (doc.list).
+// служба памяти — мок memory.ts, он берёт записи отсюда полкой (shelf).
 // Мок играет за рабочую сессию и за проверку: по словам человека сессия рисует срез (пока в нём ничего не закреплено, он
 // одноразовый), по комментариям к странице перерисовывает её — это новая версия — и вписывает предложения, по «закрепи: …»
 // рисует предложение на странице открытого документа или правил места. Сообщения сессии шлёт
 // только пульт: комментарии человека к секциям. Комментарии лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
-import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, fixed, type Entity, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
 import { BOT_DRAWN, BOT_KINDS, BOT_PICS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
@@ -48,15 +48,9 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     if (!s) throw new Refusal("no_site", `сайта ${String(name)} во флоте нет`);
     return s;
   };
-  const project = (name: unknown) => {
-    const s = sites[String(name)];
-    if (!s) throw new Refusal("no_project", `у проекта ${String(name)} документов нет`);
-    return s;
-  };
   // страница записи спрашивает у мока и рисунок секции: форма части реестра здесь ни при чём
   const plain = ({ then: _then, by: _by, at: _at, ...p }: Seed): Part => ({ ...p, title: p.title ?? p.text });
   const many = (s: Site, kind: string) => !!s.kinds.find((k) => k.name === kind)?.many;
-  const kindWord = (s: Site, kind: string) => s.kinds.find((k) => k.name === kind)?.one ?? kind;
   const titleOf = (s: Site, place: string, name: string) => (place ? s.places.find((p) => p.path === place)?.title ?? place : c.projects.find((p) => p.id === name)?.name ?? name);
   const docTitle = (s: Site, id: string) => s.rows.find((r) => r.id === id)?.title ?? id;
   const free = (s: Site, row: Entity) => s.said[row.id] ?? freeOf(row);
@@ -83,36 +77,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     ...s.refs.filter((r) => r.from === row.id && r.to).map((r) => `Связано: [${r.to}](${r.to})`),
     ...s.parts.filter((x) => x.doc === row.id && !x.whole).map((p) => `## ${fixed(p) ? "🔒" : "🟡"} ${p.title ?? p.text} {#${p.id}${p.held ? ` held=${p.held}` : ""}}${p.title ? `\n${p.text}` : ""}`),
   ].join("\n\n");
-  /** Оглавление места для агента — то, что сессия получает в память на старте работы. Служба складывает его сама из реестра:
-   *  что здесь действует (своё и сверху) — дословно; что ждёт слова; документы места — по строке, из имени и описания; места
-   *  внутри — со всем закреплённым в них, тоже дословно. Отбор — по виду документа из словаря проекта: вид, которого сотни (many), —
-   *  числом; одноразовый вид (once: срез, разбор) — строкой, только пока в документе есть закреплённое или предложение;
-   *  остальные — всегда. Что в оглавление не пошло, названо числом: найти его можно списком и поиском. */
-  const indexOf = (s: Site, name: string, at: string): string => {
-    const kindOf = (r: Entity) => s.kinds.find((k) => k.name === r.kind);
-    const bound = (r: Entity) => s.parts.some((p) => p.doc === r.id && (fixed(p) || p.state === "ask"));
-    const few = s.rows.filter((r) => r.place === at && !kindOf(r)?.many), listed = few.filter((r) => !kindOf(r)?.once || bound(r));
-    const act = s.parts.filter((p) => fixed(p) && !p.whole && under(p.place, at)), asks = s.parts.filter((p) => p.state === "ask" && p.place === at && !many(s, s.rows.find((r) => r.id === p.doc)?.kind ?? ""));
-    const here = s.places.find((p) => p.path === at);
-    const marks = (r: Entity) => { const mine = s.parts.filter((p) => p.doc === r.id); return `${mine.some(fixed) ? " 🔒" : ""}${mine.some((p) => p.state === "ask") ? " 🟡" : ""}`; };
-    const mass = s.kinds.filter((k) => k.many).flatMap((k) => { const mine = s.rows.filter((r) => r.kind === k.name && under(at, r.place)), off = mine.filter((r) => r.state === "bad").length; return mine.length ? [`- ${k.title}: ${mine.length}${off ? `, ${k.states?.bad ?? "не в порядке"} — ${off}` : ""}${k.about ? ` — ${k.about.charAt(0).toLowerCase()}${k.about.slice(1)}` : ""}`] : []; });
-    const said = (p: Seed) => `🔒 ${p.text} — ${PART_WORD[p.state]}; документ «${docTitle(s, p.doc)}» (page/${p.doc})`;
-    // места внутри: прямые — всегда, глубже — те, где есть закреплённое; под местом — закреплённое в нём, дословно
-    const inside = (parent: string, level: number): string[] => s.places.filter((g) => g.path.startsWith(parent ? `${parent}/` : "") && !g.path.slice(parent ? parent.length + 1 : 0).includes("/")).flatMap((g) => {
-      const own = s.parts.filter((p) => fixed(p) && !p.whole && p.place === g.path), deep = inside(g.path, level + 1);
-      if (level && !own.length && !deep.length) return [];
-      const pad = "  ".repeat(level);
-      return [`${pad}- ${g.title} (at/${g.path})${g.about ? ` — ${g.about}` : ""}`, ...own.map((p) => `${pad}  ${said(p)}`), ...deep];
-    });
-    const kids = inside(at, 0), left = few.length - listed.length;
-    return [
-      `# ${titleOf(s, at, name)}${here?.about ? `\n${here.about}` : ""}`,
-      ...(act.length ? [`## Действует здесь\n${act.map((p) => `${said(p)}${p.place !== at ? `, сверху: ${titleOf(s, p.place, name)}` : ""}`).join("\n")}`] : []),
-      ...(asks.length ? [`## Ждёт слова\n${asks.map((p) => `🟡 ${p.text} — документ «${docTitle(s, p.doc)}» (page/${p.doc})`).join("\n")}`] : []),
-      ...(listed.length || mass.length || left ? [`## Документы\n${[...listed.map((r) => `- **${r.title}** (page/${r.id}) — ${kindWord(s, r.kind)}: ${r.about ?? ""}${marks(r)}`), ...mass, ...(left ? [`- вне оглавления: ${left} — одноразовые без закреплённого; найти: doc_list {place: "${at}"}`] : [])].join("\n")}`] : []),
-      ...(kids.length ? [`## Внутри\n${kids.join("\n")}`] : []),
-    ].join("\n\n");
-  };
+
   /** Запись и её новая версия. Предложения — целиком: чего в списке нет, то снято. Закрепить агент не может. */
   const put = (s: Site, f: Put, by: string, talk: Talk = {}): { rev: number } => {
     let row = s.rows.find((r) => r.id === f.doc);
@@ -348,14 +313,6 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
         if (/^UPDATE sb_comments SET ticket/i.test(f.sql)) { c.changed("sites"); for (const n of s.notes) if (!n.ticket) n.ticket = String(f.params?.[0]); return { rows: [] }; }
         if (/sb_comments/.test(f.sql)) return { rows: s.notes.filter((n) => !n.ticket) };
         return { rows: [] };
-      },
-      "doc.list": (f) => {
-        const name = String(f.project), s = project(name), at = f.place as string | undefined;
-        if (!f.code) return { index: indexOf(s, name, at ?? "") };
-        const code = String(f.code).replace(/\/+$/, "");
-        const about = new Set(s.refs.filter((x) => x.to?.startsWith("repo/") && (x.to === code || x.to.startsWith(`${code}/`) || code.startsWith(`${x.to}/`))).map((x) => x.from));
-        const found = s.rows.filter((r) => about.has(r.id));
-        return { index: [`# Документы о ${code}`, found.length ? found.map((r) => `- [${r.title}](page/${r.id}) — ${r.about}`).join("\n") : "Документов со ссылкой на этот код нет."].join("\n\n") };
       },
     },
   };

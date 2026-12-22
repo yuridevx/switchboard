@@ -479,9 +479,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .twhole:hover, .twhole:focus-visible { color: var(--mantine-color-text); border-color: var(--mantine-color-text); outline: none; }
 .twhole[aria-pressed="true"] { background: var(--mantine-color-text); border-color: var(--mantine-color-text); color: var(--surface); }
 .twhole[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--st-waiting) 55%, transparent) 5px 7px); border-color: var(--st-waiting); color: var(--mantine-color-text); }
-/* место в версии для агента: шапка места остаётся, под ней текст оглавления */
-.tplace-agent { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
-.thub-head { flex: none; padding-bottom: 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
 /* связи и журнал документа — сведениями */
 .tinfo { padding: 18px 22px 44px; display: flex; flex-direction: column; gap: 16px; }
 .tinfo > * { flex: none; max-width: 1040px; }
