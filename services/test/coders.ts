@@ -1,7 +1,7 @@
 // Мастерская с двумя кодерами: определение, сессии и действия над ней запросами и кадрами. Один мир тестов досок, побудок и отказов.
-import type { Frame, Reply, SessionRow, WsTicket } from "@sb/protocol";
+import { type Frame, type Reply, type SessionRow, sha256hex, type WsTicket } from "@sb/protocol";
 import type { Stand } from "./stand.ts";
-import { FILE, type Repo, repoFleet, signed } from "./workshop.ts";
+import { FILE, type Repo, repoFleet, signed, STOOD } from "./workshop.ts";
 
 export const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
@@ -44,12 +44,35 @@ export const act = (s: Stand, callsign: string, fields: Record<string, unknown>)
 export const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
 export const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
 export const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
-/** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
-export const wakes = (s: Stand) => {
-  const got = sent(s, "role.wake").map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text!.split("\n") }));
+/** Чаты людей стенда: у каждого устройство — Telegram. */
+export const YURI = 500, ANYA = 600;
+export async function phones(s: Stand): Promise<void> {
+  const token = "123:token", net = s.state.net;
+  s.state.net = (url, init) => {
+    if (!url.includes("api.telegram.org")) return net(url, init);
+    const method = url.split("/").pop();
+    return Response.json({ ok: true, result: method === "getMe" ? { username: "sb_bot" } : method === "sendMessage" ? { message_id: 1 } : {} });
+  };
+  await s.ask("reach.bot", { token });
+  for (const [who, chat] of [["kyura1", YURI], ["kanya1", ANYA]] as const) {
+    const { code } = (await s.ask("reach.telegram", {}, who)).result as { code: string };
+    await s.http("/telegram/" + s.fleet, { method: "POST", headers: { "x-telegram-bot-api-secret-token": await sha256hex("webhook|" + token) }, body: JSON.stringify({ message: { message_id: 1, chat: { id: chat }, from: { id: chat }, text: `/start ${code}` } }) });
+  }
+  s.seen.net.length = 0;
+}
+/** Уведомления людям: чат и текст. */
+export const notes = (s: Stand) => s.seen.net.filter((n) => n.url.endsWith("/sendMessage")).map((n) => JSON.parse(String(n.init!.body)) as { chat_id: number; text: string }).map((b) => [b.chat_id, b.text] as const);
+
+const woken = (s: Stand, of: (line: string) => boolean) => {
+  const got = sent(s, "role.wake").map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text!.split("\n").filter(of) })).filter((w) => w.lines.length);
   s.seen.delivered.length = 0;
   return got;
 };
+/** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. Строк о стоящих тикетах здесь нет: тест, который двигает часы на часы
+ *  вперёд, получил бы их к любой побудке; их читает nudges. */
+export const wakes = (s: Stand) => woken(s, (l) => !STOOD.test(l));
+/** Строки прохода о стоящих — и сброс того же счёта. */
+export const nudges = (s: Stand) => woken(s, (l) => STOOD.test(l));
 export const busy = (s: Stand, callsign: string, state: SessionRow["state"] = "busy") => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, state } : r)));
 /** Событие приложения GitHub флоту: запрос team/site#number закрыт — слит или нет. */
 export async function github(s: Stand, number: number, merged: boolean): Promise<number> {

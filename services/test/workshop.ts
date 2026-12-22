@@ -71,6 +71,8 @@ const result = <T>(r: Reply): T => {
 /** Открытые тикеты доски (по умолчанию — событий служб): строки, как их видит читатель доски. */
 export const board = async (s: Stand, name = "events") => result<{ boards: WsBoard[] }>(await s.ask("board.get", { project: "site", board: name })).boards[0]!.tickets;
 export const ticket = async (s: Stand, id: string) => result<{ ticket: WsTicket }>(await s.ask("board.get", { ticket: id })).ticket;
+/** Строка прохода о стоящем тикете (stand.ts): хозяину доски или держателю. */
+export const STOOD = /^— (стоит \d+ |держишь .* и он стоит )/;
 /** Побудки работников ролей, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
 export const wakes = (s: Stand) => {
   const got = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { name: string; text: string })[]).map((f) => ({ to: f.name, text: f.text }));
