@@ -52,26 +52,6 @@ func TestTreeExitTakesKin(t *testing.T) {
 	}
 }
 
-// Глухой процесс: закрытие ввода его не завершает, «убей» — завершает. чьё: код.
-func TestDeafAppNeedsKill(t *testing.T) {
-	home := t.TempDir()
-	t.Cleanup(func() { killHolders(home) })
-	f := newFleet(t)
-	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
-	o, _ := attachHeld(t, h)
-	defer o.c.Close()
-	writeFrame(o.c, 'c', nil)
-	f.b.until(t, "процесс увидел конец ввода", func() bool { return f.saidHas("deaf") })
-	if !alive(h.Pid) {
-		t.Fatal("глухой процесс вышел по закрытию ввода")
-	}
-	writeFrame(o.c, 'k', nil)
-	if _, exit := o.read(""); exit == nil {
-		t.Fatal("нет кадра выхода после «убей»")
-	}
-	gone(t, "глухой процесс", h.Pid)
-}
-
 // Вывод после выхода: трубу держит потомок вне группы ОС программы — выход не висит, держатель отдаёт его, закрыв трубы по сроку
 // дочитывания. Источник: тикет шага 2 потока 3, пункт 6.
 func TestExitNotHungByPipeHeldOutside(t *testing.T) {

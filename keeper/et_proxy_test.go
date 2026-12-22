@@ -164,32 +164,6 @@ func TestProxyChangeLeavesHostAlone(t *testing.T) {
 	}
 }
 
-// Порт посредника занят чужим процессом: посредник «готов» не говорит и выходит — часть proxy в состоянии failed, причина — слова самой
-// части; чужой слушатель цел.
-func TestProxyThatCannotStartIsFailedWithItsOwnWords(t *testing.T) {
-	alien, port := freePort(t)
-	s := newStand(t)
-	s.f.setPlan(proxyPlan(s.f, 1, 1, port))
-	k := s.start()
-	s.until("план флота взят", func() bool { return s.n("plan") > 0 })
-	s.planned() // барьер: взятый до этого вопроса план исполнен
-	if partOf(k, wire.WireMachinePartProxy).Name == "" {
-		t.Fatalf("в состоянии Keeper нет части proxy, названной планом: %s", k.StateJSON())
-	}
-	s.until("посредник не встал", func() bool { return partOf(k, wire.WireMachinePartProxy).State == "failed" })
-	if p := partOf(k, wire.WireMachinePartProxy); !strings.Contains(p.Why, fmt.Sprintf("порт %d занят", port)) || p.Pid != 0 {
-		t.Fatalf("причина сбоя посредника — не слова самой части: %+v", p)
-	}
-	if s.f.saidN("proxy ") != 0 {
-		t.Fatal("посредник взял занятый порт")
-	}
-	c, err := net.Dial("tcp", alien.Addr().String())
-	if err != nil {
-		t.Fatalf("чужой слушатель на порту посредника тронут: %v", err)
-	}
-	c.Close()
-}
-
 // План меняет и посредника, и Host: посредник подменяется первым и говорит «готов» раньше, чем Keeper останавливает прежний Host. Чьё:
 // тикет pmx6r0757-471, слово ведущей потока 4 (code-host-secret, 5 дек.: «посредник готов → Host запущен»; на проде новый Host поднял
 // сессии со старым посредником, Keeper остановил посредника посреди перезапуска сессии — секрет сессии: no_proxy). Порядок частей — порядок

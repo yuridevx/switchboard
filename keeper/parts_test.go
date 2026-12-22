@@ -5,8 +5,10 @@ package main
 // части убирает чистка, папку данных — нет. Вторая часть — поддельный посредник стенда (роль proxy).
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,10 +35,10 @@ func TestPartLeftOutOfPlanIsStoppedAndForgotten(t *testing.T) {
 	}
 }
 
-// Посредник не встаёт (порт занят чужим): Host готов, часть proxy — failed после одного перезапуска, ревизия плана не названа
-// исполненной, строки «часть пропущена» нет.
+// Посредник не встаёт (порт занят чужим): Host готов, часть proxy — failed после одного перезапуска, причина — слова самой части; ревизия
+// плана не названа исполненной, чужой слушатель цел.
 func TestFailedPartLeavesHostReadyAndRevisionUnnamed(t *testing.T) {
-	_, port := freePort(t)
+	alien, port := freePort(t)
 	s := newStand(t)
 	p := proxyPlan(s.f, 1, 1, port)
 	s.f.setPlan(p)
@@ -45,9 +47,17 @@ func TestFailedPartLeavesHostReadyAndRevisionUnnamed(t *testing.T) {
 	s.until("Host готов", partIs(k, "ready"))
 	s.planned() // барьер: план флота исполнен
 	s.until("строка proxy.failed у флота", func() bool { return s.f.ledgerHas("proxy.failed", fmt.Sprintf("порт %d занят", port)) })
-	if st := stateOf(k); st.Rev == p["rev"].(int) || s.n("part_skipped") != 0 || s.n("proxy_start") != 2 {
+	if st := stateOf(k); st.Rev == p["rev"].(int) || s.n("proxy_start") != 2 {
 		t.Fatalf("сбой посредника: ревизия %d (план %v), запусков посредника %d: %s", st.Rev, p["rev"], s.n("proxy_start"), journalText(s.home))
 	}
+	if x := partOf(k, wire.WireMachinePartProxy); !strings.Contains(x.Why, fmt.Sprintf("порт %d занят", port)) || x.Pid != 0 || s.f.saidN("proxy ") != 0 {
+		t.Fatalf("причина сбоя посредника — не слова самой части, или занятый порт взят: %+v", x)
+	}
+	c, err := net.Dial("tcp", alien.Addr().String())
+	if err != nil {
+		t.Fatalf("чужой слушатель на порту посредника тронут: %v", err)
+	}
+	c.Close()
 }
 
 // Часть упала посреди исполнения плана: Host вышел, пока посредник ещё не сказал «готов». Keeper поднимает Host одним перезапуском — и

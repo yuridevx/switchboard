@@ -159,4 +159,10 @@ func TestPlanIsAskedOneAtATime(t *testing.T) {
 		t.Fatalf("исполнен не ответ на последний вопрос: состояние %+v, plan.json сборки %d, строк plan_stale %d: %s",
 			stateOf(k).Host, saved.Build, s.n("plan_stale", "trace", trace), journalText(s.home))
 	}
+	// перезапуск по запросу к отброшенному ответу не возвращает
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q2"})
+	s.until("Host перезапущен по запросу", func() bool { return s.n("host_restart") > 0 })
+	if p := partsOf(s.home)["host"]; !running(k, 2)() || p.Build != 2 {
+		t.Fatalf("после перезапуска Host не сборки 2: состояние %+v, parts.json %+v", stateOf(k).Host, p)
+	}
 }

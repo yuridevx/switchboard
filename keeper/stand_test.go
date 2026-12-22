@@ -218,7 +218,7 @@ func fakeKid(depth int, own bool) {
 }
 
 // fakeHost — Host сборки: поведение — в тексте его main.ts. ok — говорит «готов» строкой договора и живёт до закрытия ввода; crash —
-// падает сразу, «готов» не сказав; crashonce — так падает один раз; fall — говорит «готов», говорит стенду «fall <номер запуска>» и, получив
+// падает сразу, «готов» не сказав; fall — говорит «готов», говорит стенду «fall <номер запуска>» и, получив
 // ответ, падает (рычаг fleet.gate держит ответ); mute — жив, «готов» не говорит; late — говорит стенду «late» и «готов» — только получив
 // ответ; session — как ok, запускает держателя сессии; deaf — конец ввода не слушает; heir — как deaf, и его потомок вне его группы ОС
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
@@ -270,9 +270,8 @@ func fakeHost(mainTs string) {
 		fmt.Printf("{\"type\":\"ready\",\"part\":\"host\",\"build\":%s,\"pid\":%d}\n", os.Getenv("SB_BUILD"), os.Getpid())
 	}
 	start := func() { fmt.Printf("host %s start pid %d\n", os.Getenv("SB_BUILD"), os.Getpid()) }
-	crashed := filepath.Join(data, "crashed")
 	switch {
-	case mode == "crash", mode == "crashonce" && !isFile(crashed), mode == "mute", mode == "late":
+	case mode == "crash", mode == "mute", mode == "late":
 		start()
 	default:
 		ready()
@@ -281,11 +280,6 @@ func fakeHost(mainTs string) {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "упал нарочно")
 		os.Exit(1)
-	case "crashonce":
-		if !isFile(crashed) {
-			os.WriteFile(crashed, nil, 0o644)
-			os.Exit(1)
-		}
 	case "fall":
 		runs := filepath.Join(data, "runs")
 		was, _ := os.ReadFile(runs)
@@ -300,7 +294,8 @@ func fakeHost(mainTs string) {
 			me, _ := os.Executable()
 			// как Host: программа держателя из SB_HOLDER, готовность — его строка о себе; держатель переживает того, кто его запустил
 			h := exec.Command(os.Getenv("SB_HOLDER"), "--id", sessID, "--owner", "host", "--program", "claude,1,"+me, "--", me, "app")
-			h.Stderr = os.Stderr
+			var errs bytes.Buffer
+			h.Stderr = &errs // свой: унаследованный stderr Host держатель сессии держал бы открытым и после выхода Host
 			ownSession(h)
 			out, _ := h.StdoutPipe()
 			if err := h.Start(); err != nil {
@@ -308,7 +303,9 @@ func fakeHost(mainTs string) {
 				os.Exit(1)
 			}
 			if l, _ := bufio.NewReader(out).ReadString('\n'); l == "" {
-				os.Exit(1) // причина — в stderr держателя
+				h.Wait()
+				fmt.Fprintln(os.Stderr, "держатель сессии: "+errs.String())
+				os.Exit(1)
 			}
 			say(said, "session")
 		}

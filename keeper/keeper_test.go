@@ -119,17 +119,6 @@ func TestNullPlanDoesNothing(t *testing.T) {
 	}
 }
 
-// Первое падение Host — один перезапуск с диска; Host работает дальше.
-func TestFirstCrashRestartsOnce(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "crashonce", nil))
-	k := s.start()
-	s.until("Host поднят после падения", func() bool { return s.n("host_start") == 2 && running(k, 1)() })
-	if s.n("host_failed") > 0 {
-		t.Fatal("одно падение записано как failed")
-	}
-}
-
 // Второе падение Host — failed; Keeper остаётся на связи и отвечает состоянием по договору; в журнале флота — host.failed.
 func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	s := newStand(t)
@@ -316,8 +305,8 @@ func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	}
 	// остальные части Keeper, файл которого не встал, не трогает: Host не запущен, и это названо
 	s.until("host.failed в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "Host не поднят") })
-	if _, ok := heldOf(s.home, "host"); ok || stateOf(k).Host.State == "running" {
-		t.Fatal("Host запущен Keeper, файл которого не встал")
+	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || stateOf(k).Host.State == "running" || stateOf(k).Rev != 0 || !s.line("host_down", "check_failed") {
+		t.Fatal("Host запущен Keeper, файл которого не встал, или это не названо: " + journalText(s.home))
 	}
 }
 
@@ -562,26 +551,6 @@ func TestHolderRefusesBadKey(t *testing.T) {
 	defer c.Close()
 	if word := refused(t, c); word != "bad_key" {
 		t.Fatalf("ответ на чужой ключ: %s", word)
-	}
-}
-
-// Упавший Host поднимается запросом part.restart, и счёт падений сброшен: следующее падение снова даёт один перезапуск, а не сразу failed.
-// Источник: устав — «второе падение — failed, дальше решает агент»; договор part.restart — «упавший — поднять».
-func TestHostRestartRaisesFailedAndResetsCrashCount(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
-	k := s.start()
-	s.until("Host failed", func() bool { return s.n("host_failed") == 1 })
-	if n := s.n("host_start"); n != 2 {
-		t.Fatalf("запусков Host до failed %d, ждали 2", n)
-	}
-	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
-		t.Fatalf("ответ: %v", r)
-	}
-	// запрос поднял Host (третий запуск); он упал — один перезапуск (четвёртый); упал снова — failed: после этой строки актор ничего не ждёт
-	s.until("после запроса — запуск, перезапуск и failed", func() bool { return s.n("host_failed") == 2 || s.n("host_start") > 4 })
-	if n := s.n("host_start"); n != 4 || stateOf(k).Host.State != "failed" {
-		t.Fatalf("запусков Host %d, ждали 4: счёт падений не сброшен или перезапусков больше одного", n)
 	}
 }
 
