@@ -1,7 +1,7 @@
 // Договор словаря документов проекта: виды, места, теги и готовые просьбы. Живёт словарь в применённом определении мастерской;
 // его читают память и страница.
 import { Name, request, z } from "../define.ts";
-import { MEMORY_WRITERS } from "./services.ts";
+import { MEMORY_WRITERS } from "./models.ts";
 
 /** Состояние документа: слова состояний у каждого вида свои. */
 export const EntityState = z.enum(["ok", "bad", "ask", "work", "none"]);

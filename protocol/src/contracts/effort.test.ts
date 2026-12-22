@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effortCarry, effortPick, effortsOf, type Model } from "./services.ts";
+import { effortCarry, effortPick, effortsOf, type Model } from "./keys.ts";
 
 // Правило уровня усилия — дизайн «Усилие у каждого харнеса», слово владельца 21 дек.: «добей неизвестности и делай».
 // Каталог — как его отдаёт служба ключей: уровни параметром у Claude и Codex, линия у Antigravity.
