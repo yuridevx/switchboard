@@ -172,7 +172,7 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
 type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
 /** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
-type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string> };
+type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string>; /** счёт его треда на последнем вызове */ counted?: number };
 
 export function codexEngine(a: CodexOpts): Engine {
   const talks = codexMemory(a.dir);
@@ -217,7 +217,7 @@ export function codexEngine(a: CodexOpts): Engine {
       let interrupted = false, busy = !!o.busy;
       /** сообщение, которым начат идущий ход */
       let head: string | undefined;
-      if (o.start === "attach" && kept?.v === 1 && busy) (reply.last = kept.last ?? ""), (reply.said = !!kept.said), (head = kept.head);
+      if (o.start === "attach" && kept?.v === 1 && busy) reply.start(kept.last, kept.said), (head = kept.head);
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
       /** занятость контекста по последнему вызову модели и окно модели — как их называет Codex */
@@ -230,6 +230,8 @@ export function codexEngine(a: CodexOpts): Engine {
       /** вложения, пришедшие, когда ход уже кончился: уходят с ближайшим сообщением */
       let pending: unknown[] = [];
 
+      /** счёт треда на последнем вызове: оборванному вызову и прерванному ходу Codex повторяет прежний — нового вызова за ним нет */
+      let counted: number | undefined;
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set<string>();
       const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
@@ -267,6 +269,9 @@ export function codexEngine(a: CodexOpts): Engine {
       function aside(sub: Sub, method: string, p: any): void {
         const under = { under: sub.call }, it = (p.item ?? {}) as Item;
         const said = (usage?: Usage): EngineRecord[] => (sub.parts.length || usage ? [{ kind: "out", harness: CODEX, ...(sub.model ?? model ? { model: sub.model ?? model } : {}), parts: sub.parts.splice(0), ...(usage ? { usage } : {}), ...under }] : []);
+        const total = p.tokenUsage?.total?.totalTokens;
+        if (method === "thread/tokenUsage/updated" && total === sub.counted) return;
+        if (method === "thread/tokenUsage/updated") sub.counted = total;
         if (method === "thread/tokenUsage/updated" && p.tokenUsage?.last) return conn.emit({ records: said(usageOf(p.tokenUsage.last)), keep: keep() });
         if (method === "turn/completed") return conn.emit({ records: said(), keep: keep() });
         if (method !== "item/started" && method !== "item/completed") return;
@@ -403,10 +408,15 @@ export function codexEngine(a: CodexOpts): Engine {
               const records = tool(it, true), live = ended(it);
               if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
             }
+            // готовое сообщение и размышление Codex кладёт в свою память: после обрыва он продолжает с них, а не повторяет их
+            if (it.type === "agentMessage" || it.type === "reasoning") reply.whole();
           } else if (method === "thread/tokenUsage/updated") {
             const u = p.tokenUsage?.last;
             if (!u) return;
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
+            const total = Number(p.tokenUsage.total?.totalTokens ?? 0);
+            if (total === counted) return;
+            counted = total;
             reply.usage = usageOf(u);
             // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
             conn.emit({ records: reply.out(), keep: keep() });
@@ -417,7 +427,8 @@ export function codexEngine(a: CodexOpts): Engine {
             const live = behind();
             if (live.length) conn.emit({ live });
             finish(STOPS[String(t.status)] ?? "error", t.error?.message ? String(t.error.message) : undefined);
-          } else if (method === "error" && p?.willRetry === false) conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
+          } else if (method === "error" && p?.willRetry === true) conn.emit({ live: reply.again(String(p.error?.message ?? "")) });
+          else if (method === "error") conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
         },
         async ask(method, p, seq) {
           const id = String(p?.itemId ?? "");
@@ -497,8 +508,8 @@ export function codexEngine(a: CodexOpts): Engine {
         } catch (e) {
           return conn.emit({ taken: [m.id], lines: [{ level: "error", msg: "codex.clear", why: `Codex не начал разговор заново: ${(e as Error).message}` }] });
         }
-        reply.last = "";
-        filled = undefined;
+        reply.start();
+        filled = counted = undefined;
         // события прежнего треда движок больше не слушает: о конце его команд и субагентов никто не скажет
         const gone: Live[] = [...running.keys(), ...subs.keys()].map((id) => ({ t: "task", id, end: "gone" }));
         running.clear();

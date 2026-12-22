@@ -600,7 +600,12 @@ export function kit(o) {
       async edit(...then) {
         const h = await s.hold(...then);
         let why = "";
-        await wait(`снимок файлов к сообщению хода ${cs}`, async () => !(why = (await must("session.rewind", { to: cs, upto: h.uuid, files: true, dry: true })).nofiles ?? ""), () => `показ отката: ${why}`);
+        await wait(`снимок файлов к сообщению хода ${cs}`, async () => {
+          const r = await call("session.rewind", { to: cs, upto: h.uuid, files: true, dry: true });
+          // модель уже отвечает, а самого сообщения харнес в файл разговора ещё не дописал: это «ещё нет», а не отказ
+          if (!r.ok && r.error !== "not_found") throw new Error(`показ отката: ${r.error} ${r.why ?? ""}`);
+          return !(why = r.ok ? (r.result.nofiles ?? "") : (r.why ?? r.error));
+        }, () => `показ отката: ${why}`);
         await h.release();
         return h.uuid;
       },
