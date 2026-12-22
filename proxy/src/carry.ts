@@ -5,26 +5,23 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, say, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
-import { say } from "./fleet.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, Unreached, type Ticker } from "./muse/handle.ts";
+import { countTokens, messages, sendJson, Unreached } from "./muse/handle.ts";
 import { museVersion } from "./muse/headers.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
-import { bytesOf, refusalText, send } from "./upstream.ts";
+import { bytesOf, HOP, refusalText, send } from "./upstream.ts";
 
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
 const ANTHROPIC = "https://api.anthropic.com";
-/** Запрос и ответ провайдера, которые посредник передаёт: заголовки соединения — свои у каждой стороны. */
-const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 /** Протоколы, которые посредник переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
 const TRANSLATED = new Set<Protocol>(["openai", "meta", "chatgpt"]);
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
@@ -73,16 +70,6 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     versions.set(server, asked);
     return asked;
   }
-  /** Такт ping перевода — по часам посредника. */
-  const ticker: Ticker = {
-    setInterval(fn, ms) {
-      const h: { t?: unknown } = {};
-      const tick = () => (fn(), (h.t = o.clock.setTimeout(tick, ms)));
-      h.t = o.clock.setTimeout(tick, ms);
-      return h;
-    },
-    clearTimeout: (h) => o.clock.clearTimeout((h as { t?: unknown } | undefined)?.t),
-  };
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -176,7 +163,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         } catch {
           return refuse("bad_json", "тело запроса — не JSON");
         }
-        asked = anth ? d.model(anth) : undefined;
+        // имя модели у всех харнесов — поле model тела с разговором
+        asked = typeof anth?.model === "string" ? anth.model : undefined;
         model = asked;
       }
       // правила — раньше места: вызов, который не уйдёт, места сессии не меняет
@@ -189,8 +177,16 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       let waited = false;
       /** тело вызова, как его прочли правила */
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
-      /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт */
-      const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
+      /** тело с именем модели маршрута: имя у вызова одно — модель пары; считается раз и уходит на каждом проходе — повтор и следующий аккаунт */
+      let renamed: { anth: Json; bytes: Buffer } | undefined;
+      /** Аккаунт этому вызову отказал: тот же вызов уходит следующим. Пока следующего нет, итог называет аккаунт, который отказал. */
+      const next = async (): Promise<void> => {
+        tried.add(route!.account!);
+        waited = false;
+        o.seats.done(route!.fly!);
+        route = { ...route!, fly: undefined };
+        route = await routeOf(who, tried, door.texts, asked);
+      };
       /** Прокси аккаунта не довёл вызов до провайдера, программе модели ещё ничего не отдано: аккаунт для этого вызова отказал — тот же
        *  вызов уходит на следующий, как после отказа провайдера. Причина — строкой журнала уровня error: чинит агент. Не о прокси, вызов
        *  снят либо это проба названного аккаунта — ошибка идёт дальше как есть. Следующего аккаунта нет — отказ его словами и причиной прокси. */
@@ -199,24 +195,19 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (!from.account || !from.proxy || who.run || signal.aborted || from.fly?.stop.signal.aborted) throw e;
         const why = `${from.account}: ${say(e)}`;
         o.log.error("account.proxy", { account: from.account, ...whose, why: `${why} — вызов уходит на следующий аккаунт` });
-        tried.add(from.account);
-        waited = false;
-        o.seats.done(from.fly!);
         // место вызова разговора на этом аккаунте снято: сессия сядет на тот, которым вызов уйдёт, и следующий ход пойдёт сразу на него
         if (s && door.texts) o.seats.left(s, from.account, "прокси аккаунта не отвечает");
-        route = { ...from, fly: undefined };
-        route = await routeOf(who, tried, door.texts, asked).catch((x: unknown) => {
+        await next().catch((x: unknown) => {
           throw x instanceof Refusal ? new Refusal(x.word, `${x.why} · ${why}`) : x;
         });
       };
       for (;;) {
         const want = anth && route.model && route.model !== asked ? route.model : undefined;
-        if (want && !renamed.has(want)) {
-          const copy = { ...anth! };
-          d.rename(copy, want);
-          renamed.set(want, { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) });
+        if (want && !renamed) {
+          const copy = { ...anth!, model: want };
+          renamed = { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) };
         }
-        const out = want ? renamed.get(want)! : null;
+        const out = want ? renamed! : null;
         model = want ?? asked;
         const call = out ? out.anth : anth;
         const line = (status: number, ms: number, why?: string) => ({ path, status, ms, hops: tried.size, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(status >= 400 ? { why: `вызов модели отклонён (${status})${why ? `: ${why}` : ""}` } : {}) });
@@ -236,7 +227,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           let last: { status: number; headers: Answered["headers"] } | undefined;
           let refused: string | undefined;
           try {
-            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
+            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock, (status, headers) => (last = { status, headers }));
           } catch (e) {
             if (!(e instanceof Unreached)) throw e;
             await hop(e.why);
@@ -288,12 +279,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           await sleep(verdict.ms, signal);
           continue;
         }
-        tried.add(route.account!);
-        waited = false;
-        o.seats.done(route.fly!);
-        // следующий аккаунт: пока его нет, итог называет аккаунт, который отказал
-        route = { ...route, fly: undefined };
-        route = await routeOf(who, tried, door.texts, asked);
+        await next();
       }
     } catch (e) {
       if (e instanceof Refusal) return refuse(e.word, e.why);

@@ -30,6 +30,3 @@ export function reader(read: () => Promise<void>, failed: (e: Refusal) => void) 
     },
   };
 }
-
-/** Причина отказа словами — для строки журнала. */
-export const say = (e: unknown): string => (e as Refusal).why ?? (e as Error).message ?? String(e);

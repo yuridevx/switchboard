@@ -1,4 +1,4 @@
-// Диалект прокси — дверь и обходчик тела: чей запрос (сессия, путь у провайдера, модель), где в теле тексты каких областей правил
+// Диалект прокси — дверь и обходчик тела: чей запрос (сессия, путь у провайдера), где в теле тексты каких областей правил
 // и в какой форме сказать харнесу отказ самого прокси. Всё остальное — правила замены, выбор аккаунта, подстановка секрета, вердикт
 // на отказ провайдера и строка журнала — общее: диалект о нём не знает. Новый харнес — ещё одна запись в DIALECTS.
 import type { IncomingMessage } from "node:http";
@@ -18,10 +18,6 @@ export type Dialect = {
   name: string;
   /** Чей запрос; null — не к этой двери. */
   enter(req: IncomingMessage): Entered | null;
-  /** Имя модели в теле с разговором. */
-  model(body: Json): string | undefined;
-  /** Поставить в тело имя модели, которое назвал хозяин пары. */
-  rename(body: Json, model: string): void;
   /** Тексты тела по областям правил, на месте: текст заменяется тем, что вернул edit. Вызовы инструментов и рассуждения не трогаются. */
   walk(body: Json, edit: (scope: Scope, text: string) => string): void;
   /** Отказ прокси словом word: статус выбирается так, чтобы харнес повёл себя как надо — показал причину, повторил или ждал. */
@@ -50,8 +46,6 @@ const ANTHROPIC_SAYS: Record<string, [number, string]> = {
 const anthropic: Dialect = {
   name: "anthropic",
   enter: (req) => ({ session: String(req.headers["x-claude-code-session-id"] ?? ""), path: req.url ?? "/", texts: req.method === "POST" && MESSAGES.test(req.url ?? "/") }),
-  model: (body) => (typeof body.model === "string" ? body.model : undefined),
-  rename: (body, model) => void (body.model = model),
   walk(body, edit) {
     const blocks = (scope: Scope, list: Block[]) => {
       for (const b of list) if (b?.type === "text" && typeof b.text === "string") b.text = edit(scope, b.text);
@@ -105,8 +99,6 @@ const gemini: Dialect = {
     const m = AGY.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!), shared: AGY_HARNESS } : null;
   },
-  model: (body) => (typeof body.model === "string" ? body.model : undefined),
-  rename: (body, model) => void (body.model = model),
   walk(body, edit) {
     const r = (body.request ?? body) as Json;
     const parts = (scope: Scope, list: unknown) => {
@@ -156,8 +148,6 @@ const codex: Dialect = {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
   },
-  model: (body) => (typeof body.model === "string" ? body.model : undefined),
-  rename: (body, model) => void (body.model = model),
   walk(body, edit) {
     if (typeof body.instructions === "string") body.instructions = edit("system", body.instructions);
     for (const item of (Array.isArray(body.input) ? body.input : []) as Json[]) {
