@@ -134,6 +134,150 @@ describe("план v2: процесс сессии", () => {
     await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "resume");
   });
 
+  /** Процесс промолчал на initialize весь предел и на «убей» пока не вышел: его снимает Host. */
+  async function dropping() {
+    st = await stand();
+    st.holders.failInitNext = 1;
+    const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
+    await until(() => st!.holders.procs.get(CS)?.initializes === 1, "молчащий процесс");
+    const p = st.holders.procs.get(CS)!;
+    p.noKill = true;
+    st.clock.advance(60_000);
+    await until(() => killed(1), "«убей» дошло");
+    return { opening, p, s: st.kernel.sessions.get(CS)! };
+  }
+  const killed = (n: number) => st!.holders.ops.filter((o) => o.op === "kill" && o.id === CS).length === n;
+  const why = () => logged("launch").map((l) => l.why);
+
+  // договор session.stop: «Остановить процесс сессии»; остановка отменяет и подъём после сбоя
+  it("стоп, пока молчащий процесс снимают: новый не поднят, запоздалое «готов» сессию не оживляет, открытие отвечает «остановили»", async () => {
+    const { opening, p, s } = await dropping();
+    const stopping = st!.request("session.stop", { to: CS }, PULT);
+    await until(() => killed(2), "остановка дошла");
+    p.init();
+    await p.settle();
+    expect(s.state).toBe("stopping");
+    p.exit(null, "", "SIGKILL");
+    expect(await stopping).toMatchObject({ ok: true });
+    expect([s.state, s.rec.stopped, why()]).toEqual(["stopped", true, ["open"]]);
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("сессию остановили") } });
+  });
+
+  // «снять и поднять» у процесса, который ещё не готов: кто ждал запуск, получает исход нового
+  it("правка с новым процессом, пока молчащий снимают: новый процесс один, открытие получает его исход", async () => {
+    const { opening, p, s } = await dropping();
+    const renewing = s.renew(PULT);
+    await until(() => killed(2), "правка дошла");
+    p.exit(null, "", "SIGKILL");
+    await renewing;
+    expect([s.state, why()]).toEqual(["idle", ["open", "asked"]]);
+    expect(((await opening) as { result: object }).result).toEqual({ callsign: CS });
+  });
+
+  // устав: «остановить, журнал»; жив процесс или нет, неизвестно — рядом ничего не поднимается, дальше решает агент
+  it("молчащий процесс не вышел и после «убей»: через предел ступени failed с причиной, второго процесса нет", async () => {
+    const { opening, s } = await dropping();
+    await st!.clock.due(30_000);
+    await until(() => s.state === "failed", "failed");
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("не вышел") } });
+    expect([s.rec.error, why()]).toEqual([expect.stringContaining("не вышел"), ["open"]]);
+  });
+
+  // удаление при живом процессе сняло бы запись, а процесс остался бы без хозяина
+  it("удаление, а процесс не вышел и после «убей»: отказ с причиной, сессия на месте со сбоем", async () => {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    proc.noClose = proc.noKill = true;
+    const removing = st.request("session.remove", { to: CS }, PULT);
+    await until(() => st!.holders.ops.some((o) => o.op === "close_input"), "ввод закрыт");
+    await st.clock.due(30_000);
+    await until(() => killed(1), "«убей» дошло");
+    await st.clock.due(30_000);
+    expect(await removing).toMatchObject({ ok: false, why: expect.stringContaining("не вышел") });
+    expect([st.kernel.sessions.get(CS), s.state, why()]).toEqual([s, "failed", ["open"]]);
+  });
+
+  /** Остановка готового процесса, который не выходит ни на закрытие ввода, ни на «убей»: «убей» ушло, предел ступени идёт. */
+  async function stuck() {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    proc.noClose = proc.noKill = true;
+    const stopping = st.request("session.stop", { to: CS }, PULT);
+    await until(() => st!.holders.ops.some((o) => o.op === "close_input"), "ввод закрыт");
+    await st.clock.due(30_000);
+    await until(() => killed(1), "«убей» дошло");
+    return { s, stopping };
+  }
+
+  // устав: «ошибки — словами»; «готово» при сбое — ложь просившему
+  it("стоп, а процесс не вышел и после «убей»: отказ с причиной, а не «готово»", async () => {
+    const { s, stopping } = await stuck();
+    await st!.clock.due(30_000);
+    expect(await stopping).toMatchObject({ ok: false, why: expect.stringContaining("не вышел") });
+    expect(s.state).toBe("failed");
+  });
+
+  it("старт, пока «убей» ждёт выхода, а процесс не вышел: отказ с причиной, второго процесса нет", async () => {
+    const { s } = await stuck();
+    const starting = st!.request("session.start", { to: CS }, PULT);
+    await until(() => s.state === "starting", "запуск принят");
+    await st!.clock.due(30_000);
+    expect(await starting).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("не вышел") });
+    expect([s.state, why()]).toEqual(["failed", ["open"]]);
+  });
+
+  it("правка с новым процессом, а прежний не вышел и после «убей»: отказ с причиной", async () => {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    proc.noClose = proc.noKill = true;
+    const renewing = s.renew(PULT).then(() => "готово", (e: Error) => e.message);
+    await until(() => st!.holders.ops.some((o) => o.op === "close_input"), "ввод закрыт");
+    await st.clock.due(30_000);
+    await until(() => killed(1), "«убей» дошло");
+    await st.clock.due(30_000);
+    expect(await renewing).toContain("не вышел");
+  });
+
+  // ядро уже послало «убей»: ввод, отданный такому процессу, пропал бы вместе с ним
+  it("«готов» после «убей» за молчание: сессия не «свободна», сообщение получает новый процесс", async () => {
+    const { p, s } = await dropping();
+    p.init();
+    await p.settle();
+    s.input("задача");
+    await p.settle();
+    expect([s.state, p.inputs]).toEqual(["starting", []]);
+    p.exit(null, "", "SIGKILL");
+    await until(() => st!.holders.spawns.length === 2 && st!.proc(CS).inputs.length === 1, "новый процесс взял сообщение");
+  });
+
+  // «готово» раньше нового процесса обещало бы сессию, которой ещё нет
+  it("старт, пока молчащий снимают: ответ — исход нового процесса; процесс не вышел — отказ с причиной", async () => {
+    const { p, s } = await dropping();
+    const started = st!.request("session.start", { to: CS }, PULT).then((r) => ({ r, state: s.state }));
+    await p.settle();
+    p.exit(null, "", "SIGKILL");
+    expect(await started).toMatchObject({ r: { ok: true }, state: "idle" });
+    expect(why()).toEqual(["open", "dropped"]);
+    await st!.stop();
+    const hung = await dropping();
+    const refused = st!.request("session.start", { to: CS }, PULT);
+    await hung.p.settle();
+    await st!.clock.due(30_000);
+    expect(await refused).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("не вышел") });
+  });
+
+  // закреплено: «Перезапуск … один новый процесс»; «снят Host» — ошибка продукта, её считает число
+  it("перезапуск, пока молчащий снимают: новый процесс один, причина запуска — «снят Host»", async () => {
+    const { p, s } = await dropping();
+    const restarting = s.restart(PULT);
+    await p.settle();
+    p.exit(null, "", "SIGKILL");
+    await restarting;
+    await until(() => s.state === "idle", "новый процесс готов");
+    await st!.proc(CS).settle();
+    expect([s.state, why()]).toEqual(["idle", ["open", "dropped"]]);
+  });
+
   // чьё: код — вторая попытка ничего не даст, причина прямо в строке
   // чьё: слово ведущей линии Host 10 дек. (прод: три «Session ID … is already in use» за сутки): предел проверки памяти — «не знаю», а не «памяти нет»
   it("процесс умер, проверка памяти разговора не ответила за предел: resume, как просили, а не spawn с занятым номером; в журнале memory_check_late", async () => {

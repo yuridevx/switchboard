@@ -192,6 +192,28 @@ describe("план подписок: платёж и кенсел", () => {
     expect(await on("2027-01-01", "2027-02-01", TO)).toEqual([]);
   });
 
+  // чьё: закреплённое «План — неделя, листается»: «Прошлые недели показывают окна и платежи без заливки»; суммы у часа платежа человек не называл
+  it("7ж · платёж, записанный часом: стоит в pays плана своего отрезка часом и тарифом, без суммы, и после следующего платежа тоже; правка часа в тот же день его заменяет, счёт того же дня — тоже; переезжает с ресурсом, уходит с ним", async () => {
+    const s = await paidFleet();
+    const on = async (from: number, name = A) => { const p = await plan(s, name, { from, to: from + WEEK }); return { bills: p.bills?.map((b) => b.start), pays: p.pays }; };
+    expect(await on(PAY - DAY)).toEqual({ bills: undefined, pays: [{ at: PAY, tier: "10x" }] });
+    expect(await on(PAY + HOUR)).toEqual({ bills: undefined, pays: undefined });
+    now(PAID + HOUR);
+    await ok(s.ask("strategy.set", { account: A, since: PAID, tier: "5x" }));
+    await ok(s.ask("strategy.set", { account: A, since: PAID + HOUR, tier: "5x" }));
+    expect((await on(PAY - DAY)).pays).toEqual([{ at: PAY, tier: "10x" }]);
+    expect((await on(PAID)).pays).toEqual([{ at: PAID + HOUR, tier: "5x" }]);
+    // счёт за ту же покупку: платёж один и с суммой
+    await ok(s.ask("strategy.set", { account: A, start: "2027-01-08", end: "2027-02-08", tier: "5x", amount: 100, currency: "USD" }));
+    expect(await on(PAID)).toEqual({ bills: ["2027-01-08"], pays: undefined });
+    const TO = "claude/lynx@example.com";
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", rename: TO }));
+    expect((await on(PAY - DAY, TO)).pays).toEqual([{ at: PAY, tier: "10x" }]);
+    await ok(s.ask("keys.remove", { name: TO }));
+    await ok(s.ask("keys.set", { name: TO, protocol: "claude", value: "sk-ant-oat01-new" }));
+    expect((await on(PAY - DAY, TO)).pays).toBeUndefined();
+  });
+
   // чьё: слово владельца 8 дек. — «переходишь на 5 икс… ждать ресета плана 10 икс в окне 5 икс»; 5x покупают сразу после конца 10x
   it("7в · ресурс на 5x: один шаг «10x» — от начала его оплаченного периода, как от конца 10x; окна от начала периода до шага — 5x, до него — без тарифа; тариф не назван — шагов нет", async () => {
     const s = await paidFleet();

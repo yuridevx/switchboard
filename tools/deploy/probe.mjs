@@ -37,28 +37,30 @@ const PROMPT = [
 ].join("\n");
 const SECOND = "Выполни в Bash одну команду `node wait.mjs two` (не в фоне) и ответь одной строкой: её вывод дословно.";
 
-/** Скрипт на машине до конца: вывод. Оболочка — node: один текст на Linux и Windows. */
+/** Скрипт на машине до конца: вывод. Оболочка — node: один текст на Linux и Windows. out — всё, что напечатано, в оба потока: в поток
+ *  ошибок скрипты пробы не пишут, а причина сбоя стоит в конце. */
 async function onMachine(call, machine, code) {
   let r = await call("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";import os from "node:os";import path from "node:path";${code}` });
   while (r.state === "running") r = await call("shell.wait", { to: "@" + machine, run: r.run, wait: 30 });
-  if (r.code !== 0) throw new Error(`проба: скрипт на ${machine} кончился кодом ${r.code}: ${String(r.stderr ?? "").slice(0, 200)}`);
-  return String(r.stdout ?? "");
+  if (r.code !== 0) throw new Error(`проба: скрипт на ${machine} кончился кодом ${r.code}: ${String(r.out ?? "").trim().slice(-300)}`);
+  return String(r.out ?? "");
 }
 const dirOf = (name) => `path.join(os.homedir(), "sb-deploy-probe", ${JSON.stringify(name)})`;
 const row = async (call, callsign) => (await call("fleet.list", { q: callsign })).sessions.find((s) => s.callsign === callsign);
-/** Ждать, пока сессия назовёт себя свободной: её последний ход кончен. */
-async function idle(call, callsign, what) {
-  for (const end = Date.now() + TURN_MS; ; await sleep(2000)) {
-    const s = await row(call, callsign);
-    if (s?.state === "idle") return;
-    if (Date.now() > end) throw new Error(`проба ${callsign}: ${what} — сессия ${s?.state ?? "пропала"} дольше ${TURN_MS / 60_000} мин`);
-  }
+const read = async (call, callsign) => (await call("session.history", { to: callsign, limit: 40 })).records;
+/** Конец хода, чья команда вывела word: первая запись конца после её вывода; нет её — undefined. Чистая функция. */
+export function endAfter(records, word) {
+  const said = records.filter((r) => r.kind === "tool" && String(r.text ?? "").includes(word)).map((r) => r.seq);
+  return said.length ? records.filter((r) => r.kind === "end" && r.seq > Math.min(...said)).sort((a, b) => a.seq - b.seq)[0] : undefined;
 }
-/** Конец последнего хода сессии и вывод её команд: чем ход кончился. */
-async function turnEnd(call, callsign) {
-  const { records } = await call("session.history", { to: callsign, limit: 40 });
-  const last = records.filter((r) => r.kind === "end").sort((a, b) => b.seq - a.seq)[0];
-  return { stop: last?.stop, text: String(last?.text ?? ""), tools: records.filter((r) => r.kind === "tool").map((r) => String(r.text ?? "")).join("\n") };
+/** Ход с этой командой кончен, и его записи дошли до истории флота. Строка сессии говорит «свободна» раньше: записи машина шлёт пачками,
+ *  и после подмены Host пачка с концом хода ждёт своей очереди. Не дождались — ошибка с тем, что в истории есть. */
+async function ended(call, callsign, word) {
+  for (const till = Date.now() + TURN_MS; ; await sleep(2000)) {
+    const records = await read(call, callsign), end = endAfter(records, word);
+    if (end && (await row(call, callsign))?.state === "idle") return end;
+    if (Date.now() > till) throw new Error(`проба ${callsign}: ход с командой «${word}» не кончился за ${TURN_MS / 60_000} мин — в истории: ${records.map((r) => (r.kind === "end" ? `end ${r.stop}` : r.kind)).join(", ") || "пусто"}`);
+  }
 }
 /** Строки запуска процесса в журнале машины с времени from, старые первыми. */
 const launches = async (call, machine, from, session) =>
@@ -81,10 +83,10 @@ export async function probeStart(fleet, device, tag = Date.now().toString(36)) {
   // ход дошёл до своей команды: обе работы идут — фоновая названа строкой сессии, ход занят
   for (const p of probes) {
     for (const end = Date.now() + TURN_MS; ; await sleep(2000)) {
-      const { tools } = await turnEnd(call, p.callsign).catch(() => ({ tools: "" }));
+      const records = await read(call, p.callsign).catch(() => []);
       const s = await row(call, p.callsign);
-      if (s?.state === "busy" && /background|фон/i.test(tools)) break;
-      if (s?.state === "idle") throw new Error(`проба ${p.callsign}: ход кончился до подмены — команда не держит: ${(await turnEnd(call, p.callsign)).text.slice(0, 200)}`);
+      if (s?.state === "busy" && records.some((r) => r.kind === "tool" && /background|фон/i.test(String(r.text ?? "")))) break;
+      if (s?.state === "idle") throw new Error(`проба ${p.callsign}: ход кончился до подмены — команда не держит: ${String(records.findLast((r) => r.kind === "end")?.text ?? "").slice(0, 200)}`);
       if (Date.now() > end) throw new Error(`проба ${p.callsign}: ход не дошёл до команды за ${TURN_MS / 60_000} мин (сессия ${s?.state ?? "пропала"})`);
     }
   }
@@ -101,20 +103,16 @@ export async function probeCheck({ fleet, device, from, probes }) {
       const mid = await row(call, p.callsign);
       if (mid?.state !== "busy") bad.push(`${p.callsign}: после подмены ход не идёт — сессия ${mid?.state ?? "пропала"}`);
       await onMachine(call, p.machine, `fs.writeFileSync(path.join(${dirOf(p.name)},"go.txt"),"go")`);
-      await idle(call, p.callsign, "ход после подмены не кончился");
-      const first = await turnEnd(call, p.callsign);
-      if (first.stop !== "done" || !first.tools.includes("fg-done")) bad.push(`${p.callsign}: ход кончился не своим итогом — ${first.stop ?? "конца нет"}: ${first.text.slice(0, 120)}`);
+      const first = await ended(call, p.callsign, "fg-done");
+      if (first.stop !== "done") bad.push(`${p.callsign}: ход кончился не своим итогом — ${first.stop}: ${String(first.text ?? "").slice(0, 120)}`);
       const files = await onMachine(call, p.machine, `const d=${dirOf(p.name)};process.stdout.write(["bg","fg"].map((k)=>fs.existsSync(path.join(d,k+".txt"))?fs.readFileSync(path.join(d,k+".txt"),"utf8"):"нет").join(" "))`);
       if (files !== "bg-done fg-done") bad.push(`${p.callsign}: работы не дописали — фоновая и команда хода: ${files}`);
       // второй ход и команда на том же процессе: новый Host говорит с процессом прежней сборки
       const sent = await ask("message", { to: p.callsign, text: SECOND });
       if (!sent.ok) bad.push(`${p.callsign}: второй ход не принят — ${sent.error} ${sent.why ?? ""}`);
       else {
-        for (const end = Date.now() + TURN_MS; ; await sleep(2000)) {
-          const second = await turnEnd(call, p.callsign);
-          if (second.tools.includes("two-done") && (await row(call, p.callsign))?.state === "idle") { if (second.stop !== "done") bad.push(`${p.callsign}: второй ход кончился не ответом — ${second.stop}`); break; }
-          if (Date.now() > end) { bad.push(`${p.callsign}: второй ход после подмены не исполнил команду за ${TURN_MS / 60_000} мин`); break; }
-        }
+        const second = await ended(call, p.callsign, "two-done");
+        if (second.stop !== "done") bad.push(`${p.callsign}: второй ход кончился не ответом — ${second.stop}`);
       }
       const own = (await launches(call, p.machine, from, p.callsign)).map((l) => l.start);
       if (own.filter((s) => s !== "attach").length !== 1) bad.push(`${p.callsign}: процесс не тот же — запуски ${own.join(", ") || "нет"}`);
