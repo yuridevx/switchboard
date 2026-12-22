@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -21,24 +20,26 @@ func TestBuildFolderStaysWhileLiveRecordNamesFileInside(t *testing.T) {
 	h, exited := sessionNaming(t, s.home, filepath.Join(buildDir(s.home, "1"), "node_modules", "claude"))
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(buildDir(s.home, "1")) || !alive(h.Pid) {
+	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !alive(h.Pid) {
 		t.Fatal("папка сборки, файл которой называет запись о живом процессе, удалена: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, h)
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}
 	o.c.Close()
 	waitChan(t, "держатель сессии вышел", exited)
 	s.done()
-	if fileExists(buildDir(s.home, "1")) || !fileExists(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 1, "held", 3) == 0 {
+	if isFile(buildDir(s.home, "1")) || !isFile(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 1, "held", 3) == 0 {
 		t.Fatal("папка сборки, которую никто не называет, осталась — или убрана папка сборки плана: " + journalText(s.home))
 	}
 }
 
 // Запись о живом процессе сессии называет одного держателя: её писал запуск Host, который программу сессии ещё не называл, — чью папку
 // держит процесс, неизвестно, не удаляется ничего; причина — строкой журнала.
+//
+// Прежняя форма: запись сессии без её программы. Уйдёт вместе с кодом перехода.
 func TestSessionRecordNamingOnlyHolderKeepsEverything(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
@@ -47,7 +48,7 @@ func TestSessionRecordNamingOnlyHolderKeepsEverything(t *testing.T) {
 	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(buildDir(s.home, "1")) || !alive(h.Pid) || !s.line("cleanup_held", "не называет программу сессии") {
+	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !alive(h.Pid) || !s.line("cleanup_held", "не называет программу сессии") {
 		t.Fatal("при записи сессии без программы сессии папка прежней сборки удалена: " + journalText(s.home))
 	}
 }

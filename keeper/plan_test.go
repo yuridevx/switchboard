@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"switchboard/keeper/wire"
 	"testing"
 )
 
@@ -28,7 +29,7 @@ func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 		t.Fatalf("тот же план не поставил сборку: запусков %d, состояние %+v", s.n("host_start"), stateOf(k).Host)
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
-	var saved plan
+	var saved wire.WirePlan
 	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || saved.Host.Url != "" || saved.Keeper.Url != "" {
 		t.Fatalf("plan.json — номер и хэши без ссылок: %s", b)
 	}
@@ -61,6 +62,8 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 
 // План без частей — сборка прежнего вида: её исполняет её же Keeper. Этот Keeper подменяет себя файлом Keeper такого плана и выходит;
 // Host не ставит. Файл Keeper в плане тот же, что стоит, — это переход с прежнего Keeper, не отказ; другой файл не встал — причина названа.
+//
+// Прежняя форма: план без частей — последний на флоте 13 дек. 2026. Уйдёт вместе с кодом перехода.
 func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	s := newStand(t)
 	was := []byte("прежний файл")
@@ -99,11 +102,11 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	t.Setenv("KEEPER_TEST_VERSION", "5")
 	s.f.push(map[string]any{"type": "plan.changed"})
 	waitChan(t, "Keeper вышел после подмены", k.Done())
-	if got, _ := fileSha(target); got != sha(next) || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
+	if shaFile(target) != sha(next) || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
 		t.Fatal("план без частей: свой файл не подменён или Host тронут: " + journalText(s.home))
 	}
 	// Keeper той сборки стартует со своим планом: он лёг на диск вместе с подменой, без ссылок
-	var saved plan
+	var saved wire.WirePlan
 	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.Url != "" {
 		t.Fatalf("план без частей не передан новому Keeper: %+v", saved)
 	}
@@ -150,7 +153,7 @@ func TestPlanIsAskedOneAtATime(t *testing.T) {
 	s.until("Host сборки 2 работает", running(k, 2))
 	s.planned() // барьер: всё, что актор брал, исполнено
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
-	var saved plan
+	var saved wire.WirePlan
 	json.Unmarshal(b, &saved)
 	if !running(k, 2)() || saved.Build != 2 || s.n("host_start", "build", 1) != 0 || s.f.got("host-1.tgz") != 0 || s.n("plan_stale", "trace", trace) != 1 {
 		t.Fatalf("исполнен не ответ на последний вопрос: состояние %+v, plan.json сборки %d, строк plan_stale %d: %s",

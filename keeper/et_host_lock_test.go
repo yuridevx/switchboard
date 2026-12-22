@@ -5,9 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -26,11 +24,11 @@ func TestSecondHostOnSameDataFolderRefusedLocked(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	k := s.start()
 	s.until("Host failed", func() bool { return s.n("host_failed") > 0 })
-	if v := stateOf(k); v.Host.State != "failed" || !strings.Contains(v.Host.Why, "locked") || s.n("host_start") != 0 || fileExists(filepath.Join(data, "env.json")) {
+	if v := stateOf(k); v.Host.State != "failed" || !strings.Contains(v.Host.Why, "locked") || s.n("host_start") != 0 || isFile(filepath.Join(data, "env.json")) {
 		t.Fatalf("второй Host на занятой папке данных: состояние %+v, запусков %d: %s", v.Host, s.n("host_start"), journalText(s.home))
 	}
 	o, _ := attachHeld(t, first)
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("первый держатель не отдал выход")
 	}
@@ -54,7 +52,7 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 		return s.f.partsPlan(1, s.f.keeperPart("k1", 0, me), s.f.hostPart("h1", 1, "session", holder), holder)
 	}
 	file := func(version string) string {
-		return filepath.Join(s.home, "programs", wire.WireProgramNameHolder, version, exe(wire.WireProgramNameHolder))
+		return filepath.Join(s.home, "programs", wire.WireProgramNameHolder, version, binName(wire.WireProgramNameHolder))
 	}
 	s.f.setPlan(plan("1"))
 	k := s.start()
@@ -82,25 +80,22 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 	if s.n("cleanup_held") != held {
 		t.Fatal("чистка остановлена целиком, а не удержала одну папку: " + journalText(s.home))
 	}
-	if !fileExists(file("1")) || !alive(sess.Pid) {
+	if !isFile(file("1")) || !alive(sess.Pid) {
 		t.Fatal("папка прежней версии holder удалена при живом держателе сессии из неё: " + journalText(s.home))
 	}
-	if fileExists(filepath.Dir(file("2"))) {
+	if isFile(filepath.Dir(file("2"))) {
 		t.Fatal("папка версии holder, из которой никто не идёт, осталась: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, sess)
-	hold.WriteFrame(o.c, wire.WireHoldFrameClose, nil)
+	writeFrame(o.c, wire.WireHoldFrameClose, nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}
 	o.c.Close()
 	// держатель сессии — не потомок теста: его выход — сигнал ОС
-	if gone, err := hold.WaitGone(int(sess.Holder), 30*time.Second); !gone {
-		t.Log(err)
-		t.Fatal("держатель сессии не вышел после подтверждённого выхода процесса")
-	}
+	gone(t, "держатель сессии", sess.Holder)
 	s.done()
-	if fileExists(filepath.Dir(file("1"))) || !fileExists(file("3")) {
+	if isFile(filepath.Dir(file("1"))) || !isFile(file("3")) {
 		t.Fatal("папка прежней версии holder осталась после выхода её держателя — или убрана папка версии плана: " + journalText(s.home))
 	}
 }

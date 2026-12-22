@@ -3,12 +3,10 @@ package main
 // Эталон «запись части без состояния» (поток 7, шаг 2 потока 2): Host под держателем по договору, а запись Keeper о части писал Keeper,
 // который «готов» не читал, — Host принят как «готова» один раз. Запись «запущена» при подключении — Keeper ждёт «готов» дальше.
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
+// Прежняя форма: запись части без состояния — в истории флота таких приёмов нет. Уйдёт вместе с кодом перехода.
 func TestPartWithoutStateIsAcceptedOnce(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
@@ -17,13 +15,7 @@ func TestPartWithoutStateIsAcceptedOnce(t *testing.T) {
 	h, _ := heldOf(s.home, "host")
 	k.Stop()
 	// запись, какой её писал Keeper до этого шага: без состояния
-	file := filepath.Join(s.home, "parts.json")
-	var parts map[string]map[string]any
-	b, _ := os.ReadFile(file)
-	json.Unmarshal(b, &parts)
-	delete(parts["host"], "state")
-	b, _ = json.Marshal(parts)
-	os.WriteFile(file, b, 0o600)
+	s.savedParts(func(parts map[string]map[string]any) { delete(parts["host"], "state") })
 	k = s.start()
 	s.until("Host принят как готовый", partIs(k, "ready"))
 	if p := partsOf(s.home)["host"]; p.State != "ready" || p.Pid != h.Pid {

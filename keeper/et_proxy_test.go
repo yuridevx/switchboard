@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -119,7 +118,7 @@ func TestHostChangeAndFallLeaveProxyAlone(t *testing.T) {
 	}
 	s.planned() // барьер: план со сменой Host исполнен целиком
 	same("смена Host")
-	hold.Kill(int(host2.Pid))
+	killPid(host2.Pid)
 	s.until("Host поднят после падения", func() bool { h := hostPart(k); return h.State == "ready" && h.Pid != 0 && h.Pid != host2.Pid })
 	same("падение Host")
 }
