@@ -531,7 +531,7 @@ describe("мастерская: будильники роли", () => {
     expect((await ticket(s, number)).state).toBe("taken");
   });
 
-  it("строка истории close с исходом «сделано» несёт fact: слитый запрос, закрытые тикеты из ссылок, человек", async () => {
+  it("строка истории close с исходом «сделано» несёт fact и путь полем way: слитый запрос, закрытые тикеты из ссылок, человек", async () => {
     const { s } = await shop();
     await apply(s);
     const close = (by: string, id: string) => act(s, by, { do: "close", ticket: id, outcome: "done" });
@@ -545,11 +545,11 @@ describe("мастерская: будильники роли", () => {
     await s.ask("board.do", { do: "close", ticket: human, outcome: "done" });
     await close("coder@laptop", refs);
     const closes = s.seen.net.filter((n) => String(n.init?.body ?? "").includes('"file":"workshop"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string })
-      .filter((l) => l.kind === "close").map((l) => JSON.parse(l.data) as { ticket: string; outcome: string; fact?: string }).map((l) => [l.ticket, l.outcome, l.fact]);
+      .filter((l) => l.kind === "close").map((l) => JSON.parse(l.data) as { ticket: string; outcome: string; fact?: string; way?: string }).map((l) => [l.ticket, l.outcome, l.fact, l.way]);
     expect(closes).toEqual([
-      [pr, "done", "запрос team/site#12 слит"],
-      [human, "done", "подтвердил человек ~yuri@example.com"],
-      [refs, "done", `тикеты из ссылок закрыты: ${human} — сделано`],
+      [pr, "done", "запрос team/site#12 слит", "pr"],
+      [human, "done", "подтвердил человек ~yuri@example.com", "human"],
+      [refs, "done", `тикеты из ссылок закрыты: ${human} — сделано`, "tickets"],
     ]);
   });
 

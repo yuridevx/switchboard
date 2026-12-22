@@ -5,9 +5,9 @@
 // какой — решает machineFor, правило одно. Очередь на слово: раз в сутки реестр спрашивается у машины, и очередь выше предела
 // уходит тому, кто её разберёт.
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
-import { FLEET, home, queueMax } from "@memory/core";
+import { FLEET, home, QUEUE_DAYS, queueMax } from "@memory/core";
 import {
-  CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
+  CALL_MS, changedWhat, DOCS_SITE, kindOf, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
 import { type Bound, changed, type Env, handle, type Module, type Outside, outside } from "../../env.ts";
@@ -24,8 +24,6 @@ const FROM = MEMORY;
 const DAY = 86_400_000;
 /** Сколько помнится принятый коммит: повтор сигнала приходит с восстановлением связи машины — через минуты, а не недели. */
 const KEEP = 7 * DAY;
-/** Очередь на слово считается за те же дни, что предел проверки записи: сколько секций человек закрепил за неделю. */
-const QUEUE_DAYS = 7;
 /** Вид правила часов: срок очереди на слово человека, по одному на проект. */
 const QUEUE = "memory.queue";
 /** Ключи событий памяти: тикет на доске событий. */
@@ -50,18 +48,20 @@ const screen = <I extends { project: string }, O>(def: RequestDef<I, O>, to: Req
 const short = (commit: string) => commit.slice(0, 8);
 
 // срок очереди на слово: ждущих секций больше предела и старшая ждёт дольше суток — событие тому, кто очередь разберёт. Это доска
-// событий мастерской; принять некому — сессия, которая последней предложила ждущую секцию. Открытый тикет получает строку, второго нет. Реестр и журнал — у машины: служба их не хранит.
+// событий мастерской; принять некому — сессия, которая последней предложила ждущую секцию. Открытый тикет получает строку, второго нет. Реестр — у машины:
+// служба его не хранит, и сколько человек закрепил за неделю, считает машина — тем же счётом, что у проверки записи.
 on(QUEUE, async (env, fleet, input, w) => {
   const { project } = input as { project: string };
   const trace = newId("t"), fields = { module: NAME, fleet, project };
   try {
     const to = await machineFor(w, fleet, project);
-    const { parts } = (await relay(w, fleet, trace, FROM, { type: memoryBook.name, to, project })) as { parts: MemoryPart[] };
+    const { parts, agreed: done } = (await relay(w, fleet, trace, FROM, { type: memoryBook.name, to, project })) as { parts: MemoryPart[]; agreed?: number };
     // секции общей папки флота ждут слова не у этого проекта; секция без времени ждёт «с этой минуты» и старшей не бывает
     const waits = parts.filter((p) => p.state === "ask" && !p.shared).sort((a, b) => (a.src?.at ?? w.now) - (b.src?.at ?? w.now));
     if (!waits.length || w.now - (waits[0]!.src?.at ?? w.now) <= DAY) return;
-    const { log } = (await relay(w, fleet, trace, FROM, { type: memoryLog.name, to, project })) as { log: (LogEntry & { shared?: boolean })[] };
-    const done = log.filter((e) => e.what === "yes" && e.who.startsWith("~") && !e.shared && e.at > w.now - QUEUE_DAYS * DAY).length, max = queueMax(done);
+    // Host прежней сборки числа не называет: предел неизвестен — замечания нет, срок придёт завтра
+    if (done === undefined) return w.log.info("очередь на слово не сверена: Host машины не назвал, сколько человек закрепил", { ...fields, to });
+    const max = queueMax(done);
     if (waits.length <= max) return;
     const age = (p: MemoryPart) => `${Math.floor((w.now - (p.src?.at ?? w.now)) / 3_600_000)} ч`;
     const title = `Очередь на слово человека: ${waits.length} секций при пределе ${max}`;

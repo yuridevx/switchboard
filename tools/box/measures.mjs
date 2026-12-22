@@ -60,6 +60,8 @@ export const CASES = [
   ["waiting", B, [], 0],
   // четыре пути машины из шести «сделано»
   ["fact-done", DAY, DONE, 66.7],
+  // путь назван полем: слова факта значения не имеют
+  ["fact-done", DAY, ["pr", "tickets", "number", "check", "human"].map((way, i) => closed(MIN, "t" + i, "done", { fact: "иначе сказано", way })), 80],
   ["fact-done", DAY, [closed(MIN, "t1", "dropped")], null],
   ["dup-caught", DAY, [ev(3 * MIN, "repeat", "t1", "free"), ev(2 * MIN, "repeat", "t1", "free"), ev(MIN, "repeat", "t1", "free"), ev(MIN, "merge", "t2", "closed")], 75],
   ["dup-caught", DAY, [ev(MIN, "post", "t1", "free")], null],

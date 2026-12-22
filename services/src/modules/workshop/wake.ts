@@ -13,7 +13,7 @@ import { CALL_MS, checkLink, latestModels, machineOf, type Model, modelFamily, m
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { bySerial, cut, history, idOf, NAME, ours, parse, paused, type Shop, taken, tookLine, waiting } from "./base.ts";
+import { bySerial, cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine, waiting } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -131,8 +131,8 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
     [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1 ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${ticket} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on],
     [`${text} WHERE ${free} AND t.n <= ${ticket} AND l.rowid > ${line} AND l.by <> ?1
-        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND ${tookLine("x.text")}), 0)
-        AND NOT (l.sys = 1 AND l.text LIKE 'повтор %' AND EXISTS (SELECT 1 FROM lines y WHERE y.n = l.n AND y.sys = 1 AND y.text LIKE 'повтор %' AND y.rowid > l.rowid)) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, on],
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
+        AND NOT (l.sys = ${LINE.again} AND EXISTS (SELECT 1 FROM lines y WHERE y.n = l.n AND y.sys = ${LINE.again} AND y.rowid > l.rowid)) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, on],
     ...(take ? [[`INSERT INTO seen (who, line, ticket) SELECT ?1, (SELECT coalesce(max(rowid), 0) FROM lines), ${boards ? "(SELECT coalesce(max(n), 0) FROM tickets)" : ticket} WHERE true
         ON CONFLICT (who) DO UPDATE SET line = excluded.line, ticket = excluded.ticket RETURNING line, ticket`, who] as Op] : []),
   ]);

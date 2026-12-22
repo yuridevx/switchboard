@@ -136,11 +136,12 @@ const SayIn = z.object({
 });
 
 /** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке, их секции со знаком и ссылки записей
- *  (page/имя, at/место). commit — коммит ветки, с которого реестр прочитан. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
+ *  (page/имя, at/место). commit — коммит ветки, с которого реестр прочитан. agreed — сколько секций папки проекта человек закрепил
+ *  за последние QUEUE_DAYS суток: от него предел очереди на его слово. Поля нет — Host прежней сборки его не считает. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
 export const memoryBook = request("memory.book", {
   owner: "host-memory", target: "machine", reads: true,
   input: BookIn.extend(To),
-  output: z.object({ commit: z.string(), docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })) }),
+  output: z.object({ commit: z.string(), docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), agreed: z.number().int().optional() }),
 });
 
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).

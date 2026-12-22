@@ -1,7 +1,7 @@
 // Файлы в ленте: то, что сессия отправила человеку (file_send), сайт, который она подняла (site_publish), и то, что человек загрузил сессии.
 // В разговоре — имя, хэш и размер; содержимое страница берёт из хранилища по хэшу. Одно место на вид показа и на лист «целиком».
 import { ActionIcon } from "@mantine/core";
-import { CallError } from "@sb/protocol";
+import { CallError, type FileNote } from "@sb/protocol";
 import { IconArrowsMaximize, IconDownload, IconFile } from "@tabler/icons-react";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Answered, answer } from "../chat/tools.ts";
@@ -10,119 +10,105 @@ import { bytesWord } from "../lib/time.ts";
 import { sayWord } from "../lib/words.ts";
 import { Page } from "../shell/Page.tsx";
 import { extOf, HtmlFrame, IMAGE_TYPES, showKind } from "./html.tsx";
+import { Md } from "./Md.tsx";
 
 const Mermaid = lazy(() => import("./Mermaid.tsx"));
-
-/** Чем показать текст Markdown: даёт лента. */
-export type Md = (text: string) => ReactNode;
 
 /** Вид показа файла — по его имени: правило одно на всю ленту. */
 const kindOf = (name: string) => showKind(extOf(name));
 
 /** Картинка из байтов: свой адрес страницы на время показа. */
-function Picture({ name, bytes, full }: { name: string; bytes: ArrayBuffer; full?: boolean }) {
+function Picture({ name, bytes, full }: { name: string; bytes: ArrayBuffer; full: boolean }) {
   const url = useMemo(() => URL.createObjectURL(new Blob([bytes], { type: IMAGE_TYPES[extOf(name).toLowerCase()] })), [bytes, name]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
   return <img className={full ? "filepic" : "pic"} src={url} alt="" />;
 }
 
+/** Рамка страницы: целой страницей — во всю высоту. */
+const Frame = ({ full, children }: { full: boolean; children: ReactNode }) => <div className={full ? "fileframe full" : "fileframe"}>{children}</div>;
+
 /** Файл по виду. full — целой страницей: картинка в свой размер, рамка HTML во всю высоту. */
-function Body({ name, bytes, md, full }: { name: string; bytes: ArrayBuffer; md: Md; full?: boolean }) {
+function Body({ name, bytes, full }: { name: string; bytes: ArrayBuffer; full: boolean }) {
   const kind = kindOf(name);
   if (kind === "image") return <Picture name={name} bytes={bytes} full={full} />;
   const text = new TextDecoder().decode(bytes);
-  if (kind === "html") return <div className={full ? "fileframe full" : "fileframe"}><HtmlFrame html={text} title={name} /></div>;
+  if (kind === "html") return <Frame full={full}><HtmlFrame html={text} title={name} /></Frame>;
   if (kind === "mermaid") return <Suspense><Mermaid code={text} /></Suspense>;
-  if (kind === "markdown") return <>{md(text)}</>;
-  return <pre className="filetext">{text}</pre>;
+  return kind === "markdown" ? <Md text={text} /> : <pre className="filetext">{text}</pre>;
 }
 
-/** Лист «целиком»: одна страница на любой показ — файл, сайт, картинку ленты, схему. */
-export function Sheet({ title, opened, onClose, children }: { title: ReactNode; opened: boolean; onClose: () => void; children: ReactNode }) {
-  return <Page name="file" wide opened={opened} onClose={onClose} title={title}>{children}</Page>;
+/** Показ в ленте и он же листом «целиком»: открывает кнопка в углу, у картинки — она сама. */
+function Whole({ title, picture, children }: { title: string; picture?: boolean; children: (full: boolean) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const press = { "aria-label": `Открыть целиком: ${title}`, onClick: () => setOpen(true) };
+  return (
+    <>
+      {picture ? <button type="button" className="picbtn fill" {...press}>{children(false)}</button>
+        : <><ActionIcon className="filemax" variant="subtle" color="gray" size="sm" {...press}><IconArrowsMaximize size={15} /></ActionIcon>{children(false)}</>}
+      <Page name="file" wide opened={open} onClose={() => setOpen(false)} title={title}>{children(true)}</Page>
+    </>
+  );
 }
 
 /** Вызов инструмента глазами ленты: ввод и ответ. */
 export type Call = Answered & { input?: Record<string, unknown> };
 /** Отказ словом: ответ инструмента начинается со слова отказа; отказ запроса несёт слово сам. */
-const refusal = (e: unknown): string => (e instanceof CallError ? sayWord(e.word) : typeof e === "string" ? sayWord(/^[a-z_]+/.exec(e)?.[0]) || e : "Ошибка");
+const Refusal = ({ e }: { e: unknown }) => <div className="filefail">{e instanceof CallError ? sayWord(e.word) : typeof e === "string" ? sayWord(/^[a-z_]+/.exec(e)?.[0]) || e : "Ошибка"}</div>;
 
 const Save = ({ file }: { file: FileRef }) => (
   <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Скачать ${file.name}`} onClick={() => void download(file)}><IconDownload size={15} /></ActionIcon>
 );
 
-/** Содержимое из хранилища под строкой файла: показ по виду и лист «целиком» с тем же содержимым — второго запроса нет. */
-function Stored({ file, title, md }: { file: FileRef; title: string; md: Md }) {
+/** Содержимое из хранилища под строкой файла; у листа «целиком» оно то же — второго запроса нет. */
+function Stored({ file, title }: { file: FileRef; title: string }) {
   const q = useBytes(file.hash);
-  const [open, setOpen] = useState(false);
-  if (q.error) return <div className="filefail">{refusal(q.error)}</div>;
+  if (q.error) return <Refusal e={q.error} />;
   if (!q.data) return <div className="filewait" aria-busy="true" />;
-  const whole = <Sheet title={title} opened={open} onClose={() => setOpen(false)}><Body name={file.name} bytes={q.data} md={md} full /></Sheet>;
-  if (kindOf(file.name) === "image") {
-    return <><button type="button" className="picbtn fill" aria-label={`Открыть целиком: ${title}`} onClick={() => setOpen(true)}><Body name={file.name} bytes={q.data} md={md} /></button>{whole}</>;
-  }
-  return (
-    <>
-      <ActionIcon className="filemax" variant="subtle" color="gray" size="sm" aria-label={`Открыть целиком: ${title}`} onClick={() => setOpen(true)}><IconArrowsMaximize size={15} /></ActionIcon>
-      <Body name={file.name} bytes={q.data} md={md} />
-      {whole}
-    </>
-  );
+  return <Whole title={title} picture={kindOf(file.name) === "image"}>{(full) => <Body name={file.name} bytes={q.data} full={full} />}</Whole>;
 }
 
-/** Файл, отправленный сессией: подпись, имя, размер и «скачать» строкой; под ней — сам файл, если его вид показывается. */
-export function Sent({ call, md }: { call: Call; md: Md }) {
-  const path = String(call.input?.path ?? "");
-  const title = typeof call.input?.title === "string" ? call.input.title : "";
-  const file = answer<FileRef>(call);
-  const seen = file && kindOf(file.name) !== null;
+/** Подпись, которую дала сессия; не дала — none. */
+const titleOf = (call: Call, none = "") => (typeof call.input?.title === "string" && call.input.title) || none;
+
+/** Карточка показанного сессией: подпись, что это и сколько весит — строкой; под ней — показ либо отказ словом. */
+function Shown({ call, what, size, seen, children, ...data }: { call: Call; what: ReactNode; size?: ReactNode; /** показ под строкой есть */ seen: boolean; children: ReactNode; "data-file"?: string; "data-site"?: string }) {
+  const title = titleOf(call);
   return (
-    <div className={`codeblock fileshow${seen ? " seen" : ""}`} data-file={path}>
-      <div className="codebar">
-        {title && <span className="filetitle">{title}</span>}
-        <span className="muted mono trunc">{path}</span>
-        {file && <span className="muted filesize">{bytesWord(file.size)}</span>}
-        {file && <Save file={file} />}
-      </div>
-      {call.result?.error ? <div className="filefail">{refusal(call.result.text)}</div> : file && seen ? <Stored file={file} title={title || file.name} md={md} /> : null}
+    <div className={`codeblock fileshow${seen ? " seen" : ""}`} {...data}>
+      <div className="codebar">{title && <span className="filetitle">{title}</span>}{what}{size}</div>
+      {call.result?.error ? <Refusal e={call.result.text} /> : children}
     </div>
   );
 }
+/** Файл, отправленный сессией: под строкой — сам файл, если его вид показывается. */
+export function Sent({ call }: { call: Call }) {
+  const path = String(call.input?.path ?? ""), file = answer<FileRef>(call), seen = !!file && kindOf(file.name) !== null;
+  return (
+    <Shown call={call} seen={seen} data-file={path} what={<span className="muted mono trunc">{path}</span>} size={file && <><span className="muted filesize">{bytesWord(file.size)}</span><Save file={file} /></>}>
+      {seen && <Stored file={file} title={titleOf(call, file.name)} />}
+    </Shown>
+  );
+}
 
-/** Сайт, поднятый сессией: подпись и адрес строкой; под ней — сам сайт в рамке. Адрес открывается в новой вкладке. */
+/** Сайт, поднятый сессией: под строкой с адресом — сам сайт в рамке. Адрес открывается в новой вкладке. */
 export function Site({ call }: { call: Call }) {
-  const dir = String(call.input?.dir ?? "");
-  const title = typeof call.input?.title === "string" ? call.input.title : "";
-  const site = answer<{ url: string; files: number; size: number }>(call);
-  const [open, setOpen] = useState(false);
-  const frame = (full: boolean) => site && <div className={full ? "fileframe full" : "fileframe"}><iframe className="htmlframe" title={title || dir} sandbox="allow-scripts allow-forms allow-popups allow-same-origin" referrerPolicy="no-referrer" src={site.url} /></div>;
+  const dir = String(call.input?.dir ?? ""), title = titleOf(call, dir), site = answer<{ url: string; files: number; size: number }>(call);
   return (
-    <div className="codeblock fileshow seen" data-site={dir}>
-      <div className="codebar">
-        {title && <span className="filetitle">{title}</span>}
-        {site ? <a className="mono trunc" href={site.url} target="_blank" rel="noreferrer noopener">{site.url.replace(/^https?:\/\//, "")}</a> : <span className="muted mono trunc">{dir}</span>}
-        {site && <span className="muted filesize">{site.files} · {bytesWord(site.size)}</span>}
-      </div>
-      {call.result?.error ? <div className="filefail">{refusal(call.result.text)}</div> : site && (
-        <>
-          <ActionIcon className="filemax" variant="subtle" color="gray" size="sm" aria-label={`Открыть целиком: ${title || dir}`} onClick={() => setOpen(true)}><IconArrowsMaximize size={15} /></ActionIcon>
-          {frame(false)}
-          <Sheet title={title || dir} opened={open} onClose={() => setOpen(false)}>{frame(true)}</Sheet>
-        </>
-      )}
-    </div>
+    <Shown call={call} seen data-site={dir} size={site && <span className="muted filesize">{site.files} · {bytesWord(site.size)}</span>}
+      what={site ? <a className="mono trunc" href={site.url} target="_blank" rel="noreferrer noopener">{site.url.replace(/^https?:\/\//, "")}</a> : <span className="muted mono trunc">{dir}</span>}>
+      {site && <Whole title={title}>{(full) => <Frame full={full}><iframe className="htmlframe" title={title} sandbox="allow-scripts allow-forms allow-popups allow-same-origin" referrerPolicy="no-referrer" src={site.url} /></Frame>}</Whole>}
+    </Shown>
   );
 }
 
-/** Файл, который человек загрузил сессии: картинка — превью с листом «целиком», остальное — имя, размер и «скачать». */
-export function Attachment({ file, md }: { file: { name: string; hash?: string; size?: number }; md: Md }) {
+/** Файлы, пришедшие с сообщением или итогом инструмента: картинка — превью с листом «целиком», остальное — имя, размер и «скачать». */
+export const Attachments = ({ files }: { files?: FileNote[] }) => <>{files?.map((file, i) => {
   const stored = file.hash && file.size !== undefined ? (file as FileRef) : null;
-  if (stored && kindOf(file.name) === "image") return <div className="me-pic" data-file={file.name}><Stored file={stored} title={file.name} md={md} /></div>;
+  if (stored && kindOf(file.name) === "image") return <div key={i} className="me-pic" data-file={file.name}><Stored file={stored} title={file.name} /></div>;
   return (
-    <div className="me-file" data-file={file.name}>
+    <div key={i} className="me-file" data-file={file.name}>
       <IconFile size={13} /> <span className="trunc">{file.name}</span>
-      {stored && <span className="filesize">{bytesWord(stored.size)}</span>}
-      {stored && <Save file={stored} />}
+      {stored && <><span className="filesize">{bytesWord(stored.size)}</span><Save file={stored} /></>}
     </div>
   );
-}
+})}</>;
