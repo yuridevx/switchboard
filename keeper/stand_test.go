@@ -1079,13 +1079,16 @@ type ranKeeper struct {
 }
 
 // run — Keeper отдельным процессом на папке стенда: команда run этого тестового файла. Возврат — когда он на связи с флотом и Host
-// работает: запись procs/host.json держатель пишет раньше, чем Keeper называет Host работающим.
-func (s *stand) run() *ranKeeper {
+// работает: запись procs/host.json держатель пишет раньше, чем Keeper называет Host работающим. prep — что ещё сказать ОС о процессе.
+func (s *stand) run(prep ...func(*exec.Cmd)) *ranKeeper {
 	s.t.Helper()
 	s.until("флот дочитал прежнее соединение", func() bool { return !s.f.online() })
 	hellos := s.f.hellosN()
 	cmd := exec.Command(self(), "run")
 	cmd.Env = append(os.Environ(), "SB_HOME="+s.home)
+	for _, f := range prep {
+		f(cmd)
+	}
 	if err := cmd.Start(); err != nil {
 		s.t.Fatal(err)
 	}

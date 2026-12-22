@@ -82,7 +82,8 @@ type script struct {
 type scripts struct {
 	mu     sync.Mutex
 	runs   map[string]*script
-	closed bool // Keeper остановлен: новых запусков нет
+	group  string // группа ОС скриптов, общая: в main один скрипт весил бы столько же, сколько все сессии; пусто — группа Keeper
+	closed bool   // Keeper остановлен: новых запусков нет
 }
 
 // shellCall — запрос скриптов: ответ либо слово отказа с причиной.
@@ -240,7 +241,7 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		k.sh.mu.Unlock()
 		return undo(fmt.Errorf("Keeper остановлен"))
 	}
-	s.p, err = startProc(append([]string{path}, args...), where, append(os.Environ(), "SB_OUT="+out), stdin, wr)
+	s.p, err = startProc(append([]string{path}, args...), where, append(os.Environ(), "SB_OUT="+out), stdin, wr, k.sh.group)
 	if err != nil {
 		k.sh.mu.Unlock()
 		return undo(err)
