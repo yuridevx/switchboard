@@ -90,22 +90,23 @@ function bill(o: Order, def: HireDriver, now: number): Op[] {
   ];
 }
 
-/** Хватит ли предела на час по цене price. Нет — почему, словами. always и sessions занимают предел до конца месяца, и полный месяц в него должен
- *  влезать тоже: первого числа их никто не остановит. */
-async function short(c: World, o: Order, price: number, now: number): Promise<string | null> {
-  if (!price) return null;
-  const d = db(c.env, c.fleet);
-  const [limits, spent, orders] = (await d.batch([["SELECT * FROM limits"], ["SELECT name, project, sum FROM spent WHERE month = ?", monthOf(now)], ["SELECT * FROM orders WHERE name <> ? AND state = 'up' AND keep <> 'work'", o.name]])) as unknown as [{ project: string; month: number }[], Spent[], Order[]];
-  if (!limits.some((l) => !l.project)) return "у флота не назван предел денег на месяц: его ставит админ, hire_set {limit: {month}}";
-  const at = new Date(now), left = Math.ceil((Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1) - now) / HOUR);
-  for (const l of limits.filter((x) => !x.project || x.project === o.project)) {
-    const mine = (project: string | null) => !l.project || project === l.project;
-    const gone = spent.filter((s) => mine(s.project)).reduce((n, s) => n + s.sum, 0), hourly = orders.filter((x) => mine(x.project)).reduce((n, x) => n + x.price, 0);
-    const need = o.keep === "work" ? hourly * left + price : Math.max((hourly + price) * left, (hourly + price) * MONTH_H - gone);
-    if (gone + need > l.month + 1e-6) return `предел ${l.project ? `проекта ${l.project}` : "флота"} — ${dollars(l.month)} в месяц: потрачено ${dollars(gone)}, занято и нужно ещё ${dollars(need)}`;
-  }
-  return null;
-}
+/** Пределы, в которые не влезает компьютер по цене price, — запросом: проверка и занятие денег идут одной операцией базы, иначе два заказа разом
+ *  прошли бы под один остаток. always и sessions занимают предел до конца месяца, и полный месяц в него должен влезать тоже: первого числа их никто не
+ *  остановит. Предел флота не назван — строка без числа: платного компьютера нет. */
+const OVER = `SELECT project, month, gone, need FROM (
+  SELECT project, month, gone, CASE WHEN ?4 THEN hourly * ?5 + ?6 ELSE max((hourly + ?6) * ?5, (hourly + ?6) * ${MONTH_H} - gone) END AS need FROM (
+    SELECT l.project, l.month, (SELECT coalesce(sum(s.sum), 0) FROM spent s WHERE s.month = ?1 AND (l.project = '' OR s.project = l.project)) AS gone,
+      (SELECT coalesce(sum(x.price), 0) FROM orders x WHERE x.name <> ?2 AND x.state = 'up' AND x.keep <> 'work' AND (l.project = '' OR x.project = l.project)) AS hourly
+    FROM limits l WHERE l.project IN ('', ?3))
+  UNION ALL SELECT '', NULL, 0, ?6 WHERE NOT EXISTS (SELECT 1 FROM limits WHERE project = ''))
+WHERE ?6 > 0 AND (month IS NULL OR gone + need > month + 1e-6)`;
+type Over = { project: string; month: number | null; gone: number; need: number };
+const overOf = (o: Order, price: number, now: number) => {
+  const at = new Date(now);
+  return [monthOf(now), o.name, o.project ?? "", o.keep === "work" ? 1 : 0, Math.ceil((Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1) - now) / HOUR), price] as const;
+};
+const overWord = ([l]: Over[]): string | null => !l ? null : l.month === null ? "у флота не назван предел денег на месяц: его ставит админ, hire_set {limit: {month}}"
+  : `предел ${l.project ? `проекта ${l.project}` : "флота"} — ${dollars(l.month)} в месяц: потрачено ${dollars(l.gone)}, занято и нужно ещё ${dollars(l.need)}`;
 
 /* ===== Компьютер ===== */
 
@@ -124,23 +125,38 @@ async function startOf(c: World, o: Order, input: string): Promise<driver.Start>
   };
 }
 
+/** Платного провайдера включает владелец — настройкой выкладки, а не инструментом: до его слова денег не тратит никто, и админ тоже. */
+function allowed(env: Env, price: number): void {
+  if (price > 0 && env.HIRE_PAID !== "1") throw new Refusal("not_paid", "платных провайдеров владелец флота ещё не разрешил: настраивается и заказывается только цена 0");
+}
+
 /** Новый компьютер под именем заказа. Поднимает его тот, кто снял отметку «спит»: другому такту делать нечего. Предел денег — до провайдера.
  *  Не создан — заказ спит с причиной, отказ — спросившему. */
 async function start(c: World, o: Order, now: number, who: Who = asService(o.owner)): Promise<void> {
   const d = db(c.env, c.fleet), def = (await driversOf(c)).get(o.driver), price = def?.sizes[o.size]?.price;
   if (!def || price === undefined) throw new Refusal("no_driver", `провайдера ${o.driver} с размером ${o.size} больше нет`);
-  const over = await short(c, o, price, now);
-  if (over) throw new Refusal("over_limit", over);
-  if (!(await d.all("UPDATE orders SET state = 'up', since = ?1, born = ?1, price = ?2, paid = ?1, tries = 0, met = 0, why = NULL WHERE name = ?3 AND state = 'asleep' RETURNING name", now, price, o.name)).length) return;
+  allowed(c.env, price);
+  // предел, отметка «есть» и первый шаг счёта — одной пачкой: следующий заказ видит уже занятое
+  const up: Order = { ...o, state: "up", price, paid: now }, [over, mine, left] = (await d.batch([
+    [OVER, ...overOf(o, price, now)],
+    [`UPDATE orders SET state = 'up', since = ?7, born = ?7, price = ?6, paid = ?7, tries = 0, met = 0, why = NULL WHERE name = ?2 AND state = 'asleep' AND NOT EXISTS (${OVER}) RETURNING name`, ...overOf(o, price, now), now],
+    ["SELECT 1 FROM orders WHERE name = ? AND state = 'asleep'", o.name],
+    ...bill(up, def, now),
+  ])) as unknown as [Over[], unknown[], unknown[]];
+  // не спит и не мой — его поднял соседний такт: предел тут ни при чём, и письма ждут его
+  if (!mine.length && !left.length) return;
+  const why = overWord(over);
+  if (why) throw new Refusal("over_limit", why);
   try {
     const got = await fleetAsk(c, invite, { addr: `@${o.name}`, owner: o.owner, kind: "hired", again: true, ...(def.foreign ? { foreign: true } : {}) }, who);
     await driver.create(c, def, { name: o.name, size: o.size, start: await startOf(c, o, got.invite) });
   } catch (e) {
     const why = e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e);
-    await d.run("UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name);
+    // отказал — компьютера нет, и платить не за что; промолчал — мог и создать: счёт остаётся, компьютер добьёт сверка
+    const back: Op[] = e instanceof Refusal && e.word === "timeout" ? [] : [["UPDATE spent SET sum = sum - ? WHERE month = ? AND name = ? AND project = ?", ((paidTo(up, def, now) - now) / HOUR) * price, monthOf(now), o.name, o.project ?? ""]];
+    await d.batch([["UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name], ...back]);
     throw e instanceof Refusal ? e : new Refusal("provider", why);
   }
-  await d.batch(bill({ ...o, state: "up", price, paid: now }, def, now));
   await told(c, o, "hire.up", `компьютер ${o.name} заказан: ${o.driver}, ${o.size}${price ? `, ${dollars(price)} в час` : ""}`);
 }
 
@@ -180,14 +196,14 @@ async function live(c: World, o: Order, def: HireDriver, born: number, rows: Ses
   // последнюю сессию убрали или за час ни одной не открыли — держать нечего
   const empty = o.keep !== "always" && !rows.length && (!!o.used || hour);
   // оплаченное кончается, а на следующий шаг предела не хватит — уснуть и посреди хода
-  const broke = o.keep === "work" && now + LEAD_MS >= o.paid ? await short(c, o, (o.price * Math.max(stepMs(def), LEAD_MS)) / HOUR, now) : null;
+  const broke = o.keep === "work" && now + LEAD_MS >= o.paid ? overWord(await d.all<Over>(OVER, ...overOf(o, (o.price * Math.max(stepMs(def), LEAD_MS)) / HOUR, now))) : null;
   if (!empty && !broke && !(o.keep === "work" && hour)) return;
   if (hour && !(await d.all("UPDATE orders SET tries = ? WHERE name = ? AND tries < ? RETURNING name", tries, o.name, tries)).length) return;
   const got = await settle(c, o, !!broke);
   if ("busy" in got) return c.log.info("hire.busy", { module: NAME, fleet: c.fleet, machine: o.name, why: got.busy });
   if ("why" in got) {
-    // не сохранился — не уничтожается; админам — один раз, пока не уснёт
-    if (!o.why) for (const a of await c.platform.admins(c.fleet)) await sendTo(c, { to: a, title: `Компьютер ${o.name} не уснул`, text: got.why });
+    // не сохранился — не уничтожается; админам — один раз, пока не уснёт, а сверх предела денег — на каждый новый час: он стоит и платит
+    if (!o.why || (broke && hour)) for (const a of await c.platform.admins(c.fleet)) await sendTo(c, { to: a, title: `Компьютер ${o.name} не уснул`, text: `${got.why}${broke ? `. Он стоит сверх предела: ${broke}. Отпустить — hire_release` : ""}` });
     return d.run("UPDATE orders SET why = ? WHERE name = ?", `не уснул: ${got.why}`, o.name);
   }
   if (!(await putAway(c, o, now))) return;
@@ -355,6 +371,7 @@ export const hire: Module = {
       if (i.driver) {
         const { name, def } = i.driver, used = await d.all<{ name: string; size: string }>("SELECT name, size FROM orders WHERE driver = ?", name), lost = used.filter((o) => !def?.sizes[o.size]);
         if (lost.length) throw new Refusal("in_use", `провайдером ${name} держатся компьютеры: ${lost.map((o) => `${o.name} (${o.size})`).join(", ")} — сначала отпустите их`);
+        for (const x of Object.values(def?.sizes ?? {})) allowed(ctx.env, x.price);
         if (def) await cloudKey(ctx.env, ctx.fleet, def.key);
         ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
       }
@@ -371,6 +388,7 @@ export const hire: Module = {
       if (!def.sizes[size]) throw new Refusal("bad_input", `размера ${size} у ${i.driver} нет: ${Object.keys(def.sizes).join(", ")}`);
       // репозитории флота компьютер получает и так; открыть сверх них — то же право, что у списка флота
       if (i.repos?.length && !ctx.who.admin) throw new Refusal("forbidden", "repos открывает компьютеру репозитории сверх списка флота — это делает админ");
+      if (i.keep === "always" && !i.name) throw new Refusal("bad_input", "keep: always — только с именем: повтор просьбы без имени поставил бы второй такой компьютер");
       const project = await projectFor(ctx, i.project).then((p) => p.id, (e: unknown) => {
         if (i.project === undefined && e instanceof Refusal && e.word === "no_project") return null;
         throw e;
@@ -379,9 +397,13 @@ export const hire: Module = {
       if (had) {
         if (had.state === "up" && had.driver !== i.driver) throw new Refusal("in_use", `компьютер ${name} сейчас у ${had.driver}: другой провайдер — когда он уснёт или после hire_release`);
         const next: Order = { ...had, driver: i.driver, size: i.size || had.driver !== i.driver ? size : had.size, keep: i.keep ?? had.keep, repos: i.repos ? JSON.stringify(i.repos) : had.repos, project: i.project ? project : had.project };
-        const over = next.keep !== "work" && had.keep === "work" ? await short(c, next, def.sizes[next.size]!.price, now) : null;
-        if (over) throw new Refusal("over_limit", over);
-        await d.run("UPDATE orders SET driver = ?, size = ?, keep = ?, repos = ?, project = ?, by = ?, base = ? WHERE name = ?", next.driver, next.size, next.keep, next.repos, next.project, ctx.who.addr, ctx.origin, name);
+        // держать до конца месяца — занять предел на все его часы
+        const price = next.keep !== "work" && had.keep === "work" ? def.sizes[next.size]!.price : 0, [over] = (await d.batch([
+          [OVER, ...overOf(next, price, now)],
+          [`UPDATE orders SET driver = ?7, size = ?8, keep = ?9, repos = ?10, project = ?11, by = ?12, base = ?13 WHERE name = ?2 AND NOT EXISTS (${OVER})`, ...overOf(next, price, now), next.driver, next.size, next.keep, next.repos, next.project, ctx.who.addr, ctx.origin],
+        ])) as unknown as [Over[]];
+        const why = overWord(over);
+        if (why) throw new Refusal("over_limit", why);
         await changed(ctx, NAME);
         if (had.state === "asleep" && (had.why || next.keep !== "work")) await start(c, next, now);
         return { name };
@@ -390,7 +412,8 @@ export const hire: Module = {
       if (there?.online) throw new Refusal("name_taken", `машина ${name} на связи: заказ ставит новый компьютер под этим именем, только когда её нет`);
       const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, named: i.name ? 1 : 0, why: null };
       if (there && there.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("name_taken", `имя ${name} носит машина другого человека`);
-      await d.run("INSERT INTO orders (name, named, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.name, o.named, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
+      const [fresh] = await d.all("INSERT OR IGNORE INTO orders (name, named, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING name", o.name, o.named, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
+      if (!fresh) throw new Refusal("name_taken", `компьютер ${name} уже заказан другой просьбой: правит его следующий hire_order с этим именем`);
       await set(ctx.env, ctx.fleet, { id: NAME, kind: NAME, every: MINUTE });
       try {
         await start(c, o, now, ctx.who);

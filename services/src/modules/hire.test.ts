@@ -11,11 +11,11 @@ const DEF = { kind: "address", url: URL, key: "cloud", step: "hour", sizes: { sm
 type Asked = { do: string; name?: string; size?: string; start?: { script: string; input: string } };
 
 /** Флот с провайдером cloud и пределом 100 $ в месяц. Компьютеры стоят у провайдера; join — компьютер вышел на связь, row — строка его сессии. */
-async function world(def: object = {}, limit: number | null = 100, s = stand()) {
+async function world(def: object = {}, limit: number | null = 100, s = stand(undefined, { env: { HIRE_PAID: "1" } })) {
   const net = s.state.net, computers = new Map<string, { alive: boolean; born: number }>(), asked: Asked[] = [], got: Frame[] = [];
   let now = Date.now(), kid = 0;
   const w = {
-    s, computers, asked, got, silent: false, stuck: false, refuse: "",
+    s, computers, asked, got, silent: false, mute: false, stuck: false, refuse: "",
     /** что сделано у провайдера, по порядку */
     did: () => asked.filter((a) => a.do !== "list").map((a) => `${a.do} ${a.name}`),
     get now() { return now; },
@@ -36,6 +36,7 @@ async function world(def: object = {}, limit: number | null = 100, s = stand()) 
   };
   s.state.net = (url, init) => {
     if (url !== URL) return net(url, init);
+    if (w.mute) throw new Error("сеть молчит");
     if (w.silent) return new Response("занят", { status: 503 });
     expect(new Headers(init!.headers).get("authorization")).toBe("Bearer cloud-secret");
     const a = JSON.parse(String(init!.body)) as Asked;
@@ -157,6 +158,93 @@ describe("заказ компьютера", () => {
     expect(await w.s.ask("hire.set", { limit: { month: 0.1 } })).toMatchObject({ ok: true });
     expect(await w.order({ name: "b" })).toMatchObject({ error: "over_limit" });
     expect(w.did()).toEqual(["create a"]);
+  });
+
+  // чьё: code-chief 22 дек. — место под заказ занимается до провайдера одной записью; проба code-triage: три заказа разом прошли при пределе на один
+  it("десять заказов разом при месте на один — у провайдера ровно один, остальным отказ; по одному и с обычным сроком — так же", async () => {
+    const names = Array.from({ length: 10 }, (_, n) => `m${n}`);
+    const w = await world({}, 100), r = await Promise.all(names.map((name) => w.order({ name, keep: "always" })));
+    expect(r.filter((x) => x.ok)).toHaveLength(1);
+    expect(r.filter((x) => x.error === "over_limit")).toHaveLength(9);
+    expect([w.did().length, (await w.get()).orders.length]).toEqual([1, 1]);
+    // вид work занимает первый час: предел 0,35 — на три
+    const x = await world({}, 0.35);
+    await Promise.all(names.map((name) => x.order({ name })));
+    expect([x.did().length, (await x.get()).spent]).toEqual([3, 0.3]);
+  });
+
+  it("трое спящих с письмами, а предела — на одного: такт поднимает одного, отправители двоих узнают", async () => {
+    const w = await world({}, 100), names = ["a", "b", "c"];
+    w.row("boss@laptop");
+    for (const name of names) { await w.order({ name }); w.join(name); w.row("site@" + name); }
+    await w.tick();
+    await w.tick(56 * MIN);
+    expect((await w.get()).orders.map((o) => o.state)).toEqual(["asleep", "asleep", "asleep"]);
+    await w.s.ask("hire.set", { limit: { month: 0.45 } });
+    for (const name of names) await w.s.ask("message", { to: `site@${name}`, text: "ау" }, "klaptop", "boss@laptop");
+    await w.tick();
+    expect((await w.get()).orders.filter((o) => o.state !== "asleep")).toHaveLength(1);
+    expect((await w.get()).spent).toBe(0.4);
+    expect(w.got.filter((f) => f.type === "notice" && String(f.text).includes("предел"))).toHaveLength(2);
+  });
+
+  it("провайдер отказал — место освобождено, счёт прежний; промолчал — счёт остаётся: компьютер мог появиться", async () => {
+    const w = await world({}, 100);
+    w.refuse = "региона нет";
+    expect(await w.order({ name: "a", keep: "always" })).toMatchObject({ error: "provider" });
+    expect((await w.get()).spent).toBe(0);
+    w.refuse = "";
+    expect(await w.order({ name: "b", keep: "always" })).toMatchObject({ ok: true });
+    const x = await world({}, 100);
+    x.mute = true;
+    expect(await x.order({ name: "a" })).toMatchObject({ error: "timeout" });
+    expect((await x.get()).spent).toBe(0.1);
+  });
+
+  it("повтор просьбы после обрыва второго не заказывает: имя то же — заказ тот же; без имени «навсегда» — отказ", async () => {
+    const w = await world({}, 1000);
+    expect(await w.order({ name: "box", keep: "always" })).toMatchObject({ ok: true });
+    expect(await w.order({ name: "box", keep: "always" })).toMatchObject({ ok: true, result: { name: "box" } });
+    const both = await Promise.all([w.order({ name: "two" }), w.order({ name: "two" })]);
+    expect(both.filter((r) => r.ok).length).toBeGreaterThan(0);
+    for (const r of both) if (!r.ok) expect(r.error).toBe("name_taken");
+    expect(w.did()).toEqual(["create box", "create two"]);
+    expect(await w.order({ keep: "always" })).toMatchObject({ error: "bad_input", why: expect.stringContaining("с именем") });
+  });
+
+  it("предел опустили ниже занятого — новых нет, стоящий «навсегда» цел", async () => {
+    const w = await world({}, 100);
+    await up(w, { keep: "always" });
+    await w.s.ask("hire.set", { limit: { month: 0.05 } });
+    expect(await w.order({ name: "new" })).toMatchObject({ error: "over_limit" });
+    await w.tick(5 * HOUR);
+    expect([w.did(), (await w.get()).orders.map((o) => o.state)]).toEqual([["create box"], ["up"]]);
+  });
+
+  it("цена неизвестна — отказ, а не ноль; платного провайдера без слова владельца не настроить и не заказать", async () => {
+    const w = await world();
+    expect(await w.s.ask("hire.set", { driver: { name: "x", def: { ...DEF, sizes: { small: { cpu: 2, ram: 4 } } } } })).toMatchObject({ error: "bad_input" });
+    expect(await w.order({ name: "a", size: "huge" })).toMatchObject({ error: "bad_input" });
+    delete w.s.env.HIRE_PAID;
+    expect(await w.s.ask("hire.set", { driver: { name: "cloud", def: DEF } })).toMatchObject({ error: "not_paid", why: expect.stringContaining("владелец") });
+    expect(await w.order({ name: "a" })).toMatchObject({ error: "not_paid" });
+    expect(await w.s.ask("hire.set", { driver: { name: "own", def: { ...DEF, sizes: { own: { price: 0, cpu: 2, ram: 4 } } } } })).toMatchObject({ ok: true });
+    expect(w.did()).toEqual([]);
+  });
+
+  // чьё: проба code-triage — предел 0,25, за 8 часов потрачено 0,9, а админам одно слово
+  it("предел кончился, а компьютер не сохраняется — не уничтожен, и админ слышит об этом каждый час с суммой", async () => {
+    const w = await world({}, 0.25), answer = w.s.state.answer;
+    await up(w);
+    w.s.state.answer = (f) => (f.type === "machine.sleep" ? fail(f.id!, "not_saved", "история не приняла") : answer(f));
+    // человека зовут одной дорогой, и начинается она с вопроса, на связи ли он
+    let calls = 0;
+    const told = () => calls, online = w.s.platform.online;
+    w.s.platform.online = (...a) => (calls++, online(...a));
+    for (let n = 0; n < 4 * 60; n++) await w.tick(MIN);
+    expect(w.did()).toEqual(["create box"]);
+    expect(told()).toBeGreaterThanOrEqual(3);
+    expect(told()).toBeLessThanOrEqual(5);
   });
 
   // чьё: договор, раздел 4 — «выбран — work сохраняется и засыпает (machine.sleep с force)»
@@ -389,7 +477,7 @@ describe("соседи", () => {
   it("поручение сессии на спящем компьютере: тикет сразу её, ввод приходит один раз, когда компьютер встал", async () => {
     const { s } = await shop();
     await apply(s);
-    const w = await world({}, 100, s);
+    const w = await world({ sizes: { own: { price: 0, cpu: 2, ram: 4 } } }, 100, s);
     await up(w);
     w.row("site@box", { serial: serial(7), spec: { name: "site", cwd: "~", project: "site" } });
     await w.tick(56 * MIN);
