@@ -373,9 +373,10 @@ async function asked(env: Env, w: Outside, fleet: string, project: string, def: 
 
 /** Пост по ключу лёг на доску (keyed): о новом вопросе человеку зовут людей, в историю флота — строка с этим текстом, страницам — «изменилось». */
 async function spread(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, p: { t: Stored; again: boolean; key: string }, by: string, text: string, trace?: string): Promise<void> {
+  // первым: зов людей и история могут отказать, а запись на доске уже есть
+  await said(w, fleet, trace);
   if (!p.again) await asked(env, w, fleet, project, def, p.t);
   await history(env, w, fleet, { msg: "ticket", kind: p.again ? "repeat" : "post", who: by, text, data: { ticket: idOf(project, p.t.n), project, board: p.t.board, state: p.t.state, by, key: p.key, count: p.t.count, ...(p.t.holder ? { holder: p.t.holder } : {}), ...hot(p.t) } });
-  await said(w, fleet, trace);
 }
 
 /* ===== Соседям по службам ===== */
