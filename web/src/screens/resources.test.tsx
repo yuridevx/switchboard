@@ -2,7 +2,7 @@
 // Тесты экрана «Флот → Ресурсы» на моке флота: виды «По пулам» и «Все ресурсы», что дано проектам, пулы и их общий остаток, строка ресурса
 // с полосами вида, индикатор окна, метка «беречь Fable», рычаги каналов, действия строки кнопками; рядом — «История» и «Провайдеры».
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { accountList, barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Account, type Channel } from "@sb/protocol";
+import { accountList, barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Account, type Channel } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -242,6 +242,18 @@ describe("общий остаток пула", () => {
 });
 
 describe("строка ресурса", () => {
+  // строке хватает нескольких ресурсов: у мока их больше тридцати, и экран рисует каждый в пулах и ещё раз списком. Заведённый тестом виден
+  const FEW = [E("work"), E("night"), E("core"), E("anya"), E("yuri"), E("bot"), E("team"), GPT, GPT2, G, BAD_G];
+  beforeEach(async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    const { keys } = await waitFor(() => real(keysList, {}));
+    const extra = new Set(keys.filter((k) => isAccount(k.protocol) && !FEW.includes(k.name)).map((k) => k.name));
+    apiModule.api.call = (async (def: any, input: any) => {
+      const r: any = await real(def, input), few = (list: { name: string }[]) => list.filter((x) => !extra.has(x.name));
+      return def === keysList ? { ...r, keys: few(r.keys) } : def === accountList ? { ...r, accounts: few(r.accounts) } : r;
+    }) as typeof apiModule.api.call;
+  });
+
   it("9 · полосы строки — функция полос договора: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; у полосы — рычаг её канала; у 5x значок тарифа", async () => {
     page();
     await drawn();
