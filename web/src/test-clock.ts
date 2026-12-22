@@ -7,4 +7,10 @@ import { afterEach, beforeEach, vi } from "vitest";
 (globalThis as { jest?: unknown }).jest = { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) };
 
 beforeEach(() => void vi.useFakeTimers());
-afterEach(() => void vi.useRealTimers());
+// Тест вышел за предел, а его waitFor ещё крутится: предел ожидания лежал в часах этого теста и уже не наступит. Конец он узнаёт сам — по
+// настоящим часам, но только если его шаг попал между тестами: этот оборот цикла событий и даёт ему шаг. Без него ожидание крутилось на
+// часах следующих тестов до конца файла и держало процесс
+afterEach(async () => {
+  vi.useRealTimers();
+  await new Promise((r) => setImmediate(r));
+});

@@ -121,9 +121,9 @@ jobs:
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     runs-on: ubuntu-latest
-    # предел 7 минут: машины коробки получают программы планом — по 338 МБ на машину. Работа целиком на трёх долях с тёплым кэшем
-    # программ: 193–203 / 276–278 / 256–269 с (два прогона 10 дек.); на двух долях было до 304 / 273 с, с пустым кэшем — до 325 / 319 с
-    timeout-minutes: 7
+    # предел — самая долгая зелёная доля (278 с), предел одной проверки (LIMIT_MS в live.mjs, 4 минуты) и минута на медленный раннер:
+    # проверка, застрявшая последней, успевает назвать красный шаг раньше, чем раннер снимет работу
+    timeout-minutes: 10
     # история флота — настоящий ClickHouse: его поднимает раннер службой работы, коробка получает адрес и контейнеров не запускает
     services:
       clickhouse:
@@ -197,6 +197,7 @@ jobs:
             dist/box/*/*.log
             dist/box/*/m*/journal
             dist/box/*/m*/host/data/claude/projects
+            dist/box/*/m*/host/data/claude/file-history
           retention-days: 3
           if-no-files-found: ignore
 
@@ -210,7 +211,8 @@ jobs:
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     runs-on: windows-latest
-    timeout-minutes: 8
+    # то же правило, что у Linux: самая долгая зелёная доля — 354 с
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -280,6 +282,7 @@ jobs:
             dist/box/*/*.log
             dist/box/*/m*/journal
             dist/box/*/m*/host/data/claude/projects
+            dist/box/*/m*/host/data/claude/file-history
           retention-days: 3
           if-no-files-found: ignore
 
