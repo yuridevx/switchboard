@@ -46,6 +46,8 @@ const when = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short
 const E = (n: string) => `${n}@example.com`;
 const GPT = "chatgpt/yuri@example.com", G = E("yuri.g");
 const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
+/** Вид ресурса в ответе плана виден по его полосам: окно Fable есть только у Claude. */
+const isClaude = (p: PlanAccount) => p.lanes.some((l) => l.name === FABLE);
 const CAL = '[data-card="calendar"]';
 const calRows = () => [...document.querySelectorAll<HTMLElement>('[data-card="calendar"] .cal-row[data-account]')];
 const cal = (name: string) => document.querySelector<HTMLElement>(`.cal-row[data-account="${name}"]`);
@@ -161,7 +163,7 @@ describe("экран «План»: платежи отрезка", () => {
     expect(paid.length).toBeGreaterThan(0);
     const marks = (name: string) => [...cal(name)!.querySelectorAll<HTMLElement>('[data-mark="bill"]')];
     await waitFor(() => expect(calRows().flatMap((r) => marks(r.dataset.account!)).length).toBe(paid.reduce((n, p) => n + p.bills!.length, 0)));
-    const one = paid.find((p) => p.kind === CLAUDE)!, bill = one.bills![0], m = marks(one.account)[0];
+    const one = paid.find((p) => isClaude(p))!, bill = one.bills![0], m = marks(one.account)[0];
     expect(pctOf(m, "left")).toBeCloseTo(x(Date.parse(bill.start)), 1);
     expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
     fireEvent.click(m);
@@ -222,7 +224,7 @@ describe("экран «План»: полосы и окна", () => {
     const NOW = Date.now(), from = NOW - 60 * HOUR, to = from + 7 * DAY;
     remap({
       "keys.list": (r: { keys: KeyRow[] }) => ({ ...r, keys: r.keys.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used, resets: to, due: to, pace: 0.9, ...more }, { name: FABLE, used: 0.1, resets: to }] })) }),
-      "strategy.get": (r: { accounts: PlanAccount[] }) => ({ accounts: r.accounts.map((p) => (p.account !== E("work") ? p : { account: p.account, kind: p.kind, lanes: [{ name: FABLE, windows: [{ from, to }] }, { name: WEEK, windows: [{ from: from - 7 * DAY, to: from }, { from, to }, { from: to, to: to + 7 * DAY }] }] })) }),
+      "strategy.get": (r: { accounts: PlanAccount[] }) => ({ accounts: r.accounts.map((p) => (p.account !== E("work") ? p : { account: p.account, lanes: [{ name: FABLE, windows: [{ from, to }] }, { name: WEEK, windows: [{ from: from - 7 * DAY, to: from }, { from, to }, { from: to, to: to + 7 * DAY }] }] })) }),
     });
     return { from, to, NOW };
   };
@@ -336,7 +338,7 @@ describe("экран «План»: оплата", () => {
     page();
     await drawn();
     const span = spanOf("week", 0), all = await plans(), x = (t: number) => ((t - span.from) / (span.to - span.from)) * 100;
-    const claude = all.filter((p) => p.kind === CLAUDE && p.account !== E("team"));
+    const claude = all.filter((p) => isClaude(p) && p.account !== E("team"));
     const inside = claude.find((p) => p.paid! > Date.now() && p.paid! < span.to && p.steps?.[0]?.tier === "5x")!;
     expect(paidWord(inside.account)!.textContent).toMatch(/^до \d/);
     expect(pctOf(mark(inside.account, "5x"), "left")).toBeCloseTo(x(inside.paid!), 1);
@@ -411,7 +413,7 @@ describe("экран «План»: оплата", () => {
     fireEvent.click(screen.getByRole("radio", { name: "5 недель" }));
     await waitFor(() => expect(days()).toHaveLength(35));
     const span = spanOf("month", 0), all = (await ask(strategyGet, span)).accounts;
-    const due = (tier: string) => all.find((p) => p.kind === CLAUDE && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && ten(p)! > Date.now())!;
+    const due = (tier: string) => all.find((p) => isClaude(p) && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && ten(p)! > Date.now())!;
     for (const [tier, sum] of [["5x", ""], ["10x", " $200"]] as const) {
       const p = due(tier), word = `${resourceLabel(p.account)} · повысить до 10x${sum}`;
       await waitFor(() => expect(mark(p.account, "10x")).toBeTruthy());
@@ -431,7 +433,7 @@ describe("экран «План»: оплата", () => {
     page();
     await drawn();
     const span = spanOf("week", 0);
-    const p = (await plans()).find((a) => a.kind === CLAUDE && a.paid! > Date.now() && ten(a)! < span.to)!;
+    const p = (await plans()).find((a) => isClaude(a) && a.paid! > Date.now() && ten(a)! < span.to)!;
     const before = paidWord(p.account)!.textContent;
     fireEvent.click(mark(p.account, "10x")!);
     await waitFor(() => expect(info().querySelector('[data-act="paid-now"]')).toBeTruthy());
@@ -448,7 +450,7 @@ describe("экран «План»: оплата", () => {
     expect((await plans()).find((a) => a.account === p.account)!.paid).toBeGreaterThan(sent.since + 27 * DAY);
     expect(info().querySelector(".cal-legend")).toBeTruthy();
     // шаг «5x»: тот же вход записывает покупку 5x — у аккаунта остаётся один шаг «10x»; «платёж был» у знака шага пишет час с его тарифом
-    const five = (await plans()).find((a) => a.kind === CLAUDE && a.steps?.[0]?.tier === "5x" && a.steps[0].at > span.from && a.steps[0].at < span.to)!;
+    const five = (await plans()).find((a) => isClaude(a) && a.steps?.[0]?.tier === "5x" && a.steps[0].at > span.from && a.steps[0].at < span.to)!;
     fireEvent.click(mark(five.account, "5x")!);
     await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${resourceLabel(five.account)} · купить 5x`));
     expect([...info().querySelectorAll<HTMLElement>('[data-act="paid-set"]')].map((b) => [b.dataset.tier, b.textContent])).toEqual([["5x", "Записать 5x"]]);
@@ -578,7 +580,7 @@ describe("мок плана отвечает договору", () => {
   it("18 · strategy.get на отрезке: по каждому ресурсу любого вида — полосы его вида; недели — целиком каждая, что задевает отрезок, и в прошлом; граница подписки руками — strategy.set с явными полями", async () => {
     const span = { from: Date.now() - 30 * DAY, to: Date.now() - 20 * DAY };
     const past = await plans(span);
-    expect(new Set(past.map((p) => p.kind))).toEqual(new Set([CLAUDE, CHATGPT, GEMINI]));
+    expect(new Set(past.map((p) => p.lanes.map((l) => l.name).join()))).toEqual(new Set(([CLAUDE, CHATGPT, GEMINI] as const).map((kind) => barsOf(kind).map((b) => b.name).join())));
     const gpt = past.find((p) => p.account === GPT)!;
     const weeks = gpt.lanes[0].windows;
     expect(weeks.length).toBeGreaterThanOrEqual(2);

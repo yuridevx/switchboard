@@ -1,7 +1,8 @@
 // Telegram для флота в коробке: двойник играет обе стороны. Настоящего Telegram на раннере не получить — нужны аккаунты людей.
 //   сторона бота: POST /bot<токен>/<метод> — то, чем пользуются службы: getMe, setWebhook, deleteWebhook, sendMessage, createForumTopic,
 //     answerCallbackQuery, editMessageReplyMarkup, setMessageReaction. Каждый вызов записан.
-//   сторона человека — для проверки: POST /human/message {chat, from, text, reply_to?} — человек написал; POST /human/press {chat, from, message, label} —
+//   сторона человека — для проверки: POST /human/message {chat, from, text, reply_to?, thread?} — человек написал
+//     (чат с отрицательным номером — группа с темами, thread — тема); POST /human/press {chat, from, message, label} —
 //     нажал кнопку под сообщением бота; GET /human/calls — что бот сделал, по порядку. Написанное и нажатое уходит службам вебхуком,
 //     как от Telegram: с секретом, который службы назвали в setWebhook.
 import http from "node:http";
@@ -21,7 +22,7 @@ export function serve(port, log = () => {}) {
     const r = await fetch(hook.url, { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": hook.secret }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
     return r.status;
   };
-  const chatOf = (id) => ({ id, type: id > 0 ? "private" : "supergroup" });
+  const chatOf = (id) => ({ id, ...(id > 0 ? { type: "private" } : { type: "supergroup", is_forum: true }) });
   const methods = {
     getMe: () => ({ id: 100200300, is_bot: true, first_name: "Switchboard", username: NAME }),
     setWebhook: (b) => ((hook = { url: b.url, secret: b.secret_token }), true),
@@ -55,14 +56,14 @@ export function serve(port, log = () => {}) {
         if (token !== TOKEN) return send(401, { ok: false, error_code: 401, description: "Unauthorized" });
         if (!methods[method]) return send(404, { ok: false, error_code: 404, description: `Not Found: method ${method}` });
         const result = methods[method](body);
-        calls.push({ n: calls.length + 1, method, body, ...(result?.message_id ? { message: result.message_id } : {}) });
+        calls.push({ n: calls.length + 1, method, body, ...(result?.message_id ? { message: result.message_id } : {}), ...(method === "createForumTopic" ? { thread: result.message_thread_id } : {}) });
         log(`бот: ${method} ${JSON.stringify(body).slice(0, 120)}`);
         return send(200, { ok: true, result });
       }
       try {
         if (req.method === "GET" && url.pathname === "/human/calls") return send(200, { calls });
         if (req.method === "POST" && url.pathname === "/human/message") {
-          const message = { message_id: ++ids, chat: chatOf(body.chat), from: { id: body.from, first_name: body.name ?? "Человек" }, text: body.text, ...(body.reply_to ? { reply_to_message: { message_id: body.reply_to } } : {}) };
+          const message = { message_id: ++ids, chat: chatOf(body.chat), from: { id: body.from, first_name: body.name ?? "Человек" }, text: body.text, ...(body.thread ? { message_thread_id: body.thread } : {}), ...(body.reply_to ? { reply_to_message: { message_id: body.reply_to } } : {}) };
           log(`человек ${body.from}: ${String(body.text).slice(0, 80)}`);
           return send(200, { message: message.message_id, status: await update({ update_id: ++ids, message }) });
         }

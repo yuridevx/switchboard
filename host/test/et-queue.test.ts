@@ -144,13 +144,66 @@ describe("очередь сессии: остановка и запуск", () =
     const st = keep(await stand({ sessions: [{ callsign: CS }, { callsign: "ok@laptop" }], start: false }));
     const engine = (st.kernel as any).engines.claude;
     const start = engine.start.bind(engine);
-    engine.start = (o: { callsign: string }) => (o.callsign === CS ? { steps: (async function* () {})(), ready: async () => false, interrupt: async () => {}, close() {}, call: async () => ({}), act: async () => ({}), tune: async () => true } : start(o));
+    engine.start = (o: { callsign: string }) => {
+      if (o.callsign === CS) throw new Error("движок отказал запуску");
+      return start(o);
+    };
     await st.kernel.start();
     const s = st.kernel.sessions.get(CS)!;
     expect([s.state, st.kernel.sessions.get("ok@laptop")!.state]).toEqual(["failed", "idle"]);
     expect(s.rec.error).toContain("второй сбой до готовности");
     expect(s.rec.error).toContain("движок отказал запуску");
     expect(st.holders.spawns.map((x) => x.id)).toEqual(["ok@laptop"]);
+  });
+
+  /** Сессия, чей движок по слову теста ломает поток шагов первого процесса. */
+  async function torn(noKill: boolean) {
+    const st = keep(await stand({ start: false })), engine = (st.kernel as any).engines.claude, start = engine.start.bind(engine);
+    let tear = (_: Error) => {};
+    const broken = new Promise<never>((_, no) => (tear = no));
+    broken.catch(() => {});
+    engine.start = (o: object) => {
+      const wire = start(o), steps = wire.steps[Symbol.asyncIterator]();
+      engine.start = start;
+      return Object.assign(Object.create(wire), { steps: { [Symbol.asyncIterator]: () => ({ next: () => Promise.race([broken, steps.next()]) }) } });
+    };
+    await st.kernel.start();
+    const { s, proc } = await st.open("site");
+    proc.noKill = noKill;
+    tear(new Error("строка процесса не разобрана"));
+    await until(() => logged(st, "steps_failed").length === 1, "поток сломан");
+    return { st, s };
+  }
+  // чьё: закрытый список веток — «держатель не принят, поток шагов сломан»: процесс снимает Host, поднимается один новый
+  it("поток шагов сломался: процесс снят, новый поднят один, причина запуска — «снят Host»; сообщение, пришедшее при снятии, получает новый", async () => {
+    const { st, s } = await torn(false);
+    s.input("не потеряйся", { uuid: "u-torn" });
+    await until(() => st.holders.spawns.length === 2 && st.proc(CS).inputs.length === 1, "сообщение у нового процесса");
+    expect(logged(st, "launch").map((l) => l.why)).toEqual(["open", "dropped"]);
+    expect(st.holders.spawns).toHaveLength(2);
+  });
+  // устав: «у всех операций должен быть лимит»
+  it("поток шагов сломался, а процесс не вышел и после «убей»: через предел ступени failed с причиной, второго процесса нет", async () => {
+    const { st, s } = await torn(true);
+    await st.clock.due(30_000);
+    await until(() => s.state === "failed", "failed");
+    expect([s.rec.error, st.holders.spawns.length]).toEqual([expect.stringContaining("не вышел"), 1]);
+  });
+  // чьё: договор смены модели — предел у сути свой; процесс, писавший её, ушёл — предел уходит с ним
+  it("процесс вышел, пока писал суть: предел сути ход нового процесса не прерывает", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const brief = s.brief("запиши суть");
+    await until(() => proc.inputs.length === 1, "просьба у процесса");
+    await busy(st);
+    expect(await brief).toBe(true);
+    proc.exit(1);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс");
+    s.pause("move", false);
+    await busy(st);
+    st.clock.advance(120_000);
+    await st.settle(CS);
+    expect([st.proc(CS).interrupts, logged(st, "gist_late")]).toEqual([0, []]);
   });
 
   // hostcore-session-6

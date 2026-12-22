@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256hex } from "@sb/protocol";
 import { blockKey } from "./archive/archive.ts";
-import { gzip } from "../r2.ts";
 import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
@@ -24,7 +23,7 @@ async function save(s: Stand, sid: string, point: string, extra: Record<string, 
   const put = { sid, callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: text.length }], ...extra };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
   const machine = s.whos.get(s.key(as))!.addr.slice(1);
-  if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(text));
+  if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), text);
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
 }
 
@@ -194,7 +193,7 @@ describe("архив: место точки в разговоре флота", (
     const d = records(s.env, s.fleet, "archive", [], "laptop");
     const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
     const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
-    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, ends: 0, specs: 0, bases: 0, places: 1, serials: 1, sweeps: 0 });
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, ends: 0, specs: 0, bases: 0, places: 1, serials: 1 });
   });
 });
 
@@ -206,7 +205,7 @@ describe("архив: блоки линии — отрезками", () => {
     const put = async (sid: string, point: string, blocks: string[]) => {
       const f = { sid, callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: "a.jsonl", blocks: await Promise.all(blocks.map(hash)), size: 9 }] };
       const first = (await s.ask("points.put", f, "klaptop")).result as { upload: Record<string, string>; done: boolean };
-      for (const b of blocks) if (first.upload[await hash(b)]) await s.env.FILES.put(blockKey(s.fleet, "laptop", await hash(b)), await gzip(text(b)));
+      for (const b of blocks) if (first.upload[await hash(b)]) await s.env.FILES.put(blockKey(s.fleet, "laptop", await hash(b)), text(b));
       if (!first.done) expect((await s.ask("points.put", { ...f, commit: true }, "klaptop")).ok).toBe(true);
       return Object.keys(first.upload).length;
     };

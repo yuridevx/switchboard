@@ -127,6 +127,18 @@ func TestShellKillKillsTree(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": me() + " kid 2 false\n"}))
 	s.until("потомок и внук скрипта запущены", func() bool { return len(s.f.kids()) == 2 })
+	// идущий скрипт виден в состоянии Keeper: заказанный компьютер под ним не засыпает (договор «Машины и места», эталон 14)
+	runs := func() any {
+		return s.f.ask(map[string]any{"type": "keeper.state", "id": testID()})["result"].(map[string]any)["runs"]
+	}
+	if n := runs(); n != float64(1) {
+		t.Fatalf("идёт скриптов: %v", n)
+	}
+	defer func() {
+		if n := runs(); n != nil {
+			t.Fatalf("после снятия идёт скриптов: %v", n)
+		}
+	}()
 	k := ran(t, s.shellAsk("shell.kill", person, map[string]any{"run": r["run"]}))
 	if _, has := k["code"]; k["state"] != "killed" || has {
 		t.Fatalf("снятый запуск: %v", k)

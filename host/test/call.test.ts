@@ -17,7 +17,7 @@ const call = (method: string, args?: unknown) => st!.request("session.call", { t
 /** Десять методов с данными: аргументы и то, что в ответе видно из записи. */
 const WITH_DATA: Array<[SdkMethod, unknown, unknown]> = [
   ["contextUsage", undefined, { used: 10682, max: 1000000, parts: expect.arrayContaining([{ name: "Системная подсказка", tokens: 1104 }, { name: "Инструменты MCP вне окна", tokens: 15884 }, { name: "Свободно", tokens: 956318 }]) }],
-  ["mcpStatus", undefined, [{ name: "fleet", status: "connected", tools: expect.any(Number), scope: "dynamic" }]],
+  ["mcpStatus", undefined, [{ name: "fleet", status: "connected", tools: expect.any(Number) }]],
   ["permissionRules", undefined, []],
   ["hooks", undefined, []],
   ["agents", undefined, expect.arrayContaining([expect.objectContaining({ name: "Explore", about: expect.any(String) })])],

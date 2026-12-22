@@ -3,7 +3,7 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
+import { fail, type Frame, ok, type SessionRow, type WsBoard } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
@@ -604,8 +604,15 @@ describe("мастерская: будильники роли", () => {
     const got = await ticket(s, job);
     expect(got.pieces).toEqual({ done: 2, wait: 1, work: 1, ready: 1, round: [again] });
     expect(got.state).toBe("free");
+    // список доски несёт тот же счёт, что сам тикет; дорога дела держится на куске, который ждёт проверку
+    const row = async (id: string) => ((await s.ask("board.get", { project: "site" })).result as { boards: WsBoard[] }).boards.flatMap((b) => b.tickets).find((t) => t.id === id)!;
+    expect(await row(job)).toMatchObject({ pieces: got.pieces, road: { left: 1, on: waits } });
+    expect([got.road, (await row(job)).road!.pace]).toEqual([{ left: 1, on: waits }, undefined]);
+    // взят и сделан — у доски есть темп
+    expect(await s.ask("board.do", { do: "close", ticket: taken, outcome: "done" })).toMatchObject({ ok: true });
+    expect((await row(job)).road!.pace).toBeGreaterThanOrEqual(0);
     // тикет без ссылок на тикеты счёта не несёт
-    expect((await ticket(s, taken)).pieces).toBeUndefined();
+    expect((await row(again)).pieces).toBeUndefined();
   });
 
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —

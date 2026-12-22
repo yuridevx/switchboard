@@ -48,7 +48,8 @@ func groupProbe(group string) error {
 	no := func(err error) error {
 		return fmt.Errorf("группы процессов ОС этому пользователю не отданы (%s): %w — контейнеру нужны запись в группы (docker run --security-opt writable-cgroups=true), открытый вызов clone3 (--security-opt seccomp=unconfined) и папка группы во владении пользователя", group, err)
 	}
-	t, err := hold.NewTree(group, "install", false)
+	// имя — своё у каждой установки: общую папку кончившая убрала бы под соседней
+	t, err := hold.NewTree(group, "install."+newID(), false)
 	if err != nil {
 		return no(err)
 	}

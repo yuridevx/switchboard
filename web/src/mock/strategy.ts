@@ -69,7 +69,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
     const on = [...past, ...bills.values()].filter((b) => b.account === name && b.start >= day(from) && b.start <= day(to - 1));
     const hours = [...pays].filter(([id, p]) => id === `${name} ${day(p.at)}` && p.at >= from && p.at < to && !on.some((b) => b.start === day(p.at) && b.tier === p.tier)).map(([, p]) => p);
-    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}), ...(hours.length ? { pays: hours } : {}) };
+    return { account: name, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}), ...(hours.length ? { pays: hours } : {}) };
   };
   /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс; запись, чей период ещё идёт, называет «оплачено до»,
    *  если срока нет или он раньше конца периода. */

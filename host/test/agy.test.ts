@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort } from "@sb/protocol";
+import { ANTIGRAVITY, openPort, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -238,7 +238,7 @@ describe("движок agy", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "run_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "run_command" });
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };
@@ -1216,6 +1216,22 @@ describe("движок agy: точки хода хуками agy", () => {
     const got = injectSteps.slice(0, -1).map((x) => x.userMessage).join("");
     expect([Buffer.byteLength(JSON.stringify({ injectSteps })) < 1_048_576, got === text, text.startsWith(got)]).toEqual([true, !warned, true]);
     expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toHaveLength(warned);
+  });
+
+  // чьё: факт — 22 дек. память ведущей роли занимала в ответе хука 385 КБ и росла; 500 КБ — она же, выросшая на треть
+  it("большая память роли и прошлое во всё своё место: модель получает то и другое целиком, предупреждения нет", async () => {
+    const { agy, hook, s } = await pointed({});
+    const line = "запись принята на склад утренней сменой без замечаний\n", memory = "память ".repeat(38_400);
+    const talk = Array.from({ length: 400 }, (_, i): TalkRecord => ({ kind: "in", talk: "t-old", seq: i + 1, at: 1, session: CS, id: `m${i}`, text: line.repeat(40) }));
+    const view = viewOf(talk, s["engine"].room).text;
+    expect([Buffer.byteLength(JSON.stringify(memory)) > 495_000, view.includes("[пропущено записей: ")]).toEqual([true, true]);
+    s.input(memory, { attach: "memory" });
+    s.input(view, { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const { injectSteps } = (await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps: { userMessage: string }[] };
+    expect(injectSteps.slice(0, -1).map((x) => x.userMessage).join("") === memory + view).toBe(true);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toEqual([]);
   });
 
   // чьё: проба на дев-флоте 22 дек. (agy 1.6.1) — ответ хука длиннее 1 МиБ agy выбрасывает целиком: модель не видела ни строки, и об этом молчали

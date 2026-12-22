@@ -2,7 +2,7 @@
 // Нужен хотя бы один аккаунт Claude — ключ флота с протоколом claude. Модель сессий — SB2_CLAUDE_MODEL или самая дешёвая из каталога (Haiku).
 // Шаги: каталог Claude; ход без входа и час кэша; строки журнала вызова — на машине и в ClickHouse; негодный токен — аккаунт выбыл, сессии идут на годные;
 // «/model слова» сообщением; модель провайдера из каталога. Свой негодный аккаунт проверка заводит, обвязка убирает.
-// Части (SB2_PART): token — негодный аккаунт, режимы каналов и «все сюда» (меняет общее для флота: идёт одна); rest — остальное;
+// Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное;
 // provider — ключ провайдера: в список выпуска не входит — выпуск не зависит от чужого ключа и его предела трат. Запуск руками:
 // SB2_PART=provider [SB2_PROVIDER_KEY=имя] node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
@@ -190,75 +190,6 @@ await check(async (t: any) => {
     const tried = (await journal("call", s.callsign)).filter((l) => l.account === BOGUS);
     if (tried.some((l) => l.status !== 401)) throw new Failed("вызов на негодном аккаунте: " + JSON.stringify(tried.map((l) => l.status)));
     return `${BOGUS}: ${out.why}; сессия на ${row.account}${tried.length ? `, после 401 на негодном` : ""}`;
-  });
-
-  // Режимы каналов и «все сюда» — у аккаунтов Claude. Свойству нужны два годных аккаунта — так устроены двойники коробки. Сессии сценария идут на дешёвой
-  // обычной модели: их канал — other.
-  /** Строка выбора сессии: её последнее решение с кандидатами. */
-  const routeOf = async (s: any): Promise<{ account: string; why?: string; candidates: Array<{ account: string; mode?: string }> }> => {
-    const fits = (l: Record<string, any>) => l.account && Array.isArray(l.candidates);
-    return (await logged("route", s, "решение с кандидатами", fits)).find(fits) as any;
-  };
-  /** Причина последнего перехода сессии на аккаунт. */
-  const movedTo = async (s: any, account: string) => String((await logged("account.moved", s, `переход на ${account}`, (l) => l.account === account)).find((l) => l.account === account)!.why ?? "");
-  const channel = (name: string, set: Record<string, unknown>) => t.must("keys.set", { name, protocol: CLAUDE, channels: { other: set } });
-  let firstAt = "", guest: any;
-  if (KIND === CLAUDE && real.length > 1 && tame(real[0], (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплая сессия соседнего аккаунта остаётся на своём; новая сессия идёт на «первым»; в строке выбора — режим", async () => {
-    guest = await open("mode", { key: CLAUDE, model: cheap });
-    const home = (await settled(guest, "аккаунт", (r) => r.account)).account;
-    firstAt = real.find((n) => n !== home)!;
-    await reread(() => channel(firstAt, { mode: "first" }));
-    t.defer(`режим канала ${firstAt}`, (go: any) => go("keys.set", { name: firstAt, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
-    const word = `first-${t.tag}`;
-    await guest.turn(turn(say(word)));
-    const row = await settled(guest, `ответ «${word}» на своём аккаунте`, (r) => said(r.result, word));
-    if (row.account !== home) throw new Failed(`тёплая сессия ушла с открытого ${home} на ${row.account}: «первым» поставили у ${firstAt}`);
-    const fresh = await open("mode2", { key: CLAUDE, model: cheap });
-    const on = (await settled(fresh, "аккаунт", (r) => r.account)).account;
-    if (on !== firstAt) throw new Failed(`новая сессия на ${on}, «первым» стоит у ${firstAt}`);
-    const route = await routeOf(fresh);
-    if (route.candidates.find((c) => c.account === firstAt)?.mode !== "first") throw new Failed("у кандидата нет режима «первым»: " + JSON.stringify(route.candidates));
-    // дальше идёт сессия, что сидит на аккаунте «первым»: его канал выключат
-    guest = fresh;
-    return `тёплая осталась на ${home}; новая сессия — на ${firstAt}`;
-  });
-
-  if (firstAt) await stepToken("канал выключен: следующий вызов сессии идёт другим аккаунтом, причина названа; выключенным каналом вызовов нет; смены режима — в истории флота", async () => {
-    const spent = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
-    await reread(() => channel(firstAt, { mode: "off" }));
-    const word = `off-${t.tag}`;
-    await guest.turn(turn(say(word)));
-    const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => said(r.result, word));
-    if (row.account === firstAt || !real.includes(row.account)) throw new Failed(`ход кончился на ${row.account}, канал выключен у ${firstAt}`);
-    const calls = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
-    if (calls !== spent) throw new Failed(`аккаунтом с выключенным каналом сделано вызовов: ${calls - spent}`);
-    const why = await movedTo(guest, row.account);
-    if (!why.includes("канал выключен")) throw new Failed("причины перехода «канал выключен» нет: " + why);
-    // режим возвращён: следующим шагам нужны оба аккаунта
-    await reread(() => channel(firstAt, { mode: "auto" }));
-    // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
-    if (t.lacks("clickhouse")) return `${firstAt} → ${row.account}: канал выключен`;
-    let seen = "строк нет";
-    await t.wait("строки о сменах режима в ClickHouse", async () => {
-      const kinds = (await t.must("log.query", { msg: "account.use", account: firstAt, limit: 20 })).lines.map((l: any) => l.kind);
-      seen = kinds.join(", ") || "строк нет";
-      return kinds.includes("first") && kinds.includes("off");
-    }, () => seen);
-    return `${firstAt} → ${row.account}: канал выключен; в истории — ${seen}`;
-  });
-
-  if (firstAt) await stepToken("«все сюда»: сессия канала переведена на аккаунт сразу, без своего вызова; следующий ход идёт на нём", async () => {
-    const from = (await guest.row()).account;
-    const to = real.find((n) => n !== from)!;
-    await channel(to, { pull: true });
-    const row = await t.wait(`${guest.callsign} на ${to}`, async () => { const r = await guest.row(); return r?.account === to && r; });
-    const why = await movedTo(guest, to);
-    if (!why.includes("все сюда")) throw new Failed("причины перехода «все сюда» нет: " + why);
-    const word = `pull-${t.tag}`;
-    await guest.turn(turn(say(word)));
-    const after = await settled(guest, `ответ «${word}»`, (r) => said(r.result, word));
-    if (after.account !== to) throw new Failed(`после «все сюда» ход кончился на ${after.account}, а не на ${to}`);
-    return `${from} → ${row.account}: все сюда`;
   });
 
   /** Аккаунту двойника — свежий токен без заказа, и лимиты спрошены заново: уборка шага, который заказал аккаунту отказ. */

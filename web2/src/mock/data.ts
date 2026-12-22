@@ -1,7 +1,7 @@
 // Содержание мока: проекты, сессии, доски, разговоры. Все имена и события вымышлены.
 import type { Ask, BookNumber, Kind } from "@sb/protocol";
 
-type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string } };
+type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string }; /** отдыхает до своего часа: часов до него и что проверит */ rest?: [number, string]; /** смена модели ждёт */ next?: { key: string; model: string } };
 type Ticket = { title: string; age: number; gist?: string; ready?: string; holder?: string; urgent?: true; /** ссылка вида =заголовок — на тикет того же проекта */ waits?: string[]; /** срок: через сколько часов и что будет сделано */ term?: { in: number; or: string }; round?: number };
 type Role = { title: string; duties: string; boards?: string[]; wake?: object; size?: number };
 export type House = {
@@ -14,7 +14,7 @@ const at = Date.now() - 600_000;
 export const HOUSES: House[] = [
   { id: "shop", name: "Магазин", machine: "hz-1", cwd: "~/shop", quiet: 2,
     seats: [
-      { name: "shop-lead", title: "Ведущая: доски и релиз", unread: true, now: "жду слова по порядку миграции", result: "Релиз 4.2 на стенде. Оплата картой прошла 40 из 40, возвраты — 12 из 12. Осталось ваше слово: выкладываем в четверг или ждём отчёт по нагрузке?" },
+      { name: "shop-lead", title: "Ведущая: доски и релиз", unread: true, now: "жду слова по порядку миграции", result: "**Релиз 4.2** на стенде. Оплата картой прошла 40 из 40, возвраты — 12 из 12. Осталось ваше слово: выкладываем в четверг или ждём отчёт по нагрузке?" },
       { name: "shop-pay", title: "Оплата: двойное списание", ask: { kind: "question", text: "Повторный платёж приходит через 3 секунды после первого. Отбивать по номеру заказа или по ключу запроса?", options: [{ label: "По ключу запроса", about: "Покупатель может оплатить один заказ двумя картами" }, { label: "По номеру заказа", about: "Проще, но оплата частями перестанет работать" }] } },
       { name: "shop-code", title: "Кодер: корзина", busy: true, now: "свожу две формы адреса в одну, жду проверку запроса 412" },
       { name: "shop-code-2", title: "Кодер: поиск", busy: true, now: "индекс по артикулу, прогон на копии базы", model: ASTRA },
@@ -44,10 +44,10 @@ export const HOUSES: House[] = [
   { id: "maps", name: "Карты", machine: "hz-2", cwd: "~/maps", quiet: 3,
     seats: [
       { name: "maps-lead", title: "Ведущая: сборка тайлов", busy: true, now: "сверяю дороги двух источников, осталось 4 региона из 11" },
-      { name: "maps-route", title: "Маршруты: пешком через парк", busy: true, now: "перебираю веса дорожек по 200 живым трекам", model: FABLE },
+      { name: "maps-route", title: "Маршруты: пешком через парк", busy: true, now: "перебираю веса дорожек по 200 живым трекам", model: FABLE, next: { key: ASTRA.key, model: ASTRA.model } },
       { name: "maps-route-judge", title: "Судья маршрутов", result: "Из 200 маршрутов 183 не длиннее того, как люди ходят на самом деле. Было 141." , unread: true, model: ASTRA },
       { name: "maps-tiles", title: "Тайлы: ночная сборка", fail: "Диск полон: сборка остановлена на регионе 7 из 11" },
-      { name: "maps-labels", title: "Подписи улиц", result: "Подписи больше не ложатся на реку: 0 случаев на 5 000 тайлов." },
+      { name: "maps-labels", title: "Подписи улиц", result: "Подписи больше не ложатся на реку: 0 случаев на 5 000 тайлов.", rest: [3, "проверю подписи после ночной сборки"] },
     ], crowd: [["maps-region", 11], ["maps-qa", 7]],
     boards: [
       { name: "human", title: "Ждёт вас", owner: "human", tickets: [] },
@@ -63,7 +63,7 @@ export const HOUSES: House[] = [
   { id: "brand", name: "Бренд", machine: "hz-1", cwd: "~/brand", quiet: 5,
     seats: [{ name: "brand-lead", title: "Ведущая: темы и черновики", unread: true, result: "Пять черновиков ждут слова. Первый — про то, как мы убрали 40 % кода и ничего не сломали: в нём есть число и история." }, { name: "brand-research", title: "Поиск: случаи из истории", result: "Нашла четыре случая с числами. Самый сильный — сбой, который заметила сессия, а не человек." }, { name: "brand-photo", title: "Обложки" }], crowd: [["brand-memcheck", 2]] },
   { id: "reports", name: "Отчёты", machine: "win-1", cwd: "D:/reports", quiet: 8,
-    seats: [{ name: "reports-month", title: "Отчёт за месяц", ask: { kind: "permission", text: "Удалить папку с черновиками прошлого месяца", tool: "Bash", input: { command: "rm -r drafts/2026-11" } } }, { name: "reports-tax", title: "Сверка счетов", busy: true, now: "сверяю 214 счетов с выпиской" }], crowd: [["reports-scan", 6]] },
+    seats: [{ name: "reports-month", title: "Отчёт за месяц", ask: { kind: "permission", text: "Удалить папку с черновиками прошлого месяца", input: { command: "rm -r drafts/2026-11" } } }, { name: "reports-tax", title: "Сверка счетов", busy: true, now: "сверяю 214 счетов с выпиской" }], crowd: [["reports-scan", 6]] },
   // большой живой проект: 88 сессий, работают 16 — размер, на котором список обязан читаться
   { id: "stock", name: "Склад", machine: "hz-2", cwd: "~/stock", quiet: 6,
     seats: [

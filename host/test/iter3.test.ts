@@ -146,26 +146,21 @@ describe("числа Host для наблюдения", () => {
     const { s, proc } = await st.open("site");
     await st.open("docs");
     for (const ms of [100, 200, 300, 400, 2000]) st.kernel.meter.time("provider", ms);
-    // замеров записи хранилища заведомо больше настоящих записей базы стенда за окно: p50 и p95 окна — их значение
-    for (let i = 0; i < 1000; i++) st.kernel.meter.time("store.write", 1e6);
     st.kernel.meter.count("provider.failed");
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.length === 3 && s.state === "idle", "resume");
     // такт — по часам машины: окно закрывается, когда его срок двигает тест
     st.clock.advance(40);
     const m = await until(() => sent.find((x) => x.crashes === 1), "окно со сбоем");
-    expect(m).toMatchObject({ build: 1, crashes: 1, resumes: 1, queue: 0 });
+    expect(m).toMatchObject({ crashes: 1, resumes: 1, queue: 0 });
     expect(Object.values(m.sessions).reduce((a, b) => a + b, 0)).toBe(2);
     const timed = await until(() => sent.find((x) => x.provider.n > 0), "окно с замерами");
     expect(timed.provider).toEqual({ n: 5, p50: 300, p95: 2000, failed: 1, retries: 0 });
-    expect(timed.store).toMatchObject({ p50: 1e6, p95: 1e6 });
-    expect(timed.store!.n).toBeGreaterThanOrEqual(1000);
     // следующее окно — без прежних сбоев и замеров
     const n = sent.length;
     st.clock.advance(80);
     const next = await until(() => sent[n + 1], "следующее окно");
     expect(next).toMatchObject({ crashes: 0, resumes: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0 }, sessions: { idle: 2 } });
-    expect(next.store!.p95).toBeLessThan(1e6);
   });
 
   it("служба не ответила — строка журнала, Host работает дальше", async () => {

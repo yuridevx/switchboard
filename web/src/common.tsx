@@ -12,7 +12,7 @@ import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
 import { phaseWord } from "./lib/work.ts";
-import { lampOf, machineOfCall, useFleet } from "./store/fleet.ts";
+import { lampOf, useFleet, useOut } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -67,7 +67,7 @@ export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
 export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, when, parts = ROW_PARTS }: { /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
-  const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
+  const offline = useOut(s.callsign);
   const mark = rowMark(s, me);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>

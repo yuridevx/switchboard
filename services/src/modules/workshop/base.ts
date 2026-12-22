@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { actingDef, CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -110,12 +110,12 @@ export async function saved(env: Env, fleet: string, project: string): Promise<{
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
- *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
-const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
-/** Действующее определение проекта — и соседу по службам: применённое либо встроенное (row нет). Что применено и откуда, говорит только saved:
- *  её спрашивают чтение определения и применение. */
-export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => (await saved(env, fleet, project)) ?? { def: builtIn(project) };
+/** Действующее определение проекта — и соседу по службам; row — применённое, его нет у проекта без своего. Что применено и откуда, говорит только
+ *  saved: её спрашивают чтение определения и применение. */
+export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
+  const own = await saved(env, fleet, project);
+  return { ...own, def: actingDef(project, own?.def) };
+};
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
 export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => applied(env, fleet, project).catch((e: unknown) => {
   if (!(e instanceof Refusal)) throw e;

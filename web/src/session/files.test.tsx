@@ -52,7 +52,7 @@ beforeEach(async () => {
 afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.unstubAllGlobals()));
 
 const session = (c: string): SessionRow => mock.state.sessions[c];
-const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
+const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, reread() {}, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
 const sha = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer))].map((x) => x.toString(16).padStart(2, "0")).join("");
 const gets = () => calls.filter((c) => c.name === "files.get");
 /** Лента из событий разговора — как её сворачивает страница. */

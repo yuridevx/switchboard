@@ -1,16 +1,16 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
+import { lampOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { type Item, type Step, useMarkRead, useTalk } from "./talk.ts";
 import { toast } from "./toast.ts";
-import { Ago, Field, LampDot, modelWord, Prose, span, useNow } from "./ui.tsx";
+import { Ago, Field, LampDot, modelWord, pauseOf, Prose, span, useNow } from "./ui.tsx";
 
 const draftKey = (c: string) => `sb2.draft.${c}`;
 const setDraft = (c: string, text: string) => (text ? localStorage.setItem(draftKey(c), text) : localStorage.removeItem(draftKey(c)));
@@ -39,7 +39,7 @@ function Head({ callsign, s }: { callsign: string; s?: SessionRow }) {
       {s && <LampDot lamp={lampOf(f, s)} />}
       <h1>{s ? titleOf(s) : callsign}</h1>
       {s && size && window ? <span className="gauge" title={`Занято ${Math.round(size / 1000)} из ${Math.round(window / 1000)} тыс. токенов`} style={{ "--full": Math.min(1, size / window) } as React.CSSProperties} /> : null}
-      {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{modelWord(s.spec.model)}{s.spec.effort ? ` · ${s.spec.effort}` : ""}</button>}
+      {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{s.next ? `${modelWord(s.spec.model)} → ${modelWord(s.next.model)}` : `${modelWord(s.spec.model)}${s.spec.effort ? ` · ${s.spec.effort}` : ""}`}</button>}
       {s && open && <Passport s={s} />}
     </header>
   );
@@ -74,6 +74,8 @@ export function laterWords(later: string[] = []): string {
   return [rest ? `С новым процессом встанет: ${rest}` : "", later.includes("restart") ? "Перезапуск ждёт тишины" : ""].filter(Boolean).join(" · ");
 }
 
+/** Чего ждёт смена модели. */
+const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "хода", busy: "хода", waiting: "ответа" };
 /** Паспорт сессии: чем она занята, на чём идёт, что с ней можно сделать. Один уровень, всё на виду. */
 function Passport({ s }: { s: SessionRow }) {
   const f = useFleet(), models = useModels();
@@ -85,13 +87,15 @@ function Passport({ s }: { s: SessionRow }) {
     <div className="passport">
       <input aria-label="Название" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== titleOf(s) && patch({ title: title || null })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
       <div className="fields">
-        <ModelSelect value={s.spec} onChange={(key, model) => {
+        {/* смена ждёт — выбрана уже новая: выбор прежней её снимает */}
+        <ModelSelect value={s.next ?? s.spec} onChange={(key, model) => {
           const list = models.find((x) => x.key === key)!.models, was = effortsOf(models.find((x) => x.key === s.spec.key)?.models ?? [], s.spec.model ?? "").find((l) => l.model === s.spec.model && l.level === s.spec.effort)?.level ?? s.spec.effort;
           void patch({ key, ...effortCarry(list, model, was) });
         }} />
-        <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />
+        {!s.next && <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />}
       </div>
       <p className="meta">{[to, s.spec.cwd, s.account?.split("/").at(-1), f.sessions[s.spec.parent ?? ""] && `дочь ${s.spec.parent}`].filter(Boolean).join(" · ")}</p>
+      {s.next && <p className="meta">Модель сменится после {WAITS[s.state] ?? "фоновой работы"}</p>}
       {s.later && <p className="meta">{laterWords(s.later)}</p>}
       <div className="acts">
         {off ? <button onClick={() => act(sessionStart, { to })}>Запустить</button> : <button onClick={() => act(sessionStop, { to })}>Остановить</button>}
@@ -126,6 +130,7 @@ function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow;
           {t.more && <button className="quiet" onClick={t.older}>Раньше</button>}
           {t.error && <p className="mark" data-bad>{t.error}</p>}
           {t.items.map((x) => <div key={x.key} data-key={x.key}><Entry x={x} me={me} s={s} onDraft={onDraft} again={() => t.again(x.key)} /></div>)}
+          {s && pauseOf(s) && <p className="mark" data-pause>{pauseOf(s)}</p>}
           {s?.ask && <AskBox key={s.ask.id} to={callsign} ask={s.ask} />}
         </div>
       </div>
@@ -137,6 +142,7 @@ function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow;
 const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", wake: "побудка" };
 function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me: string; s?: SessionRow; onDraft(text: string): void; again(): void }) {
   const f = useFleet(), [full, setFull] = useState(false), [back, setBack] = useState(false);
+  if (x.t === "mark" && x.more) return <details className="folder"><summary className="mark">{x.text}</summary><Prose text={x.more} /></details>;
   if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;
   if (x.t === "said") return <div className="said"><p>{x.q}</p><b>{x.a}</b></div>;
   if (x.t === "turn") return <Turn x={x} s={s} past={x.past} />;

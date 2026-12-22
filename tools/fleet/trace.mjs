@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { httpTransport, newId } from "@sb/protocol";
-import { dev, fleetEnv, readEnv, pass } from "../dev.mjs";
+import { cloudflareFile, fleetEnv, readEnv, pass } from "../dev.mjs";
 import { sealed } from "./steps.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -98,8 +98,8 @@ function boxLines() {
 /** Журнал Worker'ов живого флота у Cloudflare: строки, в которых есть слово, за окно. */
 async function workerLines(fleet, needle, from, to) {
   // ключ Cloudflare — тот же, что у выкладки: файл настроек разработки (у CI его пишет tools/deploy/settings.mjs)
-  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = readEnv(path.join(dev, "v2-cloudflare.env"));
-  if (!account || !token) throw new Error("в настройках нет ключа Cloudflare (v2-cloudflare.env)");
+  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = readEnv(cloudflareFile);
+  if (!account || !token) throw new Error("в настройках нет ключа Cloudflare (v2-cloudflare.secret)");
   const out = [];
   for (const worker of ["sb2-services", "sb2-platform"].map((w) => (fleet === "prod" ? w + "-prod" : w))) {
     const body = {

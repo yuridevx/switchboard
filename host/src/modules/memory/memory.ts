@@ -12,14 +12,14 @@
 // проекта, слово человека (его сессия называет инструментом memory_word). Отказ, несведённые правки и замечания — автору обычным
 // сообщением флота; о новом коммите машина говорит службе, та — машинам флота кадром «изменилось».
 // Экран: реестр, журнал, поиск и «что получит сессия» машина отдаёт по запросу из своего клона — ветка получена, копий сессий
-// запрос не трогает; слово человека с устройства приходит от службы и идёт в ветку той же записью — из временной рабочей копии.
+// запрос не трогает; слово человека с устройства приходит от службы и идёт в ветку той же записью, рабочей копии ей не нужно.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
@@ -28,6 +28,8 @@ import { dictionaryOf } from "../work/contract.ts";
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
 /** Ветка памяти в репозитории. */
 const BRANCH = "main";
+/** Отметка Given.torn: автору сказано, что в файлах его копии метки несведённой правки. */
+const MARKED = "метки";
 /** Имя вложения памяти в очереди ввода. */
 const ATTACH = "memory";
 /** Разделы памяти целиком: по этому перечню она собирается, он же — в метке целого (fullOf). */
@@ -52,9 +54,9 @@ type Given = Place & {
   were?: Told[];
   /** о каком споре с веткой сказано автору: пока он тот же, второй раз не говорится */
   apart?: string;
-  /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
-  held?: "refused" | "race";
-  /** ответ автору о несведённых правках или о замке git: пока метки в тех же файлах или замок тот же, он не повторяется */
+  /** правка копии, которой судья отказал или которая не свелась: её снимок и слово, с которым её судили. Пока те же — второй раз не судится */
+  held?: { tree: string; word?: string };
+  /** о чём автору уже сказано — о метках в файлах или о замке git: пока это так, второй раз не говорится */
   torn?: string;
 };
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
@@ -131,6 +133,9 @@ export function make(o: { /** адрес репозитория для git; те
     });
   }
 
+  /** Начатые операции клонов кончены. */
+  const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done)))));
+
   /** Получение ветки в клон — одно на всех, кто ждёт его в очереди клона: сессий у репозитория много, ветка одна. Кто пришёл, когда
    *  получение уже идёт, встаёт на следующее: коммит, о котором ему сказали, идущее могло не застать. Клона нет — он создаётся. */
   const fetching = new Map<string, Promise<Branch>>();
@@ -173,11 +178,9 @@ export function make(o: { /** адрес репозитория для git; те
   });
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
-  /** Временные копии слов человека с устройства: живут одну запись; что осталось от прежнего Host — убирает запуск. */
-  const saysDir = () => join(host.dataDir, "memory", "says");
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
   const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
-  /** сессии, чья запись уже ждёт своей очереди у клона: второй раз в очередь она не встаёт */
+  /** записи, которые ждут своей очереди у клона, — «позывной/ход»: ждущая увидит и эту правку, второй раз в очередь она не встаёт */
   const writing = new Set<string>();
   /** сессии, чья раздача правок ветки уже ждёт своей очереди у клона, — и получение ветки последнего сигнала о ней: ждущих раздач —
    *  не больше одной на копию, ждёт она последнее получение */
@@ -232,7 +235,7 @@ export function make(o: { /** адрес репозитория для git; те
       const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
       if (mine) {
         let from = 0;
-        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at));
+        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at));
         if (from) took.receive = host.clock.now() - from;
       } else {
         await branch;
@@ -315,14 +318,15 @@ export function make(o: { /** адрес репозитория для git; те
     if (!g || !isReady(s.state)) return;
     const c = await copyOf(s, g);
     const got = await receive(c, host.signal, { fetched: true });
-    // неотправленный коммит сессии спорит с веткой: до неё не доходит ничья правка, и вывести копию может только автор
-    const apart = got.why && (got.files?.join(", ") ?? got.why);
+    // отказанная правка спорит с веткой: до сессии не доходит ничья правка, и вывести копию может только автор. Правку посреди шага и файл с
+    // метками сведёт ближайшая запись — о них письма нет
+    const apart = g.held && g.torn !== MARKED ? got.files?.join(", ") : undefined;
     if (apart !== g.apart) s.store<Given>().update((cur) => cur && { ...cur, apart });
     if (apart && apart !== g.apart) {
-      host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${got.why}` });
+      host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${apart}` });
       answer(s, `Правки памяти от других сессий к тебе не доходят: твоя правка, которая в ветку не ушла, спорит с чужой — ${apart}. Поправь файл в копии ${dirOf(s)} — следующая запись начнёт сведение и покажет оба текста; твоя правка не нужна — верни файлу текст ветки: git checkout origin/${c.branch} -- путь.`);
     }
-    await advance(s, c, got.at);
+    if (got.at) await advance(s, c, got.at);
   }
   /** Папки на двух коммитах — на том, что сессии дан, и на нынешнем. Сессии репозитория почти всегда стоят на одном, поэтому сравнение у раздачи одно:
    *  лежит при очереди клона и уходит, когда она опустела. Зовут его только из этой очереди. */
@@ -379,7 +383,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,
    *  тегов и мест — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
    *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
-  async function judge(by: { project: string; model?: string; writes?: true }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
+  async function judge(by: { project: string; model?: string; writes?: true }, g: Place, c: Repo, w: Writing, word: Said | undefined): Promise<Verdict> {
     const dict = await dictionaryOf(host, by.project);
     const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name), places = dict.places.map((p) => p.path);
     // кто пишет — список того же словаря: строки-семейства определения мастерской; слово человека пишет всегда
@@ -414,49 +418,47 @@ export function make(o: { /** адрес репозитория для git; те
     return host.call(memoryPushed, { ...o, commit: r.commit, fixed, dropped, asked, broken });
   };
 
-  /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
-  function wrote(s: SessionApi, again = false): void {
-    const g = s.store<Given>().get();
-    if (!g || (writing.has(s.callsign) && !again)) return;
-    writing.add(s.callsign);
-    const turn = s.info.turn?.since;
-    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again, turn))).catch(warn(s, "запись копии в ветку не прошла"));
+  /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. */
+  function wrote(s: SessionApi): void {
+    const g = s.store<Given>().get(), turn = s.info.turn?.since, key = `${s.callsign}/${turn}`;
+    if (!g || writing.has(key)) return;
+    writing.add(key);
+    void inLine(g.repo, () => (writing.delete(key), save(s, turn))).catch(warn(s, "запись копии в ветку не прошла"));
   }
-  async function save(s: SessionApi, again: boolean, turn: number | undefined): Promise<void> {
+  async function save(s: SessionApi, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
-    const t0 = host.clock.now(), word = wordOf(g, turn);
-    let git = 0, put: Put = { paths: [], records: [], sites: [] };
-    const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
+    const t0 = host.clock.now(), word = wordOf(g, turn), cost: Cost = { git: 0 }, c = await copyOf(s, g, cost);
+    let put: Put = { paths: [], records: [], sites: [] };
     const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
       judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
-      signal: host.signal, held: !!g.held, again: again || g.held === "race",
+      signal: host.signal, ...(g.held && g.held.word === word?.words ? { held: g.held.tree } : {}),
     }));
-    const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
+    const set = (p: Partial<Given>) => void s.store<Given>().update((cur) => cur && { ...cur, ...p });
+    const settled = { held: undefined, torn: undefined, apart: undefined };
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
-    // правка посреди записи: коммит ждёт в копии — следующая запись несёт его в ветку вместе с новой правкой
-    if (r.state === "waits") return void (host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git, ms: host.clock.now() - t0 }), set({ held: "race" }));
-    if (r.state !== "conflict" && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
+    if ("base" in r && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
     if (r.state === "clean") {
-      if (r.base) set({ held: undefined, torn: undefined });
+      if (r.base) set(settled);
       return;
     }
-    host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word } : {}), ...(word ? { by: word.who } : {}) });
-    if (r.state === "conflict") {
-      // метки в тех же файлах, что и в прошлый раз, — сессии уже сказано: копия изменена, пока она их не уберёт
-      if (g.torn === r.why) return;
-      return set({ torn: r.why }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
-    }
-    if (r.state === "race") return set({ held: "race" }), answer(s, `Запись памяти: ${r.why}.`);
+    host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git: cost.git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word } : {}), ...(word ? { by: word.who } : {}) });
+    if (r.state === "race") return answer(s, `Запись памяти: ${r.why}.`);
+    if (r.state !== "sent") set({ held: { tree: r.held, ...(word ? { word: word.words } : {}) } });
+    if (r.state === "conflict") return set({ torn: MARKED }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
     // отказанная правка остаётся в копии и идёт в ветку одной записью со всем, что сессия положит следом: отказ называет все
     // ждущие файлы и то, как вернуть файлу текст ветки, — иначе запись в другой файл молча ждала бы вместе с ней
     if (r.state === "refused") {
+      // метки всё ещё в файлах — сессии уже сказано
+      if (!r.verdict.ok && r.verdict.refusal.word === "conflict" && g.torn === MARKED) return;
       const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь; остальное уйдёт следующей записью.`;
-      return set({ held: "refused" }), answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
+      answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
+      // чужие правки, которых копия не взяла посреди шага: следующего сигнала о ветке они не ждут
+      return told(s);
     }
     const v = r.verdict as Passed;
-    set({ held: undefined, torn: undefined });
+    set(settled);
     const notes = v.notes.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
     // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
     // восстановлении связи. В ответе — адреса тронутых сайтов: автору они идут строкой вместе с замечаниями; без замечаний — когда
@@ -573,51 +575,35 @@ export function make(o: { /** адрес репозитория для git; те
     return { log, ...(total > commits.length ? { more: total - commits.length } : {}) };
   }
 
-  /** Слово человека с устройства — запись в ветку от его имени: временная рабочая копия на нынешней ветке, правка знаков секций,
-   *  та же запись, что у сессии (сведение, судья, отправка, сигнал). Копия убирается при любом исходе. */
+  /** Слово человека с устройства — запись в ветку от его имени: правка знаков секций по тексту ветки и та же запись, что у сессии
+   *  (сведение, судья, отправка, сигнал). Рабочей копии ей не нужно. */
   async function spoken(p: Place, i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }): Promise<{ commit: string }> {
-    const mail = i.by.slice(1), dir = join(saysDir(), randomUUID());
-    const c: Copy = { ...local(p.repo), env: await auth(p.repo), dir, roots: p.roots, author: { name: i.name || mail, email: mail } };
-    let git = 0;
-    c.ran = () => void git++;
-    const t0 = host.clock.now();
-    await addCopy(c, host.signal);
-    try {
-      const folders = await readCopy(c, host.signal), told: string[] = [];
-      // правки одной записи идут по её тексту по очереди: два слова о двух её секциях — один файл
-      const edits = new Map<string, string>();
-      for (const one of i.says) {
-        const root = rootOf(p, one.shared), rec = folders.find((f) => f.root === root)?.records.find((e) => (layout(e.path) as { name: string }).name === one.record);
-        if (!rec) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
-        const path = join(dir, root, rec.path), text = edits.get(path) ?? rec.text, next = say(text, one.word, one.section, { whole: one.whole });
-        if (next === null)
-          throw new Refusal("no_part", one.whole ? `запись ${one.record} ${one.word === "yes" ? "уже закреплена целиком" : "не закреплена целиком: отпускать нечего"}`
-            : one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
-        // что сделано, называет коммит: секции по заголовкам — те, которых слово коснулось
-        const titles = parse(text).sections.filter((s) => (one.section === undefined ? s.state === "ask" : keyOf(s) === one.section && s.state !== "work")).map((s) => `«${s.title}»`).join(", ");
-        told.push(one.whole ? `целиком — ${one.word === "yes" ? "да" : "снять"}: запись ${one.record}` : `${one.word === "yes" ? "да" : "снять"}: запись ${one.record}, ${titles}`);
-        edits.set(path, next);
-      }
-      for (const [path, text] of edits) await writeFile(path, text);
-      const word: Said = { who: i.by, words: told.join("\n") };
-      let paths: string[] = [];
-      const r = await online(p.repo, write(c, {
-        message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
-        judge: (w) => ((paths = putOf(w, p).paths), judge({ project: i.project, writes: true }, p, c, w, word)),
-        signal: host.signal,
-      }));
-      host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
-      if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
-      if (r.state === "waits") throw new Refusal("race", "слово не записано: в файлах копии правка посреди записи — повтори слово");
-      if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
-      if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
-      // слово меняет только знаки секций: «запись положена» оно не даёт — проверяющим автора читать нечего; закрепление идёт в fixed
-      void tellService(r, { repo: p.repo, project: i.project, by: i.by, word, paths, records: [], sites: [] }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
-      return { commit: r.commit };
-    } finally {
-      // снятая остановкой Host операция копию не уберёт: папку слов чистит запуск
-      await removeCopy({ ...local(p.repo), dir }).catch((e: unknown) => host.log.warn("memory", { why: `копия слова не убрана — ${(e as Error).message}`, dir }));
+    const mail = i.by.slice(1), cost: Cost = { git: 0 }, t0 = host.clock.now(), told: string[] = [];
+    const c = { ...local(p.repo, cost), env: await auth(p.repo), roots: p.roots, author: { name: i.name || mail, email: mail } };
+    const { folders } = await branch(c, p.roots, host.signal);
+    // правки одной записи идут по её тексту по очереди: два слова о двух её секциях — один файл
+    const files = new Map<string, string>();
+    for (const one of i.says) {
+      const root = rootOf(p, one.shared), rec = folders.find((f) => f.root === root)?.entries.find((e) => { const at = layout(e.path); return at.kind === "record" && at.name === one.record; });
+      if (!rec) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
+      const path = inRoot(root, rec.path), text = files.get(path) ?? rec.text, next = say(text, one.word, one.section, { whole: one.whole });
+      if (next === null)
+        throw new Refusal("no_part", one.whole ? `запись ${one.record} ${one.word === "yes" ? "уже закреплена целиком" : "не закреплена целиком: отпускать нечего"}`
+          : one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
+      // что сделано, называет коммит: секции по заголовкам — те, которых слово коснулось
+      const titles = parse(text).sections.filter((s) => (one.section === undefined ? s.state === "ask" : keyOf(s) === one.section && s.state !== "work")).map((s) => `«${s.title}»`).join(", ");
+      told.push(one.whole ? `целиком — ${one.word === "yes" ? "да" : "снять"}: запись ${one.record}` : `${one.word === "yes" ? "да" : "снять"}: запись ${one.record}, ${titles}`);
+      files.set(path, next);
     }
+    const word: Said = { who: i.by, words: told.join("\n") }, paths = [...files.keys()];
+    const r = await online(p.repo, putFiles(c, { files, words: commitWords({ by: i.by, paths, roots: p.roots, word }), judge: (w) => judge({ project: i.project, writes: true }, p, c, w, word), signal: host.signal }));
+    host.log.info("memory", { why: "say", by: i.by, state: r.state, git: cost.git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
+    if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
+    if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
+    if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
+    // слово меняет только знаки секций: «запись положена» оно не даёт — проверяющим автора читать нечего; закрепление идёт в fixed
+    void tellService(r, { repo: p.repo, project: i.project, by: i.by, word, paths, records: [], sites: [] }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
+    return { commit: r.commit };
   }
 
   /** Сигнал о ветке: живые сессии на памяти этого репозитория (не назван — любого) получают правки по очереди клона. */
@@ -636,7 +622,6 @@ export function make(o: { /** адрес репозитория для git; те
     name: "host-memory",
     start(h) {
       host = h;
-      void rm(saysDir(), { recursive: true, force: true }).catch(() => {});
       for (const s of host.sessions()) {
         const g = s.store<Given>().get();
         if (g) copies.set(s.callsign, { repo: g.repo, dir: dirOf(s) });
@@ -767,7 +752,7 @@ export function make(o: { /** адрес репозитория для git; те
         if (!turn) throw new Refusal("no_word", "слово человека называют в ходе, который пишет память: хода сейчас нет");
         s.store<Given>().set({ ...g, word: { ...said, turn: turn.since } });
         host.log.info("memory", { callsign: to, why: "word", by: said.who, ...(at ? { cited: `${at.session}/${at.id}` } : {}) });
-        if (g.held === "refused") wrote(s, true);
+        if (g.held) wrote(s);
         return said;
       },
       /** Скилы сессии для меню «/» — те же, что в сообщении памяти; без памяти проекта — пусто. */
@@ -817,8 +802,7 @@ export function make(o: { /** адрес репозитория для git; те
       },
     },
     /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
-    async stop() {
-      await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done))));
-    },
+    save: settled,
+    stop: settled,
   };
 }

@@ -1,5 +1,5 @@
 // Живая проверка страницы на настоящем флоте: node tools/fleet/live-page.mjs <флот> <устройство с пропуском> <машина>
-// Принимает приглашение в браузере, открывает сессию, пишет ей и ждёт ответа, сворачивает её дочернюю в списке, снимает с дочерней родителя.
+// Принимает приглашение в браузере, открывает сессию, пишет ей и ждёт ответа, видит отказ запросу в «Наблюдении».
 // Снимки шагов — dist/live/page. Ошибка страницы или строка error её консоли — красный.
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
@@ -8,11 +8,8 @@ import { say, turn } from "./turn.mjs";
 await check(async (t) => {
   // своя сессия на ключе флота: ответ модели не зависит от чужой сессии и её ключа
   const s = await t.session({ name: "live" });
-  // дочерняя сессия той же — в списке она стоит под родителем, пока занята: свободную список убирает под складку «Свободны»,
-  // как только в проекте занят кто-то ещё, а чужих сессий проекта проверка не знает
-  const kid = await t.session({ name: "livek", cwd: s.cwd, parent: s.callsign });
   const word = "live" + t.tag;
-  let page, busy;
+  let page;
   const shot = (name) => page.screenshot({ path: path.join(t.shots(), name + ".png") });
 
   await t.step("приглашение принято, картина пришла", async () => {
@@ -36,29 +33,6 @@ await check(async (t) => {
     // слово «live<метка>» модель отдаёт и именем своей сессии «live-<метка>»
     await t.wait("ответ модели в ленте", () => page.locator(".reply").filter({ hasText: t.tag }).first().isVisible());
     await shot("3-answered");
-  });
-  await t.step("родитель сворачивает дочернюю в свою строку; после перезагрузки страницы она свёрнута", async () => {
-    busy = await kid.hold();
-    const list = page.locator('section[aria-label="Работа"]');
-    const row = list.locator(`.row[data-call="${kid.callsign}"]`);
-    await t.wait("строка дочерней в списке", () => row.isVisible());
-    await list.getByRole("button", { name: "Свернуть дочерние: " + s.callsign }).click();
-    await t.wait("строка дочерней свёрнута", async () => !(await row.count()));
-    await page.reload();
-    // кнопка «Показать» стоит только у родителя со свёрнутой дочерней: дочерняя известна странице и в список не раскрыта
-    await t.wait("кнопка «Показать дочерние» после перезагрузки", () => list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).isVisible());
-    if (await row.count()) throw new Failed("после перезагрузки дочерняя раскрыта");
-    await shot("4-folded");
-  });
-  await t.step("дочерняя сняла родителя инструментом session_update — в списке она встала в корень, у бывшего родителя сворачивать нечего", async () => {
-    const r = await t.mcp("tools/call", { name: "session_update", arguments: { to: kid.callsign, patch: { parent: null } } });
-    if (r.isError) throw new Failed("session_update отказал: " + JSON.stringify(r).slice(0, 300));
-    const list = page.locator('section[aria-label="Работа"]');
-    // свёрнутая дочерняя вышла из-под родителя: её строка снова в списке, а кнопки «Показать дочерние» у родителя больше нет
-    await t.wait("строка бывшей дочерней в корне списка", () => list.locator(`.row[data-call="${kid.callsign}"]`).isVisible());
-    await t.wait("кнопки «Показать дочерние» у бывшего родителя нет", async () => !(await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).count()));
-    await shot("5-root");
-    await busy.release();
   });
   await t.step("экран «Наблюдение» показывает отказ запросу", async () => {
     // отказ делает сама проверка — сообщением сессии, которой нет: строка наблюдения есть только у отказа

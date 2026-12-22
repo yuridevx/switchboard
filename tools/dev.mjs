@@ -13,6 +13,8 @@ export const fleetEnvFile = path.join(dev, name + ".env");
 /** Секреты флота — своим файлом (v2-fleet.secret, v2-prod.secret): их читают двое, tools/fleet/boot.ts и tools/deploy/secrets.mjs. Файл не выводить. */
 export const fleetSecretFile = path.join(dev, name + ".secret");
 export const fleetEnv = readEnv(fleetEnvFile);
+/** Токен Cloudflare и ключи R2: SB2_CLOUDFLARE_ENV — другой файл той же формы. Файл не выводить: этим токеном меняют и дев-флот, и прод. */
+export const cloudflareFile = process.env.SB2_CLOUDFLARE_ENV ?? path.join(dev, "v2-cloudflare.secret");
 /** Флот в коробке: его адрес — этот компьютер. На такой флот сборка идёт только под систему этого компьютера. */
 export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?? "");
 /** Файл пропуска устройства флота в настройках разработки и сам пропуск: путь знает только это место. */

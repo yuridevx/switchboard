@@ -46,10 +46,10 @@ export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string
 }
 
 /** Тикет лёг на доску человека: людей зовут на их устройства, каждого один раз. Зовут только здесь — когда тикет заведён на такой доске или
- *  перенесён на неё: строки, повторы по ключу и правки никого не зовут. Поручение там — дело держателя (forHuman): людей зовут, когда оно
- *  станет обычным тикетом. Тому, кто положил тикет сам, не шлют. У вопроса зов несёт час и
+ *  перенесён на неё: строки, повторы по ключу и правки никого не зовут. Взятый там сессией — её дело (forHuman): людей зовут, когда она его
+ *  отдаст. Тому, кто положил тикет сам, не шлют. У вопроса зов несёт час и
  *  то, что сессия делает без ответа. Не ушло — строка журнала. */
-export async function asked(sh: Shop, t: { n: number; board: string; title: string; gist?: string; by: string; asker?: string }, term?: WsTerm): Promise<void> {
+export async function asked(sh: Shop, t: { n: number; board: string; title: string; gist?: string; by: string; holder?: string | null }, term?: WsTerm): Promise<void> {
   const { env, w, fleet, project, def } = sh;
   if (!forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) return;
   const id = idOf(project, t.n), text = [(t.gist ?? "").split("\n")[0]!.trim(), term ? `Ответа нет до ${utcWord(term.at)} — ${term.or}` : ""].filter(Boolean).join("\n");

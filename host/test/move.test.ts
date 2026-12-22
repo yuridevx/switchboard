@@ -816,8 +816,9 @@ describe("своя память до места, остальное — из р�
     expect(first()).toBe("Ещё раз");
   });
 
-  // чьё: тикет pmx6r0757-w713 — перенос сразу после смены модели уносил память без записей, которых новая модель ещё не взяла, и молчал
-  it("перенос сразу после возврата на прежнюю модель: отказ словом, сессия не тронута; первое сообщение отвечено — перенос идёт", async () => {
+  // чьё: тикет pmx6r0757-w713 — перенос сразу после смены модели уносил память без записей, которых новая модель ещё не взяла, и молчал.
+  // Как она их берёт на новой машине — «перенос сразу после смены модели» в open.test.ts
+  it("перенос сразу после возврата на прежнюю модель: сессия отпущена, невзятое прошлое едет в её строках", async () => {
     await fleet({ modules: [points()] });
     st!.services.handlers["points.put"] = () => ({ upload: {}, done: true });
     const { s } = await st!.open("site", CLAUDE);
@@ -825,13 +826,10 @@ describe("своя память до места, остальное — из р�
     await to(GPT);
     await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
     await to(CLAUDE);
-    const runs = st!.sdk.last(CS), move = () => st!.request("points.save", { to: CS, move: true }, PULT);
-    expect(await move()).toMatchObject({ ok: false, error: "not_ready", why: expect.stringContaining("дождитесь ответа и перенесите снова") });
-    expect([s.state, s.rec.view?.after !== undefined, st!.sdk.last(CS) === runs]).toEqual(["idle", true, true]);
-    await told("Назови оба");
-    await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ и БЕРЁЗА" }])]);
-    expect(await move()).toMatchObject({ ok: true, result: { talk: s.rec.talk } });
-    expect(s.state).toBe("stopped");
+    const view = s.rec.view;
+    expect(view).toMatchObject({ after: expect.any(Number) });
+    expect(await st!.request("points.save", { to: CS, move: true }, PULT)).toMatchObject({ ok: true });
+    expect([s.state, s.rec.view]).toEqual(["stopped", view]);
   });
 
   // чьё: договор смены, «Правило» — отметка очистки скрыла записи до ухода: память первой негодна

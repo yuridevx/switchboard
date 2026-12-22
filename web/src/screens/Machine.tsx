@@ -1,5 +1,5 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
-// Без связи — последнее известное и «пожар»: поднять её сессии на другой машине. Сюда ведут строка «Вам», карточка «Флота» и палитра.
+// Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
 import { buildsList, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
@@ -10,19 +10,17 @@ import { personWord, SessionLine, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { dueOf, filesOf, rollState } from "../lib/roll.ts";
-import { ago, day, hhmm, nSessions } from "../lib/time.ts";
+import { ago, day, hhmm } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
-import { Fire } from "./archive/Fire.tsx";
-import { fireCount, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
+import { AddMachine, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
 export function Machine() {
   const { name = "" } = useParams();
   const go = useNavigate();
   const m = useFleet((f) => f.machines[name]);
-  const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? "");
-  const others = useFleet((f) => Object.values(f.machines).some((x) => x.online && x.name !== name));
-  const [fire, setFire] = useState(false);
+  const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? ""), admin = useFleet((f) => !!f.you?.admin);
+  const [again, setAgain] = useState(false);
   const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
   const catalog = useCall(buildsList, m?.online ? {} : null).data, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
@@ -32,7 +30,6 @@ export function Machine() {
   if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
   const k = keeper.data;
-  const burning = fireCount(m, here);
   return (
     <div className="scroll">
       <div className="page">
@@ -44,8 +41,7 @@ export function Machine() {
           <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `без связи с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
           <div style={{ flex: 1 }} />
           {m.online && !scripts && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
-          {burning > 0 && <Badge color="red" variant="light">пожар: {nSessions(burning)} ждут на точках архива</Badge>}
-          {!m.online && here.length > 0 && others && <Button size="xs" color="red" variant="light" onClick={() => setFire(true)}>Поднять её сессии на другой машине</Button>}
+          {!m.online && (m.owner === me || admin) && <Button size="xs" onClick={() => setAgain(true)}>Поставить заново</Button>}
         </Group>
         <div className="cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", alignItems: "start" }}>
           <div className="card">
@@ -90,7 +86,7 @@ export function Machine() {
           {!m.online && !scripts && <div className="card off"><Badge color="red" w="fit-content">нет связи</Badge><Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}
         </div>
       </div>
-      <Page opened={fire} onClose={() => setFire(false)} title={`Поднять сессии ${m.name} на другой машине`} name="raise"><Fire machine={m.name} onClose={() => setFire(false)} /></Page>
+      <Page opened={again} onClose={() => setAgain(false)} title={`Поставить ${m.name} заново`} name="again"><AddMachine again={m} onClose={() => setAgain(false)} /></Page>
     </div>
   );
 }

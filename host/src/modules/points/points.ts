@@ -10,20 +10,26 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { isBusy, isUp, machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
+import { randomUUID } from "node:crypto";
+import { isBusy, isUp, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
+import { envelope } from "../chat/contract.ts";
 import { waitOr } from "../../core/clock.ts";
-import { type Ctx, type HostApi, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
-import { download, NOT_MEMORY, SESSION_FILE, writeFiles } from "./files.ts";
+import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
 
 const NAME = "host-points";
 const BLOCK = 1 << 20;
 /** Сессия изменилась — снимок не позже этого времени; не удался — следующий через него же. */
 export const SAVE_MS = 2 * 60_000;
+/** Что говорят сессии, которая встала на другом компьютере. */
+const MOVED = "Ты перенесена на новую машину, файлы с прежней не переезжали. Код возьми из git: неотправленного там нет. Фоновые команды остановлены.";
 const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
+/** Идущее сохранение сессии: чьё и какого разговора флота — убранную сессию по ним находит открытие из архива. */
+type Saving = { callsign: string; talk?: string; last: Promise<unknown> };
 /** Сколько ждём конца хода после прерывания перед точкой. */
 const INTERRUPT_MS = 30_000;
 /** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
@@ -92,7 +98,11 @@ export function make(): Module {
   /** размеры считаются по одной сессии на оборот цикла событий: срок у всех приходит в один миг, а папка памяти бывает в десятки тысяч файлов */
   let scales = Promise.resolve();
   /** точки одной сессии идут по очереди */
-  const queue = new Map<string, Promise<unknown>>();
+  const queue = new Map<string, Saving>();
+  /** последние точки убранных сессий, ещё не дописанные: они читают память разговора с диска */
+  const leaving = new Set<Saving>();
+  /** Все начатые точки дописаны — и у сессий, которых уже нет. */
+  const written = () => Promise.allSettled([...queue.values(), ...leaving].map((q) => q.last));
   /** точка прервала ход и ждёт его конца */
   const halting = new Map<string, () => void>();
   const markOf = (s: SessionApi) => s.store<Mark>();
@@ -139,7 +149,10 @@ export function make(): Module {
     // своя строка раздела — об архиве, а не о сессии: с ней каждая точка отличалась бы от прошлой
     const { section: { [NAME]: _own, ...section }, ...rows } = s.rows();
     return {
-      files: files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size })),
+      files: [
+        ...files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size })),
+        ...host.files(s).map((path) => ({ path: HOST_DIR + path, copy: undefined, file: join(host.dataDir, path), size: statSync(join(host.dataDir, path)).size })),
+      ],
       rows: Buffer.from(JSON.stringify({ ...rows, section })),
       head: {
         sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: tildePath(s.info.cwd, homedir()),
@@ -184,7 +197,7 @@ export function make(): Module {
 
   /** Точка: снимок — сразу, в архив — по очереди сессии. Что изменится после снимка, — следующей точке. */
   function save(s: SessionApi, label?: string): Promise<{ point: string; same?: boolean }> {
-    const before = queue.get(s.callsign);
+    const before = queue.get(s.callsign)?.last;
     const turn = (async () => {
       const t0 = host.clock.now(), since = due.get(s.callsign)?.at;
       calm(s.callsign);
@@ -212,7 +225,7 @@ export function make(): Module {
         }
       }
     })();
-    queue.set(s.callsign, turn);
+    queue.set(s.callsign, { callsign: s.callsign, talk: s.info.talk, last: turn });
     return turn;
   }
 
@@ -221,11 +234,9 @@ export function make(): Module {
   const own = (s: SessionApi) => s.harness === host.harness(s.spec.key);
 
   /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
-  async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean; talk?: string; seq?: number }> {
+  async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean }> {
     // отказ до остановки и до точки: перенос такой сессии встал бы на другой машине пустым разговором, а исходную убрали бы
     if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
-    // прошлое, которого модель ещё не взяла, памятью харнеса не увезти: на другой машине оно пропало бы молча
-    if (o.move && unseen(s.rows().session)) throw new Refusal("not_ready", `${s.callsign}: перенос потерял бы часть разговора — новая модель берёт прошлое с первым сообщением, а его ещё не было. Напишите сессии, дождитесь ответа и перенесите снова`);
     if ((o.interrupt || o.move) && isBusy(s.state)) {
       // конец хода — событием состояния, предел — по часам машины
       const calm = new Promise<void>((r) => halting.set(s.callsign, r));
@@ -234,9 +245,7 @@ export function make(): Module {
       halting.delete(s.callsign);
     }
     if (o.stop || o.move) await s.stop(o.move || undefined);
-    const r = await save(s, o.label);
-    // разговор флота и его место — тому, кто сессию переносит: новая машина продолжает с них
-    return { ...r, ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq, serial: s.serial } : {}) };
+    return save(s, o.label);
   }
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
@@ -245,14 +254,75 @@ export function make(): Module {
     await save(s).catch(() => {});
   }
 
-  /** Прошлое разговора из архива: откат на месте, копия или перенос — один путь: блоки → память харнеса → сессия. Файлы папки не трогаются.
-   *  Перенос: прежняя машина снимает свежую точку и останавливает сессию; поднялась здесь — убирает её у себя, не поднялась — запускает снова.
-   *  Прежняя машина не на связи — здесь встаёт копия последней точки со своим разговором: у разговора флота одна пишущая машина. */
+  type Got = OutputOf<typeof pointsGet>;
+  /** Рабочая папка сессии на этой машине: нет — создаётся пустой. */
+  function folder(cwd: string | undefined): string {
+    const dir = cwd ? clientPath(cwd, homedir()) : null;
+    if (!dir) throw new Refusal("bad_dir", `папка ${cwd}: нужен путь от ~ или полный`);
+    mkdirSync(dir, { recursive: true });
+    return realDir(dir);
+  }
+  /** Память харнеса из точки — на диск; ответ — номер разговора, под которым она встала. */
+  async function lay(got: Got, dir: string, key: string | undefined): Promise<string> {
+    const memory = host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
+    writeFiles(memory.root, memory.files);
+    return memory.id;
+  }
+  type Rows = ReturnType<SessionApi["rows"]>;
+  /** Строки сессии из точки; у точки прежней сборки их нет. */
+  async function rowsOf(got: Got): Promise<Rows | undefined> {
+    const file = got.files.find((f) => f.path === SESSION_FILE);
+    return file && (JSON.parse((await download([file])).get(SESSION_FILE)!.toString("utf8")) as Rows);
+  }
+
+  /** Сессия из точки — та же сессия на этом компьютере: файлы на месте, строки готовы к посадке. */
+  async function landing(got: Got, spec: Partial<Spec> = {}, moved?: boolean): Promise<Landing> {
+    const rows = await rowsOf(got);
+    if (!rows) throw new Refusal("no_memory", `${got.session.callsign}: точку ${got.point.point} снимала прежняя сборка — строк сессии в ней нет`);
+    const cwd = folder(spec.cwd ?? got.session.cwd), files = await download(got.files.filter((f) => f.path.startsWith(HOST_DIR)));
+    writeFiles(host.dataDir, new Map([...files].map(([path, data]) => [path.slice(HOST_DIR.length), data])));
+    return { rows, cwd, memory: await lay(got, cwd, spec.key ?? got.session.spec?.key), at: got.point.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
+  }
+
+  /** Сессия встала на другом компьютере: точка её линии — прежняя; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
+   *  сообщению, а оборванный ход оно начинает само. */
+  function landed(s: SessionApi, got: Got, rows: Rows, by: string): void {
+    setMark(s, () => ({ point: got.point.point }));
+    s.mark({ what: "open", way: "memory", by });
+    const from = `@${host.machine}`, broken = !!(rows.session as { turn?: unknown }).turn && !s.info.queue;
+    s.input(broken ? envelope(from, "news", MOVED) : MOVED, broken ? { uuid: randomUUID(), from, words: MOVED, tag: { kind: "news" } } : { attach: "moved", uuid: randomUUID() });
+    host.log.info("raise", { callsign: s.callsign, sid: got.session.sid, point: got.point.point, why: "сессия с другого компьютера" });
+  }
+
+  /** Сессии своего имени — на новый компьютер: каждая из своей последней точки, садятся все вместе. Точки, из которой её поднять, нет —
+   *  сессия не поднимается: причина в журнале, переписка — в истории флота. */
+  async function claim(list: SessionRow[]): Promise<void> {
+    const t0 = host.clock.now(), found: Array<{ got: Got; land: Landing }> = [];
+    for (const { callsign, serial } of list) {
+      const { sessions: [last] } = serial ? await host.call(pointsList, { serial }) : { sessions: [] };
+      const got = last && (await host.call(pointsGet, { sid: last.sid }));
+      if (!got?.files.some((f) => f.path === SESSION_FILE)) {
+        host.log.error("claim", { callsign, word: "no_memory", why: `${callsign}: в архиве нет точки, из которой её поднять, — на новом компьютере её не будет` });
+        continue;
+      }
+      const land = await landing(got).catch((e: unknown) => { throw new Refusal((e as Refusal).word ?? "open_failed", `${callsign}: ${(e as Refusal).why ?? (e as Error).message}`); });
+      found.push({ got, land });
+    }
+    const seated = await host.seat(found.map((f) => f.land));
+    for (const [i, s] of seated.entries()) landed(s, found[i]!.got, found[i]!.land.rows, `@${host.machine}`);
+    host.log.info("claim", { sessions: seated.length, of: list.length, ms: host.clock.now() - t0 });
+  }
+
+  /** Прошлое разговора из архива: откат на месте, копия или перенос. Файлы папки не трогаются.
+   *  Перенос — та же сессия: прежняя машина снимает свежую точку и останавливает её, здесь она садится на свои строки; поднялась — там её
+   *  убирают, не поднялась — запускают снова. Прежняя машина не на связи — отказ: её сессии ждут её или нового компьютера под её именем. */
   async function source({ source: src, spec, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
     if (src.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
     const named = src.talk ? { talk: src.talk } : { session: src.session! };
+    // сессию убрали, а её последняя точка ещё пишется: открывать надо её, а не предыдущую, и память этого разговора пока читает она
+    for (const q of leaving) if (src.talk ? q.talk === src.talk : q.callsign === src.session) await q.last.catch(() => {});
     // перенос решает хозяин сессии: архив сверяет человека, начавшего его
-    let got = await host.call(pointsGet, { ...named, ...(src.point ? { point: src.point } : {}), ...(src.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
+    const got = await host.call(pointsGet, { ...named, ...(src.point ? { point: src.point } : {}), ...(src.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
       // точек нет — памяти харнеса взять неоткуда; запасного способа нет
       if (e instanceof Refusal && e.word === "not_found") throw new Refusal("no_memory", `памяти разговора нет: ${e.why ?? e.message}`);
       throw e;
@@ -260,50 +330,55 @@ export function make(): Module {
     const origin = got.session.callsign;
     // перенос ведёт тот же харнес: его память едет файлами. Другой харнес — отказ до того, как прежнюю машину попросят отпустить сессию
     if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
-    const away = src.move && machineOf(origin) !== host.machine;
-    /** разговор флота, который прежняя машина отпустила: его место — последнее, дальше пишет эта машина */
-    let talk: { id: string; seq: number; serial?: string } | undefined;
-    let released = false;
-    if (away && !src.point) {
-      // прежняя машина отпускает: свежая точка и остановка. Не на связи — берём последнюю точку архива: машина могла умереть
-      try {
-        const fresh = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace });
-        released = true;
-        if (fresh.talk) talk = { id: fresh.talk, seq: fresh.seq ?? 0, ...(fresh.serial ? { serial: fresh.serial } : {}) };
-        // номер разговора харнеса мог смениться с последней точки архива: свежая ищется по тому же имени
-        got = await host.call(pointsGet, { ...named, point: fresh.point });
-      } catch (e) {
-        const r = e as Refusal;
-        if (r.word !== "offline" && r.word !== "timeout" && r.word !== "not_found") throw e;
-        ctx.log.warn("raise_release", { callsign: origin, word: r.word, why: `прежняя машина не отпустила — поднимаю последнюю точку архива копией со своим разговором: ${r.why ?? r.message}` });
-      }
+    if (src.move && !src.point && machineOf(origin) !== host.machine) {
+      const moved = await move(origin, named, spec, ctx);
+      // сессию там убрали: поднимается копия её последней точки
+      if (moved) return moved;
     }
-    const numbered = () => host.sessions().find((s) => s.serial === talk?.serial);
-    // запись с этим номером могла остаться здесь с прошлого раза: она не от этого переноса, и убирать её не ему
-    const old = numbered();
+    return bringUp(got, { spec, same: !!src.move && machineOf(origin) === host.machine, mkdir, number, title, parent }, ctx);
+  }
+
+  /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
+   *  прежняя машина запускает свою снова: постоянный номер у них один. Сессии там уже нет — пусто. */
+  async function move(origin: string, named: { talk: string } | { session: string }, spec: Partial<Spec>, ctx: Ctx): Promise<{ callsign: string } | undefined> {
+    const say = (what: string) => (x: unknown) => ctx.log.warn(what, { callsign: origin, why: (x as Error).message }), there = machineOf(origin);
+    let s: SessionApi | undefined, freed = false;
     try {
-      // тот же разговор харнеса продолжается здесь, только когда его больше никто не ведёт: прежняя машина отпустила или он и был на этой машине.
-      // Иначе здесь встаёт копия: прежняя машина может вернуться со своей сессией
-      return await bringUp(got, { spec, same: !!src.move && (released || !away), released, talk, mkdir, number, title, parent }, ctx);
+      const { point } = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace });
+      freed = true;
+      // номер разговора харнеса мог смениться с последней точки архива: свежая ищется по тому же имени
+      const got = await host.call(pointsGet, { ...named, point }).catch((e: unknown) => { throw new Refusal("no_memory", `архив не отдал свежую точку ${origin}: ${(e as Refusal).why ?? (e as Error).message}`); });
+      // родитель остаётся на прежнем месте
+      const land = await landing(got, { parent: undefined, ...spec }, true);
+      [s] = await host.seat([land]).catch((e: unknown) => {
+        // точка — снимок прошлого: проекта во флоте может уже не быть. Сессия поднимается без него, остальные отказы идут как есть
+        if (!(e instanceof Refusal) || e.word !== "no_project" || spec.project) throw e;
+        ctx.log.warn("raise_project", { sid: got.session.sid, point: got.point.point, word: "no_project", why: `проекта сессии ${got.session.project} во флоте нет — она поднята без проекта` });
+        return host.seat([{ ...land, spec: { ...land.spec, project: undefined } }]);
+      });
+      landed(s!, got, land.rows, ctx.from);
+      await s!.start(undefined, true);
     } catch (e) {
-      // не поднялась — прежняя машина запускает сессию снова. Та, что открылась здесь, но чей процесс не встал, уходит раньше: разговор и номер
-      // у них одни. Её больше нет, поэтому наружу — обычный отказ открытия, а не «открыта, но в сбое»
-      if (!released) throw e;
-      const half = old ? undefined : numbered();
-      if (half) await host.call(sessionRemove, { to: half.callsign }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: half.callsign, why: (x as Error).message }));
-      await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: origin, why: (x as Error).message }));
-      throw half ? new Refusal("open_failed", (e as Refusal).why) : e;
+      // что ответила на просьбу отпустить сама прежняя машина; отказы следующих шагов идут своими словами
+      const word = freed ? undefined : (e as Refusal).word;
+      if (word === "not_found") return undefined;
+      if (word === "offline") throw new Refusal("offline", `машина ${there} не на связи — сессия осталась за ней. Компьютера больше нет — поставьте машину заново под тем же именем: её сессии поднимутся на нём сами`);
+      if (s) await host.call(sessionRemove, { to: s.callsign }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));
+      await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));
+      if (word === "timeout") throw new Refusal("timeout", `машина ${there} не отпустила ${origin} вовремя — перенос отменён, сессия запускается там снова`);
+      throw s ? new Refusal("open_failed", (e as Refusal).why ?? (e as Error).message) : e;
     }
+    // отказ — в журнале, сессию там уберёт человек
+    await host.call(sessionRemove, { to: origin }, { from: ctx.from }).catch(say("raise_release"));
+    return { callsign: s!.callsign };
   }
 
   /** Провайдер, названный при открытии, ведёт другой харнес, чем тот, что снял точку. */
-  const other = (got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, given: Partial<Spec>) => given.key !== undefined && host.harness(given.key) !== host.harness(got.session.spec?.key);
+  const other = (got: Got, given: Partial<Spec>) => given.key !== undefined && host.harness(given.key) !== host.harness(got.session.spec?.key);
 
-  async function bringUp(got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, { spec: given, same, released, talk, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "mkdir" | "number" | "title" | "parent"> & { same: boolean; released: boolean; talk?: { id: string; seq: number } }, ctx: Ctx) {
+  /** Откат на месте, копия точки или прежняя сессия этой машины, которую уже убрали (same). */
+  async function bringUp(got: Got, { spec: given, same, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "mkdir" | "number" | "title" | "parent"> & { same: boolean }, ctx: Ctx) {
     const sid = got.session.sid;
-    const where = given.cwd ?? got.session.cwd;
-    const dir = where ? clientPath(where, homedir()) : null;
-    if (!dir) throw new Refusal("bad_dir", `папка ${where}: нужен путь от ~ или полный`);
     const here = host.sessions().find((s) => s.info.sessionId === sid)
       // точка прежнего разговора этой сессии — до очистки или прошлого отката: он больше ничей, и сессия возвращается к нему
       ?? host.sessions().find((s) => s.info.old.includes(sid) && s.harness === host.harness(got.session.spec?.key) && (!given.name || given.name === sessionName(s.callsign)));
@@ -311,43 +386,35 @@ export function make(): Module {
     // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
     if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
     if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
-    // другой харнес памяти точки не читает: прошлое до её места даст запуск — из разговора, который называет отметка «открыт».
-    // Откат на месте ведёт тот же харнес — та же сессия
-    const foreign = !here && other(got, given);
+    // своей памяти копия не берёт, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
+    // до места точки даст запуск — из разговора, который называет отметка «открыт». Откат на месте ведёт тот же харнес — та же сессия
+    const foreign = !here && other(got, given), rows = await rowsOf(got);
+    const bare = !here && (foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory));
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
-    const remembered = got.files.filter((f) => !NOT_MEMORY.includes(f.path));
-    if (!foreign && !remembered.length) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
-    // строк сессии в точке нет — она снята до них: спросить не у чего
-    const rows = foreign ? undefined : got.files.find((f) => f.path === SESSION_FILE);
-    if (rows && unseen((JSON.parse((await download([rows])).get(SESSION_FILE)!.toString()) as ReturnType<SessionApi["rows"]>).session)) throw new Refusal("not_ready", `точка ${got.session.callsign} снята, когда новая модель ещё не взяла прошлого: поднятая из неё сессия потеряла бы часть разговора. Возьмите точку позже — после первого ответа новой модели`);
+    if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
-    if (here) await queue.get(here.callsign)?.catch(() => {});
-    const files = foreign ? undefined : await download(remembered);
-    mkdirSync(dir, { recursive: true });
-    const memory = files && host.memory.place(sid, realDir(dir), files, given.key ?? got.session.spec?.key);
-    if (memory) writeFiles(memory.root, memory.files);
+    if (here) await queue.get(here.callsign)?.last.catch(() => {});
+    const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
     if (here) {
-      await here.start(memory?.id);
+      await here.start(memory);
       here.mark({ what: "open", way: "memory", by: ctx.from, ...(place.upto !== undefined ? { upto: place.upto } : {}), text: `Откат к точке${got.point.label ? ` «${got.point.label}»` : ""}` });
       ctx.log.info("raise", { callsign: here.callsign, sid, point: got.point.point, why: "откат на месте" });
       return { callsign: here.callsign };
     }
-    // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
     // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт; родитель остаётся на прежнем месте.
     const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
-    // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть.
-    // перенос, который прежняя машина отпустила, продолжает её разговор флота с его места; иначе у сессии свой разговор — «из разговора T до записи N»
+    // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть
     const open = (doc: Spec) => host.open(doc, {
       by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
-      ...(foreign
-        ? { opened: { way: "history" as const, was: host.harness(got.session.spec?.key), ...place } }
-        : { memory: { id: memory!.id, copy: !same }, ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }) }),
+      ...(bare
+        ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
+        : { memory: { id: memory!, copy: !same }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;
@@ -355,19 +422,16 @@ export function make(): Module {
       const { project: _gone, ...rest } = spec;
       return open(rest);
     });
-    // ветка линии: перенос продолжает точку своей же сессии, копия — точку чужой
+    // ветка линии: та же сессия продолжает свою точку, копия — чужую
     markOf(s).update((m) => ({ ...m, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
-    ctx.log.info("raise", { callsign: s.callsign, sid, point: got.point.point, why: same ? "перенос" : "копия" });
-    if (released) {
-      // прежняя машина отпустила сессию — убирает её у себя; отказ — в журнале, сессию там уберёт человек
-      await host.call(sessionRemove, { to: got.session.callsign }, { from: ctx.from }).catch((e: unknown) => ctx.log.warn("raise_release", { callsign: got.session.callsign, why: (e as Error).message }));
-    }
+    ctx.log.info("raise", { callsign: s.callsign, sid, point: got.point.point, why: same ? "убранная сессия этой машины" : "копия" });
     return { callsign: s.callsign };
   }
 
   return {
     name: NAME,
     source,
+    claim,
     row(s) {
       const error = markOf(s).get()?.error;
       return error ? { archiveError: error } : {};
@@ -392,9 +456,11 @@ export function make(): Module {
       // последняя точка читает память с диска
       removed(cs) {
         calm(cs);
-        const last = queue.get(cs)?.catch(() => {});
+        const q = queue.get(cs);
         queue.delete(cs);
-        return last;
+        if (!q) return;
+        leaving.add(q);
+        return q.last.catch(() => {}).finally(() => leaving.delete(q));
       },
     },
     requests: {
@@ -408,10 +474,19 @@ export function make(): Module {
         if (m?.error || (m?.seq ?? -1) < s.info.seq) changed(s);
       }
     },
+    async save() {
+      await written();
+      for (const s of host.sessions()) {
+        if (!isBusy(s.state) && !due.has(s.callsign) && markOf(s).get()?.point) continue;
+        // под ключом документа память прежнего харнеса не поднять: новый процесс ей нужен здесь
+        if (!own(s)) throw new Refusal("not_saved", `${s.callsign} идёт на прежнем харнесе — ей нужен перезапуск`);
+        await save(s);
+      }
+    },
     async stop() {
       down = true;
       for (const callsign of [...due.keys()]) calm(callsign);
-      await Promise.allSettled(queue.values());
+      await written();
     },
   };
 }

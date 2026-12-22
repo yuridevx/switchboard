@@ -114,7 +114,6 @@ export function answer(body) {
   const said = step.say
     .replace(/\{итог (\d+)\}/g, (_, n) => { const k = steps.slice(0, Number(n)).filter((s) => "tool" in s).length - 1; return toolUses[k] ? resultOf(after, toolUses[k].id) : ""; })
     .replace(/\{прошлый итог\}/g, () => { const last = before.flatMap(uses).at(-1); return (last && resultOf(before, last.id)) || "нет"; })
-    .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length))
     .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
   return text(said);
 }
@@ -159,26 +158,38 @@ function reply(res, body, account) {
   res.end();
 }
 
-/** Ячейка exec, которую Codex отпустил раньше её конца: вывод назовёт инструмент wait. Отпускает её время или ввод посреди хода — и тогда ход
- *  кончается, хоть команда ещё не началась (проба 22 дек. 2026, 0.179.0-2). Настоящая модель такую ячейку ждёт — двойник тоже. */
-const cellOf = (it) => /^Script running with cell ID (\S+)/.exec(said(it.output))?.[1];
 const said = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("\n"));
-/** Ожидание ячейки — часть её вызова, а не шаг сценария: итог wait встаёт итогом exec. */
+/** Чего модель ещё ждёт по итогу вызова — инструмент и его поля: Codex отпускает вызов раньше его конца. Ячейку exec — по времени и вводом
+ *  посреди хода, даже если команда ещё не началась; саму команду — за её предел, 10 с, когда свой не назван. Не ждать — ход кончится или
+ *  прервётся, а команда останется идти в фоне (пробы 22 дек. 2026, 0.179.0-2). Настоящая модель ждёт — двойник тоже. */
+function waitOf(it, asked) {
+  const text = said(it.output), cell = /^Script running with cell ID (\S+)/.exec(text)?.[1];
+  if (cell) return { name: "wait", input: { cell_id: cell } };
+  const id = /Process running with session ID (\d+)|"session_id":(\d+)/.exec(text), session = id?.[1] ?? id?.[2];
+  // свой предел короче обычного — команду пустили в фон нарочно
+  return session && !(asked?.yield_time_ms < 10_000) ? { name: "write_stdin", input: { session_id: Number(session), chars: "", yield_time_ms: 300_000 } } : undefined;
+}
+/** Имя и поля вызова инструмента; вызов exec, который написал двойник, — шаг его сценария. */
+const callOf = (it) => (it.type === "custom_tool_call" ? stepOf(it) : it.type === "function_call" ? { name: it.name, input: JSON.parse(it.arguments || "{}") } : undefined);
+/** Ожидание — часть вызова, которого ждут, а не шаг сценария: его итог встаёт итогом того вызова. wait — чего ждать дальше. */
 function settled(input) {
-  const cells = new Map(), waits = new Map();
+  const asked = new Map(), heads = new Map(), waits = new Map();
   return input.flatMap((it) => {
-    if (it.type === "function_call" && it.name === "wait") return waits.set(it.call_id, cells.get(String(JSON.parse(it.arguments).cell_id))), [];
-    const head = waits.get(it.call_id);
-    if (head) return (head.output = it.output), [];
-    if (it.type !== "custom_tool_call_output") return [it];
-    const own = { ...it };
-    return cells.set(cellOf(it), own), [own];
+    const call = callOf(it);
+    if (call?.name === "wait" || call?.name === "write_stdin") return waits.set(it.call_id, heads.get(String(call.input.cell_id ?? call.input.session_id))), [];
+    if (call) return asked.set(it.call_id, call.input), [it];
+    if (it.type !== "custom_tool_call_output" && it.type !== "function_call_output") return [it];
+    const head = waits.get(it.call_id), own = head ?? { ...it };
+    own.output = it.output;
+    own.wait = waitOf(own, asked.get(own.call_id));
+    if (own.wait) heads.set(String(own.wait.input.cell_id ?? own.wait.input.session_id), own);
+    return head ? [] : [own];
   });
 }
-/** Ячейка, которую ход ещё ждёт: новый сценарий человека ожидание снимает. */
+/** Чего ход ещё ждёт: новый сценарий человека ожидание снимает. */
 function pending(input) {
-  const at = input.findLastIndex((it) => it.type === "custom_tool_call_output");
-  return at < 0 || input.slice(at).some((it) => it.type === "message" && parse(said(it.content))) ? undefined : cellOf(input[at]);
+  const at = input.findLastIndex((it) => it.wait !== undefined || /_output$/.test(it.type));
+  return at < 0 || input.slice(at).some((it) => it.type === "message" && parse(said(it.content))) ? undefined : input[at].wait;
 }
 
 /** Запрос OpenAI Responses → вид Anthropic: сообщения, вызовы инструментов и их итоги — по одному на элемент input. */
@@ -220,8 +231,8 @@ function replyResponses(res, body) {
   // повтор оборванного вызова: готовое сообщение ответа стоит в конце ввода — отвечает двойник на то же, что и до обрыва
   const again = body.input?.at(-1)?.role === "assistant";
   const asked = fromResponses(again ? { ...body, input: body.input.slice(0, -1) } : body), thought = thinks(asked);
-  const cell = pending(settled(body.input ?? []));
-  let b = cell ? { type: "tool_use", id: `toolu_box_${Date.now().toString(36)}`, name: "wait", input: { cell_id: cell } } : answer(asked).content[0];
+  const wait = pending(settled(body.input ?? []));
+  let b = wait ? { type: "tool_use", id: `toolu_box_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...wait } : answer(asked).content[0];
   const [first, second] = b.type === "text" ? b.text.split(PAIR) : [];
   if (again && second !== undefined) b = { ...b, text: second };
   const id = "resp_box_" + Date.now().toString(36);

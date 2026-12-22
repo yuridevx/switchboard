@@ -1,6 +1,6 @@
 // Запросы машине: аккаунты, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart, Run, Serial, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
+import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -11,9 +11,8 @@ export const pointsSave = request("points.save", {
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
-  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
-   *  с них продолжает машина, на которую сессию переносят. serial — постоянный номер сессии: у перенесённой он прежний */
-  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional(), serial: Serial.optional() }),
+  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
+  output: z.object({ point: z.string(), same: z.boolean().optional() }),
 });
 /* ===== Скрипты (keeper) =====
    Исполняет Keeper машины — обычной и машины для скриптов. Вызывающий называет машину (@laptop): адрес её Keeper по цели запроса ставит вход. */
@@ -61,14 +60,11 @@ export const machineJournal = request("machine.journal", {
 /** Числа Host за минуту: сессии по состояниям, очередь ввода, время ответа провайдера (до первых заголовков), сбои и возобновления процессов. */
 export const HostMetrics = z.object({
   at: z.number(),
-  build: z.number().optional(),
   /** сколько сессий в каждом состоянии */
   sessions: z.record(z.string(), z.number()),
   /** сообщений, ждущих во вводе всех сессий */
   queue: z.number(),
   provider: z.object({ n: z.number(), p50: z.number(), p95: z.number(), failed: z.number(), retries: z.number() }),
-  /** записи хранилища Host за окно: число и время записи базы, мс; у строки Host прежней сборки поля нет */
-  store: z.object({ n: z.number(), p50: z.number(), p95: z.number() }).optional(),
   /** процесс claude вышел сам; из них возобновлено */
   crashes: z.number(),
   resumes: z.number(),
@@ -97,8 +93,6 @@ export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 export const CHANGED = {
   /** ключи флота и их порядок */
   keys: { owner: "keys", named: false },
-  /** список репозиториев флота */
-  repos: { owner: "github", named: false },
   /** правила переписывания запросов к моделям */
   rewrite: { owner: "rewrite", named: false },
   /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */

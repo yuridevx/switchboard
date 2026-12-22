@@ -78,16 +78,15 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       return {};
     },
     consent: (f) => {
-      let host = "";
       try {
-        host = new URL(f.client).host;
+        new URL(f.client);
         if (new URL(f.back).protocol !== "https:" && !/^(localhost|127\.0\.0\.1)$/.test(new URL(f.back).hostname)) throw new Error("back");
       } catch {
         throw new Refusal("bad_client", "адреса возврата нет в описании клиента");
       }
       const kid = "k" + newId().slice(0, 6), addr = `${f.label ?? "claude"}${ME}`;
       passes.unshift({ kid, addr, person: ME, wait: true, at: now(), by: MY_ADDR, online: false });
-      return { code: `home:${kid}:${newId()}${newId()}`, kid, addr, client: { name: host, uri: f.client } };
+      return { code: `home:${kid}:${newId()}${newId()}` };
     },
     // у сессии короткая строка — как у объекта флота; полная — по full
     "fleet.list": (f) => ({

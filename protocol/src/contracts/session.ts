@@ -82,8 +82,7 @@ export const Ask = z.object({
   /** варианты ответа: у question — первого вопроса (все вопросы — в input), у permission и plan — подписи действий */
   options: z.array(z.object({ label: z.string(), about: z.string().optional() })).optional(),
   multi: z.boolean().optional(),
-  /** инструмент и его ввод у permission */
-  tool: z.string().optional(),
+  /** ввод инструмента у permission, вопросы целиком у question */
   input: z.unknown().optional(),
   /** схема формы у form */
   schema: z.unknown().optional(),
@@ -172,6 +171,9 @@ export type SessionRow = z.infer<typeof SessionRow>;
 export const works = (s: Pick<SessionRow, "state" | "background">): boolean => inTurn(s.state) || !!s.background;
 /** В деле прямо сейчас: работает и не ждёт ни ответа на свой вопрос, ни сброса лимита аккаунта. */
 export const atWork = (s: Pick<SessionRow, "state" | "background" | "ask" | "wait">): boolean => !s.ask && !s.wait && works(s);
+/** Компьютеру под сессией спать нельзя: она работает либо ждёт того, что без машины не наступит, — сброса лимита или часа непрерывного режима. */
+export const awake = (s: Pick<SessionRow, "state" | "background" | "wait" | "spec">, now: number): boolean =>
+  isUp(s.state) && (works(s) || !!s.wait || (s.spec.persist ?? 0) > now);
 /** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
 const LATER_WORD: Record<string, string> = {
   build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
@@ -198,8 +200,8 @@ export type OpenSource = z.infer<typeof OpenSource>;
 /** Родитель при открытии: позывной; null — без родителя. Пустая строка — не «без родителя»: отказ называет, как его записать. */
 const NoParent = z.string().refine((a) => kindOf(a) === "session", "позывной вида site@laptop; открыть без родителя — parent: null").nullable().optional();
 export const sessionOpen = request("session.open", {
-  owner: "host", target: "machine",
-  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, а задача уходит ей поручением: ответ называет ticket, с ним дочь и вернёт тебе ответ. Без родителя, без проекта и в чужой проект задача идёт сообщением: ответ — message. to — машина вида @laptop. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. parent: null в spec — открыть без родителя: сессия встаёт в корень проекта. prompt — первая задача. mkdir — создать папку, если её нет; number — имя занято: к нему первый свободный номер. source — открыть не с чистого листа, а с прошлым другого разговора: session — позывной сессии (или talk — номер разговора из talk_find); без move — копия со своим разговором, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива; тогда в spec называют только то, что меняется. Файлов папки точка не держит: код возьми из git. Ответ: callsign новой сессии; failed — сессия открыта, а что-то после этого не вышло (запуск процесса, доставка задачи): причина словами — сессия есть и поднимается сама, заново её не открывай. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
+  owner: "host", target: "machine", wakes: true,
+  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, а задача уходит ей поручением: ответ называет ticket, с ним дочь и вернёт тебе ответ. Без родителя, без проекта и в чужой проект задача идёт сообщением: ответ — message. to — машина вида @laptop, в том числе заказанная (hire_order): она ещё встаёт или спит — ответ queued, сессия откроется и получит задачу, когда встанет. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. parent: null в spec — открыть без родителя: сессия встаёт в корень проекта. prompt — первая задача. mkdir — создать папку, если её нет; number — имя занято: к нему первый свободный номер. source — открыть не с чистого листа, а с прошлым другого разговора: session — позывной сессии (или talk — номер разговора из talk_find); без move — копия со своим разговором, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива; тогда в spec называют только то, что меняется. Файлов папки точка не держит: код возьми из git. Ответ: callsign новой сессии; failed — сессия открыта, а что-то после этого не вышло (запуск процесса, доставка задачи): причина словами — сессия есть и поднимается сама, заново её не открывай. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
   input: z.object({
     /** spec — документ новой сессии; с source — только то, чем она отличается от документа источника.
      *  parent: null — сессия без родителя: открывшая её родителем не становится */
@@ -212,7 +214,8 @@ export const sessionOpen = request("session.open", {
   }),
   /** callsign — открытая сессия; ticket — поручение, которым дочери ушла задача: с ним вернётся ответ; failed — сессия открыта, а что-то после этого не вышло (запуск процесса,
    *  доставка задачи): причина словами; сессия есть и поднимается сама */
-  output: z.object({ callsign: Callsign, ticket: z.string().optional(), failed: z.string().optional() }),
+  /** queued — заказанный компьютер встаёт: сессия откроется на нём под этим позывным; не открылась — придёт сообщение */
+  output: z.object({ callsign: Callsign, ticket: z.string().optional(), failed: z.string().optional(), queued: z.boolean().optional() }),
 });
 
 export const sessionUpdate = request("session.update", {
@@ -268,7 +271,7 @@ export const CALL_REPLY = {
   /** занятость контекста, токены: used из max; parts — чем занято, name готов для показа */
   contextUsage: z.object({ used: z.int(), max: z.int(), parts: z.array(z.object({ name: z.string(), tokens: z.int() })) }),
   /** серверы MCP сессии; tools — сколько инструментов у подключённого */
-  mcpStatus: z.array(z.object({ name: z.string(), status: McpState, error: z.string().optional(), tools: z.int().optional(), scope: z.string().optional() })),
+  mcpStatus: z.array(z.object({ name: z.string(), status: McpState, error: z.string().optional(), tools: z.int().optional() })),
   /** правила разрешений сессии; source — откуда правило */
   permissionRules: z.array(z.object({ rule: z.string(), behavior: z.enum(["allow", "deny", "ask"]), source: z.string() })),
   /** хуки сессии; text — строка хука, как её показывает харнес */
@@ -314,8 +317,8 @@ export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
 
 export const message = request("message", {
-  owner: "host-chat", target: "session", toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
-  tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт; model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
+  owner: "host-chat", target: "session", wakes: true, toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
+  tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт (queued без uuid — его заказанный компьютер спит и встаёт); model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
   /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил. */
   input: z.object({ to: Callsign, text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional() }),
   /** queued — сессия занята, сообщение ждёт в очереди; uuid — его номер: по нему приходит статус в ленте и отмена */
@@ -326,7 +329,7 @@ export const message = request("message", {
 /** Служебное сообщение сессии от службы или машины: задача (task), ответ на задачу (result), событие со своей работой (news). Не инструмент: вид называет отправитель-система, а не модель.
  *  ticket — поручение мастерской: его дали (task) либо вернули поручившей (result); шлют службы от имени того, кто дал или вернул. */
 export const notice = request("notice", {
-  owner: "host-chat", target: "session", machineOnly: true,
+  owner: "host-chat", target: "session", machineOnly: true, wakes: true,
   input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional() })
     .refine((x) => x.kind !== "task" || !!x.ticket, "задачу даёт поручение: нужен номер тикета"),
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional() }).loose(),
@@ -403,7 +406,7 @@ export const sessionRewind = request("session.rewind", {
 export const sessionRead = request("session.read", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
 export const answer = request("answer", {
-  owner: "host-chat", target: "session",
+  owner: "host-chat", target: "session", wakes: true,
   /** via: "push" — ответ дан кнопкой уведомления, а не на странице */
   input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown(), via: z.literal("push").optional() }),
   output: Done,

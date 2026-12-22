@@ -141,6 +141,8 @@ describe("отказы проверки записи", () => {
     expect(refused(v)).toBe("no_word");
     expect(!v.ok && v.refusal.why).toContain("«Удар»");
     expect(refused(put([], now))).toBe("no_word");
+    // чьё: закреплённая секция «Вторую просьбу заменяет проверка» — правило предлагают после двух случаев
+    expect(put([], now)).toMatchObject({ refusal: { why: expect.stringMatching(/поставь знак 🟡.*; предлагаешь своё правило — назови в секции два случая, где без него вышла ошибка$/) } });
     expect(ok(put(was, now, { word: true })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар" }]);
   });
 

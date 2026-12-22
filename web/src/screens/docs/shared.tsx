@@ -150,3 +150,20 @@ export function Line({ s, open, where }: { s: MemoryPart; open?: () => void; whe
     </div>
   );
 }
+
+/** Место и все места над ним, от верхнего: «fight/dodge» → «fight», «fight/dodge». */
+export const pathUp = (place: string) => (place ? place.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : []);
+
+/** Документы места по порядку видов — как их назвал словарь проекта. */
+export const useRank = () => {
+  const { kinds } = useDocs();
+  return (e: MemoryDoc) => { const i = kinds.findIndex((k) => k.name === e.kind); return i >= 0 ? i : 99; };
+};
+
+/** Путь мест над именем — по нему идут вверх. */
+export function Crumbs({ up }: { up: string[] }) {
+  const t = useDocs();
+  return <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>;
+}
+/** Знаки у имени места и документа: нарушено, ждёт слова, есть закреплённое. */
+export const Marks = ({ bad, ask, lock }: { bad: boolean; ask: boolean; lock: boolean }) => <>{bad && <i className="tmark bad" />}{ask && <i className="tmark ask" />}{lock && <span className="tlock" />}</>;

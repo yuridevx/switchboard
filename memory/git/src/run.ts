@@ -12,13 +12,10 @@ export type Run = {
 };
 
 export class GitError extends Error {
-  /** команда git, на которой встало */
-  readonly op: string;
   /** файл замка, который git не смог взять: его держит идущий git или оставил оборванный (выход Host по сроку, падение) */
   readonly lock?: string;
   constructor(op: string, words: string) {
     super(`${op}: ${words}`);
-    this.op = op;
     const lock = /Unable to create '(.+\.lock)': File exists/.exec(words)?.[1];
     if (lock) this.lock = lock;
   }

@@ -1,17 +1,17 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
-import { lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
+import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -243,7 +243,7 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
 
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
-  const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
+  const offline = useOut(s.callsign);
   const tree = s.spec.parent ? `задача от ${s.spec.parent}` : "";
   return (
     <div className="pane-head conv-head">
@@ -313,7 +313,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   const machine = machineOfCall(s.callsign);
   const m = useFleet((f) => f.machines[machine]);
   const me = useFleet((f) => f.you?.person);
-  const offline = m?.online === false;
+  const offline = useOut(s.callsign);
   useMarkRead(s.callsign);
   const box = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -453,7 +453,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
             )}
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
-              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
+              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} retry={talk.reread} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
               {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
@@ -514,11 +514,39 @@ function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBac
   );
 }
 
+/** Строки сессии нет: компьютер, где её открывают, не встал или ещё поднимается, — либо такой сессии нет вовсе. */
+function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
+  const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), why = notUp(o), go = useNavigate(), { state } = useLocation(), typed = !!(state as { form?: unknown } | null)?.form;
+  // место брали под эту сессию: не открылась — держать его некому, кроме нас, и в списке оно лежало бы красным. Чужие сессии на нём целы;
+  // связи нет — картина прежняя, и что на нём никого, страница не знает
+  const spare = useFleet((f) => !!o && !o.opens && f.link === "open" && isPlace({ name: o.name, kind: "hired" }) && !Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o.name));
+  const back = async () => { if (spare) await act(hireRelease, { name: o!.name }); go("/new", { replace: true, state }); };
+  const again = <Button variant="default" size="xs" onClick={() => void back()}>{typed ? "Вернуться к форме" : "Новая сессия"}</Button>;
+  return (
+    <div className="conv">
+      {/* на телефоне разговор закрывает и список, и панель разделов: уйти отсюда можно только этой кнопкой */}
+      {onBack && <div className="pane-head narrow-only"><ActionIcon variant="subtle" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon><span className="mono muted trunc">{callsign}</span></div>}
+      {/* просьба уже ждёт — прежняя причина ни при чём: в заказе она стоит, пока компьютер не встанет */}
+      {o?.opens?.includes(callsign) ? (
+        <div className="hole" role="status"><Group gap={8}><span className="lamp starting" style={{ marginTop: 0 }} />{o.state === "up" ? "Сессия открывается" : "Компьютер поднимается"}</Group></div>
+      ) : why ? (
+        <div className="hole" role="alert">
+          <Stack align="center" gap="xs">
+            <Text fw={600} c="red">Сессия не открылась</Text>
+            <Text size="sm" ta="center"><span className="mono">{o!.name}</span>: {why}</Text>
+            {again}
+          </Stack>
+        </div>
+      ) : (got.data || got.error) && /* пока заказы читаются, сказать нечего: она может ещё открываться */ <div className="hole"><Stack align="center" gap="xs"><span>Такой сессии нет: <span className="mono">{callsign}</span></span>{typed && again}</Stack></div>}
+    </div>
+  );
+}
+
 /** Разговор колонкой рядом с другим экраном: шапка, лента итогов ходов, поле ввода и ряд под ним — значения документа сессии
  *  и три действия над ней: запустить или остановить, перезапустить, очистить. Инспектора у колонки нет. */
 export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
   const s = useFleet((f) => f.sessions[callsign]);
-  if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
+  if (!s) return <NoSession callsign={callsign} />;
   return <Column s={s} insp={false} onWhy={() => {}} slot={slot} />;
 }
 
@@ -531,7 +559,7 @@ export function Conversation({ callsign, onBack }: { callsign: string; onBack?: 
   useEffect(() => (setSheet(false), setTab("doc")), [callsign]);
   const inspOn = wide && ui.inspector;
   const split = useSplit({ key: "insp.w", initial: 336, min: 280, rest: 420, right: true, cssVar: "--insp", label: "Ширина инспектора" }, inspOn);
-  if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
+  if (!s) return <NoSession callsign={callsign} onBack={onBack} />;
   const toggle = () => (wide ? ui.set({ inspector: !ui.inspector }) : setSheet(true));
   const why = () => (setTab("log"), wide ? ui.set({ inspector: true }) : setSheet(true));
   const inspector = <Inspector s={s} tab={tab} onTab={setTab} />;

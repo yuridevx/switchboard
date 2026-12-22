@@ -137,7 +137,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     await waitFor(() => expect(list().querySelector("h1")?.textContent).toBe("Работа"));
     expect(rows()).toEqual([]);
     expect(field()).toBeNull();
-    fireEvent.keyDown(document.body, { key: "/" });
+    fireEvent.keyDown(document.body, { key: "/", code: "Slash" });
     await waitFor(() => expect(field()).toBeTruthy());
     expect(list().querySelector("h1")).toBeNull();
     expect(document.activeElement).toBe(field());
@@ -158,7 +158,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     setLocal("work.view", "board" as never);
     work("/work");
     await waitFor(() => expect(list().querySelectorAll(".board .col .tile").length).toBeGreaterThan(0));
-    fireEvent.keyDown(document.body, { key: "/" });
+    fireEvent.keyDown(document.body, { key: ".", code: "Slash" });
     await waitFor(() => expect(field()).toBeTruthy());
     type("judge");
     // судьи мока стоят в разных состояниях: на доске они легли бы в разные колонки

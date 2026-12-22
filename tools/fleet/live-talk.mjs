@@ -1,8 +1,7 @@
 // Живая проверка разговора на выложенной странице: node tools/fleet/live-talk.mjs [флот] [устройство] [машина]
-// Страница в браузере и своя сессия на ключе флота: откат в том же окне (разговор и файлы), очистка, кольцо контекста, вопрос и ответ карточками ленты,
-// «Идут сейчас» со временем от начала работы после перезагрузки, перетаскивание границы списка, разговоры папки в «Новой сессии».
-// Части (SB2_PART): turn — ходы сессии со страницы (очередь, молния, файл, откат); live — живое в ленте (вопрос, фоновая команда, кольцо контекста,
-// ряд значков); screen — экран (очистка, границы, разрешение, списки). Снимки шагов — dist/live/talk.
+// То, что видно только в настоящем браузере и с настоящим Claude Code: сообщение в очередь и молнией посреди хода, откат с файлами на диске
+// машины, карточка разрешения со словами Claude, граница списка мышью и пальцем. Остальное о разговоре держат тесты страницы
+// (web/src/session). Снимки шагов — dist/live/talk.
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
 import { say as answer, tool, turn } from "./turn.mjs";
@@ -11,10 +10,8 @@ await check(async (t) => {
   const s = await t.session({ name: "talk" });
   const cs = s.callsign;
   const page = await t.page();
-  const stepTurn = t.only("turn"), stepLive = t.only("live"), stepScreen = t.only("screen");
   const shot = (name) => page.screenshot({ path: path.join(t.shots(), name + ".png") });
   const box = page.getByRole("textbox", { name: "Сообщение сессии" });
-  const opts = page.locator(".composer-opts");
   /** Последняя строка сценария: по ней история узнаёт сообщение, которое отправила страница. */
   const last = (text) => text.split("\n").at(-1);
   /** Ход со страницы: текст в поле, Enter — и итог именно этого хода. */
@@ -35,17 +32,7 @@ await check(async (t) => {
   // из истории флота — там, где истории нет (коробка без ClickHouse), действие раньше подписки прошло бы мимо ленты
   await t.wait("страница подписана на ленту сессии", async () => (await t.must("machine.journal", { to: "@" + t.machine, session: cs, limit: 200 })).lines.some((l) => l.type === "session.watch" && String(l.from).includes(t.tag)));
 
-  await stepTurn("панель сессии после загрузки закрыта: кнопка открывает её и закрывает", async () => {
-    const panel = page.locator('aside.insp[aria-label="Инспектор"]');
-    if (await panel.count()) throw new Failed("панель справа открыта сама");
-    const button = opts.getByRole("button", { name: "Инспектор", exact: true });
-    await button.click();
-    await t.wait("панель сессии открыта", () => panel.isVisible());
-    await button.click();
-    await t.wait("панель сессии закрыта", async () => !(await panel.count()));
-  });
-
-  await stepTurn("Enter во время хода ставит сообщение в очередь: пометка «в очереди» и «Отменить», слов «после хода» нет", async () => {
+  await t.step("Enter во время хода ставит сообщение в очередь: пометка «в очереди» и «Отменить», слов «после хода» нет", async () => {
     // ход стоит на шаге сценария, пока его не отпустят: «во время хода» — вход проверки, а не гонка с моделью. Отпускать его не придётся:
     // следующий шаг прерывает ход молнией
     await s.hold();
@@ -60,7 +47,7 @@ await check(async (t) => {
     await shot("queued");
   });
 
-  await stepTurn("молния прерывает ход: в ленте «прервано», сообщение взято сразу", async () => {
+  await t.step("молния прерывает ход: в ленте «прервано», сообщение взято сразу", async () => {
     const now = turn(answer("стоп"));
     await box.fill(now);
     await page.getByRole("button", { name: "Отправить сейчас", exact: true }).click();
@@ -72,7 +59,7 @@ await check(async (t) => {
     await s.after(last(turn(answer("очередь"))));
   });
 
-  await stepTurn("ход со страницы записал файл, следующий ход его переписал", async () => {
+  await t.step("ход со страницы записал файл, следующий ход его переписал", async () => {
     await enter(turn(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "первый\n" }), answer("записан первый")));
     // правку второго хода следующий шаг откатывает: она идёт после снимка файлов
     await s.edit(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "второй\n" }), answer("записан второй"));
@@ -82,7 +69,7 @@ await check(async (t) => {
     return "файл: " + text;
   });
 
-  await stepTurn("откат «разговор и файлы» в том же окне: адрес тот же, лента обрезана, след отката, текст в поле ввода, файл вернулся", async () => {
+  await t.step("откат «разговор и файлы» в том же окне: адрес тот же, лента обрезана, след отката, текст в поле ввода, файл вернулся", async () => {
     const url = page.url();
     await page.getByRole("button", { name: "Откатить сюда" }).last().click();
     const stepPage = page.locator('[data-step="rewind"]');
@@ -108,91 +95,13 @@ await check(async (t) => {
     return "файл: " + file;
   });
 
-  // открытая заново страница читает прошлое из истории флота: без ClickHouse читать нечего
-  if (!t.lacks("clickhouse")) await stepTurn("перезагрузка страницы: лента та же обрезанная, след отката на месте", async () => {
-    await page.reload();
-    await t.wait("поле сообщения после перезагрузки", () => box.isVisible());
-    // след отката — запись того же разговора: он на месте — значит, разговор прочитан, и откаченного сообщения в нём нет
-    await t.wait("след отката в ленте после перезагрузки", () => page.getByText(/Откат к «.+»/).first().isVisible());
-    await t.wait("откаченного сообщения нет в ленте после перезагрузки", async () => !(await page.locator(".feed-in .me").getByText("записан второй").first().count()));
-  });
-
-  await stepLive("вопрос сессии — карточкой ленты; ответ остаётся карточкой с выбранным вариантом", async () => {
-    const asked = turn(tool("AskUserQuestion", { questions: [{ question: "Какой цвет?", header: "Цвет", multiSelect: false, options: [{ label: "Красный", description: "красный цвет" }, { label: "Синий", description: "синий цвет" }] }] }), answer("выбрано"));
-    await box.fill(asked);
-    await box.press("Enter");
-    const card = page.locator(".feed-in .askcard[data-open]");
-    await t.wait("карточка вопроса в ленте", () => card.first().isVisible());
-    if (await page.locator(".dock .askcard").count()) throw new Failed("вопрос стоит над полем ввода");
-    await shot("ask");
-    // у одного вопроса с одним выбором ответ уходит нажатием варианта: кнопки «Ответить» у такой карточки нет
-    await card.getByRole("button", { name: "Синий", exact: true }).click();
-    const done = page.locator(".feed-in .askcard.answered");
-    await t.wait("карточка вопроса с ответом", () => done.first().isVisible());
-    await t.wait("выбранный вариант «Синий» в карточке", () => done.locator('.asked-opt[aria-current="true"]').getByText("Синий").first().isVisible());
-    await t.wait("подпись «ответил» в карточке", () => done.getByText(/ответил/).first().isVisible());
-    await s.after(last(asked));
-    await shot("answered");
-  });
-
-  await stepLive("«Идут сейчас»: фоновая команда строкой; время — от начала работы и после перезагрузки страницы", async () => {
-    // фоновая команда идёт, пока на машине нет её файла: сколько строке стоять, решает проверка, а не срок сна. Файл не появляется:
-    // команда уходит вместе с сессией
-    await enter(turn(tool("Bash", { command: `until [ -f '${s.cwd}/run-gate' ]; do sleep 0.2; done`, run_in_background: true }), answer("запущено")));
-    const time = page.getByRole("group", { name: "Идут сейчас" }).locator(".run-row .time").first();
-    await t.wait("строка фоновой команды в «Идут сейчас»", () => time.isVisible());
-    /** Время строки в секундах и возраст страницы в секундах — одним чтением. */
-    const read = () => time.evaluate((el) => {
-      const m = /(?:(\d+)\s*мин)?\s*(?:(\d+)\s*с)?/.exec(el.textContent ?? "");
-      return { secs: Number(m?.[1] ?? 0) * 60 + Number(m?.[2] ?? 0), age: performance.now() / 1000 };
-    });
-    // время идёт: показанное число растёт
-    const first = await read();
-    let now = first;
-    const before = await t.wait("время строки растёт", async () => ((now = await read()), now.secs > first.secs && now.secs >= 2 && now), () => `${now.secs} с, сначала было ${first.secs} с`);
-    await page.reload();
-    await t.wait("строка фоновой команды после перезагрузки", () => time.isVisible());
-    // после перезагрузки время — от начала работы на машине, а не от загрузки страницы: оно больше возраста страницы на всё, что работа шла до перезагрузки
-    const after = await t.wait("время строки — от начала работы", async () => ((now = await read()), now.secs - now.age >= before.secs - 1 && now), () => `${now.secs} с при возрасте страницы ${Math.round(now.age)} с; до перезагрузки было ${before.secs} с`);
-    await shot("runs");
-    return `${before.secs} с → после перезагрузки ${after.secs} с`;
-  });
-
-  await stepLive("кольцо контекста: процент виден, нажатие сжимает", async () => {
-    await s.idle();
-    const ring = opts.getByRole("button", { name: /^Контекст \d+% · сжать$/ });
-    await t.wait("кольцо контекста с процентом", () => ring.isVisible());
-    const word = await ring.getAttribute("aria-label");
-    await ring.click();
-    // сжатие прошло — в ленте встала его строка; отказ пришёл бы уведомлением, и строки бы не было
-    await t.wait("строка «контекст сжат» в ленте", () => page.locator(".feed-in").getByText(/контекст сжат/).first().isVisible());
-    await s.idle();
-    return word;
-  });
-
-  await stepLive("ряд под полем: значки действий на месте, «/ команды» нет; шапка без кнопок действий", async () => {
-    for (const name of ["Фокус", "Инспектор", "Ещё", "Очистить"]) await t.wait(`значок «${name}» под полем ввода`, () => opts.getByRole("button", { name, exact: true }).isVisible());
-    if (await opts.getByText("/ команды").count()) throw new Failed("кнопка «/ команды» осталась");
-    if (await page.locator(".conv-head").getByRole("button", { name: /Ещё|Инспектор/ }).count()) throw new Failed("кнопки действий остались в шапке");
-  });
-
-  await stepScreen("очистка страницей подтверждения: в ленте «Разговор очищен», адрес тот же", async () => {
-    const url = page.url();
-    await opts.getByRole("button", { name: "Очистить" }).click();
-    // подтверждает кнопка страницы шага: у значка под полем то же имя, и до появления страницы шага нажатие досталось бы ему
-    await page.locator("[data-step]").getByRole("button", { name: "Очистить", exact: true }).click();
-    await t.wait("строка «Разговор очищен» в ленте", () => page.getByText("Разговор очищен").first().isVisible());
-    await t.wait("адрес экрана без шага очистки", () => page.url() === url, () => "адрес: " + page.url());
-    await shot("cleared");
-  });
-
   // граница списка: ширину списка называет сама граница (aria-valuenow), пока её тянут — у раскладки класс pulling
   const edge = page.getByRole("separator", { name: "Ширина списка" });
   const width = async () => Math.round((await page.locator(".pane.list").boundingBox()).width);
   const pulled = async () => Number(await edge.getAttribute("aria-valuenow"));
   const pulling = page.locator(".panes.pulling");
 
-  await stepScreen("граница списка тянется мышью; ширину помнит устройство", async () => {
+  await t.step("граница списка тянется мышью; ширину помнит устройство", async () => {
     const w0 = await width(), v0 = await pulled();
     const b = await edge.boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + 200);
@@ -211,7 +120,7 @@ await check(async (t) => {
     return `${w0} → ${w1}, после перезагрузки ${w2}`;
   });
 
-  await stepScreen("карточка разрешения: причина вопроса и строка правила «Разрешать всегда»; «Разрешить» продолжает ход", async () => {
+  await t.step("карточка разрешения: причина вопроса и строка правила «Разрешать всегда»; «Разрешить» продолжает ход", async () => {
     await page.goto(`${t.base}/#/work/${cs}`);
     await t.wait("поле сообщения сессии", () => box.isVisible());
     /** Режим в документе сессии встал, сессия свободна. */
@@ -237,7 +146,7 @@ await check(async (t) => {
     await mode("all");
   });
 
-  await stepScreen("граница списка тянется пальцем", async () => {
+  await t.step("граница списка тянется пальцем", async () => {
     await s.idle();
     const w0 = await width(), v0 = await pulled();
     const b = await edge.boundingBox();
@@ -261,16 +170,4 @@ await check(async (t) => {
     await near("двойное нажатие вернуло ширину списка", width, w0, 2);
     return `${w0} → ${w1}`;
   });
-
-  await stepScreen("«Работа» открывает последнюю сессию; раздела «Вам» нет", async () => {
-    // последняя — та, что человек открывал последней
-    await page.goto(`${t.base}/#/work/${cs}`);
-    await t.wait("поле сообщения сессии", () => box.first().isVisible());
-    await page.goto(`${t.base}/#/fleet/machines`);
-    await t.wait("адрес страницы — раздел флота", () => page.evaluate(() => location.hash.startsWith("#/fleet")));
-    await page.goto(`${t.base}/#/work`);
-    await t.wait("«Работа» открыла последнюю сессию", () => page.evaluate((c) => location.hash.includes(c), cs));
-    if (await page.locator("nav.rail").getByText("Вам", { exact: true }).count()) throw new Failed("пункт «Вам» остался");
-  });
-
 });

@@ -154,6 +154,7 @@ type WireKeeperState struct {
 	Pid   int64                   `json:"pid,omitempty"`
 	Parts []WireMachinePartStatus `json:"parts,omitzero"`
 	Rev   int64                   `json:"rev,omitempty"`
+	Runs  int64                   `json:"runs,omitempty"`
 }
 
 type WireReady struct {
