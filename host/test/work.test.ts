@@ -81,13 +81,11 @@ describe("сессия убирает себя", () => {
     expect(st.kernel.sessions.has("design@laptop")).toBe(true);
   });
 
-  // чьё: слово владельца 12 дек. (та же секция): правило — о мастерской; у проекта без определения досок нет
-  it("у проекта мастерской нет и за сессией ничего не числится — вызов идёт; убирают другую сессию — точка не спрашивает служб", async () => {
+  // чьё: слово владельца 12 дек. (та же секция)
+  it("за сессией ничего не числится — вызов идёт; убирают другую сессию — точка не спрашивает служб", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await design(st);
-    st.services.handlers["panel.get"] = () => {
-      throw new Refusal("no_workshop", "у проекта site определение мастерской не применено");
-    };
+    st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
     const remove = (to: string) => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to } });
     expect((await remove("design@laptop")).deny).toBeUndefined();
     const asked = st.services.of("panel.get").length;
@@ -97,16 +95,12 @@ describe("сессия убирает себя", () => {
 
   // чьё: слово владельца 12 дек. (та же секция: «живые дочерние сессии», «действует: сессии вне ролей») и сверка проверяющей 22 дек.
   it.each([
-    ["в проекте с мастерской", { project: "site" }, false],
-    ["в проекте без мастерской", { project: "site" }, true],
-    ["без проекта", {}, false],
-  ] as const)("живая дочь держит сессию %s — и на этой машине, и на другой: отказ называет позывные; убраны — вызов идёт", async (_where, spec, bare) => {
+    ["в проекте", { project: "site" }],
+    ["без проекта", {}],
+  ] as const)("живая дочь держит сессию %s — и на этой машине, и на другой: отказ называет позывные; убраны — вызов идёт", async (_where, spec) => {
     st = await stand({ modules: [chat(), work()] });
     projects(st);
-    st.services.handlers["panel.get"] = () => {
-      if (bare) throw new Refusal("no_workshop", "у проекта site определение мастерской не применено");
-      return { project: "site", workers: [] };
-    };
+    st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
     st.services.handlers["site.list"] = () => ({ sites: [] });
     const { proc } = await st.open("design", spec);
     await st.open("near", { ...spec, parent: "design@laptop" });

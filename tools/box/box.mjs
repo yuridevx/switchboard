@@ -119,11 +119,10 @@ async function teardown() {
   model?.close();
   socksApi?.close();
   githubApi?.close();
-  if (shared) github.share(shared, false);
   telegramApi?.close();
 }
 
-let model, socksApi, githubApi, telegramApi, human, shared;
+let model, socksApi, githubApi, telegramApi, human;
 async function up() {
   const harnesses = programs.spread(root, path.join(state, "programs")).then(() => say("программы харнесов распакованы"));
   // отказ услышит ожидание ниже
@@ -173,19 +172,18 @@ async function up() {
   // папка настроек — той же формы, что ~/.switchboard-dev: её читают проверки и инструменты флота, первым — шаг «машины»
   const dev = path.join(state, "dev");
   fs.mkdirSync(dev, { recursive: true });
-  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${platform}\nSB2_BOOT=box\n`);
+  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${platform}\n`);
   fs.writeFileSync(path.join(dev, `v2-${FLEET}-${DEVICE}.pass`), admin + "\n");
   // Telegram: двойник играет бота и человека (tools/box/telegram.mjs); бот флота ставит вебхук на адрес коробки
   telegramApi = await telegram.serve(pTelegram, (line) => fs.appendFileSync(path.join(state, "telegram.log"), line + "\n"));
   await call("reach.bot", { token: telegram.TOKEN }, admin);
   human = `http://127.0.0.1:${pTelegram}`;
-  // GitHub: токены приложения выдаёт двойник, репозиторий кусочков — настоящий git на диске коробки (tools/box/github.mjs)
+  // GitHub: токены приложения выдаёт двойник, репозиторий проектов — настоящий git на диске коробки (tools/box/github.mjs)
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
-  // в том же репозитории — определения мастерских проектов коробки, каждое в папке своего кусочка
+  // в том же репозитории — определения мастерских проектов коробки, каждое в своей папке
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
   const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
   // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
-  if (process.env.SB2_INSTALL === "1") github.share((shared = gitconfig));
   await call("github.setup", { code: "box" }, admin);
   await call("repos.set", { repos: [github.REPO] }, admin);
   // сборка идёт в каталог флота тем же шагом, которым её доводит выкладка; машины ставит и держит служба машины из этой сборки
@@ -216,7 +214,7 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
-  // определение проекта — workshop.json в папке кусочка; папку называет запись проекта
+  // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
   await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
   // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота

@@ -326,7 +326,7 @@ export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatM
 })));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
-  kind === CHATGPT ? "codex" : kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
+  kind === CHATGPT ? "codex" : kind === GEMINI ? (modelFits("gemini", model ?? "") ? "gemini" : "3p") : modelFits("fable", model ?? "") ? "fable" : "other";
 /** Режим канала — ступень аккаунта в выборе сессии этого канала: off — выключен: сессии канала аккаунт не берут, идущий вызов машина обрывает;
  *  auto — по счёту; first — первым. Оба канала выключены — аккаунт выключен: ни одного вызова его токеном. */
 export const MODES = ["off", "auto", "first"] as const;
@@ -338,10 +338,11 @@ export const MODE_WORD: Record<ChannelMode, string> = { off: "выключен",
  *  переходят на этот аккаунт сразу — идущий вызов обрывается и повторяется здесь; ход, который не возобновился, получает «Продолжай». */
 export const ChannelUse = z.object({ mode: ChannelMode, pull: z.number().optional() });
 export type ChannelUse = z.infer<typeof ChannelUse>;
-export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional(), gemini: ChannelUse.optional(), "3p": ChannelUse.optional(), codex: ChannelUse.optional() });
+/** По каналу — значение одной формы; канал не назван — значения нет. */
+const byChannel = <T extends z.ZodType>(use: T) => z.object({ fable: use, other: use, gemini: use, "3p": use, codex: use } satisfies Record<Channel, T>).partial();
+const Channels = byChannel(ChannelUse);
 /** Правка канала: новый режим и (или) «все сюда». */
 const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
-export type Channels = z.infer<typeof Channels>;
 /** Пул — именованный набор ресурсов любого вида; ресурс может стоять в нескольких пулах. */
 export const Pool = z.object({ name: z.string().min(1), accounts: z.array(z.string()) });
 export type Pool = z.infer<typeof Pool>;
@@ -391,6 +392,7 @@ export const Limit = z.object({
   over: z.literal(true).optional(),
   due: z.number().optional(), pace: z.number().optional(), reserve: z.number().optional(), hotUntil: z.number().optional(),
 });
+export type Limit = z.infer<typeof Limit>;
 /** Тариф ресурса: 5x — половина недели и пяти часов тарифа 10x. */
 export const Tier = z.enum(["5x", "10x"]);
 export type Tier = z.infer<typeof Tier>;
@@ -414,8 +416,12 @@ export const KeyRow = z.object({
   proxy: z.string().optional(),
   /** сколько сессий флота сейчас идёт на этом ключе */
   sessions: z.number().optional(),
-  /** у аккаунта: окна лимитов, одни на флот — как их последней назвала любая машина; at — когда она их видела */
+  /** у аккаунта: вход принят; нет — why называет причину */
+  ok: z.boolean().optional(), why: z.string().optional(),
+  /** у аккаунта: окна лимитов, одни на флот — как их последней назвала любая машина; у недели канала — итог правила службы */
   limits: z.array(Limit).optional(),
+  /** остаток кредитов сверх подписки, как его назвал последний ответ провайдера (ChatGPT): ими аккаунт отвечает при выбранной неделе */
+  credits: z.number().optional(),
 });
 export type KeyRow = z.infer<typeof KeyRow>;
 /** Канал аккаунта в лестнице — итог правила службы: mode — режим; pressure — давление: остаток канала на оставшиеся до срока часы, в неделях своего потолка; until — канал
@@ -433,7 +439,7 @@ export type LadderChannel = z.infer<typeof LadderChannel>;
  *  channels — каналы его вида. */
 export const LadderAccount = z.object({
   name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), refusedAt: z.number().optional(), seenAt: z.number().nonnegative(),
-  channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional(), codex: LadderChannel.optional() }),
+  channels: byChannel(LadderChannel),
 });
 export type LadderAccount = z.infer<typeof LadderAccount>;
 /** Лестница аккаунтов флота — одним ответом по всем каналам и проектам: факты, из которых машина рассаживает сессии. Считает служба ключей из окон лимитов,
@@ -461,7 +467,7 @@ export const keysLimits = request("keys.limits", {
   output: Ladder,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Gemini (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф, proxy — адрес его прокси без пароля. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. У пароля базы (protocol clickhouse) — project: чей он. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Gemini (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф, proxy — адрес его прокси без пароля. Аккаунты — в порядке траты: сверху тот, кого возьмёт новая сессия. ok: false — вход не принят, why — причина. limits — окна лимитов по последним ответам провайдера любой машине; у недели due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (меньше — аккаунт недобирает), reserve — запас Fable: доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable», hotUntil — аккаунт горяч: час, когда остынет, мс; over — окно выбрано, а аккаунт отвечает сверх него: такое окно его не закрывает. credits — остаток кредитов сверх подписки (ChatGPT). Лимиты сбросил человек — keys_fresh. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. У пароля базы (protocol clickhouse) — project: чей он. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   input: Empty, output: z.object({ keys: z.array(KeyRow), /** что дано проектам */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
@@ -479,7 +485,7 @@ export const keysSet = request("keys.set", {
   // значение ключа и адрес прокси с паролем — секреты: в записи разговора о вызове инструмента их нет
   secret: ["value", "proxy"],
   tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Gemini: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Gemini — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: byChannel(ChannelSet).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
@@ -577,10 +583,16 @@ export function findModels<T extends Offer>(words: string, offers: T[]): T[] {
     return parts.every((p) => hay.includes(p));
   });
 }
+/** Модели, которые человек назвал словами «/model»: из найденного — где каждое слово есть в имени целиком («sol» — не «solar»), нет таких — всё
+ *  найденное; из них — последняя версия семейства. */
+export function namedModels<T extends Offer>(words: string, offers: T[]): T[] {
+  const found = findModels(words, offers), whole = found.filter((o) => modelFits(words, `${o.key} ${o.model} ${o.name ?? ""}`));
+  return latestModels(whole.length ? whole : found);
+}
 /** Факт лестницы — аккаунт в канале и проекте одной сессии: строка лестницы службы, уже отобранная под её канал и подключение её проекта.
  *  Открыт — режим не «выключен» и until не назван; горяч — назван hotUntil. Часы until и hotUntil, которые уже прошли, машина снимает сама:
  *  правило сравнения часов не знает. */
-export type Rung = { account: string; mode: ChannelMode; pressure: number; until?: number; kept?: true; hotUntil?: number };
+export type Rung = Omit<LadderChannel, "pull"> & { account: string };
 /** Кандидат — открытый факт с тем, что знает только машина: warm — тёплые сессии аккаунта на ней; score — квадрат давления, делённый на (1 + тёплые):
  *  вдвое теснее — вчетверо важнее, занятый уступает свободному. */
 export type Candidate<R extends Rung = Rung> = R & { warm: number; score: number };
@@ -651,13 +663,13 @@ const EPS = 1e-9;
 /** Черта темпа для страницы: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
  *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
  *  без числа); проверено моделью host/test/controller.test.ts. */
-export const LATE = 1 / 1.3;
+const LATE = 1 / 1.3;
 
 /** Окна своего потолка каналов: имя окна → его доля недели и имя этой недели. */
 const CAPS: Record<string, { share: number; week: string }> = Object.fromEntries(Object.values(WINDOWS).flatMap((w) => (w.cap ? [[w.cap.name, { share: w.cap.share, week: w.week }]] : [])));
 /** Окно, чей сброс ещё не прошёл. Окно своего потолка провайдер называет не в каждом ответе, и его запись переживает сброс недели: запись старше
  *  свежей записи недели, по которой канал потратил больше всей недели (доля потолка × окно > неделя), живой не считается — потолок нетронут. */
-export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
+const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
   const w = a.limits[name], fresh = (x?: LimitWindow) => (x && (x.resets === 0 || x.resets > now) ? x : undefined);
   const cap = CAPS[name], week = cap && fresh(a.limits[cap.week]);
   return week && w && w.at < week.at && cap.share * w.used > week.used + EPS ? undefined : fresh(w);
@@ -671,16 +683,16 @@ const shut = (a: AccountSeen, name: string, now: number) => { const w = liveWind
 const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.five, w.week, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
 
 /** Каналы аккаунта — по его виду. */
-export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
+const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
 /** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей, лестницы и записи машины. */
-export const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
+const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
 
 /** Аккаунт выключен человеком: выключены все его каналы — его токеном к провайдеру не ходит никто. */
 export const accountOff = (a: Pick<AccountSeen, "kind" | "channels">): boolean => kindChannels(a).every((ch) => channelUse(a, ch).mode === "off");
 
 /** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
  *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
-export function channelDue(a: AccountSeen, channel: Channel, now: number): number {
+function channelDue(a: AccountSeen, channel: Channel, now: number): number {
   const w = liveWindow(a, WINDOWS[channel].week, now), reset = w && w.resets ? w.resets : now + WEEK_MS;
   return a.paid !== undefined && a.paid > now ? Math.min(reset, a.paid) : reset;
 }
@@ -723,7 +735,7 @@ export function channelOpen(a: AccountSeen | undefined, channel: Channel, now: n
 }
 
 /** Закрыт только запасом Fable: окна не выбраны и подписка оплачена, а остаток недели сохранён целиком. */
-export function channelKept(a: AccountSeen, channel: Channel, now: number): boolean {
+function channelKept(a: AccountSeen, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
   return a.ok && channelUse(a, channel).mode !== "off" && !(a.paid !== undefined && a.paid <= now) && !shut(a, w.five, now) && !shut(a, w.week, now)
     && channelReserve(a, channel, now) > 0 && !channelOpen(a, channel, now);
@@ -732,7 +744,7 @@ export function channelKept(a: AccountSeen, channel: Channel, now: number): bool
 /** Когда аккаунт снова открыт каналу, без новых ответов провайдера: самый поздний сброс окон, которые его держат; закрыт только запасом Fable —
  *  час, когда сжимающийся запас станет меньше остатка недели: срок − остаток недели × длина ровной траты ÷ доля потолка. Сброс недели — только когда выбрана
  *  сама неделя. 0 — открыт, канал выключен, вход не принят или сброс неизвестен. */
-export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
+function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
   if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
   const w = WINDOWS[channel];
   if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.week, now)) * keptSpan(a, channel, now)) / keptCap(a, channel)!.share;
@@ -742,7 +754,7 @@ export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): 
 
 /** Час, когда аккаунт остынет. Горяч — пять часов идут быстрее времени: потрачено больше, чем прошло от начала окна по черте до его конца или срока
  *  канала, что раньше; час — начало окна + потрачено × длина черты. Час уже прошёл — аккаунт остыл; конец пяти часов неизвестен — 0: не горяч. */
-export function channelHotUntil(a: AccountSeen, channel: Channel, now: number): number {
+function channelHotUntil(a: AccountSeen, channel: Channel, now: number): number {
   const five = liveWindow(a, WINDOWS[channel].five, now);
   // пять часов over: стена пройдена, а аккаунт отвечает — не горяч
   if (!five?.resets || five.over) return 0;
@@ -752,7 +764,7 @@ export function channelHotUntil(a: AccountSeen, channel: Channel, now: number): 
 
 /** Давление канала: остаток на оставшиеся до срока часы, в неделях своего потолка: 1 — нетронутая неделя (у канала со своим потолком — нетронутый
  *  потолок), та же корзина на 36 часов — 4,7. Счётчик — из ответа провайдера, поэтому расход вне флота уже в нём. */
-export const channelPressure = (a: AccountSeen, channel: Channel, now: number): number =>
+const channelPressure = (a: AccountSeen, channel: Channel, now: number): number =>
   ((channelRemainder(a, channel, now) / (WINDOWS[channel].cap?.share ?? 1)) * WEEK_MS) / Math.max(HOUR_MS, channelDue(a, channel, now) - now);
 
 /** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
@@ -788,10 +800,8 @@ export function channelRungs(ladder: Ladder, channel: Channel): Rung[] {
   return ladder.accounts.flatMap((a) => {
     const c = a.channels[channel];
     if (!c) return [];
-    return [{
-      account: a.name, mode: c.mode, pressure: c.pressure,
-      ...(c.until !== undefined ? { until: c.until } : {}), ...(c.kept ? { kept: true as const } : {}), ...(c.hotUntil !== undefined ? { hotUntil: c.hotUntil } : {}),
-    }];
+    const { pull: _pull, ...fact } = c;
+    return [{ account: a.name, ...fact }];
   });
 }
 
@@ -819,21 +829,8 @@ export function ladderRungs(ladder: Ladder, channel: Channel, project?: string):
 }
 /* ===== Аккаунты флота для страницы и сессий: окна, срок и темп — итог правила службы ===== */
 
-/** Аккаунт флота: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
- *  Настройки аккаунта — режимы каналов, метку, тариф — называет только список ключей (keys.list). */
-export const Account = z.object({
-  name: z.string(), kind: z.string().optional(),
-  /** вход принят; нет — why называет причину */
-  ok: z.boolean(),
-  why: z.string().optional(),
-  limits: z.array(Limit),
-  /** остаток кредитов сверх подписки, как его назвал последний ответ провайдера (ChatGPT): ими аккаунт отвечает при выбранной неделе */
-  credits: z.number().optional(),
-});
-export type Account = z.infer<typeof Account>;
-
 /** Окна аккаунта наружу: живые и недели каналов — у недели срок, темп, запас Fable и час «остынет в». */
-export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
+export function accountLimits(a: AccountSeen, now: number): Limit[] {
   const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].week, ch]));
   return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => liveWindow(a, n, now))])].map((n) => {
     const w = liveWindow(a, n, now), ch = weeks.get(n);
@@ -846,12 +843,10 @@ export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
   });
 }
 
-/** Аккаунты флота в порядке траты — так их возьмёт новая сессия обычной модели без проекта. fresh — человек сбросил лимиты у провайдера:
- *  служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново; новые числа — к следующему вопросу.
- *  С fresh запрос меняет записи (снимает «окно выбрано» и меняет вход у вида без пробы), поэтому «только читает» (reads) у него не объявлено. */
-export const accountList = request("account.list", {
-  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает), reserve — запас Fable: доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable», hotUntil — аккаунт горяч: час, когда остынет, мс. Окна лимитов — общие для флота: последние ответы провайдера любой машине. credits — остаток кредитов сверх подписки (ChatGPT): ими аккаунт отвечает при выбранной неделе; over у окна — оно выбрано, а аккаунт отвечает сверх него: такое окно его не закрывает. ok: false — вход не принят, why — причина. fresh: true — слово «лимиты сброшены у провайдера», оно меняет записи флота: машины пробуют аккаунты заново, у аккаунта без пробы (ChatGPT) записи «окно выбрано» сняты — он снова в выборе и при кредитах сверх подписки тратит их, пока провайдер не откажет 429; выбывшему аккаунту без пробы служба меняет вход у провайдера. Новые числа — к следующему вопросу. Без fresh запрос только читает.", example: {},
-  input: z.object({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
+/** Человек сбросил лимиты у провайдера: служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново. */
+export const keysFresh = request("keys.fresh", {
+  owner: "keys", target: "service", tool: "Слово «лимиты сброшены у провайдера»: машины пробуют аккаунты заново, у аккаунта без пробы (ChatGPT) записи «окно выбрано» сняты — он снова в выборе и при кредитах сверх подписки тратит их, пока провайдер не откажет 429; выбывшему аккаунту без пробы служба меняет вход у провайдера. Новые числа — в следующем keys_list.", example: {},
+  input: Empty, output: Done,
 });
 
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
@@ -863,7 +858,7 @@ export const keysRemove = request("keys.remove", {
  *  proxy — статический прокси аккаунта, адрес с именем и паролем: всё, что машина шлёт провайдеру токеном этого аккаунта, идёт через него. */
 export const keysValue = request("keys.value", {
   owner: "keys", target: "service", machineOnly: true,
-  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: Protocol, base: z.string().optional(), until: z.number().optional(), proxy: z.string().optional(), ...KeyOpts }),
+  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), base: z.string().optional(), until: z.number().optional(), proxy: z.string().optional() }),
 });
 
 /* ===== План подписок (strategy) ===== */
@@ -926,7 +921,7 @@ export const githubToken = request("github.token", { owner: "github", target: "s
 
 /** Репозиторий GitHub: владелец/имя. */
 export const Repo = z.string().regex(/^[A-Za-z0-9-]+\/(?!\.\.?$)[\w.-]+$/, "репозиторий вида владелец/имя");
-/** Репозитории профилей флота: их профили встают плагинами в сессии. Не задан — пустой список. Пишет админ со своего устройства. */
+/** Репозитории флота: к ним машины получают токен, из них берутся папки проектов — определения и память. Не задан — пустой список. Пишет админ со своего устройства. */
 export const reposGet = request("repos.get", { owner: "github", target: "service", reads: true, input: Empty, output: z.object({ repos: z.array(Repo) }) });
 export const reposSet = request("repos.set", { owner: "github", target: "service", admin: true, deviceOnly: true, input: z.object({ repos: z.array(Repo) }), output: Done });
 

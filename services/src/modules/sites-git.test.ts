@@ -228,6 +228,18 @@ describe("сайт из папки проекта в git", () => {
     expect(await (await get(s, url, "/")).text()).toContain("Новый");
   });
 
+  // чьё: код — источник у сайта один. Списки файлов у адресов docs-<проект> остались от снятой службы документов
+  it("эталон 14 · у адреса записей проекта остался список прежних файлов: запрос адреса его снимает — запись читается из git, прежней страницы нет", async () => {
+    const { s } = await fleet({ "site/memory/stand.md": "Стенд на первой машине.\n" });
+    const url = await address(s, { name: "docs-site" }), key = `sites/${new URL(url).host.split(".")[0]!.replace(/-t$/, "")}.json`, old = { hash: "a".repeat(64), size: 14 };
+    await s.env.FILES.put(`files/${s.fleet}/${old.hash}`, "Прежний текст");
+    await s.env.FILES.put(key, JSON.stringify({ ...(await (await s.env.FILES.get(key))!.json<object>()), files: { "stand.html": old, "gone.html": old } }));
+    expect(await (await get(s, url, "/stand.html")).text()).toContain("Прежний текст");
+    expect(await address(s, { name: "docs-site" })).toBe(url);
+    expect(await (await get(s, url, "/stand.html")).text()).toContain("Стенд на первой машине");
+    expect((await get(s, url, "/gone.html")).status).toBe(404);
+  });
+
   // Источник свойств — находка совета о выкладке на прод (GPT Astra), сверена по коду: имя сайта общее на флот, а запрос адреса
   // переводил чужой сайт на проект и источник спросившего
   it("эталон 9 · сигнал о коммите другого проекта не переводит сайт на него: адреса нет, причина словами, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {

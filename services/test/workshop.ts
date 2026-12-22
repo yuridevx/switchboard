@@ -46,7 +46,7 @@ export async function repoFleet(repo: Repo, env?: Partial<Env>): Promise<Stand> 
 
 /** Сессия проекта «site» с номером: по номеру мастерская узнаёт держателя тикета. */
 export const session = (callsign: string, n: number, project = "site"): SessionRow => ({ callsign, serial: `s-00000000-0000-4000-8000-00000000000${n}`, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project }, by: "~yuri@example.com", since: 1 });
-export const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/lead"] };
+export const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Определение по умолчанию: ведущий — хозяин доски событий служб. */
 export const DEF = {
   project: "site", events: "events",
@@ -71,6 +71,8 @@ const result = <T>(r: Reply): T => {
 /** Открытые тикеты доски (по умолчанию — событий служб): строки, как их видит читатель доски. */
 export const board = async (s: Stand, name = "events") => result<{ boards: WsBoard[] }>(await s.ask("board.get", { project: "site", board: name })).boards[0]!.tickets;
 export const ticket = async (s: Stand, id: string) => result<{ ticket: WsTicket }>(await s.ask("board.get", { ticket: id })).ticket;
+/** Строка прохода о стоящем тикете (stand.ts): хозяину доски или держателю. */
+export const STOOD = /^— (стоит \d+ |держишь .* и он стоит )/;
 /** Побудки работников ролей, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
 export const wakes = (s: Stand) => {
   const got = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { name: string; text: string })[]).map((f) => ({ to: f.name, text: f.text }));

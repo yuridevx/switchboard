@@ -362,7 +362,7 @@ describe("открытие из точки архива", () => {
     st = await stand({ modules: [chat(), points(), persist()] });
     const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Направление** — убрать дубли\n";
     const files = await pointOf(store, {
-      spec: { name: "docs", cwd: "~/docs", parent: "lead@server", ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
+      spec: { name: "docs", cwd: "~/docs", parent: "lead@server", memory: true, pieces: ["team/kit/base"], ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
       section: { "host-persist": { rest, gave: ["sid-x"], spent: 5, seen: 7 }, "host-chat": { unread: ["~yuri@example.com"] } },
       input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "прежнее вложение", opts: { attach: "memory" } }]],
     });
@@ -408,6 +408,8 @@ describe("открытие из точки архива", () => {
     expect(recordsOf(st, "t-old")[0]).not.toHaveProperty("from");
     // родитель остался на прежней машине; очередь, отдых и сводка непрерывного режима приехали с сессией
     expect(s.rec.spec.parent).toBeUndefined();
+    // точка прежней сборки несёт ключи, которых в договоре больше нет: документ поднят без них
+    expect(Object.keys(s.rec.spec).filter((k) => ["memory", "pieces"].includes(k))).toEqual([]);
     expect(st.kernel.disk.section<{ rest: unknown }>("host-persist", MOVED).get()!.rest).toEqual(rest);
     expect(readFileSync(join(st.home, "persist", `${MOVED}.md`), "utf8")).toBe(sheet);
     // первым ходом — текст режима со здешним путём сводки и одно уведомление о переезде, затем само сообщение

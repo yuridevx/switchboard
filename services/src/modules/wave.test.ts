@@ -217,7 +217,6 @@ describe("ключи флота: каталог моделей", () => {
     // ключ OpenAI-вида спрашивает каталог списком OpenAI: заголовка версии Anthropic в запросе нет
     expect((s.seen.net.at(-1)!.init!.headers as Record<string, string>)["anthropic-version"]).toBeUndefined();
     expect((await s.ask("keys.list", {}, "kanya1")).result).toMatchObject({ keys: [{ name: "oai", protocol: "openai", cache: 10 }] });
-    expect((await s.ask("keys.value", { name: "oai" }, "klaptop")).result).toMatchObject({ protocol: "openai", cache: 10 });
     // срок снят нулём; вид ключа вне списка договора — отказ словом
     await s.ask("keys.set", { name: "oai", protocol: "openai", cache: 0 });
     expect(((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ cache?: number }> }).keys[0]!.cache).toBeUndefined();
@@ -230,14 +229,16 @@ describe("ключи флота: свойства и сессии", () => {
 
   // чьё: слово пользователя 15 нояб. — «не флудить серверы Anthropic»: окна аккаунта — одни на флот, у службы ключей
   it("машина сообщила окна аккаунта — список ключей отдаёт их; более старое сообщение свежего не затирает; сообщает только машина", async () => {
+    const T = 1_794_700_000_000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T);
     const s = stand();
     await s.ask("keys.set", { name: "claude/a@example.com", protocol: "claude", value: "sk-ant-oat01-good" });
-    const T = 1_794_700_000_000;
     expect((await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.4, resets: T + 9, at: T }, { name: "seven_day_overage_included", used: 0.2, at: T }] }, "klaptop")).ok).toBe(true);
     expect((await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.3, at: T - 60_000 }] }, "klaptop")).ok).toBe(true);
-    expect((await list(s))[0]!.limits).toEqual([{ name: "seven_day", used: 0.4, resets: T + 9, at: T }, { name: "seven_day_overage_included", used: 0.2, at: T }]);
+    expect((await list(s))[0]!.limits).toMatchObject([{ name: "seven_day", used: 0.4, resets: T + 9, at: T }, { name: "seven_day_overage_included", used: 0.2, at: T }]);
     expect((await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.45, at: T + 60_000 }] }, "klaptop")).ok).toBe(true);
-    expect((await list(s))[0]!.limits![0]).toEqual({ name: "seven_day", used: 0.45, at: T + 60_000 });
+    expect((await list(s))[0]!.limits![0]).toMatchObject({ name: "seven_day", used: 0.45, at: T + 60_000 });
     expect(await s.ask("keys.limits", { name: "claude/a@example.com", limits: [] }, "kanya1")).toMatchObject({ ok: false });
     expect(await s.ask("keys.limits", { name: "нет@example.com", limits: [] }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
@@ -261,15 +262,14 @@ describe("ключи флота: свойства и сессии", () => {
     expect(told()).toBe(base + 1);
   });
 
-  it("настройки и окружение хранятся с ключом и отдаются машине; значение при правке свойств не нужно; модели, соответствия имён и окна у ключа нет", async () => {
+  it("настройки и окружение хранятся с ключом и названы в списке, значение — только машине; значение при правке свойств не нужно; модели, соответствия имён и окна у ключа нет", async () => {
     const s = stand();
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-orca-9999", base: "https://api.orca.example", model: "orca/flash", models: { "claude-fable-5-2": "orca/flash" }, window: 128000 });
     expect(await list(s)).toEqual([{ name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: expect.any(Number), tail: "9999", sessions: 0 }]);
     // правка свойств без значения: значение прежнее, прежние свойства целы
     expect((await s.ask("keys.set", { name: "orca", protocol: "anthropic", env: { ORCA_REGION: "eu" }, settings: { alwaysThinkingEnabled: false } })).ok).toBe(true);
-    expect((await s.ask("keys.value", { name: "orca" }, "klaptop")).result).toEqual({
-      value: "sk-orca-9999", protocol: "anthropic", base: "https://api.orca.example", env: { ORCA_REGION: "eu" }, settings: { alwaysThinkingEnabled: false },
-    });
+    expect(await list(s)).toMatchObject([{ protocol: "anthropic", env: { ORCA_REGION: "eu" }, settings: { alwaysThinkingEnabled: false } }]);
+    expect((await s.ask("keys.value", { name: "orca" }, "klaptop")).result).toEqual({ value: "sk-orca-9999", base: "https://api.orca.example" });
     expect(s.seen.broadcasts.filter((b) => b.frame.what === "keys")).toHaveLength(2);
     expect(await s.ask("keys.set", { name: "new", protocol: "anthropic" })).toMatchObject({ ok: false, error: "not_found" });
   });
@@ -281,7 +281,7 @@ describe("ключи флота: свойства и сессии", () => {
     const s = stand();
     const YEAR = 365 * DAY;
     await s.ask("keys.set", { name: "claude/yuri@example.com", protocol: "claude", value: "sk-ant-oat01-aaaa1111" });
-    expect(await list(s)).toEqual([{ name: "claude/yuri@example.com", protocol: "claude", at: Date.UTC(2026, 10, 15), tail: "1111", channels: { fable: { mode: "auto" }, other: { mode: "auto" } }, expires: Date.UTC(2026, 10, 15) + YEAR, sessions: 0 }]);
+    expect(await list(s)).toEqual([{ name: "claude/yuri@example.com", protocol: "claude", at: Date.UTC(2026, 10, 15), tail: "1111", ok: true, limits: [{ name: "seven_day", used: 0, due: expect.any(Number), pace: expect.any(Number) }], channels: { fable: { mode: "auto" }, other: { mode: "auto" } }, expires: Date.UTC(2026, 10, 15) + YEAR, sessions: 0 }]);
     vi.setSystemTime(Date.UTC(2026, 10, 20));
     await s.ask("keys.set", { name: "claude/yuri@example.com", protocol: "claude", env: { X: "1" } });
     expect(await list(s)).toMatchObject([{ expires: Date.UTC(2026, 10, 15) + YEAR, tail: "1111" }]);
@@ -312,7 +312,7 @@ describe("ключи флота: свойства и сессии", () => {
     await s.ask("keys.set", { name: "claude/yuri@example.com", protocol: "claude", value: "sk-ant-oat01-bbbb2222" });
     expect(await row("claude/yuri@example.com")).toMatchObject({ channels: { fable: { mode: "off" }, other: { mode: "first" } }, tail: "2222" });
     // машине — токен, а не настройки аккаунта
-    expect((await s.ask("keys.value", { name: "claude/yuri@example.com" }, "klaptop")).result).toEqual({ value: "sk-ant-oat01-bbbb2222", protocol: "claude" });
+    expect((await s.ask("keys.value", { name: "claude/yuri@example.com" }, "klaptop")).result).toEqual({ value: "sk-ant-oat01-bbbb2222" });
     // у ключа провайдера каналов нет
     expect(await row("orca")).not.toHaveProperty("channels");
   });
@@ -559,7 +559,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   // эталон 1 — чьё: факт опыта 18 нояб. — токен доступа живёт 10 дней
   it("1 · свежий токен — без похода в OpenAI: машине — токен доступа и час, когда спросить снова (срок минус сутки)", async () => {
     const { s, exp } = await logged(240);
-    for (let i = 0; i < 2; i++) expect((await value(s)).result).toEqual({ value: access(exp, "a1"), protocol: "chatgpt", base: "https://chatgpt.com/backend-api/codex", until: exp - 24 * HOUR });
+    for (let i = 0; i < 2; i++) expect((await value(s)).result).toEqual({ value: access(exp, "a1"), base: "https://chatgpt.com/backend-api/codex", until: exp - 24 * HOUR });
     // обмен был один — при записи ключа
     expect(asked(s)).toHaveLength(1);
   });
@@ -687,12 +687,12 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const before = exchanges(s).length;
     // до срока больше пяти минут — прежний токен, обмена нет
     vi.setSystemTime(T0 + 50 * MIN);
-    expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a1", protocol: "gemini", until: T0 + LIFE * 1000 - 5 * MIN });
+    expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a1", until: T0 + LIFE * 1000 - 5 * MIN });
     expect(exchanges(s)).toHaveLength(before);
     // до срока меньше пяти минут — один обмен, новый токен; следующий запрос берёт записанный
     const T1 = T0 + 56 * MIN;
     vi.setSystemTime(T1);
-    expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a2", protocol: "gemini", until: T1 + LIFE * 1000 - 5 * MIN });
+    expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a2", until: T1 + LIFE * 1000 - 5 * MIN });
     expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toMatchObject({ value: "ya29.a2" });
     expect(exchanges(s)).toHaveLength(before + 1);
   });
@@ -760,6 +760,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
 
   // чьё: дизайн «Gemini во флоте» — «вид — это таблица: каналы и их окна»
   it("каналы и окна по виду: у аккаунта Antigravity каналы gemini и 3p; режим одного не трогает другой; канал Claude — bad_input; окна Google приняты и видны в списке; имя gemini занято", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const s = stand();
     google(s, () => granted("ya29.a1"));
     const A = "gemini/g@example.com";
@@ -774,10 +775,11 @@ describe("ключи флота: аккаунт Antigravity", () => {
     expect((await row()).channels).toEqual({ gemini: { mode: "auto" }, "3p": { mode: "off" } });
     // окна Google от машины — в списке ключей
     const T = 1_794_700_000_000;
+    vi.setSystemTime(T);
     const wins = [{ name: "gemini-weekly", used: 0.2, resets: T + 9, at: T }, { name: "gemini-5h", used: 0.5, at: T }, { name: "3p-weekly", used: 0.7, at: T }, { name: "3p-5h", used: 1, resets: T + 5, at: T }];
     expect((await s.ask("keys.limits", { name: A, limits: wins }, "klaptop")).ok).toBe(true);
     const byName = (l: { name: string }[]) => [...l].sort((x, y) => x.name.localeCompare(y.name));
-    expect(byName((await row()).limits!)).toEqual(byName(wins));
+    expect(byName((await row()).limits!)).toMatchObject(byName(wins));
     // имя gemini в документе сессии значит «аккаунты Antigravity флота»: ключ так не назвать
     expect(await s.ask("keys.set", { name: "gemini", protocol: "anthropic", value: "v" })).toMatchObject({ ok: false, error: "bad_input" });
   });
@@ -1161,10 +1163,10 @@ describe("наблюдение: сводка и поиск", () => {
     await s.ask("prefs.get", { scope: "nobody" });
     await s.ask("prefs.set", { scope: "nobody", name: "a", value: 1 });
     await s.ask("ledger.read", { limit: "много" });
-    await s.ask("obs.report", { part: "host", level: "warn", msg: "сведение кусочков не прошло" }, "klaptop");
+    await s.ask("obs.report", { part: "host", level: "warn", msg: "память не свелась" }, "klaptop");
     const recent = async (f: Record<string, unknown>) => ((await s.ask("obs.recent", f)).result as { rows: ObsRow[] }).rows;
     expect((await recent({ name: "prefs." })).map((r) => r.type).sort()).toEqual(["prefs.get", "prefs.set"]);
-    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: сведение кусочков не прошло" }]);
+    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: память не свелась" }]);
     // в сводке по именам ошибок с места нет: это не запросы
     const stats = (await s.ask("obs.stats", { since: 0, until: Date.now() + 1 })).result as { types: { type: string; failed: number }[]; buckets: { failed: number }[] };
     expect(stats.types.map((t) => [t.type, t.failed]).sort()).toEqual([["ledger.read", 1], ["prefs.get", 1], ["prefs.set", 1]]);

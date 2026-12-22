@@ -19,8 +19,8 @@ const PAGES = Number(process.env.SHOTS_PAGES) || Math.max(2, Math.min(8, Math.fl
 /** Рисовать без видеокарты и целиком: частичная перерисовка и сглаживание по-своему дают разные точки на скруглениях. */
 const STEADY = ["--disable-gpu", "--disable-partial-raster", "--disable-skia-runtime-opts", "--disable-lcd-text", "--force-color-profile=srgb", "--font-render-hinting=none"];
 
-/** Начертания, которые зовёт index.html. */
-const FACES = [...[400, 500, 600, 700].map((w) => `${w} 16px Onest`), ...[400, 600].map((w) => `${w} 16px "JetBrains Mono"`)];
+/** Шрифты страницы: их файлы — в сборке. */
+const FACES = ["Onest Variable", "JetBrains Mono Variable"].map((f) => `16px "${f}"`);
 
 /** В странице до её кода: тема, постоянные случайные числа и короткие таймеры по одному. Мок отвечает таймерами, и на занятой машине два ответа
  *  приходили то до отрисовки соседа, то после — лента вставала по-разному. Здесь следующий таймер срабатывает в порядке срока и только когда
@@ -114,7 +114,7 @@ function steady(locator) {
   }
 }
 
-/** Снять экраны сборки dist в папку out. only — часть имени, несколько — через запятую. Ответ: снимки по именам «экран.ширина.тема» и замечания. */
+/** Снять экраны сборки dist в папку out. only — часть имени, несколько — через запятую. Ответ: снимки по именам «экран.ширина.тема», замечания и версия Chrome. */
 export async function take({ dist, out, only = "" }) {
   const port = await (free ??= freePort());
   const server = await preview({ configFile: false, root: path.dirname(dist), preview: { port, strictPort: true }, build: { outDir: dist }, logLevel: "error" });
@@ -127,20 +127,12 @@ export async function take({ dist, out, only = "" }) {
   /** части, которые код страницы догружает сам: он называет их списком */
   const assets = path.join(dist, "assets"), entry = fs.readdirSync(assets).find((f) => /^index-.+\.js$/.test(f));
   const lazy = [...new Set(fs.readFileSync(path.join(assets, entry), "utf8").match(/assets\/[\w.-]+\.js/g))].filter((f) => !f.endsWith(entry)).map((f) => "/" + f);
-  /** шрифты — с сайта Google один раз на прогон: окно у каждого снимка своё, и каждое качало бы их заново */
-  const fonts = new Map();
-  const font = (route) => {
-    const url = route.request().url();
-    if (!fonts.has(url)) fonts.set(url, route.fetch().then(async (r) => ({ status: r.status(), headers: r.headers(), body: await r.body() })));
-    return fonts.get(url).then((r) => route.fulfill(r), () => route.abort());
-  };
 
   async function shot([name, route, act], [width, height, size], scheme) {
     const at = `${name}.${width}.${scheme}`, say = (what) => problems.push(`${at}: ${what}`);
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: scheme, locale: "ru-RU", timezoneId: "Europe/Moscow", reducedMotion: "reduce", ...(size === "narrow" ? { hasTouch: true, isMobile: true } : {}) });
     try {
       await ctx.addInitScript(before, { scheme, short: SHORT_MS, at: AT });
-      await ctx.route(/fonts\.(googleapis|gstatic)\.com/, font);
       const page = await ctx.newPage();
       // код страницы идёт, когда на месте шрифты и части, которые он догрузит сам: пришедшее позже первой раскладки сдвигает ленту, и встаёт она
       // каждый раз по-своему
@@ -200,9 +192,10 @@ export async function take({ dist, out, only = "" }) {
 
   const todo = SIZES.flatMap((s) => SCHEMES.flatMap((scheme) => SCREENS.filter(([name, , , size]) => only.split(",").some((x) => name.includes(x)) && (!size || size === s[2])).map((x) => [x, s, scheme])));
   await Promise.all(Array.from({ length: PAGES }, async () => { for (let t; (t = todo.shift()); ) await shot(...t); }));
+  const chrome = browser.version();
   await browser.close();
   await new Promise((r) => server.httpServer.close(r));
-  return { names: names.sort(), problems: problems.sort() };
+  return { names: names.sort(), problems: problems.sort(), chrome };
 }
 
 /** Что видно и без эталона: страница или блок едут вбок, срок у имени ресурса на «Плане» срезан. */

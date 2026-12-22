@@ -265,6 +265,17 @@ describe("кто пришёл и что может", () => {
     expect(await ask(fleet, yuri, { type: "revoke" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
+  // чьё: слово пользователя — правило «достаёт»: свои машины и машины тех, с кем общий проект; админ — до всех. Чужую машину строка не называет
+  it("строка человека называет машины, до которых он достаёт, — из тех, что видит спросивший", async () => {
+    const { fleet, yuri, anya } = await trio();
+    const reach = async (key: string) => Object.fromEntries(((await ask(fleet, key, { type: "people.list" })).result as { people: Array<{ person: string; machines: string[] }> }).people.map((p) => [p.person, [...p.machines].sort()]));
+    const all = await reach(yuri);
+    const seen = await reach(anya);
+    expect(all[YURI]).toEqual((await ask(fleet, yuri, { type: "whoami" }) as { result: { machines: string[] } }).result.machines.sort());
+    for (const person of [YURI, ANYA]) expect(seen[person]).toEqual(all[person]!.filter((m) => seen[ANYA]!.includes(m)));
+    expect(all[ANYA]!.length).toBeLessThan(all[YURI]!.length);
+  });
+
   it("отзыв пропуска закрывает его соединения", async () => {
     const t = await trio();
     const h = await host(t.fleet, "laptop", t.laptop);

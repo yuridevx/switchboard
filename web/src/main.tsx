@@ -1,10 +1,15 @@
 // Вход страницы: провод (мок или настоящий флот), вход по приглашению, картина флота, маршруты.
 import { browserLacks } from "./lib/browser.ts";
+import "@fontsource-variable/onest/index.css";
+import "@fontsource-variable/jetbrains-mono/index.css";
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
 import "@mantine/charts/styles.css";
 import "./styles.css";
 import "./screens/screens.css";
+import "./screens/fleet/fleet.css";
+import "./screens/docs/docs.css";
+import "./screens/workshop.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";

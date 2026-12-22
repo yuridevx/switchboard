@@ -1,5 +1,5 @@
 // Табло: весь флот лампами. У каждой сессии своё место, оно не меняется, — занятость и зов видны без чтения.
-import { accountList, barsOf, isAccount, resourceLabel } from "@sb/protocol";
+import { barsOf, isAccount, keysList, resourceLabel } from "@sb/protocol";
 import { useRead } from "./api.ts";
 import { calls, type Lamp, type Room, useFleet, useHumanTickets } from "./fleet.ts";
 import { Lamps } from "./Lists.tsx";
@@ -36,13 +36,13 @@ export function Rooms({ rooms, waiting, q, setQ }: { rooms: Room[]; waiting: num
 
 /** Остаток недели каждого ресурса столбиком: сколько ещё можно потратить, видно, не открывая экран. */
 function FleetLine({ current }: { current: boolean }) {
-  const accounts = useRead(accountList, {}).data?.accounts ?? [];
+  const accounts = (useRead(keysList, {}).data?.keys ?? []).filter((k) => isAccount(k.protocol));
   return (
     <a className="room fleetline" href={href({ at: "fleet" })} aria-current={current ? "page" : undefined}>
       <b>Флот</b>
-      <span className="cups">{accounts.flatMap((a) => (isAccount(a.kind) ? barsOf(a.kind) : []).map((b) => {
-        const left = 1 - Math.min(1, a.limits.find((l) => l.name === b.name)?.used ?? 0);
-        return <i key={a.name + b.name} title={`${resourceLabel(a.name)} · ${b.word}: осталось ${Math.round(left * 100)} %`} data-low={left < 0.1 || !a.ok || undefined} style={{ "--left": left } as React.CSSProperties} />;
+      <span className="cups">{accounts.flatMap((a) => (isAccount(a.protocol) ? barsOf(a.protocol) : []).map((b) => {
+        const left = 1 - Math.min(1, a.limits?.find((l) => l.name === b.name)?.used ?? 0);
+        return <i key={a.name + b.name} title={`${resourceLabel(a.name)} · ${b.word}: осталось ${Math.round(left * 100)} %`} data-low={left < 0.1 || a.ok === false || undefined} style={{ "--left": left } as React.CSSProperties} />;
       }))}</span>
     </a>
   );

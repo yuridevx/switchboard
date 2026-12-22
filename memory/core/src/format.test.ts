@@ -250,7 +250,7 @@ test("память целиком: заголовки внутри записи,
   expect(text).toContain("#### Секция внутри");
 });
 
-test("«память изменилась» со списками скилов: новый скил и изменённый — строкой «имя — когда брать (файл путь)»; прежний — молчит; списков нет — о скилах ни слова", () => {
+test("«память изменилась» со списками скилов: новый скил, изменённый и убранный — строкой «имя — когда брать (файл путь)»; прежний — молчит; списков нет — о скилах ни слова", () => {
   const skill = (name: string, about: string, body = "Шаги.") => ({ path: `skills/${name}/SKILL.md`, text: `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n` });
   const was = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог")];
   const now = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог", "Шаги и число."), skill("triage", "Когда пришёл красный эталон")];
@@ -260,6 +260,8 @@ test("«память изменилась» со списками скилов: 
     "- Новый скил: triage — Когда пришёл красный эталон (файл skills/triage/SKILL.md)",
   ]);
   expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was } })).toBe("");
+  // чьё: дизайн скилов 22 дек. — убранный скил читатель иначе брал бы по прежней строке списка
+  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was.slice(1) } }).split("\n").slice(2, -2)).toEqual(["- Скил убран: deploy (файл skills/deploy/SKILL.md)"]);
   expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
 });
 

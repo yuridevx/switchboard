@@ -35,7 +35,7 @@ await check(async (t) => {
   let account = "";
   const machine = "@" + t.machine;
   /** Срок траты недели аккаунта, как его называет служба ключей. */
-  const dueOf = async (name: string): Promise<number | undefined> => (await t.must("account.list", {})).accounts.find((a: any) => a.name === name)?.limits.find((l: any) => l.name === "seven_day")?.due;
+  const dueOf = async (name: string): Promise<number | undefined> => (await t.must("keys.list", {})).keys.find((a: any) => a.name === name)?.limits.find((l: any) => l.name === "seven_day")?.due;
 
   await t.step("аккаунт Claude в ответе плана: окна — недели лимита; признака «в плане» в ответе нет", async () => {
     account = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol === CLAUDE)?.name ?? "";

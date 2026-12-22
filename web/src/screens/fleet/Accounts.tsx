@@ -2,7 +2,7 @@
 // записывает инструмент флота): пулы, что дано проектам, полосы и рычаги каналов;
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
-import { accountList, CLAUDE, isProvider, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
+import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -172,14 +172,14 @@ async function dropKey(name: string, w: { title: string; on: string; none: strin
 /** Ресурсы флота: записи ключей и числа аккаунтов — у «Ресурсов» и «Плана» одни. Ресурсы всех видов — одним списком: вид задаёт только каналы
  *  и полосы строки; порядок строк — от службы. Числа аккаунта общие для флота: их отдаёт служба ключей. */
 function useShelf() {
-  const qc = useQueryClient(), keys = useCall(keysList, {}), list = useCall(accountList, {});
+  const qc = useQueryClient(), keys = useCall(keysList, {});
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
-  const refresh = () => qc.invalidateQueries({ queryKey: ["account.list"] });
-  return { keys, list, cols: columns(keys.data?.keys ?? [], list.data?.accounts ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] })) };
+  const refresh = () => qc.invalidateQueries({ queryKey: ["keys.list"] });
+  return { keys, cols: columns(keys.data?.keys ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] })) };
 }
 
 function ResourcesPage() {
-  const admin = useFleet((f) => !!f.you?.admin), { keys, list, cols, refresh, reread } = useShelf(), people = useCall(peopleList, {});
+  const admin = useFleet((f) => !!f.you?.admin), { keys, cols, refresh, reread } = useShelf(), people = useCall(peopleList, {});
   const [form, setForm] = useState<{ account?: string } | null>(null), [asking, setAsking] = useState(false);
   /** Состав пула; удаление пула снимает его у проектов — с подтверждением, если он не пуст или кому-то дан. */
   const pool = async ({ drop, ...p }: Pool & { drop?: true }) => {
@@ -192,14 +192,14 @@ function ResourcesPage() {
   const ask = async () => {
     setAsking(true);
     try {
-      if (await act(accountList, { fresh: true })) await refresh();
+      if (await act(keysFresh, {})) await refresh();
     } finally {
       setAsking(false);
     }
   };
   return (
     <>
-      <FailedAny reads={[keys, list]} />
+      <FailedAny reads={[keys]} />
       <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin}
         onSave={async (c, patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && reread()}
         actions={<>
@@ -214,7 +214,7 @@ function ResourcesPage() {
 }
 
 function Plan() {
-  const admin = useFleet((f) => !!f.you?.admin), { keys, list, cols, reread } = useShelf();
+  const admin = useFleet((f) => !!f.you?.admin), { keys, cols, reread } = useShelf();
   // отрезок плана: масштаб и сдвиг от сегодня; окна на отрезок считает служба плана. При листании строки остаются на месте: пока идёт запрос
   // нового отрезка, календарь рисует прежний ответ
   const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 }), strategy = useCall(strategyGet, spanOf(view.scale, view.shift), { keep: true });
@@ -226,7 +226,7 @@ function Plan() {
   };
   return (
     <>
-      <FailedAny reads={[keys, list, strategy]} />
+      <FailedAny reads={[keys, strategy]} />
       <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })} onBill={(file) => void bill(file)}
         onPaid={async (c, since, tier) => (await act(strategySet, { account: c.name, since, tier })) && reread()} />
     </>

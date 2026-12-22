@@ -1,5 +1,5 @@
 // Мок флота: провод договора в памяти страницы. Форма — как у живого флота (полторы сотни сессий, занятых десяток), содержание вымышлено.
-import { type Account, type Ask, type Frame, inTurn, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type Ask, type Frame, inTurn, type InRecord, type KeyRow, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
 import { type Beat, HOUSES, type House, MODELS, STORE, TALKS } from "./data.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.now();
@@ -61,6 +61,14 @@ export function mockWire(): Transport {
   }
   // ссылки на тикеты названы в содержании заголовком: номер им даёт мок
   for (const t of tickets.values()) if (t.waits) t.links = t.waits = t.waits.map((w) => (w.startsWith("=") ? [...tickets.values()].find((x) => x.title === w.slice(1) && x.id.split("-w")[0] === t.id.split("-w")[0])!.id : w));
+  // как у служб: корень — конец цепочки ожиданий тикетов, за ним — все, чья цепочка кончается на нём либо идёт через него; стоит корень, к которому
+  // не притрагиваются дольше предела: час, если он взят или за ним ждут, иначе сутки
+  const chain = (id: string): string[] => { const on = tickets.get(id)!.waits?.find((w) => tickets.has(w)); return on ? [on, ...chain(on)] : []; };
+  for (const t of tickets.values()) { const up = chain(t.id); if (up.length) t.root = up.at(-1); for (const id of up) { const x = tickets.get(id)!; x.behind = (x.behind ?? 0) + 1; } }
+  for (const t of tickets.values()) {
+    const at = sessions.get(t.holder ?? ""), limit = t.holder || t.behind ? HOUR : DAY;
+    if (!t.waits && !t.term && at?.state !== "busy" && T0 - t.moved > limit && t.board !== "human") t.stands = t.moved + limit;
+  }
 
   /* ===== Разговоры ===== */
   const history = (c: string) => {
@@ -115,16 +123,16 @@ export function mockWire(): Transport {
   type In = Record<string, any>;
   const refuse = (error: string): never => { throw { error }; };
   const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, ...(name === "seven_day_overage_included" || name === "five_hour" ? {} : { pace: Math.max(0, 1 - (left * HOUR) / W) }) });
-  const accounts: Account[] = [
-    { name: "claude/anya@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
-    { name: "claude/night@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
-    { name: "claude/reserve@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.12, 51), limit("seven_day_overage_included", 0.05, 51)] },
-    { name: "claude/old@example.com", kind: "claude", ok: false, why: "вход умер: токен отозван", limits: [limit("seven_day", 0.94, 12)] },
-    { name: "chatgpt/you@example.com", kind: "chatgpt", ok: true, limits: [limit("codex-weekly", 0.58, 50)] },
-    { name: "gemini/you@example.com", kind: "gemini", ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
+  const keys: KeyRow[] = [
+    { name: "claude/anya@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 41, ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
+    { name: "claude/night@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 38, ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
+    { name: "claude/reserve@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 22, ok: true, limits: [limit("seven_day", 0.12, 51), limit("seven_day_overage_included", 0.05, 51)] },
+    { name: "claude/old@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 0, ok: false, why: "вход умер: токен отозван", limits: [limit("seven_day", 0.94, 12)] },
+    { name: "chatgpt/you@example.com", protocol: "chatgpt", at: T0, tail: "abcd", sessions: 12, ok: true, limits: [limit("codex-weekly", 0.58, 50)] },
+    { name: "gemini/you@example.com", protocol: "gemini", at: T0, tail: "abcd", sessions: 19, ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
   ];
   const on: Record<string, (f: In) => unknown> = {
-    "people.list": () => ({ people: [{ person: ME, admin: true, projects: projects.map((p) => p.id), at: T0 }], projects }),
+    "people.list": () => ({ people: [{ person: ME, admin: true, machines: [], projects: projects.map((p) => p.id), at: T0 }], projects }),
     "session.history": (f) => {
       // разговор называют позывным или своим номером: по номеру копия читает прошлое у источника
       const c = f.talk ? (f.talk as string).slice(2) : f.to;
@@ -205,8 +213,7 @@ export function mockWire(): Transport {
         roles: Object.fromEntries(Object.entries(h.roles ?? {}).map(([k, r]) => [k, { boards: [], at: "@" + h.machine, cwd: h.cwd, ...r }])) } };
     },
     "book.get": (f) => ({ now: Date.now(), connections: [], numbers: HOUSES.find((h) => h.id === f.project)?.numbers ?? [] }),
-    "account.list": () => ({ accounts }),
-    "keys.list": () => ({ keys: accounts.map((a, i) => ({ name: a.name, protocol: a.kind, at: T0, tail: "abcd", sessions: [41, 38, 22, 0, 12, 19][i] })), routes: [], pools: [] }),
+    "keys.list": () => ({ keys, routes: [], pools: [] }),
     "keys.models": (f) => ({ models: (MODELS[f.name] ?? []) as Model[] }),
     "strategy.get": () => ({ accounts: [{ account: "claude/anya@example.com", kind: "claude", lanes: [], steps: [{ at: T0 + 26 * HOUR, tier: "5x" }] }, { account: "claude/night@example.com", kind: "claude", lanes: [], steps: [{ at: T0 + 60 * HOUR, tier: "10x" }] }] }),
   };

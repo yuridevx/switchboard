@@ -2,14 +2,14 @@
 // когда коробке дан ClickHouse, к нему ведёт подключение и ещё два числа меряют запросы: «ответ» читает, «запись» пробует завести
 // таблицу — тем же подключением, и получает отказ базы. Пароль подключения — ключ флота вида clickhouse. Четвёртое число — готовая мера
 // мастерской «срочные без хозяина» по событиям тикетов в истории флота (тот же ClickHouse): роль называет его условием побудки.
-// Лежит в папке кусочка того же репозитория (book/workshop.json, запросы — book/numbers/); рядом — определение без чисел
+// Лежит в папке того же репозитория (book/workshop.json, запросы — book/numbers/); рядом — определение без чисел
 // (book-off/workshop.json): им проверка «книга: мера числа» (tools/fleet/live-book.mjs) снимает сроки чисел, когда кончила.
 
 /** Проект, папки определений (с числами и без), доска, ключ с паролем базы и числа. */
 export const PROJECT = "book", FOLDER = "book", FOLDER_OFF = "book-off", ROLE = "counter", BOARD = "perf", KEY = "box-db";
 export const BY_COMMAND = "lines", BY_QUERY = "answer", BY_WRITE = "write", BY_URGENT = "urgent-free";
 /** Готовые меры мастерской о ней самой: числа названы именем меры; цель «≥ 0» — только показ, тикета о них нет. */
-export const OWN = { "idle-sessions": { hours: "24", human: "no" }, "fact-done": { hours: "24" }, "dup-caught": { hours: "24" }, "empty-wakes": { hours: "24" }, "free-age": { board: BOARD }, "stale-taken": { board: BOARD, minutes: "60" }, "fix-held": { hours: "24" }, "fix-kept": { hours: "24" }, "fix-failed": { hours: "24" }, "self-closed": { hours: "24" }, given: { hours: "24" } };
+export const OWN = { "idle-sessions": { hours: "24", human: "no" }, "fact-done": { hours: "24" }, "dup-caught": { hours: "24" }, "empty-wakes": { hours: "24" }, "fix-held": { hours: "24" }, "fix-kept": { hours: "24" }, "fix-failed": { hours: "24" }, "self-closed": { hours: "24" }, given: { hours: "24" } };
 /** Название числа-условия: им оно названо в сводке побудки. */
 export const URGENT_TITLE = "Срочные без хозяина";
 /** Что отдают меры: команда — 7, запрос — 42. */
