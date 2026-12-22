@@ -171,6 +171,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ...errands("", [fleet, device, machine], {}),
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
+  ["поручение: проект без мастерской", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "bare" }, "коробка руками", HEAVY],
   ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
   // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],

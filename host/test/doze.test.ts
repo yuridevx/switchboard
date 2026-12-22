@@ -23,10 +23,11 @@ const CS = "site@laptop";
 async function box() {
   blocks = createServer((req, res) => void req.resume().on("end", () => res.writeHead(200).end("{}")));
   await new Promise<void>((r) => blocks!.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${(blocks.address() as { port: number }).port}`, got = { puts: [] as any[], talk: [] as string[], refuse: false };
+  const url = `http://127.0.0.1:${(blocks.address() as { port: number }).port}`, got = { puts: [] as any[], talk: [] as string[], refuse: false, hold: undefined as Promise<void> | undefined };
   st = await stand({ modules: [chat(), points(), machine()] });
-  st.services.handlers["points.put"] = (f: any) => {
+  st.services.handlers["points.put"] = async (f: any) => {
     if (got.refuse) throw { word: "store_failed", message: "архив не отвечает" };
+    if (f.commit) await got.hold;
     if (f.commit) got.puts.push(f);
     return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/b/${h}`])), done: false };
   };
@@ -71,6 +72,29 @@ describe("сон компьютера", () => {
     await st!.turn(CS);
     expect(await st!.request("session.stop", { to: CS })).toMatchObject({ ok: true });
     expect(await sleep()).toMatchObject({ ok: true, result: { saved: true } });
+  });
+
+  // чьё: договор, раздел 4 — «досылает снимок, отвечает {saved: true}»: после ответа компьютер удаляют
+  it.each(["session.stop", "session.remove"])("последняя точка ещё пишется (%s): «сохранено» — только когда архив её принял", async (how) => {
+    const { got, say } = await box();
+    await say("последнее слово");
+    await st!.turn(CS);
+    await until(() => got.puts.length > 0, "первая точка записана");
+    const n = got.puts.length, order: string[] = [];
+    let release!: () => void;
+    got.hold = new Promise<void>((r) => (release = r)).then(() => void order.push("точка записана"));
+    await say("и ещё одно");
+    await st!.turn(CS);
+    const asked = st!.services.of("points.put").length;
+    expect(await st!.request(how, { to: CS })).toMatchObject({ ok: true });
+    const slept = sleep().then((r) => (order.push("сохранено"), r));
+    await until(() => st!.services.of("points.put").slice(asked).some((f: any) => f.commit), "последняя точка пишется");
+    // преждевременное «сохранено» успело бы прийти за эти обмены
+    for (let i = 0; i < 30; i++) await st!.request("message", { to: CS, text: "ау" });
+    release();
+    expect(await slept).toMatchObject({ ok: true, result: { saved: true } });
+    expect(order).toEqual(["точка записана", "сохранено"]);
+    expect(got.puts.length).toBeGreaterThan(n);
   });
 
   // чьё: договор, раздел 4 — «force прерывает ход: только предел денег»; ход продолжится со снимка на новом компьютере
