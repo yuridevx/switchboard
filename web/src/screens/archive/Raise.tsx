@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { nFiles } from "../../lib/time.ts";
-import { useFleet } from "../../store/fleet.ts";
+import { openOn, useFleet } from "../../store/fleet.ts";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
 export type Step = { word: string; state: "wait" | "run" | "done" | "failed"; why?: string };
@@ -59,7 +59,7 @@ export const useRow = (s?: ArchSession) => useFleet((f) => (s?.serial ? Object.v
 export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s: ArchSession; point?: string; onDone: (callsign: string) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
   const row = useRow(s);
-  const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
+  const online = openOn(machines);
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
   const { order: targets, near } = nearFirst(kind === "move" ? online.filter((m) => m !== s.machine) : online, s.project, Object.values(all));

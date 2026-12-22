@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
-import { machineOfCall, useFleet } from "../../store/fleet.ts";
+import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
 import { sourceOf } from "./Raise.tsx";
 
 export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed"; word?: string };
@@ -41,7 +41,7 @@ export async function fireRun(list: ArchSession[], raise: (s: ArchSession) => Pr
 export function Fire({ machine, onClose }: { machine: string; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
-  const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
+  const online = openOn(machines);
   const [target, setTarget] = useState<string | null>(online[0] ?? null);
   // записей у машины бывает больше, чем в ответе по умолчанию: спрашивается предел архива
   const arch = useCall(pointsList, { machine, limit: 200 });
