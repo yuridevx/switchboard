@@ -81,7 +81,7 @@ export function NewForm() {
   const prefs = useMyPrefs();
   const places = (prefs.values.places as Place[] | undefined) ?? [];
   // машина для скриптов сессий не держит: в выборе её нет
-  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => m.kind !== "scripts"), me), [machineRows, me]);
+  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => m.kind !== "scripts" && !m.temp), me), [machineRows, me]);
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
   const [cwd, setCwdRaw] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
@@ -95,21 +95,24 @@ export function NewForm() {
   const [fast, setFast] = useState(false);
   const [thinking, setThinking] = useState(true);
   const [style, setStyle] = useState("");
-  const [backup, setBackup] = useState(true);
+  const backup = true;
   const [pair, setPair] = useState(false);
   const [number, setNumber] = useState(false);
   const [project, setProject] = useState<string | null>(preset?.project ?? null);
   const [busy, setBusy] = useState(false);
   const setCwd = (v: string) => (setCwdRaw(v), setPieces(null));
   const { parent, leaf } = splitPath(cwd);
-  const dirs = useCall(machineDirs, machine ? { to: "@" + machine } : null);
-  const inside = useCall(machineDirs, machine && parent ? { to: "@" + machine, path: parent } : null);
-  const list = useCall(profileList, machine ? { to: "@" + machine } : null);
+  // временная машина: её ещё нет — папок и кусочков спросить не у кого, код приходит из репозитория
+  const temp = machine === "temp", [repo, setRepo] = useState("acme/site");
+  const dirs = useCall(machineDirs, machine && !temp ? { to: "@" + machine } : null);
+  const inside = useCall(machineDirs, machine && !temp && parent ? { to: "@" + machine, path: parent } : null);
+  const list = useCall(profileList, machine && !temp ? { to: "@" + machine } : null);
   const offers = useOffers();
   // у флота нет ни аккаунта Claude, ни провайдера — сессии не на чем идти
   const providers = useCall(keysList, {});
   const noModels = !!providers.data && !providers.data.keys.length;
   const people = useCall(peopleList, {});
+  useEffect(() => { if (temp) setCwdRaw("~/" + (repo.split("/")[1] ?? "")); }, [temp, repo]);
   useEffect(() => { if (!cwd && dirs.data?.recent?.[0]) setCwdRaw(dirs.data.recent[0]); }, [dirs.data, cwd]);
   const here = places.filter((p) => p.machine === machine).map((p) => p.cwd);
   const recent = [...new Set([...here, ...(dirs.data?.recent ?? [])])].slice(0, 8);
@@ -119,7 +122,7 @@ export function NewForm() {
   // кусочка соседней сессии на машине может уже не быть: в выбор идут только те, что машина отдала
   const picked = (pieces ?? piecesFor(sessions, machine, cwd)).filter((id) => !list.data || list.data.pieces.some((p) => p.id === id && p.ok));
   // что выбранный набор ставит сам — видно в полях ниже до открытия сессии
-  const view = useCall(profileView, machine && picked.length ? { to: "@" + machine, pieces: picked } : null);
+  const view = useCall(profileView, machine && !temp && picked.length ? { to: "@" + machine, pieces: picked } : null);
   const given = picked.length ? (view.data?.settings ?? {}) : {};
   const from = (key: string, none: string) => (given[key] ? `${String(given[key].value)} — из кусочков` : none);
   const finalName = name || freeName(nameOf(cwd), machine, sessions);
@@ -161,18 +164,19 @@ export function NewForm() {
         </Group>
       )}
       <Chip.Group value={machine} onChange={(v) => (setMachine(v), setCwd(""))}>
-        <Group gap={6}>{machines.map((m) => <Chip key={m.name} value={m.name} size="sm" disabled={!m.online} variant="outline"><span className="mono">{m.name}</span>{m.online ? "" : " · нет связи"}</Chip>)}</Group>
+        <Group gap={6}>{machines.map((m) => <Chip key={m.name} value={m.name} size="sm" disabled={!m.online} variant="outline"><span className="mono">{m.name}</span>{m.online ? "" : " · нет связи"}</Chip>)}<Chip value="temp" size="sm" variant="outline">временная · €0,05 в час</Chip></Group>
       </Chip.Group>
-      <Chip.Group value={cwd} onChange={(v) => setCwd(v)}>
+      {temp && <TextInput label="Репозиторий" className="mono" value={repo} onChange={(e) => setRepo(e.currentTarget.value.trim())} />}
+      {!temp && <><Chip.Group value={cwd} onChange={(v) => setCwd(v)}>
         <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline"><span className="mono">{d}</span></Chip>)}</Group>
       </Chip.Group>
       <Group gap="sm" align="end" wrap="nowrap">
         <TextInput label="Папка" className="mono" style={{ flex: 2 }} value={cwd} onChange={(e) => setCwd(e.currentTarget.value)}
           error={inside.error ? sayError(inside.error) : undefined}
           onKeyDown={(e) => { const to = e.key === "Tab" && !e.shiftKey ? tabInto(parent, leaf, inside.data?.dirs ?? []) : null; if (to) (e.preventDefault(), setCwd(to)); }} />
-      </Group>
-      {parent && !leaf && inside.data && inside.data.path === parent && !inside.data.dirs.length && <Text size="xs" className="muted">В папке {parent} подпапок нет</Text>}
-      {sub.length > 0 && (
+      </Group></>}
+      {!temp && parent && !leaf && inside.data && inside.data.path === parent && !inside.data.dirs.length && <Text size="xs" className="muted">В папке {parent} подпапок нет</Text>}
+      {!temp && sub.length > 0 && (
         <Group gap={6} aria-label="Подпапки">
           {sub.map((d) => <Button key={d} size="compact-xs" variant="default" className="mono" onClick={() => setCwd(`${parent}${/[\\/]$/.test(parent) ? "" : "/"}${d}`)}>{d}</Button>)}
         </Group>
@@ -185,7 +189,7 @@ export function NewForm() {
           </Chip.Group>
         </div>
       )}
-      <div>
+      {!temp && <div>
         <Text size="sm" fw={500} mb={4}>Кусочки</Text>
         <Chip.Group multiple value={picked} onChange={setPieces}>
           <Group gap={6}>{byUse(list.data?.pieces ?? [], sessions).map((p) => <Chip key={p.id} value={p.id} size="xs" disabled={!p.ok} variant="outline" title={p.ok ? p.about : p.why}>{p.title ?? p.id}</Chip>)}</Group>
@@ -195,7 +199,7 @@ export function NewForm() {
             {Object.entries(given).map(([k, w]) => <Badge key={k} variant="default" title={`из ${w.from}`}><span className="muted">{GIVEN[k] ?? k}</span> {String(w.value)}</Badge>)}
           </Group>
         )}
-      </div>
+      </div>}
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
         <ModelPicker field value={model ? { key: model.key, model: model.model, ...(kept ? { effort: kept } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
           face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
@@ -210,7 +214,6 @@ export function NewForm() {
         {own && <Switch label="Размышлять перед ответом" checked={thinking} onChange={(e) => setThinking(e.currentTarget.checked)} />}
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => setFast(e.currentTarget.checked)} />}
         <Switch label="С ведомым" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
-        <Switch label="Сохранять точки в архив" checked={backup} onChange={(e) => setBackup(e.currentTarget.checked)} />
         <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />
       </Group>
       {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты» или «Флот → Провайдеры».</Text>}

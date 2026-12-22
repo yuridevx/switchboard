@@ -80,6 +80,9 @@ export function createMock(o: MockOptions = {}) {
     hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
     // машина для скриптов: один Keeper, Host на ней нет — сборки Host и SDK у строки нет
     mac: { name: "mac", owner: ME, online: true, since: T - 4 * HOUR, os: "darwin", keeper: true, kind: "scripts" },
+    // прототип временных машин: одна работает, одна спит — её сессия в облаке
+    "t-7k2p": { name: "t-7k2p", owner: ME, online: true, since: T - 97 * MIN, build: 412, sdk: "0.3.321", os: "linux", keeper: true, temp: { price: 0.049, spent: 0.1, until: T + 23 * MIN } },
+    "t-m4xc": { name: "t-m4xc", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "linux", keeper: true, temp: { price: 0.049, spent: 0.83, until: T, asleep: true } },
     base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
   };
 
@@ -121,6 +124,8 @@ export function createMock(o: MockOptions = {}) {
   add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", pieces: ["base", "web"], last: T - 1 * MIN, context: 0.42 }));
   add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", pieces: ["base", "web"], last: T - 6 * MIN,
     ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", tool: "AskUserQuestion", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
+  add(row("price-import@t-7k2p", "busy", "site", { title: "Импорт: разбор прайса", doing: "Команда node tools/import.mjs", last: T - 2 * MIN }));
+  add(row("audit@t-m4xc", "idle", "site", { title: "Аудит: права доступа", last: T - 5 * HOUR, result: "Лишних прав 4: список в тикете." }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
   add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], wing: "wing@laptop", project: "research", backup: true } }));
   add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", lead: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
@@ -716,6 +721,13 @@ export function createMock(o: MockOptions = {}) {
     "project.remove": (f) => (projects.splice(projects.findIndex((p) => p.id === f.project), 1), {}),
 
     "session.open": (f) => {
+      if (f.to === "@temp") {
+        const t = `t-${Math.random().toString(36).slice(2, 6)}`;
+        machines[t] = { name: t, owner: ME, online: true, since: now(), build: 412, sdk: "0.3.321", os: "linux", keeper: true, temp: { price: 0.049, spent: 0.05, until: now() + HOUR, rising: true } };
+        delta({ machines: [machines[t]] });
+        setTimeout(() => (machines[t] = { ...machines[t]!, temp: { ...machines[t]!.temp!, rising: undefined } }, delta({ machines: [machines[t]] })), 6000);
+        f = { ...f, to: "@" + t };
+      }
       const m = mach(f);
       if (f.dry && !f.source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа

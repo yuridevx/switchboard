@@ -69,6 +69,30 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Прототип: временные машины — предел месяца и строка на машину. Спящая — не «без связи»: компьютера нет, сессия в облаке. */
+const eur = (v: number) => `€${v.toFixed(2).replace(".", ",")}`;
+function Temps({ list }: { list: MachineRow[] }) {
+  const go = useNavigate(), sessions = useFleet((f) => f.sessions);
+  return (
+    <>
+      <Group justify="space-between" align="baseline" mt="sm"><Text fw={600}>Временные машины</Text><Text size="sm"><b>€3,40</b> из €50 за месяц</Text></Group>
+      <div className="track" role="meter" aria-label="Потрачено за месяц" aria-valuenow={7} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: "var(--line)" }}><div style={{ width: "7%", height: "100%", borderRadius: 3, background: "var(--mantine-primary-color-filled)" }} /></div>
+      <div className="rows">{list.map((m) => {
+        const t = m.temp!, s = Object.values(sessions).find((x) => machineOfCall(x.callsign) === m.name), left = Math.max(1, Math.round((t.until - Date.now()) / 60_000));
+        return (
+          <div key={m.name} className="card mline">
+            <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "1 1 240px" }}><span className={`lamp ${t.asleep ? "off" : t.rising ? "starting" : "busy"}`} style={{ marginTop: 0 }} /><Text fw={600} className="trunc">{s?.title ?? s?.spec.name ?? m.name}</Text></Group>
+            <Text size="sm" style={{ whiteSpace: "nowrap" }}>{t.asleep ? "спит, сессия в облаке" : t.rising ? "поднимается" : `работает · оплачена ещё ${left} мин`}</Text>
+            <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{eur(t.spent)}</Text>
+            <Text size="sm" className="mono muted">{m.name}</Text>
+            {s && <Button size="compact-xs" variant="subtle" onClick={() => go(`/work/${s.callsign}`)}>Открыть</Button>}
+          </div>
+        );
+      })}</div>
+    </>
+  );
+}
+
 function MachineCard({ m }: { m: MachineRow }) {
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
@@ -105,7 +129,8 @@ export function Machines() {
   return (
     <Stack>
       <Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button>
-      <div className="rows">{Object.values(machines).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
+      <div className="rows">{Object.values(machines).filter((m) => !m.temp).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
+      <Temps list={Object.values(machines).filter((m) => m.temp)} />
       <Page name="add" opened={add} onClose={() => setAdd(false)} title="Добавить машину"><AddMachine onClose={() => setAdd(false)} /></Page>
     </Stack>
   );
