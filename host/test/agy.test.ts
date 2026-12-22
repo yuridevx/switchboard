@@ -1202,7 +1202,7 @@ describe("движок agy: точки хода хуками agy", () => {
   });
 
   // чьё: находка совета prod61 (Opus) — очистка закрывала разговор, который прислал бы итог фона, а счёт оставался; у Codex счёт снимается
-  it("очистка разговора при идущем фоне: работа снята со счёта сессии; поздний итог закрытого разговора в новый не попадает", async () => {
+  it("очистка разговора при идущем фоне: работа снята со счёта сессии; поздний итог закрытого разговора в новый не попадает — и после подмены Host", async () => {
     const { s, hook, agy } = await pointed({});
     await say("работай", 1);
     agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
@@ -1215,14 +1215,21 @@ describe("движок agy: точки хода хуками agy", () => {
     await s.act("clear", []);
     await until(() => agy.sid !== was && st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "разговор начат заново");
     await until(() => !s.rec.tasks, "фон снят со счёта");
-    const now = agy.sid;
-    agy.sid = was;
-    agy.result("bg", "фон готов");
-    agy.sid = now;
+    /** agy шлёт событие закрытого разговора. */
+    const late = (id: string) => { const now = agy.sid; agy.sid = was; agy.result(id, "фон готов"); agy.sid = now; };
+    late("bg");
     await say("заново", 2);
     agy.say("здесь");
     agy.end();
     await until(() => s.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "ход нового разговора кончился");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "idle", "подключение к процессу agy");
+    late("bg-2");
+    await say("ещё", 3);
+    agy.say("и здесь");
+    agy.end();
+    await until(() => again.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 3, "ход при новом Host кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toEqual([]);
   });
 

@@ -179,8 +179,9 @@ export function hookPort(dir: string): number | undefined {
 type Reread = { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
- *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
-type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string };
+ *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
+ *  closed — разговоры, которые закрыла очистка: их поздние события — не записи нового. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
+type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string; closed?: string[] };
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
@@ -279,7 +280,7 @@ export function agyEngine(a: AgyOpts): Engine {
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
       let reread: Reread | undefined;
       /** разговоры, которые закрыла очистка */
-      const closed = new Set<string>();
+      const closed = new Set<string>(kept.closed);
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -510,7 +511,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
         const gone = [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live);
         bg.clear(), running.clear();
-        emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [] }) });
+        emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
       }
 

@@ -30,5 +30,7 @@ test("настоящий vitest снят посреди файла: назван
 test("не начатые файлы названы отдельно; кончилось всё — пусто", () => {
   const line = (ev, file, more) => JSON.stringify({ ev, file, at: 1000, ...more });
   assert.equal(unfinished([line("queued", "a"), line("queued", "b"), line("start", "a")].join("\n") + "\n", 3000), "не кончились:\n  a · 2.0 с\nне начаты (1): b");
-  assert.equal(unfinished([line("queued", "a"), line("start", "a"), line("end", "a")].join("\n"), 3000), "");
+  assert.equal(unfinished([line("queued", "a"), line("start", "a"), line("end", "a"), ""].join("\n"), 3000), "");
+  // прогон снят посреди записи строки: оборванная не читается, остальное названо
+  assert.equal(unfinished(line("start", "a") + "\n" + line("end", "a").slice(0, 9), 3000), "не кончились:\n  a · 2.0 с");
 });
