@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -629,5 +630,30 @@ func TestKeeperCrashBetweenSaveAndAck(t *testing.T) {
 	k.Stop()
 	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) || s.n("host_start") != 1 {
 		t.Fatalf("Host перезапущен: был pid %d, стал %d, запусков %d", h.Pid, now.Pid, s.n("host_start"))
+	}
+}
+
+// Окружение программы: сессии переменные машины (SB_*) не достаются, остальное — как у держателя; части машины — достаются: ими она живёт.
+// чьё: факт — дев-флот, 22 дек. 2026: программа флота, запущенная сессией для пробы, взяла папку живой машины и записала туда свой файл.
+func TestSessionEnvHasNoMachineVars(t *testing.T) {
+	for owner, want := range map[string]bool{"host": false, "keeper": true} {
+		home := t.TempDir()
+		t.Cleanup(func() { killHolders(home) })
+		file := filepath.Join(home, "env.txt")
+		_, exited, said := holdWith(t, home, []string{"--id", sessID, "--owner", owner}, "KEEPER_TEST_APP=env", "KEEPER_TEST_ENV="+file, "KEEPER_TEST_OWNER_WAIT=1ms", "SB_DATA="+home)
+		<-exited
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("%s: программа окружения не записала: %v; держатель: %s", owner, err, said())
+		}
+		names := strings.Split(string(b), "\n")
+		for _, name := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_DATA"} {
+			if slices.Contains(names, name) != want {
+				t.Errorf("%s: переменная %s у программы — %v, должно быть %v", owner, name, !want, want)
+			}
+		}
+		if !slices.Contains(names, "KEEPER_TEST_ENV") {
+			t.Errorf("%s: своё окружение до программы не дошло", owner)
+		}
 	}
 }

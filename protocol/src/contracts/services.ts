@@ -35,7 +35,7 @@ export function behind(state: KeeperState | null, row: Pick<MachineRow, "online"
   const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
   const title = (name: string) => (name === "host" ? "Host" : "часть " + name);
   const keeper = part("keeper");
-  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
+  // Keeper прежнего вида частей не называет, и план по частям ему не прочесть: сборку на такую машину ставят руками
   if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
