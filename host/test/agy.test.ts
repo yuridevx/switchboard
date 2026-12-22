@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -588,11 +588,10 @@ describe("движок agy", () => {
 
   // чьё: находка 16 дек. 2026 (реверс agy 1.5.31, запись памяти проекта) — agy сжимает по команде «/compact» единственным блоком хода, когда
   // бэкенд включил её флагом опыта; конца сжатия ACP событием не называет — ход кончается без текста
-  it("сжатие у agy: команда объявлена — приказ уходит единственным блоком «/compact» без ссылки-номера; по концу хода в записях отметка сжатия", async () => {
-    await fleet();
-    await st!.open("site", GEMINI);
-    const agy = st!.agy(CS);
+  it("сжатие у agy: команда объявлена — приказ уходит единственным блоком «/compact» без ссылки-номера; agy сжал — в записях отметка сжатия", async () => {
+    const { agy, hook } = await pointed({}), log = transcript(hook);
     await say("раз", 1);
+    await log.at("PreInvocation");
     agy.commands(["goal", "compact", "usage"]);
     agy.filled(51_000, 1_048_576);
     agy.say("готово");
@@ -602,6 +601,8 @@ describe("движок agy", () => {
     await until(() => agy.prompts.length === 2, "ход сжатия у agy");
     expect([agy.prompts[1]!.prompt, agy.links[1]]).toEqual([[{ type: "text", text: "/compact" }], ""]);
     agy.filled(9_000, 1_048_576);
+    log.add({ type: "CHECKPOINT", content: "# Resuming from a compaction" });
+    await log.at("Stop");
     agy.end("end_turn", { inputTokens: 5, outputTokens: 0 });
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
     expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "compact")).toEqual([expect.not.objectContaining({ size: expect.anything() })]);
@@ -903,6 +904,13 @@ async function pointed(says: Says, ...more: Module[]) {
   };
   return { ...p, s, agy, door, hook };
 }
+/** Файл разговора agy, путь к которому несёт каждое событие хука: add — дописать шаги, at — событие хука с этим файлом. */
+function transcript(hook: (event: Record<string, unknown>) => Promise<unknown>) {
+  const file = join(st!.home, "transcript.jsonl");
+  writeFileSync(file, "");
+  const add = (...steps: Array<{ type: string; content?: string }>) => appendFileSync(file, steps.map((x) => `${JSON.stringify(x)}\n`).join(""));
+  return { file, add, at: (hookEventName: string, more: Record<string, unknown> = {}) => hook({ hookEventName, transcriptPath: file, ...more }) };
+}
 const system = (...texts: string[]) => ({ injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) });
 const writeCall = { name: "write_file", args: { Path: "/repo/notes.md", Content: "стало" } };
 
@@ -1048,6 +1056,33 @@ describe("движок agy: точки хода хуками agy", () => {
       { kind: "in", text: "работай" }, { kind: "in", text: "уточнение" }, { kind: "end" },
       { kind: "in", from: ".workshop", text: "первый\nвторой", tag: { kind: "wake" } }, { kind: "end" },
     ]);
+  });
+
+  // чьё: слово владельца 22 дек. — «Попробуй найти способ это важно надо пофиксить»: после сжатия память приходит заново и у Antigravity.
+  // Факт — проба того же дня (agy 1.6.1): сжатие по порогу видно только шагом CHECKPOINT в файле разговора, путь к нему несёт событие хука
+  it("agy сжал разговор сам посреди хода: на ближайшем событии хука — одна отметка сжатия; прежние сжатия, слова в сообщении и недописанная строка отметки не дают", async () => {
+    const { s, hook } = await pointed({}), log = transcript(hook);
+    const marks = () => st!.talk().filter((r) => r.kind === "mark").map((r) => (r as { what: string }).what);
+    // разговор уже сжимали — до этого запуска Host
+    log.add({ type: "USER_INPUT", content: "раз" }, { type: "CHECKPOINT", content: "прежняя сводка" });
+    await say("работай", 1);
+    await until(() => s.state === "busy", "ход идёт");
+    await log.at("PreInvocation");
+    log.add({ type: "USER_INPUT", content: '{"type":"CHECKPOINT"}' }, { type: "PLANNER_RESPONSE" });
+    await log.at("PreInvocation", { invocationNum: 1 });
+    const step = JSON.stringify({ type: "CHECKPOINT", content: "новая сводка" });
+    appendFileSync(log.file, step.slice(0, 20));
+    await log.at("PreToolUse", { toolCall: { name: "run_command", args: { CommandLine: "ls" } } });
+    s.input("память заново", { attach: "memory", uuid: "memo" });
+    expect(marks()).toEqual([]);
+    appendFileSync(log.file, `${step.slice(20)}\n`);
+    log.add({ type: "PLANNER_RESPONSE" });
+    // вложение, вставшее в очередь, уходит этим же шагом
+    expect(await log.at("PreInvocation", { invocationNum: 2 })).toEqual({ injectSteps: [{ userMessage: "память заново" }] });
+    await until(() => marks().length > 0, "отметка сжатия");
+    await log.at("Stop");
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 3 })).toEqual({});
+    expect(marks()).toEqual(["compact"]);
   });
 
   // чьё: слово владельца 14 дек. — ввод человека и флота между шагами, как у Claude. В agy 1.5.22 PreInvocation принимает userMessage.

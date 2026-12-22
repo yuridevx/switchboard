@@ -1,6 +1,6 @@
 // «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии, с точками архива на их местах в ленте
 // и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
-import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type PointGit, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -32,6 +32,12 @@ export function branches(points: Array<{ point: string; base?: string }>): Recor
     out[p.point] = { depth: (out[p.base]?.depth ?? 0) + 1, from: p.base };
   });
   return out;
+}
+
+/** Git точки словами: ветка и короткий номер коммита. */
+function gitWord(git: string): string {
+  const { branch, commit } = JSON.parse(git) as PointGit;
+  return `${branch && branch !== "HEAD" ? `${branch} ` : ""}${commit.slice(0, 7)}`;
 }
 
 /** Запрос и фильтр архива живут, пока открыта страница: уход в другой раздел их не стирает. */
@@ -231,7 +237,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         </div>
         {isOpen && (
           <div style={{ padding: "2px 8px 10px 32px", fontSize: 12.5 }}>
-            <div className="muted">{p.bytes ? bytesWord(p.bytes) : ""}{p.git ? ` · git ${String(p.git).slice(0, 7)}` : ""}{p.until ? ` · хранится до ${day(p.until)}` : p.point === last ? " · последняя, хранится без срока" : ""}</div>
+            <div className="muted">{[p.bytes && bytesWord(p.bytes), p.git && gitWord(p.git), p.until ? `хранится до ${day(p.until)}` : p.point === last && "последняя, хранится без срока"].filter(Boolean).join(" · ")}</div>
             <Group gap={4} mt={6}>
               {row && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "rollback", point: p.point })}>Откатить сюда…</Button>}
               {!row && !live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "raise", point: p.point })}>Поднять отсюда…</Button>}

@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -166,7 +166,7 @@ export class Failed extends AssertionError {
 }
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
-export const REFUSED = "модель отказала", PROVIDER = "провайдер", ENVIRONMENT = "окружение", ASSERTED = "утверждение";
+export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };

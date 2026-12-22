@@ -15,9 +15,8 @@ import { relay } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { worked } from "../factory/contract.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
-import { event, raise } from "../work/contract.ts";
+import { event, raise, worked } from "../work/contract.ts";
 
 const NAME = "memory";
 /** Адрес автора у событий памяти и у запросов машине. */
@@ -128,7 +127,7 @@ export const memory: Module = {
       if (!first) return { sites };
       // машины получают ветку, экран перечитывает реестр
       await changed(ctx, NAME, changedWhat("memory", i.repo));
-      // «запись положена» и «сайт тронут» — события работы автора: правила-проверки проекта дают их своим проверяющим
+      // «запись положена» и «сайт тронут» — события работы автора: система проекта даёт их его проверяющим
       for (const r of i.records)
         await worked(env, w, fleet, { project, when: "doc", author: i.by, key: r.name, kind: r.kind, asks: i.asked.some((m) => m.path === r.path), text: `Запись памяти ${r.name}: файл ${r.path} репозитория ${i.repo}, коммит ${short(i.commit)}.`, trace });
       for (const s of sites) if (s.url) await worked(env, w, fleet, { project, when: "site", author: i.by, key: s.name, text: `Сайт ${s.name}: ${s.url} (коммит ${short(i.commit)})`, trace });

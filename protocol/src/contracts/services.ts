@@ -105,6 +105,8 @@ export const ArchSession = z.object({
   owner: z.string().optional(),
 });
 export type ArchSession = z.infer<typeof ArchSession>;
+/** Сводка git папки в точке — в поле git точки строкой JSON. snap — коммит пакета: правки поверх commit или неотправленный commit; папка не на ветке — branch «HEAD». */
+export type PointGit = { state: "clean" | "dirty"; files: number; unpushed: number; url?: string; branch?: string; commit: string; snap?: string };
 export const ArchPoint = z.object({
   point: z.string(), at: z.number(), label: z.string().optional(), bytes: z.number().optional(), git: z.string().optional(),
   /** до какого времени точка хранится; нет — без срока (последняя точка сессии) */
@@ -648,7 +650,7 @@ export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}):
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. over — окно названо выбранным в ответе, которым провайдер
  *  не отказал по лимиту: аккаунт отвечает сверх окна (ChatGPT на кредитах сверх подписки). Такое окно — измерение для человека: аккаунт оно не закрывает
  *  и канал не закрывает, а в счёте лестницы остаток такого окна — 0; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED).
- *  zero — час последнего ответа, назвавшего окно нетронутым (used 0), мс: его помнит служба ключей. Провайдер обнуляет неделю и посреди цикла,
+ *  zero — час, когда окно стало нетронутым (первый ответ с used 0), мс: его помнит служба ключей. Провайдер обнуляет неделю и посреди цикла,
  *  час сброса при этом прежний. */
 export type LimitWindow = { used: number; resets: number; at: number; over?: true; zero?: number };
 /** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
@@ -686,6 +688,9 @@ export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] =
 /** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей, лестницы и записи машины. */
 export const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
 
+/** Аккаунт выключен человеком: выключены все его каналы — его токеном к провайдеру не ходит никто. */
+export const accountOff = (a: Pick<AccountSeen, "kind" | "channels">): boolean => kindChannels(a).every((ch) => channelUse(a, ch).mode === "off");
+
 /** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
  *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
 export function channelDue(a: AccountSeen, channel: Channel, now: number): number {
@@ -697,7 +702,7 @@ export function channelDue(a: AccountSeen, channel: Channel, now: number): numbe
 const keptCap = (a: AccountSeen, channel: Channel) =>
   a.keep && !WINDOWS[channel].cap ? kindChannels(a).map((ch) => WINDOWS[ch]).find((x) => x.cap && x.week === WINDOWS[channel].week)?.cap : undefined;
 
-/** Длина ровной траты запаса — от начала недели до срока канала. Начало — час, когда неделя последний раз была нетронутой: после сброса посреди
+/** Длина ровной траты запаса — от начала недели до срока канала. Начало — час, когда неделя стала нетронутой: после сброса посреди
  *  цикла (22 дек.: 93 % → 0 за 48 ч до срока) целому окну Fable нужен весь его потолок, а не доля прошедшей недели. Флот этого часа не видел — срок минус неделя. */
 function keptSpan(a: AccountSeen, channel: Channel, now: number): number {
   const zero = liveWindow(a, WINDOWS[channel].week, now)?.zero ?? 0;

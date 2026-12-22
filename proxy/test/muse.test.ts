@@ -452,6 +452,19 @@ describe("quotaHeaders: квота 429 → заголовки лимита Anthr
   });
 });
 
+describe("число размышления в счёте ответа", () => {
+  const round = (reasoning?: number) => ({ type: "response.completed", response: { status: "completed", output: [], usage: { input_tokens: 10, output_tokens: 20, ...(reasoning === undefined ? {} : { output_tokens_details: { reasoning_tokens: reasoning } }) } } });
+  // чьё: закреплено 22 дек. — число размышления — часть выхода; провайдер назвал ноль — ноль, не назвал — числа нет
+  it.each([
+    ["два раунда по 25 и 0 — сумма 25", [25, 0], { thinking_tokens: 25 }],
+    ["назван ноль — ноль", [0], { thinking_tokens: 0 }],
+    ["не названо — поля нет", [undefined], undefined],
+  ])("%s", (_, rounds, want) => {
+    const out = run(translator(), [created, msgAdded(), textDelta("готово"), ...rounds.map(round)]);
+    expect((out.findLast((e) => e.type === "message_delta") as Json).usage.output_tokens_details).toEqual(want);
+  });
+});
+
 describe("поиск через прокси: раунды", () => {
   const SEARCH = { stream: false, tools: [{ type: "web_search_20250305", name: "web_search" }] };
   const searchRound = (n: number) => [created, callAdded(`call_${n}`, "web_search"), argsDelta(`{"query":"q${n}"}`), callDone(`call_${n}`, "web_search", `{"query":"q${n}"}`), completed([callItem(`call_${n}`, "web_search", `{"query":"q${n}"}`)])];

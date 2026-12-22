@@ -19,7 +19,7 @@ export const CODEX_BIN = "stand-codex";
 type Turn = { id: string; status: string; items: Array<Record<string, unknown>> };
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
 /** Счёт токенов вызова модели, как его называет thread/tokenUsage/updated (last). */
-export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
+export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInputTokens?: number; reasoningOutputTokens?: number };
 
 export class FakeCodex extends FakeHeld {
   /** запросы клиента по порядку: метод и параметры */
@@ -230,10 +230,11 @@ export class FakeCodex extends FakeHeld {
     this.edit(this.sid, (t) => t.at(-1)?.items.push({ type: "agentMessage", id, text }));
   }
 
-  /** Рассуждение: кусок сводки и конец элемента. */
+  /** Рассуждение: кусок сводки и конец элемента. Сводка — только если ход её попросил: иначе элемент пуст, как у настоящего Codex. */
   think(text: string): void {
-    const id = `rs_${++this.items}`;
+    const id = `rs_${++this.items}`, asked = this.of("turn/start").at(-1)?.summary ?? "none";
     this.item("item/started", { type: "reasoning", id, summary: [], content: [] });
+    if (asked === "none") return this.item("item/completed", { type: "reasoning", id, summary: [], content: [] });
     this.note("item/reasoning/summaryTextDelta", { threadId: this.sid, turnId: this.turn, itemId: id, delta: text, summaryIndex: 0 });
     this.item("item/completed", { type: "reasoning", id, summary: [text], content: [] });
   }
@@ -272,7 +273,7 @@ export class FakeCodex extends FakeHeld {
 
   /** Счёт токенов последнего вызова модели. */
   usage(u: CodexUsage): void {
-    const last = { totalTokens: u.inputTokens + u.outputTokens, inputTokens: u.inputTokens, cachedInputTokens: u.cachedInputTokens ?? 0, cacheWriteInputTokens: 0, outputTokens: u.outputTokens, reasoningOutputTokens: 0 };
+    const last = { totalTokens: u.inputTokens + u.outputTokens, inputTokens: u.inputTokens, cachedInputTokens: u.cachedInputTokens ?? 0, cacheWriteInputTokens: 0, outputTokens: u.outputTokens, reasoningOutputTokens: u.reasoningOutputTokens ?? 0 };
     this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: this.turn, tokenUsage: { total: last, last, modelContextWindow: 258_400 } });
   }
 
