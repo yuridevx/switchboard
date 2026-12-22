@@ -101,8 +101,14 @@ export interface SessionApi {
 }
 
 /** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом
- *  или возвратом к точке. Посреди процесса о том же говорят отметки разговора compact и clear. */
+ *  или возвратом к точке. */
 export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || !gave.includes(s.info.sessionId);
+/** То же посреди процесса — отметкой разговора: сжатие или очистка. */
+export const wiped = (r: TalkRecord): r is Extract<TalkRecord, { kind: "mark" }> => r.kind === "mark" && (r.what === "compact" || r.what === "clear");
+
+/** Документ сессии без того, что дано ей самой: родителя, отметки «с человеком» и срока непрерывного режима. Берёт его копия; та же сессия на
+ *  другой машине оставляет себе всё. */
+export const shared = <T extends Partial<Spec>>({ parent: _parent, human: _human, persist: _persist, ...same }: T) => same;
 
 export type Ctx = {
   /** отправитель: устройство человека, сессия или машина */
@@ -154,8 +160,8 @@ export interface Module {
     /** живой кусок ленты: то, что видно, только пока идёт */
     live?(s: SessionApi, l: Live): void;
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
-    /** сессии больше нет */
-    removed?(callsign: string): void;
+    /** сессии больше нет; serial — её постоянный номер */
+    removed?(callsign: string, serial: string): void;
     /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
     changed?(c: Changed): void;
     /** связь с флотом принята: объект машины ответил на приветствие — на старте и после каждого обрыва. Кадры «изменилось» за время обрыва

@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { machineOf, type PointGit, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
 import { waitOr } from "../../core/clock.ts";
-import type { Ctx, HostApi, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Module, type OpenAsk, type SessionApi, shared } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
 import { bring, BUNDLE, folderOf, snapshot } from "./git.ts";
@@ -279,10 +279,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     }
     // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
     // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
-    // Отметка «с человеком» и непрерывный режим идут только с переносом — это та же сессия; копии человек ещё не писал и срока ей не давал
-    const { parent: _parent, human, persist, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
+    const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
-    const spec: Spec = { ...kept, ...(same && human ? { human } : {}), ...(same && persist !== undefined ? { persist } : {}), ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()), backup: true };
+    const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()), backup: true };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть.
     // перенос, который прежняя машина отпустила, продолжает её разговор флота с его места; иначе у сессии свой разговор — «из разговора T до записи N»

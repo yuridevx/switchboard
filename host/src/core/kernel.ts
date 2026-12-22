@@ -990,7 +990,7 @@ export class Kernel {
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    for (const m of this.mods) this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign));
+    for (const m of this.mods) this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
