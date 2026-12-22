@@ -3,7 +3,7 @@ import { type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, is
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { upload } from "./files.ts";
-import { machineOf, useFleet } from "./fleet.ts";
+import { machineOf, onlineAt, useFleet } from "./fleet.ts";
 
 /* ===== Свёртка ===== */
 
@@ -163,7 +163,7 @@ export function useTalk(callsign: string): Talk {
   const [past, setPast] = useState<Past[]>([]);
   const [up, setUp] = useState<Up>();
   const [meta, setMeta] = useState<{ loading: boolean; error?: string }>({ loading: true });
-  const online = useFleet().machines[machineOf(callsign)]?.online !== false;
+  const online = onlineAt(useFleet(), callsign);
   const busy = useFleet().sessions[callsign]?.state === "busy";
   const ready = useRef<Promise<unknown>>(Promise.resolve());
 
