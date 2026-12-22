@@ -32,7 +32,7 @@ const ROOT: DocsFixed = { doc: "charter", part: "not-author", title: "Не ав�
 const UI: DocsFixed = { doc: "d-ui", part: "buttons", title: "Кнопки", place: "ui", tag: "ui", at: 5, text: "Кнопка — одно действие" };
 const SKILL: DocsSkill = { doc: "deploy", about: "Как выкладывать", rev: 1, by: "~yuri@example.com", text: "# Выкладка\nНа флот выкладывает только CI." };
 const HEAD: DocsLine = { text: "# Сайт" };
-const CHARTER: DocsLine = { text: "- charter — Устав фабрики", doc: "charter", rev: 1, by: "~yuri@example.com" };
+const CHARTER: DocsLine = { text: "- charter — Устав проекта", doc: "charter", rev: 1, by: "~yuri@example.com" };
 const UI_LINE: DocsLine = { text: "- d-ui — Кнопки пульта", doc: "d-ui", rev: 3, by: "design@laptop" };
 const EMPTY: Want = { prompt: [], skills: [], index: [], unknown: [] };
 
@@ -127,7 +127,7 @@ describe("старт процесса: системный промпт, скил
 
   // эталон 19 — чьё: слово пользователя 1 дек. (скилы документов и кусочки профиля — оба плагинами одной сессии)
   it("эталон 19 · кусочки рядом: плагины другого модуля и плагин документов — в опциях запуска оба, конфликта хозяев нет", async () => {
-    const PIECE = { type: "local", path: "/pieces/home-plab/factory" };
+    const PIECE = { type: "local", path: "/pieces/home-plab/base" };
     const pieces: Module = { name: "pieces-stub", compose: () => ({ plugins: [PIECE] }) };
     const s = await fleet(byTags, { modules: [pieces] });
     const { q } = await s.open("coder", { project: "site" });
@@ -260,7 +260,7 @@ describe("сверка на ходу", () => {
     await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
     // процесс пережил подмену: вклад службу не спрашивает — один вопрос несёт первый ход
     expect(t.services.of("doc.session")).toHaveLength(0);
-    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики"]);
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав проекта"]);
     expect(t.services.of("doc.session")).toHaveLength(1);
     expect((await t.proc(ME).point("PostToolBatch", {})).texts).toEqual([]);
     expect(t.services.of("doc.session")).toHaveLength(1);
@@ -282,7 +282,7 @@ describe("сверка на ходу", () => {
     const t = await fleet(answer, { home, holders });
     await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
     expect(holders.ops.at(-1)).toMatchObject({ op: "attach" });
-    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики", "Документы проекта изменились:\n- Теперь действует (тег «ui», документ d-ui): Кнопки\n  Кнопка — одно действие"]);
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав проекта", "Документы проекта изменились:\n- Теперь действует (тег «ui», документ d-ui): Кнопки\n  Кнопка — одно действие"]);
     expect(t.services.of("doc.session")).toHaveLength(1);
     expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(t.services.of("doc.session")).toHaveLength(1);
@@ -342,7 +342,7 @@ describe("сверка на ходу", () => {
     const { q, proc } = await opening;
     const seen = reloads(q);
     silent = false;
-    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики", "Документы проекта изменились:\n- Теперь действует (документ charter): Не автор\n  Срез проверяет не та сессия, что его писала"]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав проекта", "Документы проекта изменились:\n- Теперь действует (документ charter): Не автор\n  Срез проверяет не та сессия, что его писала"]);
     expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
     await until(() => seen.length === 1, "плагины перечитаны");
     expect(lines().filter((l) => l.why === "start")).toMatchObject([{ level: "info", callsign: ME, fixed: 1, skills: 1 }]);
@@ -361,7 +361,7 @@ describe("сверка на ходу", () => {
     expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(s.services.of("doc.session")).toHaveLength(1);
     s.link.deliver({ type: "hello.ok" });
-    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["Документы проекта изменились:\n- Изменён: charter — Устав фабрики"]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["Документы проекта изменились:\n- Изменён: charter — Устав проекта"]);
     expect(s.services.of("doc.session")).toHaveLength(2);
   });
 });

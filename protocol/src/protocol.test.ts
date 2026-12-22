@@ -387,11 +387,9 @@ describe("инструменты: одна таблица для страниц�
     expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
-  // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
-  // идут тикетом по правилу входа — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
-  // побудка работника роли (wake) — от службы «Мастерская»: дизайн «Мастерская вместо фабрики», слово владельца 10 дек.
-  it("вид входящего: семь видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
-    expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "ticket", "wake"]);
+  // побудка работника роли (wake) — от службы «Мастерская»: дизайн мастерской, слово владельца 10 дек.
+  it("вид входящего: шесть видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
+    expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "wake"]);
     expect(notice.tool).toBeUndefined();
     expect(notice.machineOnly).toBe(true);
     expect(notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success).toBe(false);

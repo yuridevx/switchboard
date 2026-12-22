@@ -57,17 +57,16 @@ describe("сервер MCP", () => {
     expect(Object.keys(open.inputSchema.properties.source.properties).sort()).toEqual(["files", "move", "point", "session", "talk", "upto"]);
   });
 
-  // чьё: слово владельца 10 дек. («все контролируется мсп»): какая система ведёт проект, сессия меняет инструментом
-  it("переключатель проекта — инструмент project_set: запрос уходит объекту флота как есть; не админу — отказ", async () => {
+  // чьё: слово владельца 10 дек. («все контролируется мсп»)
+  it("запись проекта меняет инструмент project_set: запрос уходит объекту флота как есть; не админу — отказ", async () => {
     const s = stand();
-    const tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; inputSchema: { properties: Record<string, { enum?: string[] }>; required: string[] } }[];
+    const tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; inputSchema: { required: string[] } }[];
     const tool = tools.find((x) => x.name === "project_set")!;
-    expect(tool.inputSchema.properties.system!.enum).toEqual(["factory", "workshop"]);
     expect(tool.inputSchema.required).toEqual(["project"]);
-    const got = await rpc(s, "tools/call", { name: "project_set", arguments: { project: "site", system: "workshop" } }, "kyura1");
+    const got = await rpc(s, "tools/call", { name: "project_set", arguments: { project: "site", repo: "team/site" } }, "kyura1");
     expect(got.body.result.isError).toBe(false);
-    expect(s.seen.fleetCalls.map((c) => [c.who?.person, c.frame.type, c.frame.project, c.frame.system])).toEqual([["~yuri@example.com", "project.set", "site", "workshop"]]);
-    const refused = await rpc(s, "tools/call", { name: "project_set", arguments: { project: "site", system: "factory" } }, "kanya1");
+    expect(s.seen.fleetCalls.map((c) => [c.who?.person, c.frame.type, c.frame.project, c.frame.repo])).toEqual([["~yuri@example.com", "project.set", "site", "team/site"]]);
+    const refused = await rpc(s, "tools/call", { name: "project_set", arguments: { project: "site", name: "Чужое" } }, "kanya1");
     expect(refused.body.result.isError).toBe(true);
     expect(s.seen.fleetCalls).toHaveLength(1);
   });

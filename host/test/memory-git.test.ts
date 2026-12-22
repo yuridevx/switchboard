@@ -85,7 +85,7 @@ beforeEach(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-/** Определение проекта, каким его отдаёт служба фабрики: оно есть только у проекта «site»; папку проекта называет запись проекта. */
+/** Определение проекта, каким его отдают службы: оно есть только у проекта «site»; папку проекта называет запись проекта. */
 
 async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
   st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false, ...o });
@@ -95,7 +95,7 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
     { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" },
   ] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [] }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [] }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
@@ -332,7 +332,7 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
   });
 
-  // чьё: факт 18 дек. 2026 — factory-1, 34 копии: коммит в ветку раздавался копиям 11 с, открытие сессии стояло в той же очереди
+  // чьё: факт 18 дек. 2026 — 34 копии: коммит в ветку раздавался копиям 11 с, открытие сессии стояло в той же очереди
   // клона за раздачей и трижды подряд не уложилось в предел вклада в запуск («compose не вернулся за 12 с»)
   it("раздача правок ветки живым сессиям уступает открытию сессии: память новой сессии собрана раньше, чем раздача дошла до последней копии", async () => {
     await fleet();
@@ -419,7 +419,7 @@ describe("после сжатия и когда ветка ушла вперёд
 });
 
 describe("ключ, проект и копия", () => {
-  it("проект с папкой в записи проекта и без фабрики: сессия с ключом memory получает память целиком", async () => {
+  it("проект с папкой в записи проекта и без определения: сессия с ключом memory получает память целиком", async () => {
     await fleet();
     await open({ ...CLAUDE, project: "free" });
     const content = await said("привет");

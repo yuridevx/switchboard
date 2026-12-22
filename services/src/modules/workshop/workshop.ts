@@ -1125,7 +1125,7 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
     const sessions = await sessionsOf(w, fleet);
     for (const [role] of roles) await rouse(env, w, fleet, e.project, def, role, { source: e.when, events: [`— ${e.text} Автор: ${e.author}.`], sessions, trace: e.trace });
   } catch (x) {
-    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, by: e.author, ...errFields(x) });
+    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });
   }
 }
 

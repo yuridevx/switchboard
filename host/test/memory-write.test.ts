@@ -178,7 +178,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(laptop.proc(a.cs).inputs.filter((i) => JSON.stringify(i.message.content).includes("Память проекта изменилась"))).toHaveLength(0);
   });
 
-  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке, фабрику не спрашивали", async () => {
+  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке", async () => {
     const st = await machine();
     const a = await open(st, "a", { ...CLAUDE, project: "free" });
     await a.turn("запиши стенд");
