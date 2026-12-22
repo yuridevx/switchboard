@@ -269,6 +269,21 @@ describe("перевод разговора между харнесами", () =
     expect(marksOf(s.rec.talk)).toMatchObject([{ way: "history", harness: "agy", carried: { of: 3 } }]);
   });
 
+  // чьё: проба на дев-флоте 22 дек. — вид в 1,2 МБ у agy пропадал целиком, а отметка говорила «перенесено 12 из 12»
+  it("разговор больше, чем agy донесёт модели за раз: вид — начало, номера пропущенного и конец; отметка называет, сколько дошло", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn(`Слово: ГРАНАТ ${"я".repeat(140_000)}`, "Запомнила");
+    await told(`Слово два: БЕРЁЗА ${"ю".repeat(140_000)}`);
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: `Записала ${"э".repeat(140_000)}` }])]);
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => marksOf(s.rec.talk).length === 1 && s.state === "idle", "смена");
+    const { carried } = marksOf(s.rec.talk)[0] as { carried: { records: number; of: number } };
+    expect(carried.records).toBeLessThan(carried.of);
+  });
+
   // чьё: факт — прод 7–19 дек.: семь переводов с Antigravity отказаны зря, например «7791 К»; дев-флот 22 дек. — занято 34 399, сумма хода 573 007.
   // Закреплено: «расход и цена считаются по-прежнему»
   it("счёт хода у agy — сумма его вызовов: расход в записи прежний, а размер разговора — занятость окна, и перевод идёт", async () => {

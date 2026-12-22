@@ -135,6 +135,11 @@ const SERVERS_MS = 5_000;
  *  Предел — на шаг, а не на ход (проба 22 дек. 2026, agy 1.6.1): блоки prompt он склеивает в один шаг и оставляет первые 192 000 байт, каждое
  *  сообщение человека, добавленное хуком, — свой шаг с тем же пределом, а сообщение системы — около 49 000. Берём с запасом на обёртку шага. */
 const STEP_BYTES = 190_000, SYSTEM_BYTES = 48_000;
+/** Предел ответа хука у agy — 1 МиБ JSON: ответ длиннее он выбрасывает целиком и молча (проба 22 дек. 2026, agy 1.6.1: 1 041 840 байт дошли,
+ *  1 079 280 — нет, и модель не видела ни строки). Длинные вложения идут этим ответом все разом: берём с запасом. */
+const HOOK_BYTES = 1_000_000;
+/** Знаков прошлого разговора: русский текст — по два байта на знак, кавычки и переводы строк JSON удлиняет, а рядом едет память проекта. */
+const VIEW_CHARS = 300_000;
 /** Текст кусками не длиннее предела шага: рвётся по концу строки, а строка длиннее предела — по знаку. */
 function pieces(text: string, max: number): string[] {
   const out: string[] = [];
@@ -225,6 +230,7 @@ export function agyEngine(a: AgyOpts): Engine {
     harness: AGY,
     version: ANTIGRAVITY.version,
     steps: false,
+    room: VIEW_CHARS,
     secrets: [AGY_ENTRY, AGY_HOOK],
     able: ABLE,
 
@@ -699,7 +705,10 @@ export function agyEngine(a: AgyOpts): Engine {
             const taken = attached.length;
             // запрос оборван до отправки ответа — вложения остаются ждать
             sent(() => void attached.splice(0, taken));
-            return { injectSteps: [...attached, ASKED].map((userMessage) => ({ userMessage })) };
+            let bytes = Buffer.byteLength(JSON.stringify(ASKED));
+            const fit = attached.filter((text) => (bytes += Buffer.byteLength(JSON.stringify(text)) + 20) <= HOOK_BYTES);
+            if (fit.length < taken) conn.emit({ lines: [{ level: "warn", msg: "agy.input_cut", why: `вложения — ${bytes} байт, больше ${HOOK_BYTES}, которые agy берёт за раз: кусков без места — ${taken - fit.length}, модель их не увидит` }] });
+            return { injectSteps: [...fit, ASKED].map((userMessage) => ({ userMessage })) };
           }
           if (name === "PreToolUse") {
             const c = call();
