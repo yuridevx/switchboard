@@ -438,6 +438,23 @@ describe("непрерывный режим", () => {
     await quiet(agy, 24 * HOUR);
   });
 
+  // чьё: приёмка code-trim, 22 дек. — письмо машины (памяти, инструментов) ответа человеку не заменяет
+  it("обычная сессия Antigravity, посреди хода пришло сообщение от машины: конец этого хода зовёт человека сразу, с его ответом", async () => {
+    const agy = HARNESS.Antigravity!;
+    await fleet();
+    await st!.open("site", agy.spec, PULT);
+    await until(() => s().state === "idle", "сессия готова");
+    await say(agy, "сколько дублей?");
+    expect((await st!.request("message", { to: CS, text: "память изменилась" }, "@laptop")).ok).toBe(true);
+    await agy.settle();
+    expect(agy.inputs()).toHaveLength(1);
+    st!.agy(CS).say("дублей семь");
+    st!.agy(CS).end();
+    await taken(agy, 2);
+    expect(row().unread).toEqual(["~yuri@example.com"]);
+    expect(st!.services.of("reach.send")).toMatchObject([{ text: "дублей семь" }]);
+  });
+
   // чьё: дизайн «Непрерываемый флот» — подмена Host процесс не трогает
   it("9 · подмена Host посреди отдыха: ввод в тот же час; час прошёл, пока Host не было, — сразу", async () => {
     await going();
