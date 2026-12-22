@@ -1,5 +1,5 @@
-// Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
+// Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
+import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { randomUUID } from "node:crypto";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
@@ -15,8 +15,6 @@ const RELOAD_MS = 30_000;
 const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
 const humanText = (text?: string) => (text && !text.startsWith("<") ? text : undefined);
-/** Имя ведомого пары. */
-const wingName = (lead: string) => `${sessionName(lead)}-wing`;
 
 const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 const midTurn = (s: Session) => s.state === "starting" || s.state === "busy" || s.state === "waiting";
@@ -39,9 +37,6 @@ export function coreModule(k: Kernel): CoreModule {
   const self: CoreModule = { name: "host", after: (s, op) => after(s, op) };
   const session = (callsign: string) => k.sessions.get(callsign)!;
   const ledger = (what: string, callsign: string, text: string) => void k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` }));
-  /** Запрос паре: ведомый на этой или на другой машине — одна дорога. */
-  const toWing = (def: typeof sessionStop, wing: string | undefined, ctx: Ctx) =>
-    wing ? k.call(def, { to: wing }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => ctx.log.warn("wing", { to: wing, type: def.name, why: (e as Error).message })) : undefined;
   const text = (v: unknown) => {
     if (typeof v !== "string" || !v) throw new Refusal("bad_spec", "значение — непустая строка");
   };
@@ -68,33 +63,9 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
-  /** Документ, который берут копия и ведомый: без имени, пары, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
+  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
    *  новой сессии человек ещё не писал. */
-  const copied = ({ name: _name, wing: _wing, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
-
-  /** Открыть ведомого: та же папка и набор, что у ведущего; задачи ему даёт ведущий. */
-  async function openWing(lead: Session, ctx: Ctx): Promise<string> {
-    if (lead.rec.spec.wing) throw new Refusal("has_wing", `у ${lead.callsign} уже есть ведомый ${lead.rec.spec.wing}`);
-    if ([...k.sessions.values()].some((x) => x.rec.spec.wing === lead.callsign)) throw new Refusal("pair_inside", `${lead.callsign} сам ведомый: пара в паре не открывается`);
-    const wing = await k.open({ ...copied(lead.rec.spec), name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
-    lead.edit(() => (lead.rec.spec = { ...lead.rec.spec, wing: wing.callsign }));
-    wing.sync();
-    ledger("session.opened", wing.callsign, `${wing.callsign} открыта ведомым ${lead.callsign}`);
-    return wing.callsign;
-  }
-
-  async function remove(s: Session, ctx: Pick<Ctx, "from" | "trace" | "log">): Promise<void> {
-    // снаружи пара — одна сессия: ведущий уходит вместе с ведомым, ведомый первым
-    await toWing(sessionRemove, s.rec.spec.wing, ctx as Ctx);
-    // ведомого убрали отдельно — ведущий остаётся без пары
-    const lead = [...k.sessions.values()].find((x) => x.rec.spec.wing === s.callsign);
-    await s.remove(ctx.from);
-    // запись ведущего правится через его очередь
-    lead?.edit(() => {
-      const { wing: _wing, ...rest } = lead.rec.spec;
-      lead.rec.spec = rest;
-    });
-  }
+  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
@@ -108,14 +79,14 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, op: After): void => {
-    if (op.op === "remove") return void quiet(remove(s, { from: op.by ?? `@${k.machine}`, log: k.log }).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
+    if (op.op === "remove") return void quiet(s.remove(op.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
     // перевод на другой харнес и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
     const was = s.harness;
     quiet(Promise.resolve().then(() => {
       // смена ждала сжатия, а процесса больше нет: сжатие не дошло, и окно новой модели проверить нечем — документ прежний
       if (op.squeezed && (s.state === "stopped" || s.state === "failed")) throw new Refusal("too_long", "процесс остановлен до конца сжатия разговора");
-      return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, pair: op.pair, ...(op.squeezed ? { squeezed: true } : {}) }, ctx);
+      return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.squeezed ? { squeezed: true } : {}) }, ctx);
     })
       // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
       .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
@@ -145,7 +116,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();
-      const { text } = await k.past(src.rec.talk, taken);
+      const { text } = await k.past(src.rec.talk, { cwd: spec.cwd === undefined ? src.rec.cwd : k.folder(spec.cwd), ...(taken !== undefined ? { upto: taken } : {}) });
       const other = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
         opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
@@ -174,16 +145,12 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   /** Правка документа сессии. Порядок: проверка у хозяев ключей → запись документа одной строкой → согласие хозяев (applied) → и только после
-   *  него настройки живому процессу и снятие ведомого. Отказ хозяина возвращает документ одной записью; процесс, заголовок и пара при этом не тронуты. */
-  async function update({ to, patch: given, pair, squeezed }: { to: string; patch: SpecEdit; pair?: boolean; /** правка уже ждала сжатия: её ставит только отложенная операция */ squeezed?: boolean }, ctx: Ctx) {
+   *  него настройки живому процессу. Отказ хозяина возвращает документ одной записью; процесс и заголовок при этом не тронуты. */
+  async function update({ to, patch: given, squeezed }: { to: string; patch: SpecEdit; /** правка уже ждала сжатия: её ставит только отложенная операция */ squeezed?: boolean }, ctx: Ctx) {
     const s = session(to);
     const view = s.facade(self);
     // null — снять поле: в документ null не идёт, ключ из него уходит
     const dropped = Object.keys(given).filter((key) => (given as Record<string, unknown>)[key] === null);
-    const dropWing = dropped.includes("wing");
-    const dropParent = dropped.includes("parent");
-    // ведомый без ведущего — не пара: её снимает ведущий, вместе с сессией ведомого
-    if (dropParent && [...k.sessions.values()].some((x) => x.rec.spec.wing === to)) throw new Refusal("pair_inside", `${to} — ведомый: пару снимает ведущий, patch { wing: null }`);
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
     const { window } = await k.checkSpec(patch, s, dropped);
@@ -194,15 +161,14 @@ export function coreModule(k: Kernel): CoreModule {
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
     const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
     if (moving && !s.free) {
-      s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
+      s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
     const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
-    // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу. Ведомый уходит ниже,
-    // вместе со своей сессией — после согласия хозяев ключей
-    const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
+    // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
+    const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
     // историю запрос берёт вне очереди сессии; разговор больше окна новой модели — отказ до всякой записи: окно назвала проверка документа
-    const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
+    const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk, { cwd })) } : undefined;
     /** номер вложения с историей: перевод не состоялся — оно снимается */
     const history = randomUUID();
     if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
@@ -245,7 +211,7 @@ export function coreModule(k: Kernel): CoreModule {
       // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
       // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
       if (!moved && alive && !squeezed && e instanceof Refusal && e.word === "too_long") {
-        const wait = (o: { squeezed?: boolean }) => (s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...o }), { now: [], later: keys });
+        const wait = (o: { squeezed?: boolean }) => (s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...o }), { now: [], later: keys });
         if (midTurn(s)) return wait({});
         await s.act("compact", ["now"]).catch((no: unknown) => { throw new Refusal("too_long", `${e.why}; сжать разговор не вышло — ${(no as Refusal).why ?? (no as Error).message}`); });
         if (!(await s.began())) throw new Refusal("too_long", `${e.why}; сжатие разговора не началось`);
@@ -267,13 +233,6 @@ export function coreModule(k: Kernel): CoreModule {
       });
       if (!applied) for (const key of tuned) later.add(key);
     }
-    if (dropWing && next.wing) {
-      await toWing(sessionRemove, next.wing, ctx);
-      s.edit(() => {
-        const { wing: _gone, ...left } = s.rec.spec;
-        s.rec.spec = left;
-      }, false);
-    }
     if (!moved && (alive || rising)) {
       if (patch.cwd !== undefined) later.add("cwd");
       // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
@@ -286,11 +245,10 @@ export function coreModule(k: Kernel): CoreModule {
       s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from });
       await launched;
     }
-    const wing = pair ? await openWing(s, ctx) : undefined;
     s.sync();
     // dropped — снятые ключи: по строке журнала история флота знает, стоит ли ключ (отметку «с человеком» читает мера мастерской)
     ctx.log.info("update", { callsign: to, keys, ...(dropped.length ? { dropped } : {}) });
-    return { now: keys.filter((key) => !later.has(key)), later: [...later], ...(wing ? { wing } : {}) };
+    return { now: keys.filter((key) => !later.has(key)), later: [...later] };
   }
 
   /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
@@ -356,9 +314,8 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, source, dry, pair }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean; pair?: boolean }, ctx) {
+    async "session.open"({ spec, prompt, mkdir, number, source, dry }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean }, ctx) {
       if (dry && !source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
-      if (spec.wing && pair) throw new Refusal("bad_spec", "pair открывает нового ведомого: wing в документе при этом не называют");
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
@@ -367,7 +324,7 @@ export function coreModule(k: Kernel): CoreModule {
       const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
-      // сессия создана, а что-то после этого не вышло (запуск, доставка задачи, ведомый): ответ несёт позывной и причину —
+      // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
       const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${(e as Refusal).why ?? (e as Error).message}`);
@@ -386,29 +343,24 @@ export function coreModule(k: Kernel): CoreModule {
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
       // первая задача идёт тем же путём, что любое сообщение: от родителя — видом task, от человека — без тега; она видна в ленте
       if (prompt) await k.call(message, { to: s.callsign, text: prompt }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => fell("задача не доставлена", e));
-      const wing = pair ? await openWing(s, ctx).catch((e: unknown) => void fell("ведомый не открыт", e)) : undefined;
-      return { callsign: s.callsign, ...(wing ? { wing } : {}), ...(failed ? { failed } : {}) };
+      return { callsign: s.callsign, ...(failed ? { failed } : {}) };
     },
 
-    "session.update"(input: { to: string; patch: SpecEdit; pair?: boolean }, ctx) {
+    "session.update"(input: { to: string; patch: SpecEdit }, ctx) {
       return inLine(input.to, () => update(input, ctx));
     },
 
-    async "session.stop"({ to }: { to: string }, ctx) {
-      const s = session(to);
-      await toWing(sessionStop, s.rec.spec.wing, ctx);
-      await s.stop();
+    async "session.stop"({ to }: { to: string }) {
+      await session(to).stop();
       return {};
     },
 
     async "session.start"({ to }: { to: string }, ctx) {
-      const s = session(to);
       try {
-        await s.start(ctx.from);
+        await session(to).start(ctx.from);
       } catch (e) {
         throw new Refusal("open_failed", `${to}: ${(e as Error).message}`);
       }
-      await toWing(sessionStart, s.rec.spec.wing, ctx);
       return {};
     },
 
@@ -419,7 +371,7 @@ export function coreModule(k: Kernel): CoreModule {
         s.later({ op: "remove", by: ctx.from });
         return { after_turn: true };
       }
-      await remove(s, ctx);
+      await s.remove(ctx.from);
       return {};
     },
 
@@ -451,21 +403,13 @@ export function coreModule(k: Kernel): CoreModule {
     thinking: () => {},
     title: text,
     parent: () => {},
-    wing: () => {},
     project,
   };
 
-  /** Режим — из тех, что держит харнес сессии. Ведомый не замыкает круг: стоп, запуск и снятие идут по цепочке ведомых, и по кругу они шли бы без конца.
-   *  Цепочка — по записям этой машины; имя в правку не входит, так что позывной — имя документа на этой машине. */
+  /** Режим — из тех, что держит харнес сессии: молча он стал бы другим режимом. Смена провайдера меняет и харнес. */
   self.doc = (spec, keys) => {
-    // режим, которого у харнеса нет, — отказ со словами его движка: молча он стал бы другим режимом. Смена провайдера меняет и харнес
     const can = keys.includes("mode") || keys.includes("key") ? k.engine(spec).able.modes[spec.mode ?? "all"] : true;
     if (can !== true) throw new Refusal("not_supported", can);
-    if (!keys.includes("wing")) return;
-    const me = `${spec.name}@${k.machine}`;
-    for (let at = spec.wing; at; at = k.sessions.get(at)?.rec.spec.wing) {
-      if (at === me) throw new Refusal("bad_spec", at === spec.wing ? `${me}: ведомым себе сессия не бывает` : `${me}: ведомый ${spec.wing} замыкает круг — ${me} уже стоит в цепочке его ведомых`);
-    }
   };
 
   /** Проект не назван — дочь встаёт в проект сессии, которая её открыла. */

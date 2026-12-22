@@ -27,17 +27,17 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, MEMORY_WRITERS, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, linkOf, machineOf, MEMORY_WRITERS, type Model, modelFamily, modelFits, modelVersion, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
-import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, type Outside, changed, handle, outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { cited, line as historyLine } from "../analytics/contract.ts";
-import { drop, list as timers, on, set } from "../clock/contract.ts";
+import { drop, on, set, sync } from "../clock/contract.ts";
 import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
-import { SERVICE } from "../page/contract.ts";
+import { SERVICE } from "@memory/core";
 import { sendTo } from "../reach/contract.ts";
 import { MEASURES } from "./measures.ts";
 
@@ -90,8 +90,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
-/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут — и соседу по службам (книге метрик). */
-export const paused = async (env: Env, fleet: string, project: string): Promise<boolean> => !!(await db(env, fleet, project).first("SELECT one FROM paused"));
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
+const paused = async (env: Env, fleet: string, project: string): Promise<boolean> => !!(await db(env, fleet, project).first("SELECT one FROM paused"));
 
 type Stored = {
   n: number; board: string; title: string; gist: string; ready: string; machine: string; links: string; state: WsState; holder: string | null;
@@ -106,12 +106,23 @@ const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "�
 
 // Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
 const idOf = (project: string, n: number) => `${project}-w${n}`;
+const TICKET = /^(.+)-w([1-9]\d*)$/;
 /** Номер тикета → проект и число: poe2-w41. */
 function parse(id: string): { project: string; n: number } {
-  const m = /^(.+)-w([1-9]\d*)$/.exec(id);
+  const m = TICKET.exec(id);
   if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета мастерской — проект-wчисло`);
   return { project: m[1]!, n: Number(m[2]) };
 }
+
+/** Номер тикета этого проекта из его ссылки; ссылка на другое — undefined. */
+const ownOf = (project: string, link: string): number | undefined => {
+  const m = TICKET.exec(link);
+  return m && m[1] === project ? Number(m[2]) : undefined;
+};
+/** Число книги, которое держит тикет: ссылка на число из определения. Убранное из определения книга уже не снимет — оно не держит. */
+const numberOf = (def: WorkshopDef, links: string[]): string | undefined => links.find((l) => { const x = linkOf(l); return x.kind === "number" && !!def.numbers[x.name]; });
+/** Имена проверок из ссылок тикета. */
+const checksOf = (links: string[]): string[] => links.map(linkOf).flatMap((x) => (x.kind === "check" ? [x.name] : []));
 
 const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
 
@@ -125,8 +136,8 @@ async function saved(env: Env, fleet: string, project: string): Promise<{ def: W
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Применённое определение проекта; не применено — отказ. */
-async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
+/** Применённое определение проекта — и соседу по службам; не применено — отказ. */
+export async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
   const got = await saved(env, fleet, project);
   if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   return got;
@@ -260,7 +271,6 @@ function taken(project: string, sessions: SessionRow[], callsign: string): strin
   const s = sessions.find((x) => x.callsign === callsign);
   return !s || ours(project, s) ? undefined : `позывной занят сессией ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: смените имя роли`;
 }
-const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 const said = (w: Pick<Outside, "platform">, fleet: string, trace?: string) => changed({ platform: w.platform, fleet, trace }, NAME);
 const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -295,7 +305,6 @@ async function release(env: Env, w: Outside, fleet: string, project: string, gon
   if (freed.length) await said(w, fleet, trace);
 }
 
-/** Строка истории флота от мастерской. Не записалась — строка журнала службы. */
 /** Стопка тикета в событии истории: waits — сколько у открытого тикета открытых ожиданий после события, тем же правилом, что доска
  *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт или закрыт — поля нет. */
 async function pile(env: Env, fleet: string, data: Record<string, unknown>): Promise<{ waits?: number }> {
@@ -305,6 +314,7 @@ async function pile(env: Env, fleet: string, data: Record<string, unknown>): Pro
   const waits = t ? (await waiting(d, project, (await applied(env, fleet, project)).def, [t])).get(n)!.length : 0;
   return waits ? { waits } : {};
 }
+/** Строка истории флота от мастерской. Не записалась — строка журнала службы. */
 const history = (env: Env, w: Outside, fleet: string, l: { msg: string; kind: string; who: string; text: string; data: Record<string, unknown> }): Promise<void> =>
   (l.msg === "ticket" ? pile(env, fleet, l.data) : Promise.resolve({}))
     .then((more) => historyLine(env, w.fetch, fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: { ...l.data, ...more } }))
@@ -322,7 +332,7 @@ const day = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("
  *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
  *  Ссылка повтора, замыкающая кольцо ожиданий, — тот же отказ, что у ссылки, дописанной руками: событие в тикет не ложится.
  *  again — событие легло в открытый тикет. */
-async function keyed(d: Db, project: string, key: string, f: Fresh, now: number): Promise<{ t: Stored; again: boolean }> {
+async function keyed(d: Db, project: string, key: string, f: Fresh, now: number): Promise<{ t: Stored; again: boolean; key: string }> {
   const open = `${KEY_OWNER} AND state <> 'closed'`, more = f.machine ?? "", links = JSON.stringify(f.links ?? []);
   const prev = await d.first<Pick<Stored, "n" | "state" | "outcome" | "moved" | "count" | "links">>(`SELECT n, state, outcome, moved, count, links FROM tickets WHERE ${KEY_OWNER}`, key, key);
   if (prev && prev.state !== "closed" && f.links) {
@@ -341,7 +351,7 @@ async function keyed(d: Db, project: string, key: string, f: Fresh, now: number)
     ...(prev?.state === "closed" ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, f.by, `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${day(prev.moved)}; событий ключа в нём: ${prev.count}`, rev] as Op] : []),
     ...(f.line ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE rev = ?", now, f.by, f.line, rev] as Op] : []),
   ]);
-  return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length };
+  return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key };
 }
 
 /** Тикет стал вопросом человеку — лёг на доску человека: людей из call определения зовут на их устройства, каждого один раз. Зовут только
@@ -361,6 +371,14 @@ async function asked(env: Env, w: Outside, fleet: string, project: string, def: 
   }
 }
 
+/** Пост по ключу лёг на доску (keyed): о новом вопросе человеку зовут людей, в историю флота — строка с этим текстом, страницам — «изменилось». */
+async function spread(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, p: { t: Stored; again: boolean; key: string }, by: string, text: string, trace?: string): Promise<void> {
+  // первым: зов людей и история могут отказать, а запись на доске уже есть
+  await said(w, fleet, trace);
+  if (!p.again) await asked(env, w, fleet, project, def, p.t);
+  await history(env, w, fleet, { msg: "ticket", kind: p.again ? "repeat" : "post", who: by, text, data: { ticket: idOf(project, p.t.n), project, board: p.t.board, state: p.t.state, by, key: p.key, count: p.t.count, ...(p.t.holder ? { holder: p.t.holder } : {}), ...hot(p.t) } });
+}
+
 /* ===== Соседям по службам ===== */
 
 /** Пост службы по ключу — соседу по службам: тикет на доску от её адреса; пока тикет ключа открыт, событие — строка «повтор N» в нём.
@@ -368,12 +386,9 @@ async function asked(env: Env, w: Outside, fleet: string, project: string, def: 
 export async function post(env: Env, w: Outside, fleet: string, project: string, key: string, f: Fresh): Promise<{ id: string; count: number }> {
   const { def } = await applied(env, fleet, project);
   if (!def.boards[f.board]) throw new Refusal("no_board", `доски ${f.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
-  const { t, again } = await keyed(db(env, fleet, project), project, key, f, Date.now());
-  const id = idOf(project, t.n);
-  await said(w, fleet);
-  if (!again) await asked(env, w, fleet, project, def, t);
-  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: f.by, text: f.line ?? f.title, data: { ticket: id, project, board: t.board, state: t.state, by: f.by, key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
-  return { id, count: t.count };
+  const p = await keyed(db(env, fleet, project), project, key, f, Date.now());
+  await spread(env, w, fleet, project, def, p, f.by, f.line ?? f.title);
+  return { id: idOf(project, p.t.n), count: p.t.count };
 }
 
 /** Закрыть с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
@@ -392,7 +407,7 @@ export async function settle(env: Env, w: Outside, fleet: string, project: strin
   const { def } = await applied(env, fleet, project), waits = await waiting(d, project, def, tied);
   const alone = (id: string) => `число вернулось само, в тикете нет ни одной строки — ${o.line(id)}`;
   // слова у каждого тикета свои: закрываются только прочитанные сейчас и свободные от других ожиданий
-  const texts = JSON.stringify(tied.filter((t) => waits.get(t.n)!.every((l) => l.startsWith(numberLink("")))).map((t) => { const id = idOf(project, t.n); return { n: t.n, fact: o.fact(id), done: `закрыл: ${OUTCOME.done} — ${o.line(id)}`, false: `закрыл: ${OUTCOME.false} — ${alone(id)}` }; }));
+  const texts = JSON.stringify(tied.filter((t) => waits.get(t.n)!.every((l) => linkOf(l).kind === "number")).map((t) => { const id = idOf(project, t.n); return { n: t.n, fact: o.fact(id), done: `закрыл: ${OUTCOME.done} — ${o.line(id)}`, false: `закрыл: ${OUTCOME.false} — ${alone(id)}` }; }));
   const word = (k: "fact" | "done" | "false") => `(SELECT json_extract(value, '$.${k}') FROM json_each(?) WHERE json_extract(value, '$.n') = tickets.n)`;
   const now = Date.now(), rev = newId("w"), idle = newId("w"), holds = JSON.stringify(o.held ?? []);
   const open = `${tie} AND NOT EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value IN (SELECT value FROM json_each(?))) AND n IN (SELECT json_extract(value, '$.n') FROM json_each(?))`;
@@ -605,21 +620,15 @@ async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: numb
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ringless)
   const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).flatMap((l) => {
+    const { kind, name } = linkOf(l);
     // проверка с расписанием: тикет ждёт её ответа, пока она не спрошена или отвечает «рано»; «нет» и сбой запуска — не ожидание: дело за держателем
-    if (l.startsWith(checkLink(""))) {
-      const name = l.slice(checkLink("").length), a = lastOf.get(`${t.n} ${name}`);
+    if (kind === "check") {
+      const a = lastOf.get(`${t.n} ${name}`);
       return !def.checks[name]?.every || (a && a.word !== "early") ? [] : [a ? `${l} — рано${a.text ? `: ${a.text}` : ""}` : l];
     }
-    return holds(t, l) ? [l] : [];
+    const holds = kind === "pr" ? !decided.has(`${t.n} ${name}`) : kind === "wait" ? !decided.has(`${t.n} ${l}`) && !came.has(l) : kind === "number" ? !!numberOf(def, [l]) : alive.has(l);
+    return holds ? [l] : [];
   })]));
-  function holds(t: { n: number }, l: string): boolean {
-    const pr = prOf(l);
-    if (pr) return !decided.has(`${t.n} ${pr}`);
-    if (l.startsWith(waitLink(""))) return !decided.has(`${t.n} ${l}`) && !came.has(l);
-    // число, убранное из определения, книга уже не снимет: ссылка на него не держит
-    if (l.startsWith(numberLink(""))) return !!def.numbers[l.slice(numberLink("").length)];
-    return alive.has(l);
-  }
 }
 
 /** Круг тикета: сколько раз его проверки с расписанием ответили «нет» после «рано» — правка не удержала число. Счёт лежит у ответов
@@ -632,7 +641,7 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 /** Счёт кусков дела — тикетов этого проекта из его ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски),
  *  round — открытые куски на повторном круге. Читается у самих кусков в момент вопроса; ссылок на тикеты нет — счёта нет. */
 async function piecesOf(env: Env, fleet: string, d: Db, project: string, links: string[]): Promise<WsPieces | undefined> {
-  const head = idOf(project, 0).slice(0, -1), ns = links.filter((l) => l.startsWith(head) && /^[1-9]\d*$/.test(l.slice(head.length))).map((l) => Number(l.slice(head.length)));
+  const ns = links.flatMap((l) => ownOf(project, l) ?? []);
   if (!ns.length) return undefined;
   const rows = await d.all<Pick<Stored, "n" | "state" | "outcome" | "links">>("SELECT n, state, outcome, links FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns));
   const open = rows.filter((t) => t.state !== "closed");
@@ -648,23 +657,14 @@ async function piecesOf(env: Env, fleet: string, d: Db, project: string, links: 
 
 /** Запуск проверки проекта о тикете: команда определения на своей машине, с номером тикета и позывным держателя. Один запуск и «сделано»
  *  держателя, и проходу по расписанию. Ответ — итог запуска и непустые строки вывода; машина не ответила — why. */
-async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, project: string, c: CheckDef, n: number, holder: string): Promise<{ why: string } | { got: { state: string; code?: number }; out: string[] }> {
+async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, project: string, c: CheckDef, n: number, holder: string): Promise<{ why: string } | { got: { state: string; code?: number }; word: "pass" | "early" | "fail"; out: string[] }> {
   const cmd = { ...c, run: fill(c.run, { id: idOf(project, n), holder }) };
   const r = await ask(w, fleet, trace, WORKSHOP, { type: "shell.run", ...checkRun(cmd) });
   if (!r.ok) return { why: r.why };
   const got = r.result as { state: string; code?: number; out?: string };
-  return { got, out: (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean) };
+  return { got, word: checkOutcome(cmd, got).word, out: (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean) };
 }
 
-/** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
- *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
- *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
- *  закрывает книга, слитый запрос его не закрывает. Запрос из ссылок без исхода спрашивается у GitHub в момент вопроса: событие о слиянии
- *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь.
- *  Тикет со ссылками на проверки проекта (check:имя) закрывает только «да» каждой: команда определения идёт на своей машине в момент
- *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
- *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
- *  Факта нет — отказ называет, чего не хватило, и все пути. */
 /** Ссылка, замыкающая кольцо ожиданий, — отказ: тикеты кольца ждали бы друг друга вечно. Путь идёт по ссылкам открытых тикетов от новой
  *  ссылки; вернулся в сам тикет — кольцо, и ссылка на себя тоже. Отказ называет путь и оба выхода. gone — тикет, который этим же действием
  *  закрывается (дубль при слиянии): через него путь не идёт. */
@@ -693,25 +693,32 @@ async function ringless(d: Db, project: string, self: number, links: string[], g
 async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, self: number | null, links: string[], gone?: number): Promise<void> {
   const bad = (why: string) => new Refusal("bad_input", why);
   for (const l of links) {
-    const m = /^(.+)-w([1-9]\d*)$/.exec(l), pr = prOf(l)?.split("#");
-    if (m && m[1] === project) {
-      if (!(await d.first("SELECT n FROM tickets WHERE n = ?", Number(m[2])))) throw bad(`тикета ${l} нет`);
-    }
+    const n = ownOf(project, l), pr = prOf(l)?.split("#");
+    if (n !== undefined && !(await d.first("SELECT n FROM tickets WHERE n = ?", n))) throw bad(`тикета ${l} нет`);
     if (pr) await merged(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); });
   }
   if (self !== null) await ringless(d, project, self, links, gone);
 }
 
+/** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
+ *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
+ *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
+ *  закрывает книга, слитый запрос его не закрывает. Запрос из ссылок без исхода спрашивается у GitHub в момент вопроса: событие о слиянии
+ *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь.
+ *  Тикет со ссылками на проверки проекта (check:имя) закрывает только «да» каждой: команда определения идёт на своей машине в момент
+ *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
+ *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
+ *  Факта нет — отказ называет, чего не хватило, и все пути. */
 async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, def: WorkshopDef, t: Stored, mine: boolean, holder: string): Promise<string> {
   const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); проверка проекта ответила «да» (links: check:имя из определения); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
-  const number = links.find((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]);
+  const number = numberOf(def, links);
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
   if (!mine) throw number ? book() : no(`тикет ${idOf(project, t.n)} ты не держишь: «сделано» от сессии — только его держателю`);
   if (number) throw book();
   const waits: string[] = [];
   // ответа проверки «сделано» не ждёт: держатель спрашивает её сам, этим же действием
-  for (const l of (await waiting(d, project, def, [t])).get(t.n)!.filter((l) => !l.startsWith(checkLink("")))) {
+  for (const l of (await waiting(d, project, def, [t])).get(t.n)!.filter((l) => linkOf(l).kind !== "check")) {
     const pr = prOf(l), at = pr?.split("#");
     // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
     const is = at ? await merged(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return e.why ?? e.word; throw e; }) : false;
@@ -721,20 +728,20 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода, ожидание события и открытый тикет «сделано» держат`);
   // каждая проверка из ссылок — названное условие: идут по порядку ссылок, первое «нет» — отказ
   const passed: string[] = [];
-  for (const check of [...new Set(links.filter((l) => l.startsWith(checkLink(""))).map((l) => l.slice(checkLink("").length)))]) {
+  for (const check of new Set(checksOf(links))) {
     const c = def.checks[check];
     if (!c) throw no(`проверки ${check} в определении мастерской нет${Object.keys(def.checks).length ? `: есть ${Object.keys(def.checks).join(", ")}` : ""}`);
     const r = await ran(ctx, ctx.fleet, ctx.trace, project, c, t.n, holder);
     if ("why" in r) throw no(`проверка «${c.title}» не запущена: ${r.why}`);
-    const { got, out } = r;
-    if (got.state !== "done" || got.code !== 0)
-      throw no(`проверка «${c.title}» ответила «нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
+    const { got, word, out } = r;
+    if (word !== "pass")
+      throw no(`проверка «${c.title}» ответила ${word === "early" ? "«рано»" : `«нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}`}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
     passed.push(`проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`);
   }
   if (passed.length) return passed.join("; ");
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
-  const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
+  const ns = [...new Set(links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n);
   const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>("SELECT n, outcome FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns)) : [];
   if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
@@ -868,14 +875,17 @@ async function toHolder(env: Env, w: Outside, fleet: string, project: string, de
   return true;
 }
 
-/** Определение проекта — и соседу по службам, в момент вопроса: что применено, откуда и с какого коммита. Не применено — null;
- *  прежней формы — отказ old_workshop. */
-export async function definition(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; repo: string; commit: string } | null> {
-  const got = await saved(env, fleet, project);
-  return got ? { def: got.def, repo: got.row.repo, commit: got.row.sha } : null;
-}
 /** Применённое определение проекта; не применено — null. */
 const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
+/** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
+const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => saved(env, fleet, project).catch((e: unknown) => {
+  if (!(e instanceof Refusal)) throw e;
+  w.log.warn(lost, { module: NAME, fleet, project, ...data, ...errFields(e) });
+  return null;
+});
+/** Мастерская идёт — работе по сроку, и соседу по службам: её определение. На паузе — молча null: спросят со следующего срока после снятия. */
+export const running = async (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) =>
+  (await paused(env, fleet, project)) ? null : quietly(env, w, fleet, project, lost, data);
 
 /** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. from — репозиторий, папка определения в нём
  *  (в корне — пустая) и коммит. Сосед заводит своё по новому определению; его отказ — определение не принято, действует прежнее. */
@@ -889,15 +899,9 @@ export const onApply = (run: Applying): void => void APPLYING.push(run);
 // тактом. Ждущие строки чисел роли — первому. Сказать нечего — такт тихий: ни запроса машине, ни хода модели; число вне цели само такт не будит
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
-  let def: WorkshopDef | null;
-  try {
-    def = await defOf(env, fleet, project);
-  } catch (e) {
-    if (!(e instanceof Refusal)) throw e;
-    return w.log.warn("такт роли не прошёл", { module: NAME, fleet, project, role, ...errFields(e) });
-  }
-  if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
-  if (await paused(env, fleet, project)) return;
+  const def = (await running(env, w, fleet, project, "такт роли не прошёл", { role }))?.def;
+  if (!def) return;
+  if (!def.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   await tick(env, w, fleet, project, def, role, newId("t"));
 });
 async function tick(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, trace: string, o: { heldOnly?: boolean } = {}): Promise<void> {
@@ -939,16 +943,9 @@ async function resumed(env: Env, w: Outside, fleet: string, project: string, tra
 // момент правки знает скрипт, после неё он отвечает «рано». Чисел, порогов и отыгрыша система не хранит — их держит скрипт проекта по номеру тикета
 on(CHECK, async (env, fleet, input, w) => {
   const { project, check } = input as { project: string; check: string };
-  let def: WorkshopDef | null;
-  try {
-    def = await defOf(env, fleet, project);
-  } catch (e) {
-    if (!(e instanceof Refusal)) throw e;
-    return w.log.warn("проход проверки не прошёл", { module: NAME, fleet, project, check, ...errFields(e) });
-  }
-  const c = def?.checks[check];
-  if (def && (await paused(env, fleet, project))) return;
-  if (!def || !c?.every) return w.log.warn("проверки с расписанием нет в определении мастерской", { module: NAME, fleet, project, check });
+  const def = (await running(env, w, fleet, project, "проход проверки не прошёл", { check }))?.def, c = def?.checks[check];
+  if (!def) return;
+  if (!c?.every) return w.log.warn("проверки с расписанием нет в определении мастерской", { module: NAME, fleet, project, check });
   const d = db(env, fleet, project), link = checkLink(check), trace = newId("t");
   const open = await d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", link);
   if (!open.length) return;
@@ -958,17 +955,16 @@ on(CHECK, async (env, fleet, input, w) => {
     const was = await d.first<{ word: string; rounds: number }>("SELECT word, rounds FROM answers WHERE n = ? AND name = ?", t.n, check);
     // незапущенная проверка не ответила: «рано» до неё остаётся последним ответом
     const early = was?.word === "early" || was?.word === "lost";
-    const word = "why" in r ? (early ? "lost" : "failed") : r.got.state === "done" && r.got.code === 0 ? "yes" : r.got.code === CHECK_EARLY ? "early" : "no";
+    const word = "why" in r ? (early ? "lost" : "failed") : r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no";
     const text = cut("why" in r ? r.why : r.out[0] ?? (r.got.state === "timeout" ? `не уложилась в ${c.for}` : ""));
     const round = word === "no" && early, rounds = (was?.rounds ?? 0) + (round ? 1 : 0), now = Date.now(), rev = newId("w");
     const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET word = ?3, text = ?4, at = ?5, rounds = ?6", t.n, check, word, text, now, rounds];
     if ("why" in r) w.log.warn("проверка тикета не запущена", { module: NAME, fleet, project, check, ticket: id, why: r.why });
     if (word === "yes") {
       // «да» закрывает, когда тикет больше ничего не ждёт; другая проверка из ссылок — названное условие: без её «да» тикет открыт
-      const others = (JSON.parse(t.links) as string[]).filter((l) => l.startsWith(checkLink("")) && l !== link).map((l) => l.slice(checkLink("").length));
+      const links = JSON.parse(t.links) as string[], others = checksOf(links).filter((x) => x !== check);
       const yes = new Set((await d.all<{ name: string }>("SELECT name FROM answers WHERE n = ? AND word = 'yes'", t.n)).map((a) => a.name));
-      const number = (JSON.parse(t.links) as string[]).some((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]);
-      const holds = number || (await waiting(d, project, def, [t])).get(t.n)!.some((l) => !l.startsWith(link)) || others.some((o) => !yes.has(o));
+      const holds = numberOf(def, links) !== undefined || (await waiting(d, project, def, [t])).get(t.n)!.some((l) => !l.startsWith(link)) || others.some((o) => !yes.has(o));
       if (holds) { await d.batch([answer]); continue; }
       const fact = `проверка «${c.title}» прошла${text ? `: ${text}` : ""}`;
       const [done] = await d.batch([
@@ -1001,8 +997,8 @@ on(CHECK, async (env, fleet, input, w) => {
   }
 });
 
-/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
-/** mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
+/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей.
+ *  mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
 type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
 /** Стук дошёл до роли: работник — названный, держатель названного тикета из этой роли либо свободный. Роли больше нет — отказ словом. */
 async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: string): Promise<string> {
@@ -1058,7 +1054,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   const waits = o.word === "merged" ? await waiting(d, project, def, hit) : null;
   const textOf = (t: (typeof hit)[number]) => {
     if (!waits) return o.text;
-    const links = JSON.parse(t.links) as string[], number = links.find((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
+    const links = JSON.parse(t.links) as string[], number = numberOf(def, links), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
     return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
   await d.batch(hit.flatMap((t): Op[] => [
@@ -1081,11 +1077,7 @@ const PR_WORD = { merged: "слит", closed: "закрыт без слияни�
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
     // определение прежней формы у одного проекта событие остальным не срывает
-    const def = await defOf(env, fleet, p.id).catch((x: unknown) => {
-      if (!(x instanceof Refusal)) throw x;
-      w.log.warn("событие запроса на слияние не дошло до мастерской", { module: NAME, fleet, project: p.id, ...errFields(x) });
-      return null;
-    });
+    const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
     await linked(env, w, fleet, p.id, def, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true, trace });
@@ -1149,10 +1141,9 @@ export type People = { title: string; gist: string; ready: string };
  *  тикета. Роль доску не смотрит (хозяин без неё в boards) — новое на ней сводка сама не назовёт: его называет строка события. */
 async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; people?: People; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
   const first = cut(o.people?.title ?? (o.text.split("\n")[0]!.trim() || `событие ${o.key}`), WS_TITLE_MAX - 1);
-  const { t, again } = await keyed(db(env, fleet, project), project, o.key, { board: o.board, title: first, gist: o.people?.gist, ready: o.people?.ready, machine: o.text, links: o.links, by: o.by }, Date.now());
+  const p = await keyed(db(env, fleet, project), project, o.key, { board: o.board, title: first, gist: o.people?.gist, ready: o.people?.ready, machine: o.text, links: o.links, by: o.by }, Date.now()), { t, again } = p;
   const id = idOf(project, t.n);
-  if (!again) await asked(env, w, fleet, project, def, t);
-  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
+  await spread(env, w, fleet, project, def, p, o.by, first, o.trace);
   const sessions = await sessionsOf(w, fleet);
   if (!(await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [], sessions, trace: o.trace })) && o.role) {
     const told = def.roles[o.role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
@@ -1163,7 +1154,6 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
       "SELECT 1 FROM seen WHERE ticket >= ? AND who IN (SELECT value FROM json_each(?))", t.n, JSON.stringify(workersOf(project, o.role, def.roles[o.role]!, sessions).map((x) => x.callsign)))) !== null);
     if (!heard) await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
   }
-  await said(w, fleet, o.trace);
   return { id, again };
 }
 
@@ -1213,28 +1203,6 @@ export async function dictionary(env: Env, fleet: string, project: string): Prom
   return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS };
 }
 
-/** Правила часов тактов — по ролям определения: новое и изменённое ставится, снятое убирается; такт с прежним сроком идёт как шёл. */
-async function schedule(env: Env, fleet: string, project: string, def: WorkshopDef, now: number): Promise<void> {
-  const base = tickTimers(project);
-  const have = new Map((await timers(env, fleet, base)).map((t) => [t.id.slice(base.length), t]));
-  for (const [role, r] of Object.entries(def.roles)) {
-    if (!r.wake?.every) continue;
-    const every = termMs(r.wake.every), old = have.get(role);
-    have.delete(role);
-    if (old?.every !== every) await set(env, fleet, { id: base + role, kind: TICK, input: { project, role }, every }, now);
-  }
-  for (const gone of have.keys()) await drop(env, fleet, { id: base + gone });  // проверки с расписанием — тем же порядком: проход на проверку
-  const checks = checkTimers(project);
-  const asks = new Map((await timers(env, fleet, checks)).map((t) => [t.id.slice(checks.length), t]));
-  for (const [name, c] of Object.entries(def.checks)) {
-    if (!c.every) continue;
-    const every = termMs(c.every), old = asks.get(name);
-    asks.delete(name);
-    if (old?.every !== every) await set(env, fleet, { id: checks + name, kind: CHECK, input: { project, check: name }, every }, now);
-  }
-  for (const gone of asks.keys()) await drop(env, fleet, { id: checks + gone });
-}
-
 export const workshop: Module = {
   name: NAME,
   // проект убран: определение, доски и тикеты — объект записей проекта целиком; правила часов — такты ролей, проверки и отложенные стуки
@@ -1279,7 +1247,10 @@ export const workshop: Module = {
       // нет; число вне цели положит свою на следующем проходе. Ждущие события — принятые стуки и события на адрес — не копия: они остаются
       // и будут сказаны; роль убрана из определения — её события снимает эта же правка
       await d.run("DELETE FROM pending WHERE key NOT LIKE ? OR (role NOT GLOB ? AND role NOT IN (SELECT value FROM json_each(?)))", EVENT + "%", SERIAL_GLOB, JSON.stringify(Object.keys(def.roles)));
-      await schedule(ctx.env, ctx.fleet, project, def, now);
+      // правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием
+      const terms = <T extends { every?: string }>(of: [string, T | undefined][], input: (name: string) => object) => new Map(of.flatMap(([name, x]) => (x?.every ? [[name, { every: termMs(x.every), input: { project, ...input(name) } }] as const] : [])));
+      await sync(ctx.env, ctx.fleet, TICK, tickTimers(project), terms(Object.entries(def.roles).map(([role, r]) => [role, r.wake]), (role) => ({ role })), now);
+      await sync(ctx.env, ctx.fleet, CHECK, checkTimers(project), terms(Object.entries(def.checks), (check) => ({ check })), now);
       // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
       // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
       // Позывной занят сессией другого проекта — её не трогаем и работника не открываем: причина в ответе, остальные роли применяются
@@ -1387,13 +1358,9 @@ export const workshop: Module = {
         return name;
       };
       const told = () => ctx.after(changed(ctx, NAME));
-      /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. Не записалась — строка журнала службы */
-      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null; urgent?: number | boolean | null }, text: string, more: Record<string, unknown> = {}) => {
-        const data = { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...hot(t), ...more };
-        return ctx.after(pile(ctx.env, ctx.fleet, data).then((waits) => historyLine(ctx.env, ctx.fetch, ctx.fleet, {
-          file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500), data: { ...data, ...waits },
-        })).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
-      };
+      /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход */
+      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null; urgent?: number | boolean | null }, text: string, more: Record<string, unknown> = {}) =>
+        ctx.after(history(ctx.env, outside(ctx), ctx.fleet, { msg: "ticket", kind, who: me.addr, text, data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...hot(t), ...more } }));
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
       // слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени
@@ -1408,10 +1375,8 @@ export const workshop: Module = {
         if (i.links) await vetted(ctx, d, project, null, i.links);
         const f: Fresh = { board: to, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr };
         if (i.key !== undefined) {
-          const { t, again } = await keyed(d, project, i.key, f, now);
-          told();
-          trail(again ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
-          if (!again) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, t));
+          const p = await keyed(d, project, i.key, f, now), { t } = p;
+          ctx.after(spread(ctx.env, outside(ctx), ctx.fleet, project, def, p, me.addr, i.line ?? title));
           return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
         }
         const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
@@ -1549,7 +1514,7 @@ export const workshop: Module = {
           lines.push({ text: `снял ссылки: ${gone.join(", ")}`, sys: true });
           // только если правка прошла: при отказе «изменился» ссылка остаётся — и её факт с ней
           also.push([`DELETE FROM facts WHERE n = ? AND link IN (SELECT value FROM json_each(?)) AND ${passed[0]}`, was.n, JSON.stringify(gone.map((l) => prOf(l) ?? l)), ...passed.slice(1)]);
-          also.push([`DELETE FROM answers WHERE n = ? AND name IN (SELECT value FROM json_each(?)) AND ${passed[0]}`, was.n, JSON.stringify(gone.filter((l) => l.startsWith(checkLink(""))).map((l) => l.slice(checkLink("").length))), ...passed.slice(1)]);
+          also.push([`DELETE FROM answers WHERE n = ? AND name IN (SELECT value FROM json_each(?)) AND ${passed[0]}`, was.n, JSON.stringify(checksOf(gone)), ...passed.slice(1)]);
         }
       }
 

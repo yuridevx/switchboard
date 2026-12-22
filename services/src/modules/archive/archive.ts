@@ -7,8 +7,8 @@ import { type Op, records } from "../../records.ts";
 
 const NAME = "archive";
 const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, callsign TEXT, title TEXT, model TEXT, cwd TEXT, project TEXT, last INTEGER, points INTEGER, bytes INTEGER, tokens INTEGER)",
-  "CREATE TABLE IF NOT EXISTS points (sid TEXT, point TEXT, at INTEGER, label TEXT, turns INTEGER, bytes INTEGER, git TEXT, files TEXT NOT NULL, PRIMARY KEY (sid, point))",
+  "CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, callsign TEXT, cwd TEXT, project TEXT, last INTEGER, points INTEGER, bytes INTEGER)",
+  "CREATE TABLE IF NOT EXISTS points (sid TEXT, point TEXT, at INTEGER, label TEXT, bytes INTEGER, git TEXT, files TEXT NOT NULL, PRIMARY KEY (sid, point))",
   // какая точка держит какой блок: блок без ссылок убирается из хранилища
   "CREATE TABLE IF NOT EXISTS refs (hash TEXT, sid TEXT, point TEXT, PRIMARY KEY (hash, sid, point))",
   "CREATE INDEX IF NOT EXISTS refs_point ON refs (sid, point)",
@@ -30,13 +30,12 @@ const HASH = /^[0-9a-f]{64}$/;
 /** Столько ключей R2 удаляется одним вызовом. */
 const DELETE_AT_ONCE = 500;
 
-/** Блоки у каждой машины свои: уборка блока не зависит от архивов соседних машин. */
-/** Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
+/** Блоки у каждой машины свои: уборка блока не зависит от архивов соседних машин. Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
 export const blockKey = (fleet: string, machine: string, hash: string) => `blocks/${fleet}/${machine}/${hash}.gz`;
 
 type FileIn = { path: string; blocks: string[]; size: number };
-type SessionRow = { sid: string; callsign: string; title: string | null; model: string | null; cwd: string | null; project: string | null; last: number; points: number; bytes: number | null; tokens: number | null };
-type PointRow = { sid: string; point: string; at: number; label: string | null; turns: number | null; bytes: number | null; git: string | null; files: string };
+type SessionRow = { sid: string; callsign: string; cwd: string | null; project: string | null; last: number; points: number; bytes: number | null };
+type PointRow = { sid: string; point: string; at: number; label: string | null; bytes: number | null; git: string | null; files: string };
 
 const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string; serial?: string | null } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
@@ -86,37 +85,22 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
   return until;
 }
 
-/** Убрать точки сессии и блоки, на которые больше никто не ссылается. Блоки стираются после записей: сбой хранилища оставит лишний блок, а не битую точку. */
+/** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блоки стираются после
+ *  записей: сбой хранилища оставит лишний блок, а не битую точку. */
 async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<number> {
-  const d = db(env, fleet, machine);
-  const orphans = new Set<string>();
-  if (names === "all") {
-    const got = await d.batch([
-      ["SELECT DISTINCT hash FROM refs WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs o WHERE o.hash = refs.hash AND o.sid != ?1)", sid],
-      ["DELETE FROM refs WHERE sid = ?", sid],
-      ["DELETE FROM points WHERE sid = ?", sid],
-      ["DELETE FROM places WHERE sid = ?", sid],
-      ["DELETE FROM serials WHERE sid = ?", sid],
-      ["DELETE FROM sessions WHERE sid = ?", sid],
-    ]);
-    for (const r of got[0]!) orphans.add(r.hash as string);
-  } else {
-    // по одной точке: блок, общий для двух убираемых точек, станет сиротой на второй
-    for (const name of names) {
-      const got = await d.batch([
-        ["SELECT hash FROM refs WHERE sid = ?1 AND point = ?2 AND NOT EXISTS (SELECT 1 FROM refs o WHERE o.hash = refs.hash AND NOT (o.sid = ?1 AND o.point = ?2))", sid, name],
-        ["DELETE FROM refs WHERE sid = ? AND point = ?", sid, name],
-        ["DELETE FROM points WHERE sid = ? AND point = ?", sid, name],
-        ["DELETE FROM places WHERE sid = ? AND point = ?", sid, name],
-        ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid],
-      ]);
-      for (const r of got[0]!) orphans.add(r.hash as string);
-    }
-  }
-  const keys = [...orphans].map((h) => blockKey(fleet, machine, h));
+  const whole = names === "all";
+  const those = (t: string) => `${t}.sid = ?1${whole ? "" : ` AND ${t}.point IN (SELECT value FROM json_each(?2))`}`, args = whole ? [sid] : [sid, JSON.stringify(names)];
+  const [orphans] = await db(env, fleet, machine).batch([
+    [`SELECT DISTINCT hash FROM refs WHERE ${those("refs")} AND NOT EXISTS (SELECT 1 FROM refs o WHERE o.hash = refs.hash AND NOT (${those("o")}))`, ...args],
+    ...["refs", "points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those(table)}`, ...args]),
+    ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
+  ]);
+  const keys = orphans!.map((r) => blockKey(fleet, machine, r.hash as string));
   for (let i = 0; i < keys.length; i += DELETE_AT_ONCE) await env.FILES.delete(keys.slice(i, i + DELETE_AT_ONCE));
   return keys.length;
 }
+/** Число точек в записи сессии — по её точкам. */
+const recount = (sid: string): Op => ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid];
 
 /** Машины, по которым идёт запрос: названная (если до неё достаёт) или все свои. */
 function machinesOf(ctx: Ctx, machine?: string): string[] {
@@ -125,36 +109,26 @@ function machinesOf(ctx: Ctx, machine?: string): string[] {
   return [machine];
 }
 
-/** Где лежит сессия архива: среди машин, до которых человек достаёт. */
-async function find(ctx: Ctx, sid: string): Promise<{ machine: string; row: SessionRow }> {
-  const got = await Promise.all(ctx.who.machines.map(async (m) => ({ machine: m, row: await db(ctx.env, ctx.fleet, m).first<SessionRow>("SELECT * FROM sessions WHERE sid = ?", sid) })));
-  const hit = got.find((g) => g.row);
-  if (!hit) throw new Refusal("not_found", `сессии ${sid} в архиве нет`);
-  return { machine: hit.machine, row: hit.row! };
+/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. */
+async function find(ctx: Ctx, i: { sid?: string; talk?: string; session?: string }): Promise<{ machine: string; row: SessionRow }> {
+  const by = i.sid ? { sql: "WHERE sid = ?", arg: i.sid, none: `сессии ${i.sid} в архиве нет` }
+    : i.talk ? { sql: "WHERE sid IN (SELECT sid FROM places WHERE talk = ?)", arg: i.talk, none: `точек разговора ${i.talk} в архиве нет` }
+    : i.session ? { sql: "WHERE callsign = ?", arg: i.session, none: `сессии ${i.session} в архиве нет` } : null;
+  if (!by) throw new Refusal("bad_input", "сессию архива называют sid, talk или session");
+  const [hit] = await everywhere(ctx, `SELECT * FROM sessions ${by.sql} ORDER BY last DESC LIMIT 1`, by.arg);
+  if (!hit) throw new Refusal("not_found", by.none);
+  return hit;
 }
 
-/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. */
-async function findBy(ctx: Ctx, i: { sid?: string; talk?: string; session?: string }): Promise<{ machine: string; row: SessionRow }> {
-  if (i.sid) return find(ctx, i.sid);
-  if (!i.talk && !i.session) throw new Refusal("bad_input", "сессию архива называют sid, talk или session");
-  const got = await Promise.all(ctx.who.machines.map(async (m) => ({
-    machine: m,
-    row: i.talk
-      ? await db(ctx.env, ctx.fleet, m).first<SessionRow>("SELECT s.* FROM sessions s JOIN places p ON p.sid = s.sid WHERE p.talk = ? ORDER BY s.last DESC LIMIT 1", i.talk)
-      : await db(ctx.env, ctx.fleet, m).first<SessionRow>("SELECT * FROM sessions WHERE callsign = ? ORDER BY last DESC LIMIT 1", i.session!),
-  })));
-  const hit = got.filter((g) => g.row).sort((a, b) => b.row!.last - a.row!.last)[0];
-  if (!hit) throw new Refusal("not_found", i.talk ? `точек разговора ${i.talk} в архиве нет` : `сессии ${i.session} в архиве нет`);
-  return { machine: hit.machine, row: hit.row! };
+/** Строки сессий со всех машин, до которых человек достаёт, новые первыми. */
+async function everywhere(ctx: Ctx, sql: string, arg: string): Promise<{ machine: string; row: SessionRow }[]> {
+  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, arg)).map((row) => ({ machine, row }))));
+  return got.flat().sort((a, b) => b.row.last - a.row.last);
 }
 
 /** Записи архива, которые положила сессия с этим постоянным номером, новые первыми. Номер у сессии один на всю жизнь, а запись — своя у каждой
  *  памяти харнеса: очистка разговора и смена харнеса начинают новую. По позывному сессию здесь не узнают: его могла носить другая. */
-async function bySerial(ctx: Ctx, serial: string): Promise<{ machine: string; row: SessionRow }[]> {
-  const got = await Promise.all(ctx.who.machines.map(async (machine) =>
-    (await db(ctx.env, ctx.fleet, machine).all<SessionRow>("SELECT s.* FROM sessions s JOIN serials n ON n.sid = s.sid WHERE n.serial = ?", serial)).map((row) => ({ machine, row }))));
-  return got.flat().sort((a, b) => b.row.last - a.row.last);
-}
+const bySerial = (ctx: Ctx, serial: string) => everywhere(ctx, "SELECT * FROM sessions WHERE sid IN (SELECT sid FROM serials WHERE serial = ?)", serial);
 
 /** Место точек сессии в разговоре флота: точка → разговор и место его записи. */
 async function placesOf(env: Env, fleet: string, machine: string, sid: string): Promise<Map<string, { talk: string; seq: number }>> {
@@ -206,7 +180,7 @@ export const archive: Module = {
         ...(i.base ? [["INSERT OR REPLACE INTO bases (sid, point, base) VALUES (?, ?, ?)", i.sid, i.point, i.base] as Op] : []),
         ...(i.talk ? [["INSERT OR REPLACE INTO places (sid, point, talk, seq) VALUES (?, ?, ?, ?)", i.sid, i.point, i.talk, i.seq ?? 0] as Op] : []),
         ["DELETE FROM refs WHERE sid = ? AND point = ?", i.sid, i.point],
-        ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", i.sid],
+        recount(i.sid),
       ];
       for (const h of hashes) ops.push(["INSERT OR IGNORE INTO refs (hash, sid, point) VALUES (?, ?, ?)", h, i.sid, i.point]);
       ops.push(["SELECT point, at FROM points WHERE sid = ?", i.sid]);
@@ -248,7 +222,7 @@ export const archive: Module = {
         };
       };
       if (i.sid || i.talk || i.serial) {
-        const hits = i.serial ? await bySerial(ctx, i.serial) : await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).then((hit) => [hit], (e: unknown) => {
+        const hits = i.serial ? await bySerial(ctx, i.serial) : await find(ctx, { sid: i.sid, talk: i.talk }).then((hit) => [hit], (e: unknown) => {
           if (!i.sid && e instanceof Refusal && e.word === "not_found") return [];
           throw e;
         });
@@ -291,7 +265,7 @@ export const archive: Module = {
     }),
 
     handle(pointsGet, async (i, ctx) => {
-      const { machine, row } = await findBy(ctx, i);
+      const { machine, row } = await find(ctx, i);
       const sid = row.sid;
       if (i.move) {
         // перенос забирает сессию у её машины: это решает владелец той машины или админ. Машина называет человека, который начал перенос
@@ -315,7 +289,7 @@ export const archive: Module = {
 
     handle(pointsDelete, async (i, ctx) => {
       if (!i.sid === !i.serial || (i.serial && (i.point || i.expect))) throw new Refusal("bad_input", "что удалить, называет одно из двух: sid — запись архива, с ней point и expect; serial — все записи сессии");
-      const hits = i.sid ? [await find(ctx, i.sid)] : await bySerial(ctx, i.serial!);
+      const hits = i.sid ? [await find(ctx, { sid: i.sid })] : await bySerial(ctx, i.serial!);
       // хозяин сессии архива — владелец её машины
       const machines = await ctx.platform.machines(ctx.fleet);
       for (const { machine } of hits) {

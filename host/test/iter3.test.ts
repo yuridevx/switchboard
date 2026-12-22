@@ -175,12 +175,7 @@ describe("числа Host для наблюдения", () => {
     st.clock.advance(80);
     const next = await until(() => sent[n + 1], "следующее окно");
     expect(next).toMatchObject({ crashes: 0, resumes: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0 }, sessions: { idle: 2 } });
-    // запрос машины отдаёт числа последнего окна и нынешние сессии
-    const now = (await st.request("machine.metrics", { to: "@laptop" })).result as HostMetrics;
-    expect(now.sessions).toEqual({ idle: 2 });
-    expect(now.provider.n).toBe(0);
     expect(next.store!.p95).toBeLessThan(1e6);
-    expect(now.store).toEqual(next.store);
   });
 
   it("служба не ответила — строка журнала, Host работает дальше", async () => {
