@@ -11,7 +11,7 @@ export const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "w
 /** Части проверки по порядку запуска: пакеты (проект памяти — одна часть), инструменты и Keeper. */
 export const PARTS = [...new Set(PACKAGES.map((p) => p.split("/")[0])), "tools", "keeper"];
 /** Пакет по имени импорта: `@sb/web` → web, `@memory/core/x` → memory/core; не наш — null. */
-const packageOf = (name) => {
+export const packageOf = (name) => {
   const [, scope, pkg] = /^@(sb|memory)\/([^/]+)/.exec(name) ?? [];
   return scope ? (scope === "sb" ? pkg : "memory/" + pkg) : null;
 };

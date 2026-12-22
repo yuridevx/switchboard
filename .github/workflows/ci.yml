@@ -8,13 +8,15 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # train/** — поезд: свежий main и готовые запросы одной веткой. Проверка та же, что у main, вместе с коробкой Windows;
+    # зелёная вершина становится main без слияния
+    branches: [main, "train/**"]
   pull_request:
 
 # раннеров на всех не хватает: прогон устаревшего коммита запроса занимал бы их зря. На main идёт один прогон и ждёт один, самый свежий:
 # идущий доходит до конца, а ждавшего прежде GitHub снимает — его слияния проверит свежий: части там не выбираются
 concurrency:
-  group: ci-${{ github.event.pull_request.number || 'main' }}
+  group: ci-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -90,13 +92,15 @@ jobs:
           node tools/test/run.mjs keeper
         if: matrix.part == 'keeper' && runner.os == 'Linux'
 
-  # macOS (Apple Silicon): машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
+  # macOS: машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
+  # Образ — Intel: у него своя очередь. 22 дек. его дали за 8 секунд, а Apple Silicon (latest, 15, 26) не давали и за 15 минут, раз за разом.
+  # Проверяем службу, группы процессов и подмену файла — они у обоих одни; файл для Apple Silicon собирает выкладка
   # Идёт только у запроса, который тронул то, что она проверяет (работа «изменённое»): раннера ждут до 20 минут
   keeper-macos:
     name: keeper · macos
     needs: changes
     if: needs.changes.outputs.keeper-macos == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
