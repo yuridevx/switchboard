@@ -7,7 +7,7 @@ import { act } from "../api.ts";
 import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { actionAnswer, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
-import { Md } from "./Feed.tsx";
+import { Md } from "./Md.tsx";
 
 const KIND: Record<Ask["kind"], string> = { question: "Вопрос", permission: "Разрешение", plan: "План", form: "Форма", url: "Ссылка" };
 

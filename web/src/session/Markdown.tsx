@@ -4,7 +4,7 @@ import { CopyButton } from "@mantine/core";
 import { isValidElement, lazy, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
 import { useFleet } from "../store/fleet.ts";
-import { Sheet } from "./files.tsx";
+import { Page } from "../shell/Page.tsx";
 import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -98,7 +98,7 @@ function Code({ lang, code, children }: { lang: string; code: string; children: 
         {shown && <button type="button" className="linkbtn" aria-pressed={view} onClick={() => setView((v) => !v)}>{view ? "Код" : scheme ? "Схема" : "Просмотр"}</button>}
         <CopyButton value={code}>{({ copied, copy }) => <button type="button" className="linkbtn" onClick={copy}>{copied ? "Скопировано" : "Копировать"}</button>}</CopyButton>
       </div>
-      <Sheet opened={whole} onClose={() => setWhole(false)} title="Схема"><Suspense><Mermaid code={code} /></Suspense></Sheet>
+      <Page name="file" wide opened={whole} onClose={() => setWhole(false)} title="Схема"><Suspense><Mermaid code={code} /></Suspense></Page>
       {view && scheme ? <Suspense><Mermaid code={code} onClick={() => setWhole(true)} /></Suspense> : view && kind === "image" ? <SvgView code={code} /> : view && kind === "html" ? <HtmlFrame html={code} /> : <pre>{children}</pre>}
     </div>
   );
