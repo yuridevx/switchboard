@@ -1,7 +1,7 @@
 // Живая проверка связи сессий и знания о флоте: node tools/fleet/live-comms.ts [флот] [устройство] [машина]
 // Без модели: короткая картина флота, отказ на выдуманный проект, сервер инструментов (инструкции, примеры, справка, чистка ответа, строка журнала).
-// С моделью (ключ и модель — SB2_KEY и SB2_MODEL): родитель даёт задачу дочери — итог видом result; дочь с фоновой командой отвечает дважды;
-// подмена Host посреди хода — итог дошёл, задача не пришла дважды; справка прочитана; правила пережили сжатие; карточки входящего на странице.
+// С моделью (ключ и модель — SB2_KEY и SB2_MODEL): родитель даёт задачу дочери, и она доводит ход; дочь с фоновой командой отвечает дважды;
+// подмена Host посреди хода дочери — ход доведён, задача не пришла дважды; справка прочитана; правила пережили сжатие; карточки входящего на странице.
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import path from "node:path";
@@ -71,13 +71,13 @@ await check(async (t: any) => {
   // ───────── с моделью ─────────
 
   let parent: any, child: any;
-  await t.step("родитель даёт задачу дочери — итог её хода приходит родителю видом result", async () => {
+  await t.step("родитель даёт задачу дочери — она приходит видом task, и дочь доводит ход", async () => {
     parent = await t.session({ name: "cm-lead" });
     child = await t.session({ name: "cm-kid", cwd: parent.cwd, parent: parent.callsign });
     await parent.turn(give(child.callsign, script(say("принято"))));
     const tasks = await more(child, parent.callsign, "task", 0);
-    const results = await more(parent, child.callsign, "result", 0);
-    return `задач у дочери ${tasks.length}, итог: ${short(results[0])}`;
+    await child.after("принято");
+    return `задач у дочери ${tasks.length}, ход доведён`;
   });
 
   await stepTalk("сказанное голосом: сессии — тегом <voice> с услышанным, в записи входящего — слова человека и пометка, тега в них нет", async () => {
@@ -133,8 +133,7 @@ await check(async (t: any) => {
 
   // NO_SWAP=1 — без подмены Host: на флоте с чужими сессиями подмену делает сама выкладка сборки
   // Ф21 сьюта движка «подключение к живому процессу»: харнес — SB2_HARNESS и ключ пробных сессий
-  if (!process.env.NO_SWAP) await stepSwap("подмена Host посреди хода дочери — процесс новый, сессии на месте, итог дошёл родителю, задача не пришла дважды, записи дочери без дыр и повторов", async () => {
-    const before = (await incoming(parent, child.callsign, "result")).length;
+  if (!process.env.NO_SWAP) await stepSwap("подмена Host посреди хода дочери — процесс новый, сессии на месте, ход доведён, задача не пришла дважды, записи дочери без дыр и повторов", async () => {
     const tasks = (await incoming(child, parent.callsign, "task")).length;
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
@@ -156,7 +155,8 @@ await check(async (t: any) => {
     });
     if (![parent.callsign, child.callsign].every((c) => back.includes(c))) throw new Failed(`после подмены на машине нет своих сессий: ${parent.callsign}, ${child.callsign}; есть ${back.join(",")}`);
     await g.open();
-    const got = await more(parent, child.callsign, "result", before);
+    // конец хода за той самой задачей: отказ модели или ошибка красят шаг сразу
+    await child.after(g.id);
     // барьер: сообщение дочери тем же входом, что и задача; задача, пришедшая дважды, встала бы в очередь до него
     await child.turn(script(say("барьер")));
     const now = (await incoming(child, parent.callsign, "task")).length;
@@ -170,7 +170,7 @@ await check(async (t: any) => {
     const calls = callsOf(all).map((c: { id: string }) => c.id);
     const again = calls.filter((id: string, i: number) => calls.indexOf(id) !== i);
     if (again.length) throw new Failed(`вызов в записях дочери повторился: ${again.join(" ")}`);
-    return `итог: ${short(got[0], 50)}; задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
+    return `задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
   });
 
   await stepTalk("картина флота у сессии: инструмент fleet_list с q отдаёт только найденные сессии, с fold — их неймспейс в spaces; без них — как прежде", async () => {

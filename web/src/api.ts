@@ -1,9 +1,10 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
 import { type Api, CallError, type CallReply, callSession, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
+import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
 import { sayWord } from "./lib/words.ts";
-import { createMock, type Mock } from "./mock/fleet.ts";
+import type { Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
 
 const q = new URLSearchParams(location.search);
@@ -43,7 +44,7 @@ export async function getText(url: string): Promise<string> {
 
 export function connect(): void {
   if (isMock) {
-    mock = createMock({ live: q.get("still") === null, farm: q.get("farm") !== null, noMemory: q.get("nomemory") !== null });
+    mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, noMemory: q.get("nomemory") !== null });
     (window as any).__mock = mock;
     api = createApi(mock.transport);
   } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));

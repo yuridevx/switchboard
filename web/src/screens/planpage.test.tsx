@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Тесты экрана «Флот → План» на моке флота: все ресурсы одним списком, неделя с листанием и масштаб «5 недель», запрос плана с отрезком,
-// полосы ресурса блоками окон тем же индикатором, заливка во времени окна и недобор до линии «сейчас», наведение и нажатие на блок,
+// полосы ресурса блоками окон тем же индикатором, заливка во времени окна и недобор до черты темпа службы, наведение и нажатие на блок,
 // оплата Claude (оплачено до, кенсел, платёж с суммой из счёта — шаг «10x» плана), день продления у ChatGPT и Gemini, загрузка счёта любого вида.
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
 import { barsOf, CHATGPT, CLAUDE, GEMINI, keysList, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type Account, type PlanAccount } from "@sb/protocol";
@@ -28,9 +28,9 @@ vi.hoisted(() => {
 vi.mock("../lib/pdf.ts", () => ({ pdfText: vi.fn() }));
 
 let mock: Mock;
-function page() {
+function page(part: "plan" | "accounts" = "plan") {
   reads.clear(); // каждая отрисовка страницы теста читает заново
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter><Accounts part="plan" /></MemoryRouter></QueryClientProvider></MantineProvider>);
+  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
@@ -184,6 +184,26 @@ describe("экран «План»: платежи отрезка", () => {
   });
 });
 
+describe("экран «План»: платёж, записанный часом", () => {
+  // чьё: то же закреплённое; сумму человек не называл — экран её не выдумывает
+  it("21 · на прошлой неделе знак стоит в часе платежа; подсказка и пояснение — тариф и час, без суммы", async () => {
+    const at = Date.now() - 6 * DAY, name = E("lab");
+    page();
+    await drawn();
+    await ask(strategySet, { account: name, since: at, tier: "10x" });
+    fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
+    const span = spanOf("week", -1);
+    const m = await waitFor(() => { const el = cal(name)!.querySelector<HTMLElement>('[data-mark="bill"]'); expect(el).toBeTruthy(); return el!; });
+    expect(pctOf(m, "left")).toBeCloseTo(((at - span.from) / (span.to - span.from)) * 100, 1);
+    const when = new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    expect(m.getAttribute("aria-label")).toBe(`${resourceLabel(name)} · платёж · Max 10x\n${when}`);
+    fireEvent.click(m);
+    const info = document.querySelector('[data-card="info"]')!;
+    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(name)} · платёж`);
+    expect(info.querySelector("[data-bill]")!.textContent).toBe(`записано часом · Max 10x · ${when}`);
+  });
+});
+
 describe("экран «План»: полосы и окна", () => {
   it("5 · у ресурса — его полосы из функции договора, каждая своей лентой: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; блок на каждое окно ответа службы в отрезке", async () => {
     page();
@@ -216,8 +236,8 @@ describe("экран «План»: полосы и окна", () => {
   };
   const live = (window: string) => blocks(E("work"), window).find((b) => b.classList.contains("live"))!;
 
-  it("6 · заливка стоит во времени окна: индикатор блока — на всей длине окна, залито «потрачено» от его начала; недобор недели — янтарной зоной от заливки до линии «сейчас»", async () => {
-    const { from, to, NOW } = fixed(0.2);
+  it("6 · заливка стоит во времени окна: индикатор блока — на всей длине окна, залито «потрачено» от его начала; недобор недели — янтарной зоной от заливки до черты темпа службы", async () => {
+    const { from, to } = fixed(0.2);
     page();
     await drawn();
     const span = spanOf("week", 0), x = (t: number) => ((t - span.from) / (span.to - span.from)) * 100;
@@ -228,10 +248,10 @@ describe("экран «План»: полосы и окна", () => {
     expect(pctOf(meter, "left")).toBeCloseTo(((from - a) / (z - a)) * 100, 1);
     expect(pctOf(meter, "width")).toBeCloseTo(((to - from) / (z - a)) * 100, 1);
     expect(pctOf(meter.querySelector(".mt-fill"), "width")).toBe(20);
-    // прошло 60 часов из 168: недобор — от 20 % до линии «сейчас», черта темпа службы на плане не при чём
+    // чьё: слово владельца 22 дек. — черта одна на «Ресурсах» и на «Плане»: темп службы, а не сколько окна прошло
     const lag = meter.querySelector(".mt-lag");
     expect(pctOf(lag, "left")).toBe(20);
-    expect(pctOf(lag, "left") + pctOf(lag, "width")).toBeCloseTo(((NOW - from) / (to - from)) * 100, 0);
+    expect(pctOf(lag, "left") + pctOf(lag, "width")).toBeCloseTo(90, 5);
     expect(b.querySelector("em")!.textContent).toBe("20%");
     // у окна Fable недобора нет; прошлое и будущее окно — без заливки и подписи
     expect(live(FABLE).querySelector(".mt-lag")).toBeNull();
@@ -241,8 +261,8 @@ describe("экран «План»: полосы и окна", () => {
     }
   });
 
-  it("7 · потрачено больше, чем прошло окна, — недобора нет; окно выбрано — блок красный и подписан «ждёт» со временем до сброса; запас Fable — число службы", async () => {
-    fixed(0.6, { reserve: 0.15 });
+  it("7 · потрачено по темпу — недобора нет; окно выбрано — блок красный и подписан «ждёт» со временем до сброса; запас Fable — число службы", async () => {
+    fixed(0.6, { pace: 0.6, reserve: 0.15 });
     page();
     await drawn();
     expect(live(WEEK).querySelector(".mt-lag")).toBeNull();
@@ -257,6 +277,21 @@ describe("экран «План»: полосы и окна", () => {
     expect(live(WEEK).querySelector(".mt")!.classList.contains("shut")).toBe(true);
     expect(live(WEEK).querySelector("em")!.textContent).toMatch(/^ждёт \d+д \d+ч$/);
     expect(live(WEEK).querySelector(".mt-lag, .mt-reserve")).toBeNull();
+  });
+
+  // чьё: тикет w544 — в середине недели при 55 % «Ресурсы» показывали недобор, «План» — нет
+  it("7а · недобор недели на «Плане» и на «Ресурсах» — один и тот же: в середине недели при 55 % его показывают обе страницы", async () => {
+    const zone = (meter: Element) => [meter.querySelector(".mt-lag")?.getAttribute("style"), meter.querySelector(".mt")?.hasAttribute("data-behind")];
+    fixed(0.55);
+    page();
+    await drawn();
+    const plan = zone(live(WEEK));
+    cleanup();
+    page("accounts");
+    fireEvent.click(await screen.findByRole("radio", { name: "Все ресурсы" }));
+    const bar = await waitFor(() => { const b = document.querySelector(`.rs-res[data-account="${E("work")}"] .rs-bar[data-bar="${WEEK}"]`); expect(b?.querySelector(".mt-lag")).toBeTruthy(); return b!; });
+    expect(plan).toEqual(zone(bar));
+    expect(plan[1]).toBe(true);
   });
 
   it("8 · наведение на блок — что это, начало и конец с датой и часом, длина интервала; мимо блока — час под указателем", async () => {

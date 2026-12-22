@@ -1,0 +1,190 @@
+// Эталоны «Мастерской»: событие, строка и ожидание не теряются, когда машина, GitHub или сосед ответили не вовремя. чьё: тикет
+// pmx6r0757-w529 (заказ хозяйки уборки 22 дек.) — свойства побудки и записи в тикет, которые переживают их переделку: что из нынешнего
+// поведения держится. Чего сейчас не держится — событие на адрес при отказе машины и одно событие двум работникам — ведёт w531.
+import { describe, expect, it } from "vitest";
+import { fail, ok, type Reply, type WsBoard } from "@sb/protocol";
+import { act, apply, as, DEF, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
+import { fire, type Stand } from "../../test/stand.ts";
+import { outside } from "../../test/workshop.ts";
+
+const HOUR = 60 * MIN;
+type Answer = Stand["state"]["answer"];
+/** Машина отвечает на кадр type словами reply; остальному — как прежде. */
+const answers = (s: Stand, type: string, reply: (id: string) => Reply | Promise<Reply>) => {
+  const was = s.state.answer;
+  s.state.answer = ((f) => (f.id && f.type === type ? reply(f.id) : was ? was(f) : f.id ? ok(f.id, { got: f.type }) : null)) as Answer;
+  return () => void (s.state.answer = was);
+};
+const offline = (id: string) => fail(id, "offline", "машина laptop не на связи");
+const close = (s: Stand, id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+const take = async (s: Stand, who: string, title: string, links: string[] = []) => {
+  const id = await post(s, "move-owner@laptop", title, { links });
+  expect(await act(s, who, { do: "take", ticket: id })).toMatchObject({ ok: true });
+  return id;
+};
+
+describe("мастерская: проверка не дала ответа", () => {
+  const CHECKED = { ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" } } };
+
+  it("машины нет на связи или команда не уложилась в срок — «сделано» не принято, отказ называет причину; тикет у держателя", async () => {
+    const { s } = await shop(CHECKED);
+    await apply(s);
+    const id = await take(s, "coder@laptop", "Смертей у босса много", ["check:held"]);
+    const back = answers(s, "shell.run", offline);
+    expect(await close(s, id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("не на связи") });
+    back();
+    answers(s, "shell.run", (f) => ok(f, { state: "timeout", out: "" }));
+    expect(await close(s, id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("не уложилась в 60s") });
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder@laptop" });
+  });
+
+  it("проход по расписанию без ответа машины — тикет открыт, круга и побудки нет, дело за держателем: такт напоминает ему о тикете; машина вернулась с «да» — закрыт", async () => {
+    const { s } = await shop(CHECKED);
+    await apply(s);
+    const id = await take(s, "coder@laptop", "Смертей у босса много", ["check:held"]);
+    const before = (await ticket(s, id)).lines.length, t0 = Date.now();
+    wakes(s);
+    const back = answers(s, "shell.run", offline);
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    const t = await ticket(s, id);
+    expect([t.state, t.round, t.lines.length, wakes(s)]).toEqual(["taken", undefined, before, []]);
+    expect(t.waits).toBeUndefined();
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect(wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines)).toEqual([expect.stringContaining(`держишь ${id}`)]);
+    back();
+    answers(s, "shell.run", (f) => ok(f, { state: "done", code: 0, out: "держит\n" }));
+    await fire(s.env, s.fleet, outside(s), t0 + 40 * MIN + 1);
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
+  });
+});
+
+describe("мастерская: машина отказала побудке", () => {
+  it("стук роли: просившему — отказ с причиной; следующий стук доходит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    wakes(s);
+    const back = answers(s, "role.wake", offline);
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "первый" })).toMatchObject({ ok: false, error: "not_woken", why: expect.stringContaining("не на связи") });
+    back();
+    wakes(s);
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "второй" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("второй")] }]);
+  });
+
+  it("число ушло от цели: строка о нём ждёт и приходит роли ближайшей побудкой, один раз", async () => {
+    const { s } = await shop({ ...NUMBERED, roles: { ...NUMBERED.roles, "move-owner": { ...NUMBERED.roles["move-owner"], wake: { numbers: ["deaths"] } } } });
+    await apply(s);
+    answers(s, "shell.run", (f) => ok(f, { run: "r1", state: "done", code: 0, out: "9", started: 1, ms: 1 }));
+    const back = answers(s, "role.wake", offline);
+    await fire(s.env, s.fleet, outside(s), Date.now() + HOUR + 1000);
+    back();
+    wakes(s);
+    const said = async () => {
+      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри доску" });
+      return wakes(s).flatMap((w) => w.lines).filter((l) => l.includes("«Смертей в час»")).filter((l) => l.startsWith("— число"));
+    };
+    expect(await said()).toHaveLength(1);
+    expect(await said()).toEqual([]);
+  });
+});
+
+describe("мастерская: строка и закрытие в один миг", () => {
+  /** Тикет числа на доске; число вернётся в цель следующим проходом. pass — этот проход, during — что случится, пока идёт мера. */
+  async function trouble() {
+    const { s } = await shop(NUMBERED);
+    await apply(s);
+    let value = "9", during: () => Promise<unknown> = async () => {};
+    answers(s, "shell.run", async (f) => (await during(), ok(f, { run: "r1", state: "done", code: 0, out: value, started: 1, ms: 1 })));
+    const t0 = Date.now() + HOUR + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    value = "5";
+    const [row] = ((await s.ask("board.get", { project: "site", board: "problems" })).result as { boards: WsBoard[] }).boards[0]!.tickets;
+    return { s, id: row!.id, pass: (then?: () => Promise<unknown>) => { during = then ?? during; return fire(s.env, s.fleet, outside(s), t0 + HOUR); } };
+  }
+  const texts = async (s: Stand, id: string) => (await ticket(s, id)).lines.map((l) => l.text);
+
+  it("роль дописала, пока шла мера: строка на месте, тикет закрыт «сделано» — его трогали", async () => {
+    const { s, id, pass } = await trouble();
+    await pass(async () => expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: "поднял порог уворота" })).toMatchObject({ ok: true }));
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
+    expect(await texts(s, id)).toContain("поднял порог уворота");
+  });
+
+  it("книга закрыла, пока шла запись строки: роли — отказ «изменился», а не молчание; исход не тронут", async () => {
+    const { s, id, pass } = await trouble();
+    // правка стоит на вопросе GitHub о ссылке: в это время книга закрывает тикет
+    const net = s.state.net;
+    let once = true;
+    s.state.net = (async (url: string, init?: RequestInit) => {
+      if (once && url.endsWith("/pulls/12")) (once = false, await pass());
+      return net(url, init);
+    }) as typeof net;
+    expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: "поднял порог уворота", links: ["team/site#12"] })).toMatchObject({ ok: false, error: "changed" });
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "false", links: ["number:deaths"] });
+    expect(await texts(s, id)).not.toContain("поднял порог уворота");
+  });
+});
+
+describe("мастерская: сводка и держатель", () => {
+  it("новых тикетов больше, чем помещается в сводку: названы первые двадцать и сказано, что есть ещё; на доске — все", async () => {
+    const { s } = await shop();
+    await apply(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 1);
+    wakes(s);
+    const ids: string[] = [];
+    for (let n = 1; n <= 23; n++) ids.push(await post(s, "move-owner@laptop", `Беда ${n}`));
+    await as(s, "coder@laptop", "role.knock", { text: "что нового" });
+    const lines = wakes(s).flatMap((w) => w.lines);
+    expect(ids.filter((id) => lines.some((l) => l.includes(`${id} «`)))).toEqual(ids.slice(0, 20));
+    expect(lines.at(-1)).toContain("ещё");
+    expect(((await s.ask("board.get", { project: "site", board: "problems" })).result as { boards: WsBoard[] }).boards[0]!.tickets.map((t) => t.id)).toEqual(ids);
+  });
+
+  it("тикет держит человек: чужая строка и закрытие того, чего он ждал, машин не трогают — строки ждут его в тикете", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const piece = await post(s, "coder@laptop", "Кусок: дверь арены"), id = await post(s, "coder@laptop", "Вопрос о цене аренды", { links: [piece] });
+    expect(await s.ask("board.do", { do: "take", ticket: id })).toMatchObject({ ok: true });
+    wakes(s);
+    await act(s, "coder@laptop", { do: "add", ticket: id, line: "нашёл прошлый счёт" });
+    await s.ask("board.do", { do: "close", ticket: piece, outcome: "done" });
+    expect(sent(s, "role.wake")).toEqual([]);
+    const t = await ticket(s, id);
+    expect([t.state, t.holder]).toEqual(["taken", "~yuri@example.com"]);
+    expect(t.lines.map((l) => l.text)).toEqual([expect.any(String), "нашёл прошлый счёт", expect.stringContaining(piece)]);
+  });
+
+  it("чужой перенёс или пометил срочным взятый тикет — держателю побудка", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await take(s, "coder@laptop", "Бот стоит у двери арены");
+    wakes(s);
+    for (const fields of [{ do: "urgent" }, { do: "move", board: "human" }]) {
+      expect(await act(s, "move-owner@laptop", { ticket: id, ...fields })).toMatchObject({ ok: true });
+      expect(wakes(s), fields.do).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(id)] }]);
+    }
+  });
+});
+
+describe("мастерская: сосед ответил отказом", () => {
+  it("GitHub не ответил о запросе: ссылка принята, «сделано» — нет, причина в отказе; ответил «слит» — принято", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const net = s.state.net;
+    s.state.net = (url, init) => (new URL(url).pathname.startsWith("/repos/team/site/") ? new Response("{}", { status: 404 }) : net(url, init));
+    const id = await take(s, "coder@laptop", "Свести ветку в ствол", ["team/site#12"]);
+    expect((await ticket(s, id)).links).toEqual(["team/site#12"]);
+    expect(await close(s, id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringMatching(/team\/site#12 \(.+\)/) });
+    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true }) : net(url, init));
+    expect(await close(s, id)).toMatchObject({ ok: true, result: { state: "closed" } });
+  });
+
+  it("доска, где хозяин — человек: событие на адрес с ключом ложится тикетом, машинам ничего не уходит", async () => {
+    const { s } = await shop({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, boards: ["human", "problems"] } } });
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    wakes(s);
+    const r = await hook(s, url, { key: "ask", text: "какой срок у выкладки?" });
+    expect(await ticket(s, ((await r.json()) as { id: string }).id)).toMatchObject({ board: "human", state: "free" });
+  });
+});

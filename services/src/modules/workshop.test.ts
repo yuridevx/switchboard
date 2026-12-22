@@ -1,10 +1,10 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
-import { contract, sha256hex, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { contract, sha256hex, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
+import { apply, as, refused, serial, ticket, WORKERS } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
-import { GUIDES } from "./mcp/guide.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -18,9 +18,6 @@ const DEF = {
   connections: { journal: { kind: "clickhouse", url: "https://ch.example", user: "falcon_r", key: "falcon_r" } },
   tags: [{ name: "bot" }],
 };
-const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
-const session = (callsign: string, n: number): SessionRow => ({ callsign, serial: serial(n), state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
-
 /** Флот с проектом-мастерской «site» и тремя сессиями; файл запроса числа лежит рядом с определением: его при применении читает книга метрик. */
 const CH = { CH_URL: "https://ch.test:8443/" };
 async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
@@ -28,17 +25,12 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
   const s = await repoFleet(repo, CH);
   // пароль базы подключения — ключ этого проекта: его при применении сверяет книга метрик
   await s.ask("keys.set", { name: "falcon_r", protocol: "clickhouse", value: "pa55", project: "site" });
-  s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
+  s.state.sessions = WORKERS;
   return { s, repo };
 }
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
-/** Запрос от имени сессии проекта. */
-const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
 const act = (s: Stand, callsign: string | null, fields: Record<string, unknown>) => (callsign ? as(s, callsign, "board.do", fields) : s.ask("board.do", fields));
 const post = async (s: Stand, title: string, more: Record<string, unknown> = {}) => ((await as(s, "coder@laptop", "board.do", { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
-const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
 const boards = async (s: Stand) => ((await as(s, "coder@laptop", "board.get")).result as { boards: WsBoard[] }).boards;
-const refused = (r: Reply) => (r.ok ? "ok" : r.error);
 type Posted = { id: string; count?: number; similar?: WsRow[]; notes?: Note[] };
 /** Строки истории флота о тикетах мастерской, которые записала служба. */
 const trail = (s: Stand) =>
@@ -156,20 +148,6 @@ describe("мастерская: доски и тикет", () => {
     expect((await Promise.all([free, taken, own].map((id) => ticket(s, id)))).map((x) => x.state)).toEqual(["free", "taken", "free"]);
     // права роли-хозяина на чужой взятый тикет прежние: «снято» со строкой
     expect(await act(s, OWNER, { do: "close", ticket: taken, outcome: "dropped", line: "не будем: правила сведены раньше" })).toMatchObject({ ok: true, result: { state: "closed" } });
-  });
-
-  it("в тексте отказа no_fact, справке мастерской и описании board_do приёмки хозяином доски нет; путь без факта — доска человека", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const why = ((await act(s, "coder@laptop", { do: "close", ticket: await post(s, "Пёс не падает"), outcome: "done" })) as { why: string }).why;
-    const texts = [why, GUIDES.find((g) => g.uri === "fleet://guide/workshop")!.text, toolText(contract.tools().find((d) => d.name === "board.do")!)];
-    for (const text of texts) expect(text).not.toMatch(/приёмк|принял хозяин/);
-    expect(why).toContain("перенеси тикет на доску человека");
-    // слитый запрос — факт, только когда тикет больше ничего не ждёт и не несёт числа: три текста говорят это
-    expect(why).toContain("когда тикет больше ничего не ждёт и не несёт числа");
-    expect(texts[1]).toMatch(/не принимается и при слитом запросе; тикет числа слитый\s+запрос не закрывает/);
-    expect(texts[2]).toContain("запрос из links слит и тикет не ждёт");
-    expect(texts[2]).toContain("число — лишь книга");
   });
 
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {
@@ -352,8 +330,8 @@ describe("мастерская: доски и тикет", () => {
   describe("новый тикет доски человека зовёт людей из call", () => {
     const TOKEN = "123:token", YURI = 500, ANYA = 600;
     /** Мастерская со списком call из двух человек; у каждого устройство — чат Telegram. */
-    async function called() {
-      const { s } = await shop({ ...DEF, call: ["~yuri@example.com", "~anya@example.com"] });
+    async function called(more: object = { call: ["~yuri@example.com", "~anya@example.com"] }) {
+      const { s } = await shop({ ...DEF, ...more });
       const net = s.state.net;
       s.state.net = (url, init) => {
         if (!url.includes("api.telegram.org")) return net(url, init);
@@ -411,11 +389,10 @@ describe("мастерская: доски и тикет", () => {
     });
 
     it("определение без call: тикет на доске человека никого не зовёт", async () => {
-      const { s } = await shop();
-      await apply(s);
-      s.seen.net.length = 0;
+      // устройства у людей есть: звать было бы куда
+      const s = await called({});
       expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос" }))).toBe("ok");
-      expect(s.seen.net.filter((n) => n.url.includes("telegram") || n.url.includes("push"))).toEqual([]);
+      expect(notes(s)).toEqual([]);
     });
   });
 

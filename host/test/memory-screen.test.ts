@@ -31,7 +31,7 @@ const YURI = "~yuri@example.com";
 /** Служба флота, которая сверила устройство человека: слово машина принимает только от неё. */
 const SERVICE = MEMORY;
 const REPO = "team/kit";
-const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
+const record = (name: string, tags: string[], body: string) => `---\nname: Запись ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
 const PLAN = record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## 🟡 Цвет {#color}\nсиний\n\n## 🟡 Шрифт {#font}\nкрупный");
 
@@ -81,7 +81,7 @@ describe("машина читает память проекта из клона"
     expect(book.commit).toBe(tip());
     expect(book.docs.map((d: any) => [d.id, d.place, d.state, d.shared ?? false])).toEqual([["queue", "", "ok", true], ["ports", "", "ask", false], ["plan", "ui", "ask", false]]);
     // запись: вид, описание, теги, адрес страницы, коммит и время последней правки, сколько коммитов её правили
-    expect(book.docs[1]).toMatchObject({ id: "ports", kind: "fact", title: "ports", about: "о чём ports", tags: ["ui"], page: "ports.html", hash: c.broken, rev: 4 });
+    expect(book.docs[1]).toMatchObject({ id: "ports", kind: "fact", title: "Запись ports", about: "о чём ports", tags: ["ui"], page: "ports.html", hash: c.broken, rev: 4 });
     expect(book.docs[2]).toMatchObject({ page: "ui/plan.html", hash: c.start, rev: 1 });
     expect(book.docs[1].at).toBe(at(3));
     // секции: рабочая «Прод» частью не идёт; закреплённая названа нарушенной; ждущая называет, что заменит
@@ -182,18 +182,18 @@ describe("машина читает память проекта из клона"
     const refused = expect(slow).rejects.toMatchObject({ word: "bad_pattern" });
     await st.clock.due(2_000);
     await refused;
-    expect((await ask(st, "memory.grep", { pattern: "синий", mode: "docs" })).found).toEqual([{ doc: "plan", place: "ui", title: "plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "синий", mode: "docs" })).found).toEqual([{ doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
   });
 
   it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
     const st = await machine();
     const lines = await ask(st, "memory.grep", { pattern: "ПОРТ 44|синий|только ci" });
     expect(lines.found).toEqual([
-      { doc: "queue", place: "", title: "queue", hits: 1, lines: [[7, "На флот выкладывает только CI."]], shared: true },
-      { doc: "ports", place: "", title: "ports", hits: 1, lines: [[15, "порт 443"]] },
-      { doc: "plan", place: "ui", title: "plan", hits: 1, lines: [[10, "синий"]] },
+      { doc: "queue", place: "", title: "Запись queue", hits: 1, lines: [[7, "На флот выкладывает только CI."]], shared: true },
+      { doc: "ports", place: "", title: "Запись ports", hits: 1, lines: [[15, "порт 443"]] },
+      { doc: "plan", place: "ui", title: "Запись plan", hits: 1, lines: [[10, "синий"]] },
     ]);
-    expect((await ask(st, "memory.grep", { pattern: "порт", mode: "docs" })).found).toEqual([{ doc: "ports", place: "", title: "ports", hits: 6 }, { doc: "plan", place: "ui", title: "plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "порт", mode: "docs" })).found).toEqual([{ doc: "ports", place: "", title: "Запись ports", hits: 6 }, { doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
     await expect(ask(st, "memory.grep", { pattern: "(" })).rejects.toMatchObject({ word: "bad_pattern" });
   });
 
@@ -204,10 +204,10 @@ describe("машина читает память проекта из клона"
     expect(ui.commit).toBe(tip());
     expect(ui.text).toContain("# Память проекта «site»");
     expect(ui.text).toContain("### Порт стенда (запись site/memory/ports.md)\nнарушена: в коде порт 8801\nпорт 8800");
-    expect(ui.text).toContain("- site/memory/ui/plan.md — plan: о чём plan");
-    expect(ui.text).toContain("- fleet/memory/queue.md — queue: о чём queue");
+    expect(ui.text).toContain("- site/memory/ui/plan.md — Запись plan: о чём plan");
+    expect(ui.text).toContain("- fleet/memory/queue.md — Запись queue: о чём queue");
     expect(ui.text).not.toContain("bills");
-    expect((await ask(st, "memory.text")).text).toContain("- site/memory/bills.md — bills: о чём bills");
+    expect((await ask(st, "memory.text")).text).toContain("- site/memory/bills.md — Запись bills: о чём bills");
   });
 
   it("реестр проекта в сотню записей — один проход истории: записи и секции все, время ответа на тёплом клоне — в выводе", async () => {

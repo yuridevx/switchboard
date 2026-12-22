@@ -10,6 +10,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов инструментов у живого процесса; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type OutPart, type Usage } from "@sb/protocol";
@@ -206,16 +207,6 @@ const ABLE: Able = {
   },
 };
 
-/** Порт двери событий из файла хуков agy: там его держала прежняя сборка Host — своего файла порта у её двери не было. Файла или двери
- *  в нём нет — ничего. */
-export function hookPort(dir: string): number | undefined {
-  try {
-    return Number(new URL(String(JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet.Stop[0].command).split(" ").at(-1)!).port) || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
  *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели. */
 type Reread = { silent?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
@@ -389,8 +380,9 @@ export function agyEngine(a: AgyOpts): Engine {
         if (t === "text") (last += text), (said = true);
         return [{ t: "delta", part: t, text }];
       };
-      /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
-      const called = new Set<string>();
+      /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. Вызовы без итога, взятые у
+       *  прежнего Host, он уже записал: вопрос о разрешении, на который не ответили, приходит новому Host снова и называет такой вызов */
+      const called = new Set<string>(kept.running.map(([id]) => id));
       /** вызовы, чей итог уже записан. Прерванному фоновому вызову agy шлёт два итога: второй — уже после конца хода (проба 22 дек. 2026, agy 1.6.1) */
       const settled = new Set<string>();
       /** вызовы без итога и их подпись: начаты, итога ещё нет */
@@ -429,8 +421,9 @@ export function agyEngine(a: AgyOpts): Engine {
         if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length && BINARY.test(outputOf(u)) ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
+      // счёт agy — сумма вызовов хода; занятость разговора она называет отдельно, после каждого вызова (запись настоящей программы, 1.6.1).
       // размышление уже внутри outputTokens (проба 22 дек. 2026, agy 1.6.1: ответ 5 и размышление 7 — выход 12)
-      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(typeof usage.thoughtTokens === "number" ? { think: usage.thoughtTokens } : {}), ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined);
+      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(typeof usage.thoughtTokens === "number" ? { think: usage.thoughtTokens } : {}), ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}), ...(filled ? { size: filled.used } : {}) } : undefined);
       /** Поздний ответ на prompt, чей ход уже кончен: его счёт токенов — записью ответа. */
       function late(r: any): void {
         const u = usageOf(r?.usage);
@@ -832,9 +825,17 @@ export function agyEngine(a: AgyOpts): Engine {
         const root = join(a.dir, "antigravity-cli");
         if (!existsSync(join(conversations, `${id}.db`))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
-        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
+        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort().map((path) => ({ path })) };
       },
-      place: () => join(a.dir, "antigravity-cli"),
+      place: (id, _cwd, files) => ({ id, root: join(a.dir, "antigravity-cli"), files }),
+      async drop(id) {
+        const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
+        // субагент agy — отдельный разговор: родитель держит по файлу с его номером
+        for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
+        for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
+        await rm(join(root, "brain", id), { recursive: true, force: true });
+        return [];
+      },
     },
     ask: () => undefined,
   };

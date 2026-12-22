@@ -1,6 +1,7 @@
 // Запись разговора: единственная форма разговора сессии для всех читателей флота — страницы, истории, других сессий, расхода.
 // Харнес (Claude Code, agy) знает только его движок в Host: движок переводит события харнеса в записи, ядро Host ставит записи место в разговоре.
 import { Callsign, request, z } from "../define.ts";
+import { isHuman } from "../frame.ts";
 
 /** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
  *  result, question и news называет машина отправителя запросом notice; wake — побудка работника
@@ -33,10 +34,13 @@ export const OutPart = z.discriminatedUnion("t", [
 ]);
 export type OutPart = z.infer<typeof OutPart>;
 
-/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
- *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл. */
-export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
+/** Токены ответа — по ним считается расход: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
+ *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл.
+ *  size — занятость окна после ответа: её называет движок, чей счёт — сумма вызовов хода, а не один вызов. */
+export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional(), size: z.number().optional() });
 export type Usage = z.infer<typeof Usage>;
+/** Размер разговора после ответа: занятость, если движок её назвал; счёт одного вызова сам её и несёт — всё, что модель прочла. */
+export const contextOf = (u: Usage): number => u.size ?? u.in + (u.cached ?? 0) + (u.written ?? 0);
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
  *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер
@@ -99,6 +103,21 @@ export type OutRecord = z.infer<typeof OutRecord>;
 export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
+
+/** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
+ *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
+ *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */
+export function wordOf(r: TalkRecord): { who: string; words: string; id?: string } | null {
+  if (r.under) return null;
+  if (r.kind === "in") return isHuman(r.from) ? { who: r.from, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
+  if (r.kind !== "mark" || r.what !== "answer" || !isHuman(r.by)) return null;
+  const q = r.asked.q as { kind?: string; text?: string; input?: { questions?: { question?: string }[] } }, given = r.asked.answer as { answers?: Record<string, string> } | string | string[] | undefined;
+  if (q?.kind !== "question" || given === "cancelled") return null;
+  const flat = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : undefined;
+  const asked = q.input?.questions?.map((x) => x.question ?? "") ?? [q.text ?? ""];
+  const words = asked.flatMap((x) => { const a = flat ?? (given as { answers?: Record<string, string> } | undefined)?.answers?.[x]; return a ? [`${x} → ${a}`] : []; });
+  return words.length ? { who: r.by, words: words.join("\n"), id: r.id } : null;
+}
 
 /** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */

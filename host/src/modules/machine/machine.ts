@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -54,6 +54,8 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
   return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
+/** Адрес службы ключей — отправителя просьбы сходить к провайдеру. */
+const KEYS = ".keys";
 /** Как часто Host отдаёт свои числа службе наблюдения. */
 export const METRICS_MS = 60_000;
 /** Как часто машина смотрит, не дописан ли журнал: отставание истории флота от файла. Пока есть что слать, пачки идут подряд. */
@@ -79,12 +81,12 @@ class Declined {
 }
 const asked = <T>(call: Promise<T>): Promise<T> => call.catch((e: unknown) => { throw new Declined(e); });
 
-/** Следующая пачка: первый файл, дописанный после своего места, — целые строки от места, не больше предела. Файлы разговоров — раньше
- *  файлов журнала: запись конца хода ждут читатель истории и перевод на другой харнес. Строка длиннее пачки — пачка без строк с местом
+/** Следующая пачка: первый файл, дописанный после своего места, кроме уже отдавших пачку в этом круге (round), — целые строки от места, не
+ *  больше предела. Файлы разговоров — раньше файлов журнала: запись конца хода ждут читатель истории и перевод на другой харнес. Строка длиннее пачки — пачка без строк с местом
  *  за концом этой строки. */
-async function nextBatch(dir: string, sent: Record<string, number>, limit: number): Promise<Batch | null> {
+async function nextBatch(dir: string, sent: Record<string, number>, limit: number, round: ReadonlySet<string>): Promise<Batch | null> {
   const talkFirst = (n: string) => (TALK_FILE.test(n) ? 0 : 1);
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n)).sort((a, b) => talkFirst(a) - talkFirst(b) || (a < b ? -1 : 1));
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n) && !round.has(n)).sort((a, b) => talkFirst(a) - talkFirst(b) || (a < b ? -1 : 1));
   for (const file of names) {
     const pos = sent[file] ?? 0;
     try {
@@ -195,20 +197,28 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     unread = false;
     /** файл пачки в работе: имя для строки журнала о сбое */
     let file: string | undefined;
+    /** круг: по пачке от каждого файла с новым. Без него разговоры, которые пишутся, пока идёт запрос, держали бы файлы журнала в очереди */
+    const round = new Set<string>();
     try {
       for (;;) {
         const { sent, skipped = [] } = places.get() ?? { sent: {} };
         file = undefined;
-        const b = await nextBatch(host.journalDir, sent, batch);
+        const b = await nextBatch(host.journalDir, sent, batch, round);
         if (stopped) break;
+        if (!b && round.size) {
+          round.clear();
+          continue;
+        }
         if (!b) {
           // слать нечего — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
           await sweep({ sent, skipped });
+          host.memory.clean();
           if (!again) break;
           again = false;
           continue;
         }
         file = b.file;
+        round.add(file);
         const talk = TALK_FILE.test(b.file);
         if (b.lines.length && talk) await attach(b.lines);
         if (b.lines.length) await asked(within(host.call(logWrite, { file: b.file, pos: b.pos, lines: talk ? b.lines.map(abroad) : b.lines }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
@@ -263,7 +273,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           const dirs = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
           // недавние — папки сессий этой машины
           const recent = [...new Set(host.sessions().map((s) => tildePath(s.info.cwd, home)))];
-          return { path, dirs, recent, git: existsSync(join(full, ".git")) };
+          return { path, dirs, recent };
         } catch (e) {
           const { code } = e as NodeJS.ErrnoException;
           if (!code || !WORDS[code]) throw e;
@@ -272,6 +282,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       },
       "machine.journal": (q: JournalQuery, ctx: Ctx) => journal(host.journalDir, q, ctx.signal),
       "machine.metrics": () => numbers(last),
+      // просьба службы ключей посреднику: через Host он и доступен. Другим не исполняется — запрос носит вход аккаунта
+      "proxy.fetch"(i: InputOf<typeof proxyFetch>, ctx: Ctx) {
+        if (ctx.from !== KEYS) throw new Refusal("forbidden", "к провайдеру через прокси аккаунта ходит только служба ключей");
+        return host.call(proxyFetch, i);
+      },
     },
     on: {
       // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки

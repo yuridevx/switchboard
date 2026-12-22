@@ -367,6 +367,34 @@ test("«посреди хода» держится: ход стоит на ша�
   assert.equal((await s.t.picture).sessions?.["talk-abc123@m1"], undefined); // сессия убрана
 });
 
+// чьё: факт CI 22 дек. (прогон 51052792458) — двойник модели записал файл раньше, чем Claude Code снял его: откат вернул уже новый текст,
+// и проверка ждала прежний весь бюджет
+test("правка, которую потом откатывают, идёт после снимка файлов: показ отката ещё называет причину — ход стоит; снимка нет вовсе — красный с этой причиной", async () => {
+  const edited = (shown) => {
+    const s = stand(), order = [];
+    s.transport.call = ((call) => async (f) => {
+      if (f.type === "session.rewind") return order.push("показ"), { type: "reply", id: f.id, ok: true, result: shown(order.length) };
+      if (f.type === "shell.run" && /writeFileSync/.test(f.script)) order.push("ворота");
+      return call(f);
+    })(s.transport.call);
+    let id;
+    const run = s.t.run(async (t) => {
+      const x = await t.session({ name: "rw" });
+      await t.step("правка", async () => void (id = await x.edit(tool("Write", { file_path: "a" }), say("записан"))));
+    });
+    return { s, order, run, id: () => id };
+  };
+  const late = edited((n) => (n < 3 ? { gone: 1, nofiles: "снимка нет" } : { gone: 1, files: [] }));
+  assert.equal(await late.s.finish(late.run, 4000), 0);
+  assert.deepEqual(late.order, ["показ", "показ", "показ", "ворота"]);
+  assert.deepEqual(late.s.calls.find((f) => f.type === "message").to, "rw-abc123@m1");
+  assert.match(late.id(), /^u\d+$/);
+  const never = edited(() => ({ gone: 1, nofiles: "снимка нет" }));
+  assert.equal(await never.s.finish(never.run, 10_000), 1);
+  assert.match(never.s.out.join("\n"), /✗ правка .*снимок файлов.*снимка нет/);
+  assert.ok(!never.order.includes("ворота"));
+});
+
 // чьё: код — человеку проверки нельзя быть на связи (переписка с человеком): соединения картины нет, строка сессии читается запросом
 test("человек не на связи: без соединения картины проверка идёт перечитыванием — тот же вход, тот же итог", async () => {
   const s = stand({ kit: { away: true } });
