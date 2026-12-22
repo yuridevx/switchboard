@@ -3,7 +3,7 @@
 // машинам — свободный текст и ссылки. Исполнителя, очереди, срока, сна и вердикта у тикета нет.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
 import { CALL_MS } from "../frame.ts";
-import { WordAt } from "./docs.ts";
+import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
 import { SessionNow, SessionState, Spec } from "./session.ts";

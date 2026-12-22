@@ -26,13 +26,14 @@
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { utcWord, boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, MEMORY_WRITERS, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+import { utcWord, boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, latestModels, machineOf, MEMORY_WRITERS, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
+import { LINE_MAX } from "@memory/core";
 import { cited, line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
 import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
@@ -230,7 +231,7 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 }
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у секции документа, которая ждёт слова. */
+ *  служебного — те же, что у секции записи памяти, которая ждёт слова. */
 function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
@@ -1110,7 +1111,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
   return { id: (await landed(env, w, fleet, e.project, def, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook", trace: e.trace })).id };
 }
 
-/** Событие работы автора — положена версия документа, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
+/** Событие работы автора — положена запись памяти, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
  *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */

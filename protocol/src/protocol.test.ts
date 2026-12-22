@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
-import { LogEntry } from "./contracts/docs.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
+import { LogEntry } from "./contracts/memory.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -57,7 +57,7 @@ describe("protocol", () => {
     // @ts-expect-error признак замечания — перечень
     const sign: Note["sign"] = "шум";
     // состояние части и состояние документа — один перечень: присваиваются в обе стороны
-    const part: Part["state"] = "ask" as Entity["state"], doc: Entity["state"] = "ask" as Part["state"];
+    const part: MemoryPart["state"] = "ask" as MemoryDoc["state"], doc: MemoryDoc["state"] = "ask" as MemoryPart["state"];
     expect([protocol, sign, part, doc].length).toBe(4);
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
@@ -80,15 +80,15 @@ describe("protocol", () => {
   it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: документы проекта, ключи, репозитории профилей, правила переписывания
-    const sent = { "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // всё, что шлют службы: память проекта, ключи, репозитории профилей, правила переписывания
+    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
     }
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
-    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "docs/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
@@ -98,7 +98,7 @@ describe("protocol", () => {
     const requests = contract.all().filter((d) => d.kind === "request");
     const owners = new Set(requests.map((d) => d.owner));
     const using = requests.filter((d) => d.uses);
-    expect(using.map((d) => d.name).sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session", "site.get", "strategy.get", "work.dictionary"]);
+    expect(using.map((d) => d.name).sort()).toEqual(["memory.project.book", "memory.project.grep", "memory.project.log", "memory.project.text", "site.get", "strategy.get", "work.dictionary"]);
     for (const d of using) for (const u of d.uses!) {
       expect(owners, `${d.name}: uses ${u}`).toContain(u);
       expect(u).not.toBe(d.owner);
@@ -148,7 +148,7 @@ describe("protocol", () => {
   });
 });
 
-import { docPut, docStore, docTake, fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
+import { fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
 describe("инструменты: одна таблица для страницы и Host", () => {
   // чьё: слово пользователя 2 дек. — «единый визуальный язык»: карточку выбирает род действия, а не имя инструмента у харнеса
   it("подпись и суть вызова — по роду действия и общим полям; своя подпись у известного инструмента; сервер MCP — «сервер · инструмент»", () => {
@@ -373,18 +373,6 @@ describe("инструменты: одна таблица для страниц�
     // пометку «читает» пишет хозяин запроса: меняющий запрос её не несёт
     for (const name of ["fleet.list", "session.history", "keys.models", "people.list", "site.check"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
-  });
-  // эталон «версия-основание»: факт — 210 из 218 документов писали две и больше сессий, запись не называла версию, с которой файл взят
-  it("запись документа называет версию-основание: целое с единицы, у нового документа её нет; взятие называет номер версии", () => {
-    const store = { callsign: "a@b", doc: "d", hash: "h", size: 1, why: "w" };
-    const put = { to: "a@b", path: "docs/d.html", why: "w" };
-    for (const [schema, body] of [[docStore.input, store], [docPut.input, put]] as const) {
-      expect(schema.parse({ ...body, base: 7 })).toEqual({ ...body, base: 7 });
-      expect(schema.parse(body)).toEqual(body);
-      for (const bad of [1.5, 0, "7"]) expect(schema.safeParse({ ...body, base: bad }).success, String(bad)).toBe(false);
-    }
-    expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
-    expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // побудка работника роли (wake) — от службы «Мастерская»: дизайн мастерской, слово владельца 10 дек.

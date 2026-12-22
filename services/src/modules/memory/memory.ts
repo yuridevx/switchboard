@@ -15,7 +15,7 @@ import { relay } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { dropGitSite, gitSite } from "../sites/contract.ts";
+import { dropDocsSite, dropGitSite, gitSite } from "../sites/contract.ts";
 import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
@@ -93,9 +93,10 @@ on(QUEUE, async (env, fleet, input, w) => {
 
 export const memory: Module = {
   name: NAME,
-  // проект убран: своя запись о нём одна — срок очереди на слово; текст проекта живёт в git и здесь не хранится
+  // проект убран: свои записи о нём — срок очереди на слово и сайт его записей; текст проекта живёт в git и здесь не хранится
   async gone(env, _w, fleet, project) {
     await drop(env, fleet, { id: `${QUEUE}/${project}` });
+    await dropDocsSite(env, fleet, project);
   },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {

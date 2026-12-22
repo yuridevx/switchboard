@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, MEMORY_WRITERS } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
 import { appliedShop, board, DEF as BASE, FILE, repoFleet, ROLE, session, storedDef, ticket, wakes } from "../../test/workshop.ts";
-import { store } from "./files/contract.ts";
 
 const CS = "design@laptop";
 const KINDS = [{ name: "design", title: "Дизайны", one: "дизайн" }];
@@ -32,16 +31,6 @@ const comment = (s: Stand, url: string, text: string) => page(s, url, "/_sb/db",
 const submit = async (s: Stand, url: string) => (await (await page(s, url, "/_sb/submit", {})).json()) as { ticket?: string | null; comments?: number; error?: string; why?: string };
 /** Машина отказывает сообщению: сессии нет или она остановлена. */
 const deaf = (s: Stand) => void (s.state.answer = (f) => (f.id ? (f.type === "message" ? fail(f.id, "stopped", `${String(f.to)}: сессия stopped — запускает session.start`) : ok(f.id, { got: f.type })) : null));
-
-const PIC = `<svg viewBox="0 0 360 200"><rect width="10" height="10"/></svg>`;
-const PLAN = `<!doctype html><html><head><title>План</title><meta name="description" content="Как идёт бой"><meta name="doc-place" content=""><meta name="doc-kind" content="design"></head><body>\n<section data-block id="p1" data-part="p1" data-held="code"><h2>Проверки запускает run-all</h2>${PIC}<p>Все проверки разом запускает checks/run-all.sh.</p></section>\n</body></html>`;
-/** Документ plan с частью p1, закреплённой словом Юры. */
-async function fixedPlan(s: Stand): Promise<void> {
-  const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(PLAN));
-  result(await s.ask("doc.store", { callsign: CS, doc: "plan", hash: f.hash, size: f.size, why: "версия", words: "проверки запускает один скрипт" }, "klaptop"));
-  result(await s.ask("doc.say", { project: "site", says: [{ part: "p1", word: "yes" }] }, "kyura1"));
-}
-const check = (s: Stand, note: string) => s.ask("doc.check", { part: "p1", state: "bad", note }, "klaptop", CS);
 
 describe("мастерская: комментарии к сайту", () => {
   it("автор сайта — живая сессия: «отправить» — одно сообщение ей от службы сайтов, отказа нет; те же строки второй раз не уходят", async () => {
@@ -111,39 +100,24 @@ describe("мастерская: комментарии к сайту", () => {
   });
 });
 
-describe("мастерская: события документов", () => {
-  // чьё: слово владельца 12 дек. — ключ события от причины, а не один на наблюдателя; случай фермы 12 дек.: закрепление одного
-  // дизайна легло строкой в тикет закрепления другого
-  it("doc_check bad: тикет по ключу документа и части на доске событий; повтор о той же части — счётчик в нём; другая часть другого документа — свой тикет", async () => {
-    const s = await shop();
-    await fixedPlan(s);
-    expect(await board(s)).toMatchObject([{ id: "site-w1", key: "docs/fixed/plan/p1", count: 1 }]);
-    result(await check(s, "в папке checks нет run-all.sh"));
-    const open = await board(s);
-    expect(open).toMatchObject([{ id: "site-w1", key: "docs/fixed/plan/p1", count: 2 }]);
-    expect((await ticket(s, "site-w1")).machine).toContain("нарушено: в папке checks нет run-all.sh (документ page/plan, часть p1)");
-    result(await check(s, "проверки запускает node checks/held.mjs"));
-    expect(await board(s)).toMatchObject([{ id: "site-w1", count: 3 }]);
-    // вторая секция — в другом документе: её закрепление в тикет первой не ложится
-    const f = await store(s.env, s.fleet, "boss.html", new TextEncoder().encode(PLAN.replaceAll("p1", "b1").replace("<title>План</title>", "<title>Босс</title>")));
-    result(await s.ask("doc.store", { callsign: CS, doc: "boss", hash: f.hash, size: f.size, why: "версия", words: "ответ на удар босса" }, "klaptop"));
-    result(await s.ask("doc.say", { project: "site", says: [{ part: "b1", word: "yes" }] }, "kyura1"));
-    expect((await board(s)).map((t) => [t.id, t.key, t.count])).toEqual([["site-w1", "docs/fixed/plan/p1", 3], ["site-w2", "docs/fixed/boss/b1", 1]]);
-    expect((await ticket(s, "site-w1")).machine).not.toContain("page/boss");
-  });
+/** Сигнал машины о коммите памяти: поля по умолчанию пусты. */
+let commits = 0;
+const pushed = (s: Stand, fields: Record<string, unknown>) =>
+  s.ask("memory.pushed", { repo: "team/roles", commit: `c${++commits}`, base: "c0", project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
+const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" }, ASK = { path: RECORD.path, name: "color", title: "Цвет" };
 
-  it("доска событий не названа: doc_check проходит без отказа, событие — строка журнала warn со словом", async () => {
+describe("мастерская: события служб", () => {
+  it("доска событий не названа: сигнал о закреплённом проходит без отказа, событие — строка журнала warn со словом", async () => {
     const s = await shop({ ...DEF, events: undefined });
     const logged: string[] = [];
     const spy = vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => void logged.push(a.join(" ")));
     try {
-      await fixedPlan(s);
-      result(await check(s, "в папке checks нет run-all.sh"));
+      expect(await pushed(s, { fixed: [ASK] })).toMatchObject({ ok: true });
     } finally {
       spy.mockRestore();
     }
     const warns = logged.map((l) => JSON.parse(l) as { msg: string; level: string; key?: string; word?: string }).filter((l) => l.msg === "событие службы не легло на доску мастерской");
-    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "docs/fixed/plan/p1", word: "no_rule" });
+    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "memory/fixed", word: "no_rule" });
     expect(await board(s)).toEqual([]);
   });
 });
@@ -155,19 +129,8 @@ describe("мастерская: доска событий в определен�
   });
 });
 
-describe("словарь документов проекта — из определения мастерской", () => {
+describe("словарь проекта — из определения мастерской", () => {
   const dictionary = (s: Stand) => s.ask("work.dictionary", { project: "site" });
-  const put = async (s: Stand, doc: string, html: string) => {
-    const f = await store(s.env, s.fleet, `${doc}.html`, new TextEncoder().encode(html));
-    return s.ask("doc.store", { callsign: CS, doc, hash: f.hash, size: f.size, why: "версия" }, "klaptop");
-  };
-
-  it("проект родился мастерской: документ с видом и местом из её определения принят, с видом не из словаря — bad_page", async () => {
-    const s = await shop();
-    result(await put(s, "plan", PLAN.replace('name="doc-place" content=""', 'name="doc-place" content="code"')));
-    expect(await put(s, "rules", PLAN.replace('content="design"', 'content="rules"'))).toMatchObject({ ok: false, error: "bad_page", why: expect.stringContaining("вида rules в определении проекта нет: есть design") });
-  });
-
   it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской", async () => {
     const s = await shop();
     expect(result(await dictionary(s))).toEqual({ kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS, writers: MEMORY_WRITERS });
@@ -181,44 +144,18 @@ describe("словарь документов проекта — из опред
 
 // чьё: дизайн мастерской («вебхук — событие снаружи или от служб флота: игра, сборка, запись документа»; «Проверка — тоже
 // роль: читает сделанное не автором и пишет замечания строками в тот же тикет. Своего механизма возвратов и голосов у неё нет»), тикет pmx6r0757-832.
-describe("мастерская: запись документа и выкладка сайта будят роль, назвавшую событие в будильниках", () => {
+describe("мастерская: запись памяти и выкладка сайта будят роль, назвавшую событие в будильниках", () => {
   const CHECKER = { ...ROLE, title: "Проверяющий", duties: "Читает положенное не автором и пишет замечания автору", boards: [] };
   const def = (work: unknown[]) => ({ ...DEF, kinds: [...KINDS, { name: "rules", title: "Правила", one: "правила" }], roles: { lead: ROLE, checker: { ...CHECKER, wake: { work } } } });
   const SESSIONS = [LEAD, AUTHOR, session("checker@laptop", 3)];
-  const put = async (s: Stand, html: string, callsign = CS) => {
-    const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(html));
-    return result<{ rev: number }>(await s.ask("doc.store", { callsign, doc: "plan", hash: f.hash, size: f.size, why: "версия" }, "klaptop"));
-  };
   /** Строки истории флота о побудках: вид и кому. */
   const history = (s: Stand) =>
     s.seen.net.filter((n) => n.url.startsWith("https://ch.test:8443/") && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
   const open = async (s: Stand) => (await board(s)).length + (await board(s, "human")).length;
 
-  it("версия с секцией, ждущей слова, от сессии вне роли — одна побудка работнику роли: вид doc, текст называет документ, версию и автора; тикетов на досках не прибавилось; версия без тронутых ждущих секций — побудки нет", async () => {
-    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
-    const before = await open(s);
-    expect((await put(s, PLAN)).rev).toBe(1);
-    const got = wakes(s);
-    expect(got).toHaveLength(1);
-    expect(got[0]!.to).toBe("checker");
-    expect(got[0]!.text).toContain("Документ plan, версия 1");
-    expect(got[0]!.text).toContain(`Автор: ${CS}.`);
-    expect(history(s).map((h) => [h.kind, h.session])).toEqual([["doc", "checker@laptop"]]);
-    expect(await open(s)).toBe(before);
-    // правка только рабочего текста: ждущие секции не тронуты
-    expect((await put(s, PLAN.replace("</body>", "<p>Заметка.</p></body>"))).rev).toBe(2);
-    expect(wakes(s)).toEqual([]);
-  });
-
-  it("вид документа не из kinds будильника — побудки нет", async () => {
-    const s = await shop(def([{ when: "doc", kinds: ["rules"] }]), SESSIONS);
-    await put(s, PLAN);
-    expect(wakes(s)).toEqual([]);
-  });
-
   it("автор — работник этой роли: своей работой роль не будят", async () => {
     const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
-    await put(s, PLAN, "checker@laptop");
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK], by: "checker@laptop" })).toMatchObject({ ok: true });
     expect(wakes(s)).toEqual([]);
   });
 
@@ -246,21 +183,14 @@ describe("мастерская: запись документа и выклад�
     return lines.filter((l) => l.msg === "событие работы автора не дошло");
   };
 
-  it("событие работы автора не дошло при записи документа: doc_put отвечает версией и замечаниями, в журнале warn с причиной; версия записана — следующая запись идёт второй", async () => {
+  it("событие работы автора не дошло при записи памяти: сигнал о коммите принят, в журнале warn с причиной", async () => {
     const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
-    const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(PLAN));
-    // словарь документов читает то же определение: запись доходит до события, событие — нет
-    // первым картину читает запись — чья это сессия; второе чтение — уже событие
-    const names = s.platform.sessions.bind(s.platform);
-    let asked = 0;
-    s.platform.sessions = async (fleet) => { if (asked++) throw new Error("платформа не назвала сессии"); return names(fleet); };
+    await stale(s, [{ when: "doc", asks: true }]);
     let reply: Reply | undefined;
-    const lines = await warned(async () => void (reply = await s.ask("doc.store", { callsign: CS, doc: "plan", hash: f.hash, size: f.size, why: "версия" }, "klaptop")));
-    s.platform.sessions = names;
-    expect(reply).toMatchObject({ ok: true, result: { rev: 1, notes: expect.any(Array) } });
-    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", text: expect.stringContaining("Документ plan"), by: CS, why: expect.stringContaining("платформа не назвала сессии") })]);
+    const lines = await warned(async () => void (reply = await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK] })));
+    expect(reply).toMatchObject({ ok: true });
+    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", text: expect.stringContaining("Запись памяти plan"), by: CS, why: expect.stringContaining("workshop_apply") })]);
     expect(wakes(s)).toEqual([]);
-    expect((await put(s, PLAN.replace("</section>", "<p>Ещё строка.</p></section>"))).rev).toBe(2);
   });
 
   it("событие работы автора не дошло при выкладке сайта: сайт записан и отвечает адресом, в журнале warn с причиной; после применения следующая выкладка будит роль", async () => {
@@ -281,16 +211,12 @@ describe("мастерская: запись документа и выклад�
   it("память в git: сигнал о коммите с записью, чья секция ждёт слова, и с сайтом — роли по побудке вида doc и site с именем и автором; запись без ждущей секции не будит", async () => {
     const s = await shop(def([{ when: "doc", asks: true }, { when: "site" }]), SESSIONS);
     s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/site" }));
-    const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" };
-    let n = 0;
-    const pushed = (fields: Record<string, unknown>) =>
-      s.ask("memory.pushed", { repo: "team/roles", commit: `c${++n}`, base: "c0", project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
     const before = await open(s);
-    expect(await pushed({ paths: [RECORD.path], records: [RECORD], asked: [{ path: RECORD.path, name: "color", title: "Цвет" }] })).toMatchObject({ ok: true });
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD], asked: [ASK] })).toMatchObject({ ok: true });
     expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringMatching(new RegExp(`Запись памяти plan: .*Автор: ${CS}\\.`)) }]);
-    expect(await pushed({ paths: [RECORD.path], records: [RECORD] })).toMatchObject({ ok: true });
+    expect(await pushed(s, { paths: [RECORD.path], records: [RECORD] })).toMatchObject({ ok: true });
     expect(wakes(s)).toEqual([]);
-    const { sites } = result<{ sites: { url: string }[] }>(await pushed({ paths: ["site/sites/report/index.html"], sites: [{ name: "report" }] }));
+    const { sites } = result<{ sites: { url: string }[] }>(await pushed(s, { paths: ["site/sites/report/index.html"], sites: [{ name: "report" }] }));
     expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringContaining(`Сайт report: ${sites[0]!.url}`) }]);
     expect(history(s).map((h) => [h.kind, h.session])).toEqual([["doc", "checker@laptop"], ["site", "checker@laptop"]]);
     expect(await open(s)).toBe(before);

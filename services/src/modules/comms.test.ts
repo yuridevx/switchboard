@@ -2,7 +2,7 @@
 import { contract, RECORD_SERVICE, toolText, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { GUIDES, GUIDES_MEMORY, RULES, RULES_OUT } from "./mcp/guide.ts";
+import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
 import { lean, toolContent, toolName } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
@@ -35,9 +35,6 @@ describe("знание о флоте", () => {
     expect(tools.length).toBe(contract.tools().length);
     for (const t of tools) expect(t.description, t.name).toMatch(/\nПример: \{/);
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
-    // эталон 10 дизайна «Расход Cloudflare и список документов» — слово пользователя 1 дек.: реестр документов берёт экран, инструментом сессий он не является
-    expect(by.doc_list).toBeDefined();
-    expect(by.doc_book).toBeUndefined();
     expect(by.fleet_list!.annotations).toEqual({ readOnlyHint: true });
     expect(by.session_history!.annotations).toEqual({ readOnlyHint: true });
     expect(by.message!.annotations).toBeUndefined();
@@ -60,24 +57,15 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
-  it("сессия на памяти проекта: в инструкциях и странице «Память» нет взятия и записи документов и кусочка профиля, страницы «Документы» нет; сессии без памяти — прежний текст", async () => {
+  it("текст проекта сессии называют записями памяти: в инструкциях и на странице «Память» нет взятия и записи документов и кусочка профиля; страницы «Документы» нет", async () => {
     const s = stand();
-    const row = (memory: boolean) => ({ callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~", project: "site", ...(memory ? { memory } : {}) }, by: "~yuri@example.com", since: 1 });
     const read = async (uri: string) => (await rpc(s, "resources/read", { uri }, "klaptop", SESSION)) as Rpc;
-    s.state.sessions = [row(true)];
     const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
     const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
     for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
     expect(rules).toContain("memory_word");
     expect(page).toContain("сообщением памяти");
-    for (const n of names(rules)) expect(known().has(n), n).toBe(true);
-    expect(rules.length).toBeLessThanOrEqual(4096);
-    expect(((await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string }[]).map((r) => r.uri)).not.toContain("fleet://guide/docs");
     expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
-    s.state.sessions = [row(false)];
-    expect((await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions).toBe(RULES);
-    expect((await read("fleet://guide/memory")).result.contents[0].text).toBe(GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text);
-    expect((await read("fleet://guide/docs")).result.contents[0].text).toContain("doc_put");
   });
 
   // чьё: код — сервер один для сессий флота и внешнего Claude
@@ -91,10 +79,10 @@ describe("знание о флоте", () => {
 
   // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»
   // страница «Мастерская» — дизайн мастерской, слово владельца 10 дек.
-  it("справка: страниц пять — практики, архитектура, память, мастерская и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  it("справка: страниц четыре — практики, архитектура, память и мастерская; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/workshop", "fleet://guide/docs"]);
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/workshop"]);
     const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
     expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
     expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");
@@ -102,28 +90,16 @@ describe("знание о флоте", () => {
     for (const g of GUIDES) for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
   });
 
-  // чьё: слово пользователя 19 нояб. — память пишут сильные модели; список моделей один, у машины: справка называет правило без имён.
-  // чьё: слово пользователя 30 нояб. («делай» по «Документам»): сессия любого проекта знает, что закреплённому нельзя противоречить и как положить документ
-  it("страница «Документы»: что в документе, как взять и положить файл, страница под 760 px, отказы замка, как писать; в инструкциях — doc_list и одна ссылка на страницу", async () => {
-    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/docs" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["doc_list", "doc_grep", "doc_get", "doc_take", "doc_put", "doc_check", "doc_remove", "doc_log", "workshop_get", "data-part", "data-tip", "data-block", "text/markdown", "760 px", "fixed_missing", "fixed_changed", "word: true", "Как писать"]) expect(page, word).toContain(word);
-    expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/docs"))).toHaveLength(1);
-    expect(RULES).toContain("doc_list {place}");
-    expect(RULES.length).toBeLessThanOrEqual(4096);
-  });
-
   // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
   // чьё: сверка закреплённого 12 дек. — четыре указания дизайнов документов, не сказанные сессии на памяти
   it("сессии на памяти страница «Память» и описание memory_word говорят: строка «нарушена», адрес записи, слово у предложения, сайт — папка памяти", () => {
-    const page = GUIDES_MEMORY.find((g) => g.uri === "fleet://guide/memory")!.text;
+    const page = GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text;
     expect(page).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»");
     expect(page).toContain("page/имя файла без «.md»");
     expect(page).toContain("Пишешь предложение с его слов — тоже сначала memory_word");
     expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
     expect(page).not.toContain("site_publish");
     expect(toolText(contract.tools().find((d) => d.name === "memory.word")!)).toContain("перед предложением (секция 🟡), которое пишешь с его слов");
-    // сессии без памяти проекта этих разделов нет: её документы ведёт страница «Документы»
-    expect(GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text).not.toContain("## Сайт");
   });
 
   it("страница «Память»: три слоя, пути к сырью и правило «пишут семейства из списка мастерской» без имён моделей; инструкции ведут на неё одной строкой", async () => {
