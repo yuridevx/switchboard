@@ -7,7 +7,7 @@
 // не строкой запуска (проба 16 дек. 2026, Codex 0.177.4: адрес бэкенда ChatGPT из config треда запросы процесса не уводит — он нужен
 // процессу; с обоими адресами ключами запуска прямых соединений с chatgpt.com нет).
 // Точки хода модулей Codex даёт своими хуками-командами (hooks.json папки данных): команда шлёт событие в дверь событий Host. События и
-// ответы — формы хуков Claude Code: UserPromptSubmit — fresh и turn, PreToolUse — before, PostToolUse — after, Stop — end.
+// ответы — формы хуков Claude Code: PreToolUse — before, PostToolUse — after, Stop — end.
 // Ввод посреди хода — запросом turn/steer: Codex берёт его на границе шага.
 // Действия над разговором — запросами app-server (пробы 15–16 дек. 2026, Codex 0.177.4): очистка — новый тред в том же процессе;
 // сжатие — thread/compact/start, отметка по элементу contextCompaction; откат — thread/revert до хода, копия — thread/fork по ход.
@@ -38,7 +38,7 @@ export type CodexOpts = { bin: () => string | undefined; dir: string; /** две
 const RPC_MS = 60_000;
 
 /** События Codex, на которые встают точки хода, и предел хука, секунды. */
-const HOOK_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"], HOOK_S = 60;
+const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "Stop"], HOOK_S = 60;
 const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/codex/hook";
 /** Общие настройки папки данных: обновления, аналитика и то, что ходит к бэкенду ChatGPT мимо вызовов модели, выключены. Сессионного
  *  здесь нет: папка одна на все сессии Codex машины. */
@@ -227,8 +227,6 @@ export function codexEngine(a: CodexOpts): Engine {
       let allowed = o.mode === "all";
       /** усилие мысли: при запуске — вклад ядра из документа сессии, дальше — правка живому треду; идёт Codex с каждым ходом, как модель */
       let effort = typeof o.options.effort === "string" ? o.options.effort : undefined;
-      /** точка fresh в этом процессе уже названа; ход, чьё начало точки уже слышали (ввод посреди хода зовёт событие начала повторно) */
-      let begun = false, pointed = "";
       /** вложения, пришедшие, когда ход уже кончился: уходят с ближайшим сообщением */
       let pending: unknown[] = [];
 
@@ -502,7 +500,7 @@ export function codexEngine(a: CodexOpts): Engine {
       const common = () => ({ cwd: o.cwd, ...(model ? { model } : {}), approvalPolicy: policyOf(allowed), sandbox: "danger-full-access", config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) });
 
       /** Разговор начинается заново в том же процессе: новый тред с теми же серверами, моделью и режимом; прежний остаётся в памяти Codex,
-       *  его события движок больше не слушает. Ядро узнаёт шагом conversation + cleared; точка fresh у нового разговора называется снова.
+       *  его события движок больше не слушает. Ядро узнаёт шагом conversation + cleared.
        *  Не вышло — приказ взят, причина в журнале: разговор прежний. */
       async function clear(m: Input): Promise<void> {
         try {
@@ -510,8 +508,6 @@ export function codexEngine(a: CodexOpts): Engine {
         } catch (e) {
           return conn.emit({ taken: [m.id], lines: [{ level: "error", msg: "codex.clear", why: `Codex не начал разговор заново: ${(e as Error).message}` }] });
         }
-        begun = false;
-        pointed = "";
         reply.start();
         filled = counted = undefined;
         // события прежнего треда движок больше не слушает: о конце его команд и субагентов никто не скажет
@@ -633,16 +629,6 @@ export function codexEngine(a: CodexOpts): Engine {
             return paths.length ? paths.map((path) => ({ tool, kind, input: { path, content: patch } })) : [{ tool, kind, input }];
           };
           const added = (texts: string[]) => (texts.length ? { hookSpecificOutput: { hookEventName: name, additionalContext: texts.join("\n\n") } } : {});
-          if (name === "UserPromptSubmit") {
-            // ввод посреди хода зовёт событие начала повторно, с тем же номером хода: точки — только на начале хода
-            const turn = String(event.turn_id ?? "");
-            if (turn && turn === pointed) return {};
-            pointed = turn;
-            // первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
-            const first = !begun;
-            begun = true;
-            return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
-          }
           if (name === "PreToolUse") {
             let why: string | undefined | void;
             const all = calls();

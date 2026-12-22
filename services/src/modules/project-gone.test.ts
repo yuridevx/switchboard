@@ -6,7 +6,7 @@ import type { Stand } from "../../test/stand.ts";
 import { appliedShop, REPO, ROLE } from "../../test/workshop.ts";
 import { records } from "../records.ts";
 import { list as timers } from "./clock/clock.ts";
-import { placePage, published } from "./sites/contract.ts";
+import { gitSite, published } from "./sites/contract.ts";
 
 const YURI = "~yuri@example.com";
 /** Таблиц в объекте записей модуля на проект: стёртый объект таблиц не несёт. */
@@ -22,7 +22,7 @@ describe("проект убран из флота", () => {
     expect(await s.ask("board.do", { project: "site", do: "post", board: "events", title: "Шапка" })).toMatchObject({ ok: true });
     for (const [project, commit] of [["site", "c1"], ["other", "c2"]] as const) {
       expect(await pushed(s, project, commit)).toMatchObject({ ok: true });
-      await placePage(s.env, s.fleet, { name: `docs-${project}`, project, path: "plan.html", hash: "a".repeat(64), size: 14, by: "design@laptop" });
+      await gitSite(s.env, s.fleet, { name: `docs-${project}`, project, repo: "team/roles", folders: [project, "fleet"] });
     }
     const left = async () => ({
       shop: await tables(s, "workshop", "site"),
