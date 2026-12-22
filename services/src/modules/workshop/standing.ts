@@ -13,7 +13,7 @@ export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
  *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
 export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
-export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online">[]; now: number };
+export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online" | "kind">[]; now: number };
 
 /** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
  *  нет срока, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо

@@ -246,8 +246,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       }
     }
     shipping = false;
-    if (!stopped) shipTimer = host.clock.setTimeout(() => void ship(), behind || unread ? SHIP_RETRY_MS : shipMs);
+    if (!stopped) shipTimer = host.clock.setTimeout(() => go(), behind || unread ? SHIP_RETRY_MS : shipMs);
   };
+  /** идущая отправка: её конца ждёт сон компьютера */
+  let run = Promise.resolve();
+  const go = () => void (run = ship());
   return {
     name: "host-machine",
     window(t) {
@@ -257,7 +260,14 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       host = h;
       timer = host.clock.setInterval(() => void tick(), metricsMs);
       (timer as { unref?: () => void }).unref?.();
-      shipTimer = host.clock.setTimeout(() => void ship(), shipMs);
+      shipTimer = host.clock.setTimeout(() => go(), shipMs);
+    },
+    async save() {
+      host.clock.clearTimeout(shipTimer);
+      if (shipping) again = true;
+      else go();
+      await run;
+      if (behind || unread) throw new Refusal("not_saved", "история флота не приняла журнал машины");
     },
     stop() {
       stopped = true;
@@ -293,7 +303,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (r.kind !== "end" || behind || stopped) return;
         if (shipping) return void (again = true);
         host.clock.clearTimeout(shipTimer);
-        void ship();
+        go();
       },
     },
   };

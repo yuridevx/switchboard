@@ -3,7 +3,7 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, changedWhat, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -16,6 +16,14 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS repos (one INTEGER PRIMARY KEY CHECK (one = 1), list TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
+
+/** Репозитории сверх списка флота, открытые одной машине: их называет хозяин заказа компьютеров и записывает себя при загрузке. */
+type Extra = (env: Env, fleet: string, machine: string) => Promise<string[]>;
+let extra: Extra | undefined;
+export function onRepos(run: Extra): void {
+  if (extra) throw new Error("GitHub: у репозиториев машины второй хозяин");
+  extra = run;
+}
 
 type App = { id: number; slug: string; owner: string; pem: string };
 /** Чем модуль ходит в сеть и в свои записи: запрос человека (Ctx) или срок часов — у обоих окружение, флот и сеть. */
@@ -242,8 +250,9 @@ export const github: Module = {
       if (!REPO.test(i.repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
-      // токен — только репозиторию из списка флота: допуск приложения GitHub к репозиторию сам его флоту не открывает
-      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub)`);
+      // токен — только репозиторию из списка флота, а заказанному компьютеру — ещё из его заказа: допуск приложения GitHub к репозиторию сам его флоту не открывает
+      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo) && !(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo))
+        throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);
