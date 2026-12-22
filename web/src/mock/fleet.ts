@@ -425,7 +425,7 @@ export function createMock(o: MockOptions = {}) {
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
   const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: JSON.stringify({ state: "clean", files: 0, unpushed: 0, branch: "main", commit: (0xa41f9c2 + i * 7919).toString(16).padEnd(40, "0") } satisfies PointGit), ...places.get(s.sid)?.[i] }));
-  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: [{ name: "keeper-darwin-arm64", sha256: "c".repeat(64), size: 9_400_000, print: "k" + b, build: b }] })) };
+  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
     { kid: "k4c5d6", addr: "phone" + ME, person: ME, wait: false, at: T - 38 * DAY, seen: T - 3 * HOUR },
@@ -1002,11 +1002,6 @@ export function createMock(o: MockOptions = {}) {
       const path = f.path ?? "~/projects";
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"], git: path !== "~/projects" };
     },
-    "keeper.state": (f) => {
-      const m = mach(f);
-      return { build: machines[m].build, host: { build: machines[m].build, state: "running", since: machines[m].since }, os: machines[m].os };
-    },
-
     "builds.list": () => builds,
     "builds.deploy": (f) => {
       if (f.machine) {

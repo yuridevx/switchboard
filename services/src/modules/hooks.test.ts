@@ -2,7 +2,7 @@
 // событие приложения GitHub с подписью — строка истории.
 import { describe, expect, it, vi } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { appliedShop, board, DEF, FILE, ROLE, ticket, wakes, WEBHOOK_SECRET } from "../../test/workshop.ts";
+import { appliedShop, board, DEF, FILE, ROLE, signed, ticket, wakes, WEBHOOK_SECRET } from "../../test/workshop.ts";
 
 /** Ведущая роль с адресом losses; вторая роль — без адреса. */
 const HOOKED = { roles: { lead: { ...ROLE, wake: { hook: "losses" } }, check: { ...ROLE, title: "Проверяющий" } } };
@@ -94,15 +94,10 @@ describe("входы: адрес с секретом", () => {
 
 /* ===== События GitHub ===== */
 
-/** Подпись события, как её ставит GitHub: HMAC-SHA256 тела секретом приложения. */
-async function signed(secret: string, raw: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 /** Событие приложения GitHub флоту. */
 async function github(s: Stand, event: string, payload: object, secret = WEBHOOK_SECRET) {
   const raw = JSON.stringify(payload);
-  const res = await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": await signed(secret, raw) }, body: raw });
+  const res = await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": await signed(raw, secret) }, body: raw });
   return [res.status, await res.json()] as const;
 }
 const closed = (number: number, merged: boolean) => ({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
