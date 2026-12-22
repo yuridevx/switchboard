@@ -17,11 +17,9 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openPort } from "@sb/protocol";
 import { buildPage } from "../build/page.mjs";
-import { definition } from "./factory.mjs";
-import * as checks from "./checks.mjs";
 import * as docs from "./docs.mjs";
-import * as queue from "./queue.mjs";
 import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
 import { AGY_MODELS, GPT_MODELS, MODELS, serve } from "./model.mjs";
@@ -55,17 +53,12 @@ const t0 = Date.now();
 const say = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} с · ${what}`);
 if (swept.length) say(`убраны папки прежних прогонов: ${swept.join(", ")}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// порт части — случайный из 20000–29999 и проверенный: ниже диапазона, из которого ОС раздаёт временные порты.
-// Порт, взятый у ОС (listen 0), до старта части успевал занять соседний процесс — сам из того же диапазона.
-const taken = new Set();
-const freePort = () => new Promise((done) => {
-  const port = 20000 + Math.floor(Math.random() * 10000);
-  if (taken.has(port)) return void done(freePort());
-  taken.add(port);
-  const s = net.createServer();
-  s.once("error", () => done(freePort()));
-  s.listen(port, "127.0.0.1", () => s.close(() => done(port)));
-});
+/** Порты частям коробки — тем же правилом, что у дверей машины; заняты разом, поэтому разные, и отпущены перед стартом частей. */
+const freePorts = async (n) => {
+  const held = await Promise.all(Array.from({ length: n }, async () => { const s = net.createServer(); return { s, port: await openPort(s, 0) }; }));
+  await Promise.all(held.map(({ s }) => new Promise((done) => s.close(done))));
+  return held.map((h) => h.port);
+};
 async function until(what, fn, ms = UP_MS) {
   const end = Date.now() + ms;
   for (;;) {
@@ -112,7 +105,7 @@ let model, socksApi, githubApi, telegramApi, human, shared;
 async function up() {
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(freePort));
+  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await freePorts(8);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
@@ -163,9 +156,9 @@ async function up() {
   human = `http://127.0.0.1:${pTelegram}`;
   // GitHub: токены приложения выдаёт двойник, репозиторий кусочков — настоящий git на диске коробки (tools/box/github.mjs)
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
-  // в том же репозитории — определения фабрик проектов коробки: в корне — его применяет проверка «правила входа», в папке кусочка — «очередь поста»; и мастерских
+  // в том же репозитории — определения мастерских проектов коробки, каждое в папке своего кусочка
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
-  const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), [`${checks.FOLDER}/factory.json`]: JSON.stringify(checks.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
+  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
   // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
   if (process.env.SB2_INSTALL === "1") github.share((shared = gitconfig));
   await call("github.setup", { code: "box" }, admin);
@@ -199,17 +192,14 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
-  await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
-  await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
-  await call("project.set", { project: checks.PROJECT, name: "Проверяющие", members: ["~owner@fleet.test"] }, admin);
-  // «документы» и пятый проект ведёт мастерская: определение — workshop.json в папке кусочка; папку называет запись проекта
-  await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${docs.FOLDER}` }, admin);
-  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
-  // шестой — мастерская с числами книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
-  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${book.FOLDER}` }, admin);
+  // определение проекта — workshop.json в папке кусочка; папку называет запись проекта
+  await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
+  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
+  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
+  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
-  for (const project of ["box", queue.PROJECT, docs.PROJECT, checks.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  for (const project of [docs.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
   say(`флот ${FLEET}: машины ${MACHINES.join(", ")}, для скриптов ${SCRIPTS}, ключ ${KEY}, модели ${MODELS.map((m) => m.id).join(", ")}`);
 
   return { base, dev, admin, call };

@@ -14,13 +14,11 @@ import { records, type Db } from "../../records.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
-import { raise, worked } from "../work/contract.ts";
+import { raise, worked } from "../workshop/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
 const FROM = ".sites";
-/** Срок работы тикета с комментариями, когда исполнитель — сессия: у поста срок свой. */
-const FEEDBACK_TERM = "1d";
 
 const NAMES = ["CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)"];
 /** Таблицы панели в базе сайта: комментарий привязан к элементу блока своей страницы, метка — страница, блок и правки, которые человек в нём видел. */
@@ -131,22 +129,21 @@ function feedbackText(url: string, s: Site, rows: { page: string; block: string;
 }
 
 /** Все неотправленные комментарии — исполнителю, названному при выкладке: одной просьбой службы на исполнителя; строки получают её
- *  номер — номер тикета или сообщения — и второй раз не уходят. Чем просьба станет — тикетом, сообщением сессии или тикетом на доске
- *  событий, — решает система, которая ведёт проект. */
+ *  номер — номер тикета или сообщения — и второй раз не уходят. Чем просьба станет — сообщением сессии или тикетом на доске, —
+ *  решает мастерская. */
 async function submit(env: Env, w: Outside, label: string, s: Site, url: string): Promise<{ ticket: string | null; comments: number }> {
   const db = base(env, s, label);
   const rows = await db.all<{ id: number; page: string; block: string; label: string; quote: string | null; text: string }>("SELECT id, page, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
   if (!rows.length) return { ticket: null, comments: 0 };
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
   // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт; у сайта из git выложившей
-  // сессии нет: кому идут комментарии, называет запись сайта — не названо, решает система проекта
+  // сессии нет: кому идут комментарии, называет запись сайта — не названо, решает мастерская
   const toOf = (page: string) => s.files[page]?.by ?? s.feedback ?? s.callsign;
   let first: string | null = null;
   for (const to of new Set(rows.map((r) => toOf(r.page)))) {
     const mine = rows.filter((r) => toOf(r.page) === to);
     const { id } = await raise(env, w, s.fleet, {
       project: s.project, ...(to ? { to } : {}), title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), subject: `site/${s.name}`, by: FROM, trace: newId("t"),
-      ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
     });
     await db.run("UPDATE sb_comments SET ticket = ? WHERE id IN (SELECT value FROM json_each(?))", id, JSON.stringify(mine.map((r) => r.id)));
     w.log.info("комментарии сайта ушли исполнителю", { site: s.name, label, ticket: id, comments: mine.length, to });
@@ -426,9 +423,9 @@ export const sites: Module = {
       await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
       if (!was) await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
       await changed(ctx, NAME);
-      // «сайт выложен» — событие работы автора: система проекта даёт сайт проверяющим — тикетом проверки или побудкой роли
+      // «сайт выложен» — событие работы автора: будит роли, которые назвали его в будильниках
       const url = `https://${label}${host}/`;
-      if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
+      if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });
       return { url, notes };
     }),

@@ -30,10 +30,8 @@ import { theme } from "./theme.ts";
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazy(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
 const Docs = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
-const Factory = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.Factory })));
-const FactoryTicket = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.TicketPage })));
-const FactoryLine = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.LinePage })));
-const FactoryNew = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.NewTicket })));
+const Workshop = lazy(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
+const WorkshopTicket = lazy(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
 const Fleet = lazy(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazy(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
 const Observe = lazy(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
@@ -51,10 +49,8 @@ const router = createHashRouter([
     children: [
       { index: true, element: <Navigate to="/work" replace /> },
       { path: "work/:callsign?", element: <Work /> },
-      { path: "factory/:project?/:tab?", element: late(<Factory />) },
-      { path: "factory/:project/new", element: late(<FactoryNew />) },
-      { path: "factory/:project/t/:id", element: late(<FactoryTicket />) },
-      { path: "factory/:project/line/*", element: late(<FactoryLine />) },
+      { path: "workshop/:project?/:tab?", element: late(<Workshop />) },
+      { path: "workshop/:project/t/:id", element: late(<WorkshopTicket />) },
       { path: "docs/:project?", element: late(<Docs />) },
       { path: "docs/:project/at/*", element: late(<Docs />) },
       { path: "docs/:project/page/:page", element: late(<Docs />) },

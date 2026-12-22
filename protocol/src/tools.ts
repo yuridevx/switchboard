@@ -28,13 +28,12 @@ const STOP_TASK: ToolKind = { word: "Остановка задачи", icon: "sq
 const OUTPUT_OF: ToolKind = { word: "Вывод задачи", icon: "terminal", keys: ["task_id", "bash_id"] };
 const WORKTREE: ToolKind = { word: "Ворктри", icon: "git-branch", keys: ["name", "action"] };
 
-/** Инструменты файлов сервера fleet у процесса Claude Code: отправить файл человеку и поднять сайт; инструмент вердикта шага тикета.
+/** Инструменты файлов сервера fleet у процесса Claude Code: отправить файл человеку и поднять сайт.
  *  Читатель записей узнаёт инструмент флота у любого харнеса через fleetTool. */
 export const SEND_TOOL = "mcp__fleet__file_send";
 export const SITE_TOOL = "mcp__fleet__site_publish";
-export const TICKET_SET_TOOL = "mcp__fleet__ticket_set";
 
-/** Инструмент сервера fleet по имени у харнеса: «file_send», «site_publish», «ticket_set»… Харнесы пишут имя сервера по-разному — суть одна. */
+/** Инструмент сервера fleet по имени у харнеса: «file_send», «site_publish»… Харнесы пишут имя сервера по-разному — суть одна. */
 export const fleetTool = (name: string | undefined): string | undefined => /^mcp_{1,2}fleet_{1,2}(.+)$/.exec(name ?? "")?.[1];
 
 /** Подписи инструментов по имени у харнеса: своя подпись у действия общего рода и вид инструмента без общего рода. */

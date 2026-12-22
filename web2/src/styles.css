@@ -315,7 +315,7 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .bar i { position: relative; height: 14px; border-radius: 3px; background: linear-gradient(to right, var(--soft) calc(var(--used) * 100%), transparent 0), repeating-linear-gradient(to right, var(--press) 0 calc(100% / 7 - 1px), var(--sheet) 0 calc(100% / 7)); }
 .bar[data-under] i { background: linear-gradient(to right, var(--soft) calc(var(--used) * 100%), color-mix(in srgb, var(--ask) 55%, transparent) 0 calc(var(--pace) * 100%), transparent 0), repeating-linear-gradient(to right, var(--press) 0 calc(100% / 7 - 1px), var(--sheet) 0 calc(100% / 7)); }
 .bar[data-full] i { background: var(--fail); }
-.bar i::after { content: ""; position: absolute; inset: -3px auto -3px calc(var(--pace) * 100%); width: 2px; background: var(--ink); }
+.bar[style*="--pace"] i::after { content: ""; position: absolute; inset: -3px auto -3px calc(var(--pace) * 100%); width: 2px; background: var(--ink); }
 .machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 9px 0; border-top: 1px solid var(--line); }
 
 /* ===== Формы ===== */

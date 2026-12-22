@@ -19,8 +19,8 @@ import { useCall, useMyPrefs } from "./common.tsx";
 import type { Mock } from "./mock/fleet.ts";
 import { reads, staleBy } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
-import { Factory } from "./screens/Factory.tsx";
 import { People } from "./screens/settings/People.tsx";
+import { Workshop } from "./screens/Workshop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
 import { pageDown, pageUp } from "./test-page.ts";
@@ -88,8 +88,8 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
-  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение ведущей системы — фабрики
-  // или мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
+  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение
+  // мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
   it("чтения документов и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — документы, сайт — нет", async () => {
     const NAMES = ["doc.list", "doc.book", "doc.get", "doc.session", "site.get"];
     const asked: string[] = [];
@@ -110,7 +110,7 @@ describe("кэш чтений слушает кадр «изменилось»",
   });
 
   it.each([
-    ["фабрики", "/factory/infra", <Routes key="f"><Route path="/factory/:project?/:tab?" element={<Factory />} /><Route path="*" element={null} /></Routes>],
+    ["мастерской", "/workshop/arena/boards", <Routes key="f"><Route path="/workshop/:project?/:tab?" element={<Workshop />} /><Route path="*" element={null} /></Routes>],
     ["документов", "/docs/bot", <Routes key="d"><Route path="/docs/:project?" element={<Docs />} /><Route path="*" element={null} /></Routes>],
   ])("минута простоя — 0: экран %s открыт, кадров нет, сессия закончила ход — запросов нет", async (_name, to, ui) => {
     show(ui, to);

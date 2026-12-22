@@ -377,7 +377,7 @@ describe("«Работа»", () => {
   it("группы по проектам — в порядке человека, «Без проекта» последней; закреплённые выше", async () => {
     const p = await snap();
     const rows = rowsOf(p, all, ["migrate@server"], []);
-    // у проектов «Бот» и Switchboard — по рабочей сессии фабрики: с ней человек говорит на экране «Правда»
+    // у проектов «Бот» и Switchboard — по рабочей сессии: с ней человек говорит на экране «Правда»
     const names = { site: "Сайт", infra: "Инфра", research: "Исследования", bot: "Бот", sb: "Switchboard" };
     expect(groupsOf(rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
     expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");

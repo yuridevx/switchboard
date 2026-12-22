@@ -2,22 +2,21 @@
 // По будильнику объект только кладёт пришедшие правила в очередь и ставит следующий срок; работу правила делает получатель очереди в Worker'е.
 // Что делать по сроку, решает хозяин вида правила; часы только зовут. Пропущенное не догоняется: после простоя правило срабатывает один раз.
 import { CALL_MS, errFields, Refusal, stopwatch, within } from "@sb/protocol";
-import { Cron } from "croner";
 import { log, outbound, type Deps, type Env, type Module, type Outside, type Tick } from "../../env.ts";
 import { type Db, onAlarm, type Op, records, type Spent } from "../../records.ts";
 
 const NAME = "clock";
 const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS timers (id TEXT PRIMARY KEY, at INTEGER NOT NULL, every INTEGER, cron TEXT, tz TEXT, kind TEXT NOT NULL, input TEXT)",
+  "CREATE TABLE IF NOT EXISTS timers (id TEXT PRIMARY KEY, at INTEGER NOT NULL, every INTEGER, kind TEXT NOT NULL, input TEXT)",
   "CREATE INDEX IF NOT EXISTS timers_at ON timers (at)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** Когда: один раз в срок, каждые столько миллисекунд или по строке расписания в часовом поясе. */
-export type When = { at: number } | { every: number } | { cron: string; tz?: string };
+/** Когда: один раз в срок или каждые столько миллисекунд. */
+export type When = { at: number } | { every: number };
 /** Правило времени: имя, вид (кого позвать) и ввод хозяину вида. */
 export type Timer = { id: string; kind: string; input?: unknown } & When;
-type Stored = { id: string; at: number; every: number | null; cron: string | null; tz: string | null; kind: string; input: string | null };
+type Stored = { id: string; at: number; every: number | null; kind: string; input: string | null };
 
 /** Срок пришёл: работа хозяина вида. id — имя сработавшего правила, now — момент срабатывания. */
 export type Fire = (env: Env, fleet: string, input: unknown, w: Outside & { id: string; now: number }) => Promise<void>;
@@ -26,24 +25,6 @@ const KINDS = new Map<string, Fire>();
 export function on(kind: string, run: Fire): void {
   if (KINDS.has(kind)) throw new Error(`часы: у вида ${kind} второй хозяин`);
   KINDS.set(kind, run);
-}
-
-/** Следующий срок после now: у разового — его срок, пока он впереди, иначе null. Считается от now, а не от прошлого срока. */
-export function next(t: { at?: number; every?: number | null; cron?: string | null; tz?: string | null }, now: number): number | null {
-  if (t.every) return now + t.every;
-  if (t.cron) {
-    let job: Cron;
-    try {
-      // без названного пояса — UTC, а не пояс машины, на которой идёт код
-      job = new Cron(t.cron, { paused: true, timezone: t.tz ?? "UTC" });
-    } catch (e) {
-      throw new Refusal("bad_input", `расписание «${t.cron}»${t.tz ? ` (${t.tz})` : ""}: ${e instanceof Error ? e.message : e}`);
-    }
-    const run = job.nextRun(new Date(now));
-    if (!run) throw new Refusal("bad_input", `расписание «${t.cron}»: следующего срока нет`);
-    return run.getTime();
-  }
-  return t.at !== undefined && t.at > now ? t.at : null;
 }
 
 /** Будильник объекта — на ближайший срок; правил нет — снят. */
@@ -55,11 +36,11 @@ async function arm(d: Db): Promise<void> {
 /** Поставить правило или заменить одноимённое. */
 export async function set(env: Env, fleet: string, t: Timer, now = Date.now()): Promise<void> {
   if ("every" in t && !(t.every > 0)) throw new Refusal("bad_input", `правило ${t.id}: срок «каждые» должен быть больше нуля`);
-  const at = "at" in t ? t.at : next(t, now)!;
+  const at = "at" in t ? t.at : now + t.every;
   const d = db(env, fleet);
   await d.run(
-    "INSERT OR REPLACE INTO timers (id, at, every, cron, tz, kind, input) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    t.id, at, "every" in t ? t.every : null, "cron" in t ? t.cron : null, "cron" in t ? (t.tz ?? null) : null, t.kind, t.input === undefined ? null : JSON.stringify(t.input),
+    "INSERT OR REPLACE INTO timers (id, at, every, kind, input) VALUES (?, ?, ?, ?, ?)",
+    t.id, at, "every" in t ? t.every : null, t.kind, t.input === undefined ? null : JSON.stringify(t.input),
   );
   await arm(d);
 }
@@ -93,10 +74,8 @@ export async function fire(env: Env, fleet: string, now: number, send: (ticks: T
   if (due.length) {
     await send(due.map((t) => ({ fleet, id: t.id, kind: t.kind, ...(t.input ? { input: JSON.parse(t.input) } : {}), now, late: now - t.at })));
     await d.batch(
-      due.map((t): Op => {
-        const at = next({ every: t.every, cron: t.cron, tz: t.tz }, now);
-        return at === null ? ["DELETE FROM timers WHERE id = ?", t.id] : ["UPDATE timers SET at = ? WHERE id = ?", at, t.id];
-      }),
+      // следующий срок — от now, а не от прошлого срока: пропущенное не догоняется
+      due.map((t): Op => (t.every ? ["UPDATE timers SET at = ? WHERE id = ?", now + t.every, t.id] : ["DELETE FROM timers WHERE id = ?", t.id])),
     );
   }
   await arm(d);
@@ -128,8 +107,8 @@ export async function ticks(batch: MessageBatch<Tick>, env: Env, deps: Deps = {}
 }
 
 /** Правило времени глазами соседа: имя, вид и ближайший срок. */
-export type TimerRow = { id: string; kind: string; at: number; every?: number; cron?: string; tz?: string };
-const row = (s: Stored): TimerRow => ({ id: s.id, kind: s.kind, at: s.at, ...(s.every ? { every: s.every } : {}), ...(s.cron ? { cron: s.cron } : {}), ...(s.tz ? { tz: s.tz } : {}) });
+export type TimerRow = { id: string; kind: string; at: number; every?: number };
+const row = (s: Stored): TimerRow => ({ id: s.id, kind: s.kind, at: s.at, ...(s.every ? { every: s.every } : {}) });
 
 /** Правила, чьё имя начинается с prefix, ближайшие первыми. */
 export async function list(env: Env, fleet: string, prefix = ""): Promise<TimerRow[]> {
