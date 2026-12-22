@@ -11,7 +11,7 @@ import path from "node:path";
 import { killHolders, killTree } from "../box/holders.mjs";
 import { place } from "../box/programs.mjs";
 import { dev, fleetEnv } from "../dev.mjs";
-import { check, Failed, local, root } from "./harness.mjs";
+import { check, Failed, local } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
 const KILLS = Number(process.env.SB2_KILLS ?? 1);
@@ -23,7 +23,8 @@ await check(async (t) => {
   const win = process.platform === "win32", machine = "again" + t.tag, home = path.join(path.dirname(dev), machine);
   /** Папка сессии: погибает вместе с компьютером. */
   const work = path.join(os.tmpdir(), `sb2-${machine}`).replaceAll("\\", "/");
-  const build = (await t.must("builds.list", {})).stable;
+  // файл службы — тот, что флот отдаёт человеку: каталог знает, в какой сборке он менялся последний раз
+  const keeper = Buffer.from(await (await fetch((await t.must("builds.keeper", { os: win ? "windows" : "linux", arch: "amd64" })).url)).arrayBuffer());
   let child = null, down = false, s, serial, talk;
   /** Поставить компьютер под именем машины; again — прежний погиб. */
   const install = async (again) => {
@@ -33,7 +34,7 @@ await check(async (t) => {
     fs.writeFileSync(path.join(home, "machine.key"), (await t.must("redeem", { invite })).key + "\n");
     fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base: fleetEnv.SB2_BASE, machine }));
     const bin = path.join(home, win ? "keeper.exe" : "keeper");
-    fs.copyFileSync(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), bin);
+    fs.writeFileSync(bin, keeper);
     if (!win) fs.chmodSync(bin, 0o755);
     const run = () => {
       const p = (child = spawn(bin, ["run"], { cwd: home, detached: !win, stdio: "ignore", env: { ...process.env, SB_HOME: home } }));
