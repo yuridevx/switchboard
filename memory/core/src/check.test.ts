@@ -40,7 +40,6 @@ describe("раскладка папки памяти", () => {
     expect(layout("sites/board/index.html")).toEqual({ kind: "site", name: "board", file: "index.html", page: true });
     expect(layout("sites/board/img/a.png")).toEqual({ kind: "site", name: "board", file: "img/a.png", page: false });
     expect(layout("CLAUDE.md")).toEqual({ kind: "instructions" });
-    expect(layout("factory.json")).toEqual({ kind: "definition" });
     expect(layout("workshop.json")).toEqual({ kind: "definition" });
     expect(["README.md", "memory/pic.png", "memory/fight/CLAUDE.txt", "skills/SKILL.md", "docs/a.md"].map((p) => layout(p).kind)).toEqual(["other", "other", "other", "other", "other"]);
   });

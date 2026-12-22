@@ -261,7 +261,7 @@ export class Session {
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
-        act: async (method, when) => void (await self.act(method, [when])),
+        compact: async () => void (await self.act("compact", [])),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start(m.name)),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),

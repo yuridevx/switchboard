@@ -53,10 +53,10 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], system: "factory", repo: `${REPO}/site` }, { id: "shop", name: "Мастерская", members: [], system: "workshop", repo: `${REPO}/site` }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], repo: `${REPO}/site` }, { id: "shop", name: "Мастерская", members: [], repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, system: "workshop", ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY, system: "factory" });
+  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY });
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     // служба даёт адрес тронутому сайту: первый коммит в папку — адрес новый
@@ -145,7 +145,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(laptop.proc(a.cs).inputs.filter((i) => JSON.stringify(i.message.content).includes("Память проекта изменилась"))).toHaveLength(0);
   });
 
-  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке, фабрику не спрашивали", async () => {
+  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке", async () => {
     const st = await machine();
     const a = await open(st, "a", { ...CLAUDE, project: "free" });
     await a.turn("запиши стенд");
@@ -154,7 +154,6 @@ describe("запись сессии уходит в ветку и приходи
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(a.letters()).toHaveLength(0);
     expect(st.services.of("work.dictionary").length).toBeGreaterThan(0);
-    expect(st.services.of("factory.get")).toHaveLength(0);
   });
 
   it("проект под мастерской со словарём: запись с видом вне словаря — отказ словами ядра, в ветке её нет", async () => {
