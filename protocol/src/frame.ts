@@ -90,6 +90,9 @@ export class Refusal extends Error {
   }
 }
 
+/** Причина отказа или ошибки словами — для строки журнала и чужого отказа. */
+export const say = (e: unknown): string => (e as Refusal).why ?? (e as Error).message ?? String(e);
+
 export const ok = (id: string, result?: unknown): Reply => (result === undefined ? { type: "reply", id, ok: true } : { type: "reply", id, ok: true, result });
 export const fail = (id: string, error: string, why?: string): Reply => (why ? { type: "reply", id, ok: false, error, why } : { type: "reply", id, ok: false, error });
 export const isReply = (f: Frame): f is Reply => f.type === "reply" && typeof f.id === "string" && typeof f.ok === "boolean";

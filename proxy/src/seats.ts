@@ -5,7 +5,7 @@
 // остаётся на своём аккаунте, пока он открыт её каналу, в том числе на горячем: сам посредник её не переводит.
 // Годных аккаунтов нет — место «ждёт до часа»; час пришёл или лестница открылась — посредник сажает сессию сам и шлёт место: будит только он.
 // «Все сюда» и выключенный канал обрывают идущие вызовы сессии: программа модели повторит вызов сама, повтор получит новое место.
-import { CHANNEL_WORD, channelOf, chooseAccount, grantOf, isAccount, KIND_WORD, ladderRungs, proxySeat, Refusal, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
+import { CHANNEL_WORD, channelOf, chooseAccount, clock, grantOf, isAccount, KIND_WORD, ladderRungs, proxySeat, Refusal, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 
 /** Тёплая сессия: столько от посадки или от последнего принятого вызова разговора — срок кэша разговора у провайдера. */
@@ -20,7 +20,6 @@ export type Flying = { serial?: string; account: string; stop: AbortController }
 export type Decision = { account: string; commit(): void };
 export type Seats = ReturnType<typeof seats>;
 
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const kindOf = (s: ProxySession): AccountKind => s.pair.key as AccountKind;
 const channelFor = (s: ProxySession) => channelOf(s.pair.model, kindOf(s));
 

@@ -2,7 +2,7 @@
 // на следующий аккаунт; короткая пауза — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
+import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
@@ -26,7 +26,6 @@ export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
  *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
  *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
 const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
   /** Окна, которые аккаунт в последнем успешном ответе назвал выбранными: строка журнала пишется на перемену, а не на каждый ответ. */
@@ -53,30 +52,25 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       await o.quota(name);
       return { act: "next" };
     }
-    if (r.status === 429 && c.kind === CHATGPT) {
-      // «мощности нет»: окно не выбрано, а провайдер назвал короткий срок — пауза и тот же вызов на том же аккаунте (факт дев-флота 17 дек.:
-      // «Codex is at capacity», retry-after 5–6 с при неделе 18 %). Повторный такой отказ идёт дальше отказом лимита, как прежде
-      const after = Number(r.headers["retry-after"]);
-      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited && !Object.values(fresh).some((w) => w.used >= 1)) {
-        line("throttle");
-        return { act: "wait", ms: after * 1000 };
-      }
-      // ChatGPT закрытое окно называет теми же заголовками, что и открытое: выбранное окно служба узнаёт числом; заголовков нет — окон не видели
-      line("limit");
-      await o.ladder.report(name, told(c.kind, fresh, r.status));
-      return { act: "next" };
-    }
     if (r.status === 429) {
-      const window = closed(r.headers), after = Number(r.headers["retry-after"]);
+      // закрытое окно Claude называет словом; ChatGPT — теми же заголовками, что и открытое: выбранное окно служба узнаёт числом
+      const gpt = c.kind === CHATGPT, window = gpt ? undefined : closed(r.headers), after = Number(r.headers["retry-after"]);
       if (window) {
         line(KIND[window.name]);
         o.log.warn("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} выбрано${window.resets ? ` — закрыто до ${clock(window.resets)}` : ""}` });
         await o.ladder.report(name, { ...fresh, [window.name]: { used: 1, resets: window.resets, at: t } });
         return { act: "next" };
       }
-      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited) {
+      // окно не выбрано, а провайдер назвал короткий срок — пауза и тот же вызов на том же аккаунте (факт дев-флота 17 дек.: ChatGPT,
+      // «Codex is at capacity», retry-after 5–6 с при неделе 18 %). Повторный такой отказ идёт дальше
+      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited && !(gpt && Object.values(fresh).some((w) => w.used >= 1))) {
         line("throttle");
         return { act: "wait", ms: after * 1000 };
+      }
+      if (gpt) {
+        line("limit");
+        await o.ladder.report(name, told(c.kind, fresh, r.status));
+        return { act: "next" };
       }
       line("concurrents");
       const n = o.seats.filled(name);
