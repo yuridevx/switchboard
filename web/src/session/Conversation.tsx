@@ -14,7 +14,7 @@ import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
-import { Asides, Running } from "./Dock.tsx";
+import { Asides, Running, Switching } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
 import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
@@ -484,6 +484,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
           {slot?.above}
           {!offline && todos && <TodoList todos={todos} fold />}
           {live && <FeedEnvProvider value={env}><Running callsign={s.callsign} view={talk.view} /></FeedEnvProvider>}
+          {!offline && <Switching s={s} view={talk.view} />}
           {!offline && <Asides asides={talk.asides} drop={talk.dropAside} />}
           {live && !!slot?.asks?.length && (
             <div className="qasks" role="group" aria-label="Готовые просьбы">

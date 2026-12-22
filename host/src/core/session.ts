@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -34,7 +34,7 @@ type Stage = "turn" | "close" | "kill";
  *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
 type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** процесс снят Host без просьбы: не ответил на начало, движок отказал, поток шагов сломался */ dropped?: boolean; /** слова движка, отказавшего запуску */ why?: string };
 /** Кто держит ввод: каждый отпускает только своё. */
-type Holder = "rewind" | "gist";
+type Holder = "rewind" | "move";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -155,7 +155,8 @@ export class Session {
   private watchers: Array<() => boolean> = [];
   /** пределы — события часов ядра в ту же очередь: по одному на имя */
   private timers = new Map<string, unknown>();
-  /** кто придержал ввод процессу: откат — пока прерывает ход и возвращает файлы, смена харнеса — пока прежняя модель пишет суть */
+  /** кто придержал ввод процессу: откат — пока прерывает ход и возвращает файлы, смена харнеса — пока прежняя модель пишет суть и пока
+   *  встаёт новая: пришедшее за это время — уже ей */
   private holds = new Set<Holder>();
   /** сообщения «сейчас», чьё прерывание хода ещё идёт: отдаются после него */
   private cutting = new Set<string>();
@@ -301,14 +302,15 @@ export class Session {
   row(): SessionRow {
     const { serial, callsign, spec, by, since, last, error } = this.rec;
     const title = this.title;
-    // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
-    const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" || this.rec.after?.restart ? [WAITS.restart] : [])];
+    // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины. Смена, которая ждёт, — своим полем
+    const { after, waits } = this.rec, to = after?.op === "move" ? { ...spec, ...after.patch } : undefined;
+    const later = [...(waits ?? []), ...(after?.op === "restart" || after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
-      ...(later.length ? { later } : {}),
+      ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       ...this.k.rowsOf(this),
@@ -456,7 +458,7 @@ export class Session {
       if (ev.sync) this.sync();
     },
 
-    /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, ключи документа копятся. Сессия уже свободна — срабатывает сразу. */
+    /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, новый выбор модели — прежний. Сессия уже свободна — срабатывает сразу. */
     defer: (ev: Extract<Ev, { t: "defer" }>) => {
       const was = this.rec.after;
       // новый выбор вместо ждущего: о чём прежнюю модель уже просили, второй раз не просят
@@ -467,13 +469,12 @@ export class Session {
         if (!this.run) this.raise("resume");
         return;
       }
-      const keys = [...new Set([...(was?.keys ?? []), ...(op.keys ?? [])])];
       // старшая вытесняет младшую; перезапуск к перезапуску — тот же, срок считается от первого
       const top = was && (RANK[was.op] > RANK[op.op] || (was.op === "restart" && op.op === "restart")) ? was : op;
       const low = top === was ? op : was;
       // перезапуск, встретившийся с переводом, идёт следом за ним: смена модели на лету процесс не меняет
       const restart = top.op === "move" ? (top.restart ?? (low?.op === "restart" ? { ...(low.by ? { by: low.by } : {}) } : low?.restart)) : undefined;
-      this.rec.after = { ...top, ...(keys.length ? { keys } : {}), ...(restart ? { restart } : {}) };
+      this.rec.after = { ...top, ...(restart ? { restart } : {}) };
       this.save();
       this.sync();
       this.arm("after", this.rec.after.at + AFTER_MS - this.k.clock.now(), { t: "late", n: 0, what: "after" });
@@ -668,6 +669,7 @@ export class Session {
         this.disarm("calm");
         rec.after = undefined;
         this.save();
+        this.pause("move", false);
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
@@ -927,6 +929,10 @@ export class Session {
   }
 
   private fire(a: After): void {
+    // идёт откат: прерванный им ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — операция сработает
+    if (this.holds.has("rewind")) return;
+    // с этого места ввод — новой модели: и сообщения, и приказы
+    if (a.op === "move" && this.moves(a.patch)) this.pause("move", true);
     this.rec.after = undefined;
     this.disarm("after");
     this.disarm("calm");
@@ -1363,6 +1369,22 @@ export class Session {
     this.post({ t: "defer", op: { ...op, at: this.k.clock.now() } });
   }
 
+  /** Правка меняет харнес, который ведёт сессию. */
+  moves(patch: SpecEdit = {}): boolean {
+    return !!patch.key && patch.key !== this.rec.spec.key && this.k.engine({ key: patch.key }).harness !== this.harness;
+  }
+
+  /** Выбрали модель, которая встаёт на ходу, — ждавшая смена снята; просьба о перезапуске при ней остаётся. Суть, которую прежняя модель уже
+   *  пишет, она допишет обычным ходом. */
+  unmove(): void {
+    const { after } = this.rec;
+    if (after?.op !== "move") return;
+    this.edit(() => (this.rec.after = after.restart && { op: "restart", at: after.at, ...after.restart }));
+    this.disarm("brief");
+    if (!this.rec.after) this.disarm("after");
+    this.pause("move", false);
+  }
+
   /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
    *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся. */
   stay(): void {
@@ -1402,8 +1424,10 @@ export class Session {
 
   /** Ввод процессу придержан или отпущен: откат прерывает ход и возвращает файлы живым процессом. */
   pause(who: Holder, on: boolean): void {
-    if (on) this.holds.add(who);
-    else if (this.holds.delete(who)) this.wake();
+    if (on) return void this.holds.add(who);
+    if (!this.holds.delete(who)) return;
+    this.due();
+    this.wake();
   }
 
   /** Последний ход прежней модели перед сменой: просьба записать суть разговора. Пока она пишет, ввод придержан: пришедшее сообщение — уже
@@ -1416,7 +1440,7 @@ export class Session {
       this.rec.service = undefined;
       return false;
     }
-    this.pause("gist", true);
+    this.pause("move", true);
     this.arm("brief", GIST_MS, { t: "late", n: this.run?.n ?? 0, what: "brief" });
     return true;
   }
