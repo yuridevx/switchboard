@@ -3,6 +3,7 @@ import { type Api, CallError, type CallReply, callSession, createApi, httpTransp
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
+import { kept } from "./lib/local.ts";
 import { sayWord } from "./lib/words.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
@@ -16,9 +17,9 @@ export const isMock = !fleetBase;
 const KEY = "sb2.key";
 
 export const keyStore = {
-  get: (): string => { try { return localStorage.getItem(KEY) ?? ""; } catch { return ""; } },
-  set: (k: string) => { try { localStorage.setItem(KEY, k); } catch { /* без хранилища пропуск живёт до перезагрузки */ } void mirror(k); },
-  clear: () => { try { localStorage.removeItem(KEY); } catch { /* нечего чистить */ } void mirror(null); },
+  get: (): string => kept.get(KEY) ?? "",
+  set: (k: string) => { kept.set(KEY, k); void mirror(k); },
+  clear: () => { kept.set(KEY, null); void mirror(null); },
 };
 
 /** Копия пропуска и адреса флота для сервис-воркера: он отвечает на вопрос сессии прямо из уведомления. */
@@ -50,14 +51,14 @@ export function connect(): void {
   } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));
 }
 
-/** Приглашение из адреса: #invite=… или ?invite=… (так его несёт приложение с экрана «Домой»: iPhone открывает его с адреса из манифеста). */
+/** Приглашение из адреса, у мока его нет: #invite=… или ?invite=… (так его несёт приложение с экрана «Домой»: iPhone открывает его с адреса из манифеста). */
 export const inviteInHash = (): string => {
+  if (isMock) return "";
   const found = /[#&]invite=([^&]+)/.exec(location.hash)?.[1] ?? /[?&]invite=([^&]+)/.exec(location.search)?.[1] ?? "";
   // приложение с экрана «Домой» каждый раз открывается с тем же адресом: уже принятое приглашение второй раз не предъявляется
-  return found && decodeURIComponent(found) === usedInvite() ? "" : found;
+  return found && decodeURIComponent(found) === kept.get(USED) ? "" : found;
 };
 const USED = "sb2.invite.used";
-const usedInvite = (): string => { try { return localStorage.getItem(USED) ?? ""; } catch { return ""; } };
 /** Приглашение из вставленного текста: само приглашение или ссылка с #invite=…; не оно — пусто. */
 export function inviteFrom(text: string): string {
   const t = text.trim();
@@ -69,7 +70,7 @@ export function inviteFrom(text: string): string {
 export async function acceptInvite(invite: string): Promise<void> {
   const r = await api.call(redeem, { invite: decodeURIComponent(invite) });
   keyStore.set(r.key);
-  try { localStorage.setItem(USED, decodeURIComponent(invite)); } catch { /* без хранилища приглашение предъявится ещё раз и получит отказ */ }
+  kept.set(USED, decodeURIComponent(invite));
   const rest = new URLSearchParams(location.search);
   rest.delete("invite");
   history.replaceState(null, "", "/" + (rest.size ? "?" + rest : ""));

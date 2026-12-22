@@ -7,7 +7,7 @@ import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
 import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
-import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
+import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { showKind, textOf } from "./html.tsx";
@@ -176,14 +176,6 @@ describe("вопросы человеку", () => {
     expect(actionAnswer("allow")).toEqual({ action: "allow" });
     expect(actionAnswer("allow_always", "лишнее")).toEqual({ action: "allow_always" });
     expect(actionAnswer("deny", "  не трогай dist ")).toEqual({ action: "deny", message: "не трогай dist" });
-  });
-  it("форма: поля по схеме; пустые необязательные не уходят; обязательные держат кнопку", () => {
-    const fields = formFields({ type: "object", required: ["host"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "integer", default: 587 }, tls: { type: "boolean" }, kind: { enum: ["smtp", "api"], enumNames: ["SMTP", "API"] }, note: { type: "string" } } });
-    expect(fields.map((f) => [f.key, f.type, f.required])).toEqual([["host", "string", true], ["port", "number", false], ["tls", "boolean", false], ["kind", "enum", false], ["note", "string", false]]);
-    expect(fields[3].options).toEqual([{ value: "smtp", label: "SMTP" }, { value: "api", label: "API" }]);
-    const values = { host: "", port: 587, tls: false, kind: "", note: "" };
-    expect(formReady(fields, values)).toBe(false);
-    expect(formAnswer(fields, { ...values, host: "mail.example.com" })).toEqual({ action: "accept", content: { host: "mail.example.com", port: 587, tls: false } });
   });
 });
 

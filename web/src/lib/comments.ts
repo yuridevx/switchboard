@@ -2,6 +2,7 @@
 // Ctrl+C в любой раскладке без выделенного текста — режим; клик по элементу — поле; черновики лежат в браузере.
 // «Передать Claude» шлёт всю пачку одним событием журнала флота (what: comments) — её читает сторож tools/fleet/comments.ts.
 import { ledgerAdd } from "@sb/protocol";
+import { kept } from "./local.ts";
 
 export type Where = { hash: string; selector: string; element: string; w: number; h: number; theme: string; agent: string };
 export type Note = { id: string; at: number; text: string; where: Where };
@@ -71,8 +72,8 @@ export function nameOf(el: Element): string {
 }
 
 export const drafts = {
-  read: (): Note[] => { try { return JSON.parse(localStorage.getItem(KEY) ?? "[]") as Note[]; } catch { return []; } },
-  write: (notes: Note[]) => { try { localStorage.setItem(KEY, JSON.stringify(notes)); } catch { /* без хранилища черновики живут до перезагрузки */ } },
+  read: (): Note[] => { try { return JSON.parse(kept.get(KEY) ?? "[]") as Note[]; } catch { return []; } },
+  write: (notes: Note[]) => kept.set(KEY, JSON.stringify(notes)),
 };
 
 type Send = (def: typeof ledgerAdd, input: { what: string; text: string; data: unknown }) => Promise<unknown>;

@@ -3,10 +3,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGY_ENTRY, proxyRun, proxySecret } from "@sb/protocol";
+import { AGY_ENTRY, proxyChanged, proxySecret } from "@sb/protocol";
 import { IDLE_MS } from "../src/tools.ts";
-import { PASS, until } from "../stand/index.ts";
-import { answer, live, mcp, pair, seen } from "./kit.ts";
+import { PASS, T0, until } from "../stand/index.ts";
+import { A, answer, frames, live, mcp, model, rung, seen } from "./kit.ts";
 
 describe("инструменты флота", () => {
   it("позывной — из снимка, пропуск — машины: что сессия прислала сама, до сервера не доходит; запрос и ответ — как есть", async () => {
@@ -36,8 +36,11 @@ describe("инструменты флота", () => {
   });
 
   it("общий вход Antigravity и разовый запуск к инструментам не пускаются", async () => {
-    const { s, host } = await live();
-    for (const given of [(await host.call(proxySecret, { who: AGY_ENTRY })).secret, (await host.call(proxyRun, { pair })).secret]) {
+    // разовый запуск — проба аккаунта, о котором флот ничего не слышал
+    const { s, host } = await model([rung(A, {}, { seenAt: 0 })]);
+    await host.call(proxyChanged, { what: "limits", at: T0 });
+    const probe = await until(() => frames(host, "proxy.probe")[0] as { secret: string } | undefined, "просьба о пробе");
+    for (const given of [(await host.call(proxySecret, { who: AGY_ENTRY })).secret, probe.secret]) {
       const res = await mcp(s, given);
       expect([res.status, ((await res.json()) as { error: { type: string } }).error.type]).toEqual([403, "forbidden"]);
     }

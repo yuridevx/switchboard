@@ -1,15 +1,15 @@
 // Работа проекта. Мастерская: числа вне цели → что держит остальных → карта досок → стопки → роли. Круг — сессия, квадрат — тикет.
 // Проект без досок показывает сделанное за сутки.
-import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, roleKnock, type RoleDef, roleSessions, type WsBoard, type WsOutcome, type WsPieces } from "@sb/protocol";
+import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, roleKnock, type RoleDef, roleSessions, type WsBoard, type WsOutcome, type WsPieces, type WsPace } from "@sb/protocol";
 import { useState } from "react";
 import { act, again, useRead } from "./api.ts";
 import { lampOf, type Room, titleOf, useFleet } from "./fleet.ts";
 import { Digest } from "./Lists.tsx";
 import { go, href, useRoute } from "./route.ts";
-import { type Jam, jamsOf, type Pace, type Shop, type Ticket, useShop, waitingFor } from "./shop.ts";
+import { type Jam, jamsOf, type Shop, type Ticket, useShop, waitingFor } from "./shop.ts";
 import { Ago, Field, LampDot, Prose } from "./ui.tsx";
 
-const PACE: Record<Pace, string> = { ready: "можно брать", moves: "движется", stuck: "стоит", waits: "ждёт" };
+const PACE: Record<WsPace, string> = { ready: "можно брать", moves: "движется", stuck: "стоит", wait: "ждёт" };
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
 /** Тикет квадратом: место на карте, цвет — ход. */
@@ -33,7 +33,7 @@ export function Work({ room }: { room: Room }) {
       <section className="boards">
         <h2>Доски</h2>
         {boards.map((b) => <BoardRow key={b.name} b={b} shop={shop} room={room} on={only === b.name} pick={() => setOnly(only === b.name ? undefined : b.name)} />)}
-        <p className="legend">{(["moves", "stuck", "ready", "waits"] as const).map((p) => <span key={p}><i className="mark-t" data-pace={p} />{PACE[p]} {boards.flatMap((b) => b.tickets).filter((t) => shop.pace(t) === p).length}</span>)}</p>
+        <p className="legend">{(["moves", "stuck", "ready", "wait"] as const).map((p) => <span key={p}><i className="mark-t" data-pace={p} />{PACE[p]} {boards.flatMap((b) => b.tickets).filter((t) => shop.pace(t) === p).length}</span>)}</p>
       </section>
       <Piles boards={boards.filter((b) => !only || b.name === only)} shop={shop} room={room} named={!only} />
       {shop.def && <Roles room={room} shop={shop} />}
@@ -69,7 +69,7 @@ function JamRow({ j, shop, room }: { j: Jam; shop: Shop; room: Room }) {
   );
 }
 
-const ORDER: Pace[] = ["stuck", "moves", "ready", "waits"];
+const ORDER: WsPace[] = ["stuck", "moves", "ready", "wait"];
 /** Доска строкой: её тикеты квадратами по ходу; нажатие оставляет в стопках только её. */
 function BoardRow({ b, shop, room, on, pick }: { b: WsBoard; shop: Shop; room: Room; on: boolean; pick(): void }) {
   const mine = b.tickets.map((t) => shop.tickets.get(t.id)!), old = Math.min(...mine.filter((t) => shop.pace(t) === "ready").map((t) => t.since));
@@ -83,7 +83,7 @@ function BoardRow({ b, shop, room, on, pick }: { b: WsBoard; shop: Shop; room: R
   );
 }
 
-const PILES: Array<[string, Pace[]]> = [["Можно брать", ["ready"]], ["В работе", ["stuck", "moves"]], ["Ждёт", ["waits"]]];
+const PILES: Array<[string, WsPace[]]> = [["Можно брать", ["ready"]], ["В работе", ["stuck", "moves"]], ["Ждёт", ["wait"]]];
 function Piles({ boards, shop, room, named }: { boards: WsBoard[]; shop: Shop; room: Room; named: boolean }) {
   const all = boards.flatMap((b) => b.tickets.map((t) => shop.tickets.get(t.id)!)).sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent));
   return <div className="piles">{PILES.map(([word, paces]) => {
@@ -91,7 +91,7 @@ function Piles({ boards, shop, room, named }: { boards: WsBoard[]; shop: Shop; r
     const row = (t: Ticket) => <TicketRow key={t.id} t={t} shop={shop} room={room} named={named} />;
     // ждущие — по тому, чего ждут: причина одна строкой на всех, а не у каждого тикета
     const why = [...Map.groupBy(mine, (t: Ticket) => t.waits?.[0] ?? "")].sort((a, b) => b[1].length - a[1].length);
-    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "waits" ? why.map(([key, list]) => <div key={key} className="why"><h3>{shop.word(key)}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
+    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "wait" ? why.map(([key, list]) => <div key={key} className="why"><h3>{shop.word(key)}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
   })}</div>;
 }
 function TicketRow({ t, shop, room, named }: { t: Ticket; shop: Shop; room: Room; named: boolean }) {
