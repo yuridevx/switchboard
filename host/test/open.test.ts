@@ -404,6 +404,43 @@ describe("открытие из точки архива", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
   });
 
+  // чьё: факт — 22 дек. 2026 на Windows открытие упало на базе agy, которую в этот миг читала последняя точка только что убранной сессии
+  it.each(["позывным", "разговором"])("сессию убрали и сразу открыли из архива, назвав её %s: открытие ждёт её последнюю точку и поднимает именно её", async (by) => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points(), persist()] });
+    const { s } = await st.open("site");
+    await st.request("message", { to: CS, text: "привет" }, PULT);
+    await st.settle(CS);
+    await st.turn(CS, [bot("a1", "ок")]);
+    const sid = s.rec.sessionId, talk = s.rec.talk!, memory = join(memoryDir(s.rec.cwd), `${sid}.jsonl`);
+    const early = JSON.stringify(user("u1", "привет")) + "\n", whole = early + JSON.stringify(user("u2", "сказано перед удалением")) + "\n";
+    mkdirSync(memoryDir(s.rec.cwd), { recursive: true });
+    writeFileSync(memory, early);
+    // архив стенда: поздние точки сессии записываются, когда тест разрешит
+    let put: any, release!: () => void, held = false;
+    const gate = new Promise<void>((r) => (release = r));
+    st.services.handlers["points.put"] = async (f) => {
+      if (!f.commit) return { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${store.url}/b/${h}`])), done: false };
+      if (put) (held = true), await gate;
+      put = f;
+      return { upload: {}, done: true };
+    };
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    let asked = 0;
+    st.services.handlers["points.get"] = () => (asked++, {
+      session: { sid, machine: "laptop", callsign: CS, cwd: put.cwd, points: 2, last: 2, spec: put.spec }, point: { point: put.point, at: 2 },
+      files: (put.files as any[]).map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((h: string) => ({ hash: h, url: `${store.url}/b/${h}` })) })),
+    });
+    writeFileSync(memory, whole);
+    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    const opened = st.request("session.open", { to: "@laptop", spec: {}, source: by === "позывным" ? { session: CS } : { talk } }, PULT);
+    await until(() => held, "последняя точка убранной сессии пишется");
+    expect(asked).toBe(0);
+    release();
+    expect(await opened).toMatchObject({ ok: true, result: { callsign: CS } });
+    expect(readFileSync(memory, "utf8")).toBe(whole);
+  });
+
   // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»
   it("подъём из точки провайдером другого харнеса: память точки не кладётся, прошлое до места точки — вложением в первый ход; отметка open способом history называет прежний харнес", async () => {
     const text = JSON.stringify(user("u1", "Запомни кодовое слово ГРАНАТ")) + "\n";
