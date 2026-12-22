@@ -6,9 +6,10 @@ import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { nFiles } from "../../lib/time.ts";
 import { openOn, useFleet } from "../../store/fleet.ts";
+import { Course, type Progress } from "./Course.tsx";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
-export type Step = { word: string; state: "wait" | "run" | "done" | "failed"; why?: string };
+export type Step = { word: string; state: Progress; why?: string };
 
 export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять на машине", copy: "Копия сессии", move: "Перенести на машину", rollback: "Откатить к точке" };
 
@@ -57,9 +58,8 @@ export function stepsOf(kind: RaiseKind, s: ArchSession, machine: string, liveRu
 export const useRow = (s?: ArchSession) => useFleet((f) => (s?.serial ? Object.values(f.sessions).find((x) => x.serial === s.serial) : undefined));
 
 export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s: ArchSession; point?: string; onDone: (callsign: string) => void; onClose: () => void }) {
-  const machines = useFleet((f) => f.machines);
   const row = useRow(s);
-  const online = openOn(machines);
+  const online = openOn(useFleet((f) => f.machines));
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
   const { order: targets, near } = nearFirst(kind === "move" ? online.filter((m) => m !== s.machine) : online, s.project, Object.values(all));
@@ -109,11 +109,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   const badName = kind !== "rollback" && kind !== "move" && !/^[a-z0-9][a-z0-9_-]*$/i.test(name);
   if (steps) return (
     <Stack gap="sm">
-      <div className="steps" role="status" aria-label="Ход">
-        {steps.map((st, i) => (
-          <div key={i} className="step"><span className={`lamp ${st.state === "done" ? "idle" : st.state === "run" ? "busy" : st.state === "failed" ? "failed" : "off"}`} /><span style={{ minWidth: 0 }}>{st.word}{st.why && <Text size="sm" c="red">{st.why}</Text>}</span></div>
-        ))}
-      </div>
+      <Course label="Ход" steps={steps.map((st, key) => ({ key, state: st.state, what: st.word, why: st.why }))} />
       {steps.some((st) => st.state === "failed") && <Group><Button variant="default" onClick={() => setSteps(null)}>Назад</Button><Button variant="subtle" onClick={onClose}>Закрыть</Button></Group>}
     </Stack>
   );

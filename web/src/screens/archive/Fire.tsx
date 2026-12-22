@@ -6,9 +6,10 @@ import { api, sayError } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
+import { Course, type Progress } from "./Course.tsx";
 import { sourceOf } from "./Raise.tsx";
 
-export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed"; word?: string };
+export type FireRow = { s: ArchSession; state: Progress; word?: string };
 
 /** Что поднимать: сессии, которые стояли на машине, когда она ушла (есть в последней картине), — новейшая запись архива каждой. Сессию в архиве
  *  узнают по постоянному номеру: записей у неё бывает несколько, а позывной мог раньше носить кто-то другой. */
@@ -39,9 +40,8 @@ export async function fireRun(list: ArchSession[], raise: (s: ArchSession) => Pr
 }
 
 export function Fire({ machine, onClose }: { machine: string; onClose: () => void }) {
-  const machines = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
-  const online = openOn(machines);
+  const online = openOn(useFleet((f) => f.machines));
   const [target, setTarget] = useState<string | null>(online[0] ?? null);
   // записей у машины бывает больше, чем в ответе по умолчанию: спрашивается предел архива
   const arch = useCall(pointsList, { machine, limit: 200 });
@@ -54,14 +54,10 @@ export function Fire({ machine, onClose }: { machine: string; onClose: () => voi
   const lost = stood.filter((s) => !list.some((a) => a.serial === s.serial)).map((s) => s.callsign);
   if (rows) return (
     <Stack gap="sm">
-      <div className="steps" role="status" aria-label="Ход подъёма">
-        {rows.map((r) => (
-          <div key={r.s.sid} className="step">
-            <span className={`lamp ${r.state === "done" ? "idle" : r.state === "run" ? "busy" : r.state === "failed" ? "failed" : "off"}`} />
-            <span style={{ minWidth: 0 }}><span className="mono">{r.s.callsign}</span>{r.state === "done" ? <> → <span className="mono">{r.word}</span></> : r.state === "failed" ? <Text size="sm" c="red">{r.word}</Text> : null}</span>
-          </div>
-        ))}
-      </div>
+      <Course label="Ход подъёма" steps={rows.map((r) => ({
+        key: r.s.sid, state: r.state, why: r.state === "failed" ? r.word : undefined,
+        what: <><span className="mono">{r.s.callsign}</span>{r.state === "done" && <> → <span className="mono">{r.word}</span></>}</>,
+      }))} />
       {rows.every((r) => r.state === "done" || r.state === "failed") && <Button w="fit-content" onClick={onClose}>Готово</Button>}
     </Stack>
   );
