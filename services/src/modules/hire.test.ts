@@ -266,6 +266,14 @@ describe("заказ компьютера", () => {
     expect(w.did()).toEqual(["create box", "destroy box"]);
     expect(await w.get()).toMatchObject({ spent: 0.2, orders: [{ state: "asleep" }] });
     expect((await w.get()).orders[0]).not.toHaveProperty("waits");
+    // чьё: просьба code-front — странице нечем было объяснить, почему спящего не подняли
+    expect((await w.get()).orders).toMatchObject([{ why: expect.stringContaining("предел флота") }]);
+    // предел назвали больше — следующее письмо поднимает без нового заказа
+    await w.s.ask("hire.set", { limit: { month: 5 } });
+    await w.s.ask("message", { to: "site@box", text: "ау" });
+    await w.tick();
+    expect(w.did().at(-1)).toBe("create box");
+    expect((await w.get()).orders[0]).not.toHaveProperty("why");
   });
 });
 
@@ -340,12 +348,56 @@ describe("сон и подъём", () => {
     await w.tick();
     expect(during).toMatchObject({ opens: [`site@${name}`] });
     const orders = (await w.get()).orders, of = (n: string) => orders.find((o) => o.name === n)!;
-    expect(of(name)).toMatchObject({ state: "asleep", why: expect.stringContaining("сессия не открылась: no_model — модели нет") });
+    expect(of(name)).toMatchObject({ state: "asleep", why: expect.stringContaining("машина отказала: no_model — модели нет") });
     expect(of(name)).not.toHaveProperty("opens");
     expect(of("box").state).toBe("up");
     expect(w.did()).toEqual([`create ${name}`, "create box", `destroy ${name}`]);
     // открывшая и заказавшая — одна: о месте одно слово, об имени — своё
     expect(w.got.filter((f) => f.type === "notice")).toHaveLength(2);
+  });
+
+  // чьё: проба code-triage — занятость, взятая на начало такта, убивала место вместе с сессией, открытой в этом же такте
+  it.each([["первой, вторую отказали", ["good", "bad"]], ["второй, первую отказали", ["bad", "good"]]])("на месте без имени две просьбы открыть, сессия открылась %s — компьютер цел", async (_what, names) => {
+    const w = await world(), answer = w.s.state.answer, { name } = (await w.order({})).result as { name: string };
+    for (const n of names) await w.s.ask("session.open", { to: "@" + name, spec: { name: n, cwd: "~", key: "k", model: "m" } });
+    // строка новой сессии в картину ещё не пришла: о ней говорит только ответ Host
+    w.s.state.answer = (f) => (f.type !== "session.open" || !w.machine(name)!.online ? answer(f) : (f.spec as { name: string }).name === "bad" ? fail(f.id!, "bad_model", "модели нет") : ok(f.id!, { callsign: "good@" + name }));
+    w.join(name);
+    await w.tick();
+    await w.tick();
+    expect(w.did()).toEqual(["create " + name]);
+    expect((await w.get()).orders).toMatchObject([{ state: "up" }]);
+  });
+
+  // чьё: находка чтения экрана — Host сессию открыл, а ответ не дошёл: молчание приняли за отказ, и место снесли вместе с ней
+  it.each([["ответа нет", { error: "timeout" }], ["связь оборвалась до ответа", { error: "offline", sent: true }]])("сессию открыли, но %s — место цело, просьба не повторяется, открывшая знает, что исход неизвестен", async (_what, end) => {
+    const w = await world(), answer = w.s.state.answer;
+    w.row("boss@laptop");
+    const { name } = (await w.order({})).result as { name: string };
+    await w.s.ask("session.open", { to: "@" + name, spec: { name: "site", cwd: "~", key: "k", model: "m" } }, "klaptop", "boss@laptop");
+    let opens = 0;
+    w.s.state.answer = (f) => (f.type === "session.open" && w.machine(name)!.online ? (opens++, { ...fail(f.id!, end.error, "ушёл со связи"), ...end } as Reply) : answer(f));
+    w.join(name);
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect([opens, w.did()]).toEqual([1, ["create " + name]]);
+    expect(w.got).toMatchObject([{ type: "notice", to: "boss@laptop", text: expect.stringContaining("исход неизвестен") }]);
+  });
+
+  it("открыть отказали, а на месте уже чужая сессия или компьютер занят — он цел", async () => {
+    for (const more of [{ row: true }, { running: 1 }]) {
+      const w = await world(), answer = w.s.state.answer, { name } = (await w.order({})).result as { name: string };
+      await w.s.ask("session.open", { to: "@" + name, spec: { name: "bad", cwd: "~", key: "k", model: "m" } });
+      w.s.state.answer = (f) => {
+        if (f.type !== "session.open" || !w.machine(name)!.online) return answer(f);
+        // пока Host отказывал, на компьютере открыли другую напрямую — или на нём пошёл скрипт
+        if (more.row) w.row("other@" + name);
+        w.running = more.running ?? 0;
+        return fail(f.id!, "bad_model", "модели нет");
+      };
+      w.join(name);
+      await w.tick();
+      expect(w.did()).toEqual(["create " + name]);
+    }
   });
 
   // чьё: эталон 14; занятость сессии считает Host — его слово решает
