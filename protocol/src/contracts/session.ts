@@ -173,6 +173,10 @@ export const SessionRow = z.object({
   unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
+/** Работает ли сессия: идёт ход или её фоновая работа. Правило одно службам и страницам. */
+export const works = (s: Pick<SessionRow, "state" | "background">): boolean => inTurn(s.state) || !!s.background;
+/** В деле прямо сейчас: работает и не ждёт ни ответа на свой вопрос, ни сброса лимита аккаунта. */
+export const atWork = (s: Pick<SessionRow, "state" | "background" | "ask" | "wait">): boolean => !s.ask && !s.wait && works(s);
 /** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
 const LATER_WORD: Record<string, string> = {
   build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
