@@ -1,7 +1,7 @@
 // «Работа»: что стоит в списке проекта и в каком порядке. Сверху — закреплённые, под ними то, что зовёт или идёт, вместе с головами своих веток;
 // ниже складки: «Держат тикет и ждут» и «Свободны» — папками по словам позывного. Чистые правила: экран только рисует готовое.
 import { HUMAN, paceOf, type SessionRow, type Space, spacesOf, works, type WsBoard, type WsRow } from "@sb/protocol";
-import { groupOf, type Picture } from "../store/fleet.ts";
+import { groupOf, phaseOf, type Picture } from "../store/fleet.ts";
 import { heldBy, parentOf, treeOf, type TreeRow } from "./work.ts";
 
 /** Тикеты в руках у сессии: вставшие и те, что чего-то ждут. Доска человека в работу не входит. */
@@ -18,14 +18,15 @@ export function handsOf(boards: WsBoard[], sessions: Record<string, SessionRow>)
   return out;
 }
 
-/** Чем сессия стоит в списке, на карте и в счёте — в порядке внимания: ждёт вас, закончила непрочитанным, встала, работает; ниже — держит ждущее и свободна. */
-export const CELLS = ["ask", "new", "stuck", "run", "waits", "free"] as const;
+/** Чем сессия стоит в списке, на карте и в счёте — в порядке внимания: ждёт вас, закончила непрочитанным, встала, работает, отдыхает до своего часа; ниже — держит ждущее и свободна. */
+export const CELLS = ["ask", "new", "stuck", "run", "rest", "waits", "free"] as const;
 export type Cell = (typeof CELLS)[number];
 export function cellOf(s: SessionRow, me: string, hands?: Hands): Cell {
   if (groupOf(s, me) === "wait") return "ask";
   if (works(s)) return "run";
   if (s.unread?.includes(me)) return "new";
-  return hands?.stuck.length ? "stuck" : hands?.waits.length ? "waits" : "free";
+  // отдых тикета не оправдывает: взятый и ничего не ждущий стоит и у отдыхающей
+  return hands?.stuck.length ? "stuck" : phaseOf(s) === "rest" ? "rest" : hands?.waits.length ? "waits" : "free";
 }
 const folded = (c: Cell) => c === "waits" || c === "free";
 
@@ -34,8 +35,8 @@ const folded = (c: Cell) => c === "waits" || c === "free";
 /** Вид сессии в миг, когда её открыли: по нему она стоит, пока место держится. */
 export type Pose = { s: SessionRow; hands?: Hands };
 const ids = (h?: Hands) => [...(h?.stuck ?? []), ...(h?.waits ?? [])].map((t) => t.id).join();
-/** Случилось ли что-то с самой сессией: новый ход или его конец, вопрос, другой тикет. Прочтение — не в счёт. */
-const happened = (was: Pose, now: Pose) => was.s.state !== now.s.state || was.s.last !== now.s.last || was.s.ask?.id !== now.s.ask?.id || was.s.background !== now.s.background || ids(was.hands) !== ids(now.hands);
+/** Случилось ли что-то с самой сессией: новый ход или его конец, вопрос, отдых, другой тикет. Прочтение — не в счёт. */
+const happened = (was: Pose, now: Pose) => was.s.state !== now.s.state || was.s.last !== now.s.last || was.s.ask?.id !== now.s.ask?.id || was.s.background !== now.s.background || was.s.rest?.until !== now.s.rest?.until || ids(was.hands) !== ids(now.hands);
 
 /** Строку двигает то, что случилось с сессией, а не то, что вы её открыли. Открытая сейчас стоит на месте в любом случае; после ухода с неё — пока с
  *  ней ничего не случилось. Открытая из складки после ухода возвращается в складку. */
@@ -45,7 +46,7 @@ export function holding(poses: Map<string, Pose>, now: (c: string) => Pose | und
 /** Картина, в которой сессии с удержанным местом стоят прежними: по ней идёт порядок, рисуются они нынешними. */
 export function posed(p: Picture, held: Map<string, Pose>): Picture {
   const sessions = { ...p.sessions };
-  for (const [c, { s: { state, ask, unread, last, background } }] of held) sessions[c] = { ...sessions[c], state, ask, unread, last, background };
+  for (const [c, { s: { state, ask, unread, last, background, rest } }] of held) sessions[c] = { ...sessions[c], state, ask, unread, last, background, rest };
   return { ...p, sessions };
 }
 

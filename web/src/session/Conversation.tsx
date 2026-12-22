@@ -11,13 +11,15 @@ import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { phaseWord } from "../lib/work.ts";
+import { lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
 import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
+import { persistChip, Persisting } from "./Persist.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
@@ -75,6 +77,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
+      <Chip {...persistChip(s)} />
       <button type="button" className="docval" aria-label="Кусочки" title={`Кусочки: ${piecesWord}`} onClick={() => setPiecesOpen(true)}>
         <IconPuzzle size={15} />{picked.length > 0 && <><span className="w word">{piecesWord}</span><span className="n">{picked.length}</span></>}<AfterTurn on={d.later.includes("pieces")} brief />
       </button>
@@ -234,7 +237,7 @@ function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
 }
 
 const nowWord = (x: SessionRow, offline: boolean): string => {
-  const now = x.compacting ? "сжимает контекст" : (x.doing ?? STATE_WORD[x.state]);
+  const now = x.compacting ? "сжимает контекст" : (phaseWord(x) ?? STATE_WORD[x.state]);
   return offline ? `нет связи · было: ${now}` : now;
 };
 
@@ -261,7 +264,7 @@ function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
-      <Lamp state={s.state} offline={offline} />
+      <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
         <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
@@ -485,6 +488,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
           {!offline && todos && <TodoList todos={todos} fold />}
           {live && <FeedEnvProvider value={env}><Running callsign={s.callsign} view={talk.view} /></FeedEnvProvider>}
           {!offline && <Switching s={s} view={talk.view} />}
+          {live && <Persisting s={s} />}
           {!offline && <Asides asides={talk.asides} drop={talk.dropAside} />}
           {live && !!slot?.asks?.length && (
             <div className="qasks" role="group" aria-label="Готовые просьбы">
