@@ -1,19 +1,10 @@
 // Документ сессии: что выбрать в каждом значении ряда под полем ввода.
-import { CLAUDE, profileList, type SessionRow } from "@sb/protocol";
-import { useCall } from "../common.tsx";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { CLAUDE, type SessionRow } from "@sb/protocol";
 import { patchDoc } from "./doc.ts";
 import { providerWord, useModelWord, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 
-export function useDoc(s: SessionRow) {
-  const machine = machineOfCall(s.callsign);
-  const offline = useFleet((f) => f.machines[machine]?.online === false);
-  const pieces = useCall(profileList, offline ? null : { to: "@" + machine });
-  const list = pieces.data?.pieces ?? [];
-  const title = (id: string) => list.find((p) => p.id === id)?.title ?? id;
-  return { pieces: list, title, tags: useTags(s.spec.project), later: s.later ?? [] };
-}
+export const useDoc = (s: SessionRow) => ({ tags: useTags(s.spec.project), later: s.later ?? [] });
 
 /** Провайдер и модель меняются вместе, одним запросом: сессия не остаётся с моделью одного провайдера на ключе другого. */
 /** effort — уровень после смены модели по правилу договора (effortCarry): сменился — идёт тем же запросом, null снимает уровень. */

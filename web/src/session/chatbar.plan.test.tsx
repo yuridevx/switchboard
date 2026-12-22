@@ -121,7 +121,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     expect(sent(spy)[0]).toEqual({ to: "docs@laptop", text: "Допиши раздел" });
   });
 
-  it("ряд под полем ввода — значки: режим, модель, усилие, кусочки, контекст и час кэша; настройки «Поля под вводом» нет; на телефоне значения меняются здесь же", async () => {
+  it("ряд под полем ввода — значки: режим, модель, усилие, контекст и час кэша; настройки «Поля под вводом» нет; на телефоне значения меняются здесь же", async () => {
     // чьё: слово пользователя — «очень сжато, много текста перекрывает друг друга»; значение словом — в подсказке
     page(<Conversation callsign="site@laptop" />, "/work/site@laptop");
     const row = await screen.findByRole("group", { name: "Документ сессии" });
@@ -130,7 +130,6 @@ describe("эталоны страницы «Низ разговора»", () => 
     // кнопка «Усилие» встаёт, когда пришёл каталог модели: ступенек — сколько уровней у неё
     expect((await within(row).findByRole("button", { name: "Усилие" })).getAttribute("title")).toMatch(/^Усилие: /);
     expect(within(row).getByRole("button", { name: "Усилие" }).querySelectorAll("svg.effort rect")).toHaveLength(5);
-    expect(within(row).getByRole("button", { name: "Кусочки" }).getAttribute("title")).toMatch(/^Кусочки: /);
     await waitFor(() => expect(within(row).getByLabelText("Модель").textContent).toContain("Fable 5.2"));
     expect(await within(row).findByRole("button", { name: /^Контекст \d+% · сжать$/ })).toBeTruthy();
     expect(row.querySelector("[data-cache]")).not.toBeNull();

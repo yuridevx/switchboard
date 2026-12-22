@@ -4,7 +4,7 @@ import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, sessionCall, se
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
-import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { act } from "../api.ts";
@@ -43,14 +43,12 @@ function Chip({ label, word, value, options, later, onPick, face, item, loud }: 
 
 const MODE_ICON = { all: IconLockOpen, ask: IconHandStop, plan: IconListCheck, edits: IconPencilCheck, auto: IconRobot } as const;
 
-/** Значения документа сессии одной строкой значков: режим, модель, усилие, кусочки, теги проекта, контекст, час кэша. Аккаунта здесь нет: его выбирает машина.
+/** Значения документа сессии одной строкой значков: режим, модель, усилие, теги проекта, контекст, час кэша. Аккаунта здесь нет: его выбирает машина.
  *  ask — «/model слова» из поля ввода: список моделей открывается с этим поиском. */
 function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }) {
-  const [piecesOpen, setPiecesOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const d = useDoc(s);
   const offerWord = useModelWord();
-  const picked = s.spec.pieces ?? [];
   const mode = (s.spec.mode ?? "all");
   const modeWord = MODES.find(([m]) => m === mode)![1];
   const ModeIcon = MODE_ICON[mode];
@@ -58,7 +56,6 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   // уровень линии — смена модели; effort, оставшийся у документа сессии линии, снимается тем же запросом: у линии его машина не примет
   const { models, levels, at } = useEfforts(s.spec.key, s.spec.model, s.spec.effort);
   const effort = levels.findIndex((l) => l.level === at) + 1;
-  const piecesWord = picked.length ? picked.map(d.title).join(" + ") : "нет";
   // теги проекта у сессии: только те, что есть в словаре устава
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
   const tagsWord = tags.length ? tags.map((x) => d.tags.find((t) => t.name === x)?.title ?? x).join(" + ") : "нет";
@@ -75,9 +72,6 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
-      <button type="button" className="docval" aria-label="Кусочки" title={`Кусочки: ${piecesWord}`} onClick={() => setPiecesOpen(true)}>
-        <IconPuzzle size={15} />{picked.length > 0 && <><span className="w word">{piecesWord}</span><span className="n">{picked.length}</span></>}<AfterTurn on={d.later.includes("pieces")} brief />
-      </button>
       {d.tags.length > 0 && (
         <button type="button" className="docval" aria-label="Теги" title={`Теги: ${tagsWord}`} data-tags={tags.join(",")} onClick={() => setTagsOpen(true)}>
           <IconTag size={15} />{tags.length > 0 && <span className="w word">{tagsWord}</span>}
@@ -93,15 +87,6 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
           ))}
         </Stack>
         <Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setTagsOpen(false)}>Готово</Button>
-      </Page>
-      <Page name="pieces" opened={piecesOpen} onClose={() => setPiecesOpen(false)} title={`Кусочки ${s.callsign}`}>
-        <Stack gap="sm">
-          {d.pieces.map((p) => (
-            <Checkbox key={p.id} label={p.title ?? p.id} description={p.ok ? p.about : p.why} disabled={!p.ok} checked={picked.includes(p.id)}
-              onChange={(e) => patchDoc(s, { pieces: e.currentTarget.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id) })} />
-          ))}
-        </Stack>
-        <Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setPiecesOpen(false)}>Готово</Button>
       </Page>
     </div>
   );

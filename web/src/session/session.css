@@ -78,7 +78,7 @@
 .docval:hover, .docval:focus-visible, .docval[aria-expanded="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
 .docval svg { flex: none; }
 .docval .word, .docval .mp-word { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-/* в ряду шириной от 600 сжимается только одно — имена кусочков */
+/* в ряду шириной от 600 сжимается только одно — имена тегов */
 .docval:has(> .w.word) { width: 30px; flex: 1 1 30px; min-width: 30px; max-width: max-content; }
 .docval > .w.word { max-width: 220px; min-width: 0; }
 .docval .n { display: none; font-variant-numeric: tabular-nums; }

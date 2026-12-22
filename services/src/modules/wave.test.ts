@@ -1161,10 +1161,10 @@ describe("наблюдение: сводка и поиск", () => {
     await s.ask("prefs.get", { scope: "nobody" });
     await s.ask("prefs.set", { scope: "nobody", name: "a", value: 1 });
     await s.ask("ledger.read", { limit: "много" });
-    await s.ask("obs.report", { part: "host", level: "warn", msg: "сведение кусочков не прошло" }, "klaptop");
+    await s.ask("obs.report", { part: "host", level: "warn", msg: "память не свелась" }, "klaptop");
     const recent = async (f: Record<string, unknown>) => ((await s.ask("obs.recent", f)).result as { rows: ObsRow[] }).rows;
     expect((await recent({ name: "prefs." })).map((r) => r.type).sort()).toEqual(["prefs.get", "prefs.set"]);
-    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: сведение кусочков не прошло" }]);
+    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: память не свелась" }]);
     // в сводке по именам ошибок с места нет: это не запросы
     const stats = (await s.ask("obs.stats", { since: 0, until: Date.now() + 1 })).result as { types: { type: string; failed: number }[]; buckets: { failed: number }[] };
     expect(stats.types.map((t) => [t.type, t.failed]).sort()).toEqual([["ledger.read", 1], ["prefs.get", 1], ["prefs.set", 1]]);

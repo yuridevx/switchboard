@@ -130,23 +130,10 @@ await check(async (t) => {
       await page.locator("nav.tabbar").getByText("Ещё").click();
       await at(/^#\/more/); await title("Ещё"); await shot("more");
     });
-    await rest("новая сессия — один уровень, кусочки показывают свои поля", async () => {
-      // своя машина и своя папка, которой ещё нет: соседей в ней нет, и форма сама ничего не отмечает. Без них форма берёт последнее место
-      // человека или последнюю папку машины — папку соседней проверки, — и выбор кусочков идёт за её сессией, пока та живёт
-      const cwd = `${await t.tmp()}/new-${t.tag}`;
-      // кусочек закрыт, пока репозиторий проектов машины не сведён: соседняя проверка пишет в него с двух машин, и сведение на миг встаёт
-      // отказом push. Форма список кусочков читает один раз — доступного кусочка ждём до неё, у машины
-      if (!t.lacks("github"))
-        await t.wait(`кусочек reviewer машины ${t.machine} доступен (profile.list: ok)`, async () => (await t.must("profile.list", { to: "@" + t.machine })).pieces.find((p) => (p.title ?? p.id) === "reviewer")?.ok,
-          () => "репозиторий проектов не сведён или кусочка нет");
-      await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(cwd)}`, page.getByLabel("Номер к имени"));
+    await rest("новая сессия — один уровень: поля видны сразу, раскрывать нечего", async () => {
+      // своя папка, которой ещё нет: без неё форма берёт последнее место человека
+      await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(`${await t.tmp()}/new-${t.tag}`)}`, page.getByLabel("Номер к имени"));
       if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Failed("настройки спрятаны");
-      // кусочки машины берут из репозитория на GitHub
-      if (!t.lacks("github")) {
-        if (await page.getByLabel("reviewer", { exact: true }).isChecked()) throw new Failed("в своей папке без соседей кусочек reviewer отмечен до нажатия");
-        await page.getByText("reviewer", { exact: true }).click();
-        await t.wait("модель кусочка reviewer в «Что ставят кусочки»", () => page.locator('[aria-label="Что ставят кусочки"]').getByText("claude-opus-5-5").isVisible());
-      }
       await shot("new-flat");
     });
     await people("галочка проекта в «Людях» — без полосы «нет связи»", async () => {

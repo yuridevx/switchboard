@@ -21,20 +21,13 @@ import { deedOf, humanOf, Stuck, Sum, useBoards } from "./WorkTop.tsx";
 
 /** Группа списка — проект или машина — со своей раскладкой. */
 type Block = Layout & { id: string; name: string; rows: SessionRow[]; shut: boolean };
-const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
+const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [] });
 
 /** Свои фильтры: создать, править, порядок, удалить. Лежат в настройках человека и видны на всех его устройствах. */
 function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: Filter[]) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
-  const sessions = useFleet((f) => f.sessions);
   const projects = useCall(peopleList, {});
   const [edit, setEdit] = useState<Filter | null>(null);
-  // кусочки — те, что стоят у сессий флота: чаще встречающиеся раньше
-  const pieces = useMemo(() => {
-    const n = new Map<string, number>();
-    for (const s of Object.values(sessions)) for (const p of s.spec.pieces ?? []) n.set(p, (n.get(p) ?? 0) + 1);
-    return [...n].sort((a, b) => b[1] - a[1]).map(([p]) => p);
-  }, [sessions]);
   if (edit) {
     const set = (p: Partial<Filter>) => setEdit({ ...edit, ...p });
     return (
@@ -46,7 +39,6 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
         </Chip.Group>
         <MultiSelect label="Проекты" searchable data={(projects.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={edit.projects ?? []} onChange={(v) => set({ projects: v })} clearable />
         <MultiSelect label="Машины" searchable data={Object.keys(machines)} value={edit.machines ?? []} onChange={(v) => set({ machines: v })} clearable />
-        <MultiSelect label="Кусочки" searchable data={pieces} value={edit.pieces ?? []} onChange={(v) => set({ pieces: v })} clearable />
         <Group>
           <Button disabled={!edit.name.trim()} onClick={() => { save(filters.some((f) => f.id === edit.id) ? filters.map((f) => (f.id === edit.id ? edit : f)) : [...filters, edit]); setEdit(null); }}>Сохранить</Button>
           <Button variant="default" onClick={() => setEdit(null)}>Назад</Button>
@@ -310,7 +302,6 @@ export function Work() {
                           )}
                           <SessionLine s={s} depth={d} call={shortCall(s.callsign, b.start)} deed={deedOf(s, me, mine)} lamps={<>{folded && lamps(folded)}<Stuck project={s.spec.project ?? ""} hands={mine} /></>} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
                             {!isMine(picture, s) && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
-                            {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
                           </>} />
                           {/* закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */}
                           {(wide || pinned) && (

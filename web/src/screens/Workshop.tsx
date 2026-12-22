@@ -240,7 +240,6 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
             <span className="wheld">
               {r.boards.map((b) => <span key={b} className="chip" data-board-of>{def.boards[b]?.title ?? b}</span>)}
               {r.tags?.map((t) => <span key={t} className="fnote" data-tag>#{t}</span>)}
-              {r.memory && <span className="chip warn" data-memory>новая память</span>}
             </span>
             <span className="fwhen mono">{r.model}</span>
           </div>

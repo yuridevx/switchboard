@@ -40,7 +40,7 @@ describe("установка и журнал словами", () => {
     expect(fireCount({ name: "laptop", online: true }, sessions)).toBe(0);
   });
   it("строка журнала машины словами: запрос — имя, от кого, время, отказ с причиной; остальное — событие и сессия", () => {
-    expect(journalWord({ msg: "request", type: "profile.view", from: "pult~a@b.c", ms: 1, ok: false, word: "no_profile", why: "base: такой папки нет" })).toMatch(/^запрос profile.view от pult~a@b.c · 1 мс · отказ .+: base: такой папки нет$/);
+    expect(journalWord({ msg: "request", type: "machine.dirs", from: "pult~a@b.c", ms: 1, ok: false, word: "bad_dir", why: "base: такой папки нет" })).toMatch(/^запрос machine.dirs от pult~a@b.c · 1 мс · отказ .+: base: такой папки нет$/);
     expect(journalWord({ msg: "request", type: "account.list", from: "pult~a@b.c", ms: 264, ok: true })).toBe("запрос account.list от pult~a@b.c · 264 мс");
     expect(journalWord({ msg: "launch", callsign: "site@laptop", start: "fork" })).toBe("launch · site@laptop");
     expect(journalWord({ msg: "host_start", build: 4 })).toBe("host_start · сборка 4");

@@ -5,7 +5,7 @@ import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, type P
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
 /** Фильтр списка. Встроенные — «Мои» и «Все»; свои человек собирает сам, они лежат в его настройках. */
-export type Filter = { id: string; name: string; who: "mine" | "all"; states?: string[]; projects?: string[]; machines?: string[]; /** кусочки профиля: подходит сессия с любым из названных */ pieces?: string[] };
+export type Filter = { id: string; name: string; who: "mine" | "all"; states?: string[]; projects?: string[]; machines?: string[]; };
 export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, { id: "all", name: "Все", who: "all" }];
 export const NO_PROJECT = "";
 
@@ -15,7 +15,6 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
   if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
-  if (f.pieces?.length && !f.pieces.some((x) => s.spec.pieces?.includes(x))) return false;
   return true;
 }
 

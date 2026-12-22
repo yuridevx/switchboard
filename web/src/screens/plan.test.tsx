@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — экраны: «Новая сессия», ClickHouse, нажатие на уведомление.
-import { CLAUDE, profileList, sessionOpen } from "@sb/protocol";
+import { CLAUDE, sessionOpen } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -59,22 +59,6 @@ describe("новая сессия", () => {
     expect(opened(spy)).toMatchObject([{ to: "@laptop", spec: { name: "menu-fix", cwd: "~/projects/site", key: CLAUDE } }]);
     expect(opened(spy)[0].spec.model).toMatch(/^claude-/);
     expect(mock.state.sessions["menu-fix@laptop"]).toBeTruthy();
-  });
-
-  it("4 · кусочки показывают, что ставят; кусочка, которого на машине нет, в документе новой сессии не будет", async () => {
-    // источник: слово пользователя «видеть пре выбранные поля»; находка «base: такой папки нет в клонах»
-    const real = (await waitFor(() => apiModule.api.call(profileList, { to: "@laptop" }))).pieces;
-    const neighbour = mock.state.sessions["site@laptop"].spec.pieces ?? [];
-    expect(neighbour.length).toBeGreaterThan(1);
-    const gone = neighbour.at(-1)!;
-    const spy = stub("profile.list", () => ({ pieces: real.filter((p) => p.id !== gone) }));
-    page(<NewForm />, AT);
-    await waitFor(() => expect(document.querySelector('[aria-label="Что ставят кусочки"]')?.textContent?.length ?? 0).toBeGreaterThan(0));
-    // модель новой сессии встаёт, когда ответил каталог: до этого открыть нельзя
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Открыть сессию" }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Открыть сессию" }));
-    await waitFor(() => expect(opened(spy)).toHaveLength(1));
-    expect(opened(spy)[0].spec.pieces).toEqual(neighbour.filter((id) => id !== gone));
   });
 
   it("6 · у флота нет ни аккаунта Claude, ни провайдера — открыть нельзя, причина словом", async () => {

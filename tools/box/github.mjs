@@ -11,7 +11,7 @@ import { listen } from "./double.mjs";
 
 /** Репозиторий проектов коробки: владелец/имя, как на GitHub. */
 export const REPO = "box/projects";
-/** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия с ключом memory;
+/** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия проекта;
  *  ищет проверка «память проекта» (tools/fleet/live-memory-git.mjs). Метки — то, что проверка ждёт в ответе модели. */
 export const MEMORY = { fleet: "box-fleet-3317", fleetFile: "fleet/CLAUDE.md", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report" };
 const memoryRecord = (name, description, tags, body) => `---\nname: ${name}\ndescription: ${description}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;

@@ -1,10 +1,9 @@
-// «Флот»: аккаунты, машины, профили, выпуски, инциденты. Сами вкладки — в папке fleet/.
+// «Флот»: аккаунты, машины, выпуски, инциденты. Сами вкладки — в папке fleet/.
 import { Select, Tabs } from "@mantine/core";
 import { NavLink, useNavigate, useParams } from "react-router";
 import { useWide } from "../common.tsx";
 import { Accounts } from "./fleet/Accounts.tsx";
 import { Machines } from "./fleet/Machines.tsx";
-import { Profiles } from "./fleet/Profiles.tsx";
 import { Releases } from "./fleet/Releases.tsx";
 
 export function TabsPage({ title, base, tabs, links }: { title: string; base: string; tabs: Array<[string, string, () => React.ReactNode]>; /** разделы, в которые входят с этой страницы: адрес, слово, значок */ links?: ReadonlyArray<readonly [string, string, React.ComponentType<{ size?: number; stroke?: number }>]> }) {
@@ -34,5 +33,5 @@ export function TabsPage({ title, base, tabs, links }: { title: string; base: st
 }
 
 export function Fleet() {
-  return <TabsPage title="Флот" base="/fleet" tabs={[["accounts", "Ресурсы", () => <Accounts part="accounts" />], ["plan", "План", () => <Accounts part="plan" />], ["providers", "Провайдеры", () => <Accounts part="providers" />], ["history", "История", () => <Accounts part="history" />], ["machines", "Машины", () => <Machines />], ["profiles", "Профили", () => <Profiles />], ["releases", "Выпуски", () => <Releases />]]} />;
+  return <TabsPage title="Флот" base="/fleet" tabs={[["accounts", "Ресурсы", () => <Accounts part="accounts" />], ["plan", "План", () => <Accounts part="plan" />], ["providers", "Провайдеры", () => <Accounts part="providers" />], ["history", "История", () => <Accounts part="history" />], ["machines", "Машины", () => <Machines />], ["releases", "Выпуски", () => <Releases />]]} />;
 }

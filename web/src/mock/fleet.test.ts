@@ -1,5 +1,5 @@
 // Мок флота: отвечает по договору. Что он говорит на экранах, держат тесты экранов.
-import { accountList, analyticsQuery, analyticsState, buildsKeeper, buildsList, CLAUDE, createApi, fleetList, type InputOf, keeperState, keysList, keysModels, ledgerRead, logQuery, machineDirs, machineJournal, obsHealth, obsRecent, obsSeries, obsStats, passes, peopleList, peopleSet, pointsList, pointsStats, prefsGet, profileList, profileView, reachBot, reachDevices, type RequestDef, rewriteGet, rulesTest, sessionCall, sessionHistory, sessionWatch, strategyGet, talkFind, whoami } from "@sb/protocol";
+import { accountList, analyticsQuery, analyticsState, buildsKeeper, buildsList, CLAUDE, createApi, fleetList, type InputOf, keeperState, keysList, keysModels, ledgerRead, logQuery, machineDirs, machineJournal, obsHealth, obsRecent, obsSeries, obsStats, passes, peopleList, peopleSet, pointsList, pointsStats, prefsGet, reachBot, reachDevices, type RequestDef, rewriteGet, rulesTest, sessionCall, sessionHistory, sessionWatch, strategyGet, talkFind, whoami } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { createMock } from "./fleet.ts";
 
@@ -12,7 +12,7 @@ describe("мок флота", () => {
     const read = <D extends RequestDef<any, any>>(def: D, input: InputOf<D>) => [def.name, () => api.call(def, input)] as const;
     // форму ответа сверяет сам мок (call в mock/fleet.ts): ответ мимо схемы — отказ с именем поля
     for (const [name, call] of [
-      read(whoami, {}), read(peopleList, {}), read(passes, {}), read(fleetList, {}), read(accountList, {}), read(profileList, { to: "@laptop" }), read(profileView, { to: "@laptop", pieces: ["base", "web"] }),
+      read(whoami, {}), read(peopleList, {}), read(passes, {}), read(fleetList, {}), read(accountList, {}),
       read(sessionHistory, { to }), read(sessionHistory, { talk: "talk-site@laptop" }), read(sessionWatch, { to }), read(sessionCall, { to, method: "contextUsage" }), read(talkFind, {}),
       read(machineDirs, { to: "@laptop" }), read(machineJournal, { to: "@server" }), read(keeperState, { to: ".keeper@server" }),
       read(buildsList, {}), read(buildsKeeper, { os: "windows" }), read(ledgerRead, {}), read(logQuery, { msg: "account." }), read(pointsList, {}), read(pointsStats, {}), read(reachDevices, {}), read(reachBot, {}), read(prefsGet, {}),
