@@ -98,8 +98,8 @@ await check(async (t) => {
   if (TOOLS.question) await child("вопрос дочери: встроенный — отказ, который называет, как спросить; вопрос вернулся поручением", async () => {
     const next = await daughter(parent, "er-ask", script(TOOLS.question("Какой цвет", ["синий", "белый"]), back(`question-${tag}`), say("спросила")));
     await ticket(next.id, "вернулось с вопросом", (x) => x.holder === parent.callsign && said(x, `question-${tag}`));
-    const no = (await next.kid.records()).find((r) => r.kind === "tool" && r.text.includes(parent.callsign));
-    if (!no) throw new Failed("отказа встроенному вопросу, который называет поручившую, нет");
+    const all = await next.kid.records(), no = all.find((r) => r.kind === "tool" && r.text.includes(parent.callsign));
+    if (!no) throw new Failed(`отказа встроенному вопросу, который называет поручившую, нет: ${JSON.stringify(all.filter((r) => r.kind === "tool" || r.kind === "out").map((r) => r.text ?? r.parts)).slice(0, 1200)}`);
     await close(parent, next.id);
     return no.text.slice(0, 160);
   });
