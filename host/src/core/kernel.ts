@@ -30,6 +30,8 @@ import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
+/** Сколько память убранной сессии ждёт модуля, который её ещё читает (последняя точка идёт в архив). */
+const WANTED_MS = 10 * 60_000;
 const SHUTDOWN_MS = 30_000;
 const KILL_MS = 30_000;
 /** Окружение машины, которое доходит до claude; остальное про Claude подброшено мимо Host. */
@@ -167,6 +169,8 @@ export class Kernel {
   private readonly gone: Store<Gone[]>;
   private owing = true;
   private cleaning = false;
+  /** разговоры убранных сессий, чью память ещё читает модуль */
+  private wanted = new Set<string>();
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -920,17 +924,18 @@ export class Kernel {
   }
 
   /** Процесса у сессии нет — уходят строки базы, а разговоры харнеса, которые она вела, встают в список на удаление с диска
-   *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. */
-  private erase(rec: CoreRecord, why?: string): void {
+   *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. Ответ — эти разговоры. */
+  private erase(rec: CoreRecord, why?: string): Gone[] {
     const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
     // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
     const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].reverse().map(gone);
+    // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
+    const base = rec.base ? [gone({ id: rec.base, key: rec.spec.key })] : [];
     this.disk.tx(() => {
       this.disk.dropSession(rec.serial);
       this.gone.update((was = []) => {
         const rest = was.filter((g) => !own.some((o) => o.id === g.id));
-        // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
-        return [...rest, ...own, ...(rec.base && !rest.some((g) => g.id === rec.base) ? [gone({ id: rec.base, key: rec.spec.key })] : [])];
+        return [...rest, ...own, ...base.filter((b) => !rest.some((g) => g.id === b.id))];
       });
     });
     this.owing = true;
@@ -938,6 +943,7 @@ export class Kernel {
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
     quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
+    return [...own, ...base];
   }
 
   /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (нужно живой копии, история
@@ -949,6 +955,7 @@ export class Kernel {
     const list = [...(this.gone.get() ?? [])];
     for (const g of list) {
       if (this.shutting) break;
+      if (this.wanted.has(g.id)) continue;
       // ушёл раньше своей очереди — вместе с разговором, который на нём стоял
       if (!this.gone.get()?.some((x) => x.id === g.id)) continue;
       try {
@@ -986,11 +993,17 @@ export class Kernel {
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
-    this.erase(s.rec);
+    const own = this.erase(s.rec);
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    for (const m of this.mods) this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial));
+    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial)) ?? []);
+    if (!reads.length) return;
+    for (const g of own) this.wanted.add(g.id);
+    void waitOr<unknown>(this.clock, Promise.allSettled(reads), WANTED_MS, () => undefined).then(() => {
+      for (const g of own) this.wanted.delete(g.id);
+      this.owing = true;
+    });
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────

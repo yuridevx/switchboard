@@ -588,7 +588,7 @@ describe("копия разговора", () => {
   });
 });
 
-import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
+import { asks, atWork, inTurn, isReady, isUp, SessionState, takesMessages, works } from "./index.ts";
 describe("вопросы к состоянию сессии", () => {
   // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
   it("идёт ход, процесс готов, стоит, примет сообщение — по каждому состоянию", () => {
@@ -597,6 +597,12 @@ describe("вопросы к состоянию сессии", () => {
     expect(of(isReady)).toEqual(["idle", "busy", "waiting"]);
     expect(of(isUp)).toEqual(["starting", "idle", "busy", "waiting", "stopping"]);
     expect(of(takesMessages)).toEqual(["starting", "idle", "busy", "waiting"]);
+  });
+  // чьё: стык дизайнов 22 дек. — «работает ли сессия» решает одна функция
+  it("работает — ход или фоновая работа; в деле — ещё и не ждёт ни ответа, ни сброса лимита", () => {
+    const ask = { ask: "q1", kind: "question" as const, text: "Какую ветку?", at: 1 };
+    const rows = [{ state: "idle" }, { state: "idle", background: true }, { state: "busy" }, { state: "waiting", ask }, { state: "busy", wait: 5 }] as Parameters<typeof atWork>[0][];
+    expect(rows.map((r) => [works(r), atWork(r)])).toEqual([[false, false], [true, true], [true, true], [true, false], [true, false]]);
   });
   it("вопрос ждёт того, кому адресован: человеку или его устройству; родителю, другому человеку и без адресата — нет", () => {
     const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });

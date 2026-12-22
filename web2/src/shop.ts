@@ -1,5 +1,5 @@
 // Мастерская проекта для человека: что держит остальных, что стоит, кто чего ждёт. Всё считается из ссылок тикетов в момент чтения.
-import { bookGet, boardGet, type BookNumber, HUMAN, numberLink, type OutputOf, paceOf, prOf, workshopGet, type WsBoard, type WsPace, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, type BookNumber, HUMAN, numberLink, type OutputOf, paceOf, prOf, workshopGet, works, type WsBoard, type WsPace, type WsRow } from "@sb/protocol";
 import { useMemo } from "react";
 import { useRead } from "./api.ts";
 import type { Room } from "./fleet.ts";
@@ -42,8 +42,7 @@ export function useShop(room: Room): Shop {
   const got = useRead(boardGet, ask), book = useRead(bookGet, ask).data, def = useRead(workshopGet, ask).data;
   return useMemo(() => {
     const boards = got.data?.boards ?? [], tickets = ticketsOf(boards), numbers = book?.numbers ?? [];
-    // заняты делом и те, кто ждёт ответа человека, и те, у кого ход кончен, а их прогон ещё идёт
-    const busy = new Set(room.sessions.filter((x) => x.lamp === "busy" || x.lamp === "ask" || x.s.background).map((x) => x.s.callsign));
+    const busy = new Set(room.sessions.filter((x) => works(x.s)).map((x) => x.s.callsign));
     const word = (key: string): string => {
       const pr = prOf(key);
       return tickets.get(key)?.title ?? (pr ? `запрос ${pr.split("#")[1]}` : key.startsWith("number:") ? `число: ${numbers.find((n) => numberLink(n.name) === key)?.title ?? key.slice(7)}`
