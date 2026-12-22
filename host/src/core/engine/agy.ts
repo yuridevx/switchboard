@@ -302,6 +302,8 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
       const called = new Set<string>();
+      /** вызовы, чей итог уже записан. Прерванному фоновому вызову agy шлёт два итога: второй — уже после конца хода (проба 22 дек. 2026, agy 1.6.1) */
+      const settled = new Set<string>();
       /** вызовы без итога и их подпись: начаты, итога ещё нет */
       const running = new Map<string, string>(kept.running);
       /** фоновые работы agy: вызовы, у которых итога нет к концу ответа модели (Stop) — agy держит их дальше, их итог придёт позже, в этот
@@ -313,7 +315,7 @@ export function agyEngine(a: AgyOpts): Engine {
       // он переживает; слово после последнего вызова записью до конца хода не становится — новому Host его куски приходят заново
       function tool(u: any, live: Live[] = []): EngineRecord[] {
         const records: EngineRecord[] = [];
-        if (typeof u.toolCallId !== "string") return records;
+        if (typeof u.toolCallId !== "string" || settled.has(u.toolCallId)) return records;
         // итог фоновой работы приходит в следующем ходе: запись её вызова уже есть
         if (!called.has(u.toolCallId) && !bg.has(u.toolCallId)) {
           called.add(u.toolCallId);
@@ -331,6 +333,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // а это слово в запись не идёт; любой другой текст итога остаётся
         const pics = u.status === "completed" && u.kind === "read" ? readPic((u.rawInput ?? u.args)?.Path, o.cwd) : [];
         if (u.status === "completed" || u.status === "failed") {
+          settled.add(u.toolCallId);
           running.delete(u.toolCallId);
           if (bg.delete(u.toolCallId)) live.push({ t: "task", id: u.toolCallId, end: u.status === "failed" ? "failed" : "done" });
         }
