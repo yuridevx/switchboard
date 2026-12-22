@@ -314,7 +314,8 @@ onAsleep(async (w, fleet, f) => {
   if (open && (f.number || !callsign)) return no("asleep", `компьютер ${name} ещё не встал: назовите имя сессии сами, spec.name без number, — свободный номер знает только он`);
   if (open && known) return no("name_taken", `имя ${callsign} занято`);
   if (def.target === "session" && !known) return no("not_found", `${f.type}: сессии ${f.to} нет на ${name}`);
-  await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(f));
+  // папок на новом диске нет ни одной, а открывшему узнать это неоткуда: bad_dir пришёл бы, когда компьютер уже поднят и час оплачен
+  await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(open ? { ...f, mkdir: true } : f));
   await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
   await changed(c, NAME);
   return ok(id, def.target === "machine" ? { callsign, queued: true } : { queued: true });

@@ -114,7 +114,7 @@ describe("заказ компьютера", () => {
     await w.tick();
     expect((await w.get()).orders).toMatchObject([{ state: "up" }]);
     expect((await w.get()).orders[0]).not.toHaveProperty("opens");
-    expect(w.got).toMatchObject([{ type: "session.open", to: `@${name}`, prompt: "начни", from: "pult" + YURI }]);
+    expect(w.got).toMatchObject([{ type: "session.open", to: `@${name}`, prompt: "начни", mkdir: true, from: "pult" + YURI }]);
   });
 
   // чьё: договор, раздел 4 — «править и отпускать чужой заказ вправе заказавший человек и админ»

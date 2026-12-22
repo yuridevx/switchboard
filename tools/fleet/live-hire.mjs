@@ -27,7 +27,7 @@ await check(async (t) => {
     const { name } = await t.must("hire.order", { driver: "cloud", size: "own" });
     held.add(name);
     const to = `inbox@${name}`, at = Date.now();
-    const opened = await t.must("session.open", { to: "@" + name, spec: { name: "inbox", cwd: "~/in", key: process.env.SB2_KEY, model: process.env.SB2_MODEL, project: "docs" }, mkdir: true, prompt: turn(say(words[0])) });
+    const opened = await t.must("session.open", { to: "@" + name, spec: { name: "inbox", cwd: "~/in", key: process.env.SB2_KEY, model: process.env.SB2_MODEL, project: "docs" }, prompt: turn(say(words[0])) });
     if (opened.callsign !== to || !opened.queued) throw new Failed(`открытие на встающем компьютере: ${JSON.stringify(opened)}`);
     await answered(to, words[0]);
     slowest = Math.max(slowest, Date.now() - at);
