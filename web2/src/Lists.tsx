@@ -13,7 +13,7 @@ type Seat = Room["sessions"][number];
 /** Строка сессии: кто, что делает сейчас, на какой модели и когда это было; stuck — её тикеты, которые стоят; waits — чего ждёт тот, что она держит. */
 export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Seat; room: Room; name?: boolean; stuck?: Ticket[]; waits?: string }) {
   const r = useRoute();
-  const line = lamp === "ask" ? s.ask!.text : lamp === "busy" ? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
+  const line = lamp === "ask" || lamp === "busy" ? s.ask?.text ?? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
   return (
     <article className="row" aria-current={r.id === s.callsign ? "page" : undefined}>
       <LampDot lamp={lamp} />

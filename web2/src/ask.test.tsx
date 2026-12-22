@@ -6,7 +6,7 @@ import { connect } from "./api.ts";
 import { openFleet, useRooms } from "./fleet.ts";
 import { Today } from "./Lists.tsx";
 import { TalkPage } from "./Talk.tsx";
-import { C, testWire } from "./test-wire.ts";
+import { C, ME, testWire } from "./test-wire.ts";
 
 let wire: ReturnType<typeof testWire>;
 vi.mock("./mock/wire.ts", () => ({ mockWire: () => wire.transport }));
@@ -21,7 +21,7 @@ afterEach(cleanup);
 
 const Cards = () => <Today rooms={useRooms()} />;
 const show = async (ask: Omit<Ask, "id" | "at">, where: "card" | "talk") => {
-  wire.picture({ state: "waiting", ask: { id: "q1", at: 1, ...ask } });
+  wire.picture({ state: "waiting", ask: { id: "q1", at: 1, to: ME, ...ask } });
   await act(async () => void render(where === "card" ? <Cards /> : <TalkPage callsign={C} />));
 };
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
