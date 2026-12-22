@@ -30,7 +30,7 @@ beforeEach(() => {
   apiModule.connect();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   answers = {};
-  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }) => answers[def.name]!()) as never);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }) => answers[def.name]()) as never);
 });
 const page = (ui: ReactNode) => render(<MantineProvider><QueryClientProvider client={qc}><FailedBar />{ui}</QueryClientProvider></MantineProvider>);
 const refuse = (word: string, why: string) => () => { throw new CallError(word, why); };

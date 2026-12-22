@@ -269,7 +269,7 @@ describe("план v2: сведение кусочков", () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
     for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), "base", ".git"), { recursive: true });
     for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: git.git as never })] });
+    st = await stand({ home, modules: [profiles({ git: git.git })] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     return { home, git };
   };
@@ -351,7 +351,7 @@ describe("план v2: сведение кусочков", () => {
   it("чтение списка флота отказало — клон убранного ранее не тронут: ни удаления, ни токена", async () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
     mkdirSync(join(home, "profiles", "team__old", ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: fakeGit().git as never })] });
+    st = await stand({ home, modules: [profiles({ git: fakeGit().git })] });
     st.services.handlers["repos.get"] = () => {
       throw { word: "forbidden", message: "нет" };
     };

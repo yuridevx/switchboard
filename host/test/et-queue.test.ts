@@ -144,7 +144,7 @@ describe("очередь сессии: остановка и запуск", () =
     const st = keep(await stand({ sessions: [{ callsign: CS }, { callsign: "ok@laptop" }], start: false }));
     const engine = (st.kernel as any).engines.claude;
     const start = engine.start.bind(engine);
-    engine.start = (o: { callsign: string }) => (o.callsign === CS ? { steps: (async function* () {})(), ready: async () => false, interrupt: async () => {}, close() {}, call: async () => ({}), act: async () => ({}), tune: async () => true, fit: async () => ({}) } : start(o));
+    engine.start = (o: { callsign: string }) => (o.callsign === CS ? { steps: (async function* () {})(), ready: async () => false, interrupt: async () => {}, close() {}, call: async () => ({}), act: async () => ({}), tune: async () => true } : start(o));
     await st.kernel.start();
     const s = st.kernel.sessions.get(CS)!;
     expect([s.state, st.kernel.sessions.get("ok@laptop")!.state]).toEqual(["failed", "idle"]);
@@ -333,7 +333,7 @@ describe("очередь сессии: отпечаток запуска", () =>
   // условие ведущей потока: подмена Host без правок документов — перезапусков 0
   it("подмена Host без правок: набор запуска тот же — процесс остаётся, перезапусков 0", async () => {
     const holders = new FakeHolders();
-    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" }, mcpServers: { tool: { type: "http", url: "http://127.0.0.1:1" } }, plugins: [{ type: "local", path: "/opt/plugin" }] }) });
+    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" }, plugins: [{ type: "local", path: "/opt/plugin" }] }) });
     const first = keep(await stand({ holders, modules: [mod()] }));
     const { s } = await first.open("site");
     const applied = s.rec.applied;

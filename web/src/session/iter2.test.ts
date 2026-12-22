@@ -18,7 +18,7 @@ const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; piece
   const { parent, pieces, ...rest } = r;
   // как на машине: сессию, открытую сессией, ядро записывает её дочерью
   const up = parent ?? (rest.by?.includes("~") === false ? rest.by : undefined);
-  return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0]!, cwd: "~/p", ...(up ? { parent: up } : {}), ...(pieces ? { pieces } : {}) }, ...rest };
+  return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0], cwd: "~/p", ...(up ? { parent: up } : {}), ...(pieces ? { pieces } : {}) }, ...rest };
 };
 const machine = (name: string, online = true): MachineRow => ({ name, online, owner: ME, since: 1 });
 const picture = (rows: SessionRow[], machines: MachineRow[] = [machine("laptop"), machine("server")]): Picture => ({
@@ -62,7 +62,7 @@ describe("«Работа»: дерево", () => {
   it("свёрнутый родитель прячет всех потомков в свою строку и светит теми, кто работает и ждёт", () => {
     expect(shape(["site@laptop"])).toEqual([["site@laptop", 0, true, ["shots@laptop", "diff@laptop", "css@laptop"]]]);
     const [parent] = treeOf(picture(site), site, true, ["site@laptop"]);
-    expect(litOf(parent!.folded!).map((s) => [s.callsign, s.state])).toEqual([["shots@laptop", "waiting"], ["css@laptop", "busy"]]);
+    expect(litOf(parent.folded!).map((s) => [s.callsign, s.state])).toEqual([["shots@laptop", "waiting"], ["css@laptop", "busy"]]);
   });
   // чьё: слово пользователя — «скрывать и раскрывать вложенные сессии»
   it("раскрытый родитель: потомки стоят под ним, шеврон есть только у тех, у кого есть дочерние", () => {
@@ -71,7 +71,7 @@ describe("«Работа»: дерево", () => {
   // чьё: код — у свёрнутого проекта светятся только те, кто работает, ждёт или упал
   it("свёрнута середина дерева: спрятан только её потомок; свободный потомок не светится", () => {
     expect(shape(["shots@laptop"])).toEqual([["site@laptop", 0, true, undefined], ["shots@laptop", 1, true, ["diff@laptop"]], ["css@laptop", 1, false, undefined]]);
-    expect(litOf([site[2]!])).toEqual([]);
+    expect(litOf([site[2]])).toEqual([]);
   });
   it("строка открытой сессии: своя; у спрятанной — строка свёрнутого родителя", () => {
     const folded = treeOf(picture(site), site, true, ["site@laptop"]);
@@ -85,10 +85,10 @@ describe("«Работа»: дерево", () => {
   });
   it("«почему моё»: открыл я, открыла моя сессия, закрепил; чужая без закрепления — пусто", () => {
     const p = picture([...rows, row("alien@server", { by: "pult~anya@example.com" })]);
-    expect(whyMine(p, p.sessions["solo@server"]!, [])).toBe("вы открыли");
-    expect(whyMine(p, p.sessions["child@laptop"]!, [])).toBe("открыла ваша сессия lead@laptop");
-    expect(whyMine(p, p.sessions["alien@server"]!, ["alien@server"])).toBe("вы закрепили");
-    expect(whyMine(p, p.sessions["alien@server"]!, [])).toBe("");
+    expect(whyMine(p, p.sessions["solo@server"], [])).toBe("вы открыли");
+    expect(whyMine(p, p.sessions["child@laptop"], [])).toBe("открыла ваша сессия lead@laptop");
+    expect(whyMine(p, p.sessions["alien@server"], ["alien@server"])).toBe("вы закрепили");
+    expect(whyMine(p, p.sessions["alien@server"], [])).toBe("");
   });
   it("группы по машинам; фильтр по кусочкам берёт сессию с любым из названных", () => {
     expect(groupsByMachine(rows).map((g) => [g.project, g.name, g.rows.length])).toEqual([["@server", "server", 1], ["@laptop", "laptop", 4]].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru")));
@@ -126,6 +126,7 @@ describe("лента", () => {
     expect(showKind("svg", "что угодно")).toBe("image");
     expect(showKind("xml", '<?xml version="1.0"?>\n<svg viewBox="0 0 1 1"></svg>')).toBe("image");
     expect(showKind("", "<div>не svg</div>")).toBeNull();
+    expect(showKind("ts", "<html>")).toBeNull();
     expect(showKind("", "<!doctype html><html></html>")).toBe("html");
     expect(showKind("", "<svg></svg>")).toBe("image");
     // чьё: слово владельца 17 дек. — блок с языком jpg предлагал «Просмотр» и рисовал битую картинку как SVG

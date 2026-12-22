@@ -24,7 +24,7 @@ beforeEach(async () => {
   mock = await fleetUp();
   [asked, refuse, portion] = [[], false, 3];
   const real = apiModule.api.call.bind(apiModule.api);
-  ask = ((def: never, input: never) => waitFor(() => real(def, input))) as typeof ask;
+  ask = ((def: never, input: never) => waitFor(() => real(def, input)));
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
     if (def !== ledgerRead && def !== machineJournal) return real(def, input, o);
     asked.push(input);
@@ -35,11 +35,11 @@ beforeEach(async () => {
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const observe = (at: string) => page(<Routes><Route path="/observe/:tab?" element={<Observe />} /></Routes>, at);
-const lines = () => [...document.querySelectorAll("p.mono")].filter((p) => /^\d\d:\d\d /.test(p.textContent!)).length;
+const lines = () => [...document.querySelectorAll("p.mono")].filter((p) => /^\d\d:\d\d /.test(p.textContent)).length;
 const JOURNALS = [
   { name: "журнал флота", open: () => observe("/observe/ledger"), shown: () => screen.queryAllByRole("row").length, all: async () => (await ask(ledgerRead, { limit: 200 })).events.map((e) => e.at) },
   { name: "журнал машины", open: () => observe("/observe/machine?m=server"), shown: lines, all: async () => (await ask(machineJournal, { to: "@server", limit: 200 })).lines.map((l) => l.t) },
-  { name: "журнал сессии", open: () => page(<Inspector s={mock.state.sessions["site@laptop"]!} tab="log" />), shown: lines, all: async () => (await ask(machineJournal, { to: "@laptop", session: "site@laptop", limit: 200 })).lines.map((l) => l.t) },
+  { name: "журнал сессии", open: () => page(<Inspector s={mock.state.sessions["site@laptop"]} tab="log" />), shown: lines, all: async () => (await ask(machineJournal, { to: "@laptop", session: "site@laptop", limit: 200 })).lines.map((l) => l.t) },
 ];
 const earlier = () => screen.queryByRole("button", { name: "Раньше" });
 
@@ -73,13 +73,13 @@ describe.each(JOURNALS)("«Раньше»: $name", ({ open, shown, all }) => {
 });
 
 it("журнал флота: новое событие встаёт само, дочитанное назад остаётся", async () => {
-  JOURNALS[0]!.open();
+  JOURNALS[0].open();
   await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(portion));
   fireEvent.click(earlier()!);
   await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(portion * 2));
   const last = screen.getAllByRole("row").at(-1)!.textContent;
   await act(async () => void apiModule.api.transport.call({ type: "builds.deploy", id: "d", build: 411 }));
   await act(async () => void (await vi.advanceTimersByTimeAsync(16_000)));
-  await waitFor(() => expect(screen.getAllByRole("row")[0]!.textContent).toContain("Сборка 411 назначена флоту"));
+  await waitFor(() => expect(screen.getAllByRole("row")[0].textContent).toContain("Сборка 411 назначена флоту"));
   expect(screen.getAllByRole("row").some((r) => r.textContent === last)).toBe(true);
 });

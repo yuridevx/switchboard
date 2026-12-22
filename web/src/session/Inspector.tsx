@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
+import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -82,7 +82,7 @@ function Context({ s }: { s: SessionRow }) {
       {ctx.error ? <Failed error={ctx.error} retry={ctx.refetch} /> : u && (
         <div className="insp-sec">
           <Group justify="space-between" mb={4}><h4>Контекст</h4><Text size="sm">{kilo(u.used)} из {kilo(u.max)} · {pct}%</Text></Group>
-          <Progress value={Math.min(100, pct)} color={pct >= 80 ? "red" : "ink"} aria-label="Занятость контекста" />
+          <Progress value={Math.min(100, pct)} color={pct >= CTX_FULL ? "red" : "ink"} aria-label="Занятость контекста" />
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
             <Button size="xs" variant="default" disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>

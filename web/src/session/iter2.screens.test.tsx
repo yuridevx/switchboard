@@ -49,7 +49,7 @@ beforeEach(async () => {
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
-const session = (c: string): SessionRow => mock.state.sessions[c]!;
+const session = (c: string): SessionRow => mock.state.sessions[c];
 const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
 
 describe("ввод: вложения и возврат текста", () => {
@@ -60,7 +60,7 @@ describe("ввод: вложения и возврат текста", () => {
     const doc = new File(["текст"], "заметки.txt", { type: "text/plain" });
     fireEvent.paste(box, { clipboardData: { files: [pic, doc] } });
     await waitFor(() => expect(screen.getByAltText("снимок.png")).toBeTruthy());
-    expect((screen.getByAltText("снимок.png") as HTMLImageElement).src).toMatch(/^blob:/);
+    expect(screen.getByAltText<HTMLImageElement>("снимок.png").src).toMatch(/^blob:/);
     expect(screen.getByText("заметки.txt")).toBeTruthy();
     expect(screen.queryByAltText("заметки.txt")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Убрать снимок.png" }));
@@ -70,7 +70,7 @@ describe("ввод: вложения и возврат текста", () => {
   it("отменённое сообщение возвращается в поле, не затирая набранное; кнопки «/ команды» нет — хватает слеша в поле", async () => {
     const ref = createRef<ComposerHandle>();
     page(<Composer ref={ref} s={session("docs@laptop")} talk={fakeTalk()} />);
-    const box = screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     fireEvent.change(box, { target: { value: "уже пишу" } });
     flush(() => ref.current!.giveBack("проверь ссылки"));
     expect(box.value).toBe("уже пишу\nпроверь ссылки");
@@ -215,6 +215,6 @@ describe("точки сессии: её записи архив находит �
     fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
     await waitFor(() => expect(calls.mock.calls.filter(([d]) => d.name === "points.delete").map(([, input]) => input)).toEqual([{ serial: session("site@laptop").serial }]));
     await waitFor(() => expect(screen.queryByLabelText(/Введите имя сессии/)).toBeNull());
-    expect((await got(apiModule.api.call(pointsList, { sid: was.sid }))).sessions[0]!.points).toBe(was.points);
+    expect((await got(apiModule.api.call(pointsList, { sid: was.sid }))).sessions[0].points).toBe(was.points);
   });
 });

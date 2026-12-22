@@ -274,7 +274,7 @@ for (const name of names) {
   if (!s) throw new Error(`нет сценария ${name}; есть: ${Object.keys(SCENARIOS).join(", ")}`);
   const r = new Recording();
   try {
-    await Promise.race([s.run(r), r.until("ошибка", (e) => e.at === "error").then((e) => Promise.reject(new Error(e.error)))]);
+    await Promise.race([s.run(r), r.until("ошибка", (e) => e.at === "error").then((e) => { throw new Error(e.error); })]);
     const bad = s.check(r);
     if (bad !== true) throw new Error(bad);
     writeFileSync(join(dir, `${name}.jsonl`), normalize(causal(r.events), r));

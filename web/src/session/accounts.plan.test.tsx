@@ -29,9 +29,9 @@ function page(ui: ReactNode, at = "/") {
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 // выпадающий список в тестовом DOM без раскладки считается скрытым (у всего нулевые размеры), поэтому его содержимое ищется по разметке, а не по ролям
-const listbox = () => document.querySelector('[role="listbox"][aria-label="Модели"]') as HTMLElement | null;
+const listbox = () => document.querySelector<HTMLElement>('[role="listbox"][aria-label="Модели"]');
 const offers = () => [...(listbox()?.querySelectorAll("[data-offer]") ?? [])].map((el) => el.getAttribute("data-offer")!);
-const inList = (label: string) => listbox()!.querySelector(`[aria-label="${label}"]`) as HTMLElement;
+const inList = (label: string) => listbox()!.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
 /** Открыть список моделей кнопкой «Модель» и вернуть имена его строк по порядку: закреплённые — первыми. */
 async function modelList(): Promise<string[]> {
   fireEvent.click(await screen.findByRole("button", { name: /^Модель/ }));
@@ -47,7 +47,7 @@ async function modelList(): Promise<string[]> {
 }
 const row = () => screen.getByRole("group", { name: "Документ сессии" });
 /** Строка сессии пришла с машины: картина страницы получает её целиком. patch — что машина в ней сменила. */
-const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...mock.state.sessions[callsign]!, ...patch } }] } as never);
+const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...mock.state.sessions[callsign], ...patch } }] });
 
 beforeEach(async () => {
   apiModule.connect();
@@ -65,7 +65,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     // чьё: слово пользователя 15 нояб. — «на панели знать лимиты аккаунта вообще не нужно, ведь система это абстрагирует»
     // аккаунт сессии — не почта того, кто её открыл: имя открывшего в панели остаётся
     setRow("site@laptop", { account: "work@example.com" });
-    const s = useFleet.getState().sessions["site@laptop"]!;
+    const s = useFleet.getState().sessions["site@laptop"];
     expect(s.spec.key).toBe(CLAUDE);
     const spy = vi.spyOn(apiModule.api, "call");
     const { container } = page(<><Conversation callsign="site@laptop" /><aside aria-label="Панель сессии"><Inspector s={s} /></aside></>, "/work/site@laptop");
@@ -89,7 +89,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     const live = page(<Conversation callsign="site@laptop" />, "/work/site@laptop");
     const inRow = await modelList();
     live.unmount();
-    expect(mock.state.sessions["hotfix@laptop"]!.state).toBe("failed");
+    expect(mock.state.sessions["hotfix@laptop"].state).toBe("failed");
     page(<Conversation callsign="hotfix@laptop" />, "/work/hotfix@laptop");
     const inStopped = await modelList();
     expect(inRow).toEqual(inNew);
@@ -107,7 +107,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     const before = await modelList();
     expect(before.indexOf("orca/kimi-k3")).toBeGreaterThan(3);
     fireEvent.click(inList("Закрепить kimi-k3"));
-    await waitFor(() => expect(spy.mock.calls.some((c) => (c[0] as { name: string }).name === "prefs.set" && (c[1] as any).name === "models.pins" && (c[1] as any).value.includes("orca/kimi-k3"))).toBe(true));
+    await waitFor(() => expect(spy.mock.calls.some((c) => (c[0] as { name: string }).name === "prefs.set" && (c[1]).name === "models.pins" && (c[1]).value.includes("orca/kimi-k3"))).toBe(true));
     first.unmount();
     // другое устройство того же человека: своей памяти нет — закреп приходит из его настроек
     localStorage.clear();
@@ -120,19 +120,19 @@ describe("эталоны страницы «Аккаунты и модели»",
   it("4 · «/model слова» в поле ввода открывает тот же список с поиском; Enter ставит провайдера и модель одним запросом, в разговор команда не уходит", async () => {
     // чьё: слово пользователя 15 нояб. — «/model должно правильно отрабатываться и саппортиться»
     page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
-    const box = (await screen.findByLabelText("Сообщение сессии")) as HTMLTextAreaElement;
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.change(box, { target: { value: "/model qwen coder" } });
     fireEvent.keyDown(box, { key: "Escape" });
     fireEvent.keyDown(box, { key: "Enter" });
-    const search = (await screen.findByLabelText("Найти модель")) as HTMLInputElement;
+    const search = await screen.findByLabelText<HTMLInputElement>("Найти модель");
     expect(search.value).toBe("qwen coder");
     await waitFor(() => expect(offers()).toEqual(["orca/qwen-3.5-coder"]));
     fireEvent.keyDown(search, { key: "Enter" });
     await waitFor(() => expect(called(spy, sessionUpdate)).toEqual([{ to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder", effort: null } }]));
     expect(called(spy, message)).toEqual([]);
     expect(box.value).toBe("");
-    await waitFor(() => expect(mock.state.sessions["docs@laptop"]!.spec.key).toBe("orca"));
+    await waitFor(() => expect(mock.state.sessions["docs@laptop"].spec.key).toBe("orca"));
     setRow("docs@laptop");
     await waitFor(() => expect(within(row()).getByLabelText("Модель").textContent).toBe("qwen-3.5-coder · orca"));
   });
@@ -144,7 +144,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     await modelList();
     fireEvent.click(listbox()!.querySelector('[data-offer="claude/claude-opus-4-8"] .mp-pick')!);
     await waitFor(() => expect(called(spy, sessionUpdate)).toEqual([{ to: "docs@laptop", patch: { key: CLAUDE, model: "claude-opus-4-8" } }]));
-    await waitFor(() => expect(mock.state.sessions["docs@laptop"]!.spec.model).toBe("claude-opus-4-8"));
+    await waitFor(() => expect(mock.state.sessions["docs@laptop"].spec.model).toBe("claude-opus-4-8"));
     setRow("docs@laptop");
     await waitFor(() => expect(within(row()).getByLabelText("Модель").textContent).toBe("Opus 4.8"));
   });
@@ -164,7 +164,7 @@ describe("эталоны страницы «Аккаунты и модели»",
   it("7 · час кэша — из строки сессии: тёплый до названного времени; засечка автосжатия — только если машина назвала его час; строки нет — кэш холодный", async () => {
     // чьё: слово пользователя 15 нояб. — «в визуал обязательно время кэша сессии»; правило 54-й минуты и 200 К считает машина
     page(<Conversation callsign="lead@laptop" />, "/work/lead@laptop");
-    const clock = () => document.querySelector("[data-cache]") as HTMLElement;
+    const clock = () => document.querySelector<HTMLElement>("[data-cache]")!;
     await waitFor(() => expect(clock()?.getAttribute("data-cache")).toBe("warm"));
     expect(clock().getAttribute("aria-label")).toMatch(/^Кэш разговора тёплый до \d\d:\d\d · в \d\d:\d\d разговор сожмётся сам$/);
     expect(clock().querySelector(".notch")).toBeTruthy();
@@ -179,7 +179,7 @@ describe("эталоны страницы «Аккаунты и модели»",
   it("8 · провайдер срока кэша не называет: кольцо показывает долю последнего запроса, прочитанную из кэша; прочитано ноль — кэш холодный", async () => {
     // чьё: слово пользователя 17 нояб. — «на всех моделях должен работать горячий кэш-индикатор»; факт опыта — сторонние называют чтения из кэша, срок — нет
     page(<Conversation callsign="lead@laptop" />, "/work/lead@laptop");
-    const clock = () => document.querySelector("[data-cache]") as HTMLElement;
+    const clock = () => document.querySelector<HTMLElement>("[data-cache]")!;
     await waitFor(() => expect(clock()).toBeTruthy());
     setRow("lead@laptop", { cache: { size: 40_000, read: 38_000 } });
     await waitFor(() => expect(clock().getAttribute("data-cache")).toBe("read"));
@@ -196,7 +196,7 @@ describe("эталоны страницы «Аккаунты и модели»",
 describe("слова аккаунта", () => {
   // чьё: слово владельца в закреплённых секциях «Ресурсы и план» — аккаунт зовётся Gemini; тикет pmx6r0757-w526
   it("аккаунт зовётся одним словом: на кнопке модели и в карточке ожидания — вид, на котором идёт сессия", async () => {
-    setRow("docs@laptop", { wait: Date.now() + 60_000, spec: { ...mock.state.sessions["docs@laptop"]!.spec, key: "gemini" } });
+    setRow("docs@laptop", { wait: Date.now() + 60_000, spec: { ...mock.state.sessions["docs@laptop"].spec, key: "gemini" } });
     page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
     expect((await screen.findByText(/Годных аккаунтов/)).textContent).toMatch(/^Годных аккаунтов Gemini нет\./);
     expect(within(await screen.findByRole("group", { name: "Документ сессии" })).getByRole("button", { name: /^Модель/ }).textContent).toContain("· Gemini");

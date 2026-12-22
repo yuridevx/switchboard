@@ -44,7 +44,7 @@ describe("protocol", () => {
   });
   // чьё: код — слова окон те же, что были записаны второй таблицей
   it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
-    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap!.name] : [])]);
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap.name] : [])]);
     for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
     expect(LIMIT_WORD).toEqual({
       seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
@@ -57,7 +57,7 @@ describe("protocol", () => {
     // @ts-expect-error признак замечания — перечень
     const sign: Note["sign"] = "шум";
     // состояние части и состояние документа — один перечень: присваиваются в обе стороны
-    const part: Part["state"] = "ask" as Entity["state"], doc: Entity["state"] = "ask" as Part["state"];
+    const part: Part["state"] = "ask", doc: Entity["state"] = "ask";
     expect([protocol, sign, part, doc].length).toBe(4);
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
@@ -205,7 +205,7 @@ describe("инструменты: одна таблица для страниц�
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
     const states: string[] = [], frames: string[] = [];
-    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: (f) => frames.push(`${f.type} при ${states.at(-1)}`), onState: (st, why) => states.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: (f) => frames.push(`${f.type} при ${states.at(-1)}`), onState: (st, why) => states.push(why ? `${st} ${why}` : st), WebSocket: WS });
     made[0]!.on.open!({});
     // сокет открыт, hello ушёл: вход его ещё не принял
     expect(states).toEqual(["connecting"]);
@@ -219,7 +219,7 @@ describe("инструменты: одна таблица для страниц�
     link.close();
     // вход отклонил hello словом остановки: «на связи» не было — подписываться было не на что
     const refused: string[] = [];
-    socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => refused.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => refused.push(why ? `${st} ${why}` : st), WebSocket: WS });
     made[1]!.on.open!({});
     made[1]!.on.close!({ reason: "forbidden" });
     expect(refused).toEqual(["connecting", "stopped forbidden"]);
@@ -228,7 +228,7 @@ describe("инструменты: одна таблица для страниц�
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
     const states: string[] = [];
-    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS as never });
+    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS });
     const accept = (i: number) => (made[i]!.on.open!({}), made[i]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) }));
     accept(0);
     made[0]!.on.close!({ reason: "access" });
@@ -306,7 +306,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; closedWith?: unknown[] }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; closedWith?: unknown[]; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close(...a: unknown[]) { this.closedWith = a; } addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       vi.advanceTimersByTime(PING_MS);
@@ -342,7 +342,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       // закрытие началось, события close ещё нет
@@ -365,7 +365,7 @@ describe("инструменты: одна таблица для страниц�
       const made: Array<{ on: Record<string, (e: any) => void>; sent: string[] }> = [];
       class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
       const states: string[] = [], pauses: number[] = [];
-      socketLink({ url: "ws://x", hello: { type: "hello", key: "k1", role: "page" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      socketLink({ url: "ws://x", hello: { type: "hello", key: "k1", role: "page" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       made[0]!.on.close!({});

@@ -21,7 +21,7 @@ let spy: { mock: { calls: unknown[][] } }, ask: typeof apiModule.api.call;
 beforeEach(async () => {
   await fleetUp();
   const real = apiModule.api.call.bind(apiModule.api);
-  ask = ((def: never, input: never) => waitFor(() => real(def, input))) as typeof ask;
+  ask = ((def: never, input: never) => waitFor(() => real(def, input)));
   spy = vi.spyOn(apiModule.api, "call");
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
@@ -39,10 +39,21 @@ it("«Расход»: итог — сумма дней, в таблице стр
   const { rows: days } = await ask(analyticsQuery, { ...span, by: "day" }), { rows: models } = await ask(analyticsQuery, { ...span, by: "model" });
   expect(days).toHaveLength(7);
   expect(screen.getByText("расход").previousElementSibling!.textContent).toBe(`$${num(Math.round(days.reduce((sum, d) => sum + d.cost!, 0)))}`);
-  expect(rows().map((r) => within(r).getAllByRole("cell")[1]!.textContent)).toEqual(models.map((m) => `$${num(m.cost!)}`));
+  expect(rows().map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(models.map((m) => `$${num(m.cost!)}`));
   fireEvent.click(screen.getByRole("radio", { name: "Машины" }));
   const { rows: machines } = await ask(analyticsQuery, { ...span, by: "machine" });
-  await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[0]!.textContent)).toEqual(machines.map((m) => m.key)));
+  await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(machines.map((m) => m.key)));
+});
+
+// чьё: заголовок Spend.tsx — «аналитика стоит в стороне: её отказ ничего не ломает»
+it("«Расход» без аналитики: сказано словами, что недоступно; «Повторить» возвращает числа", async () => {
+  apiModule.mock!.setAnalyticsDown(true);
+  page(<Spend />, "/spend");
+  await screen.findByText("Аналитика недоступна");
+  expect(screen.queryByRole("table")).toBeNull();
+  apiModule.mock!.setAnalyticsDown(false);
+  fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+  await waitFor(() => expect(rows().length).toBeGreaterThan(0));
 });
 
 it("«Отказы»: сводка здоровья числами флота, строка на отказ; нажатие раскрывает причину и номер запроса", async () => {
@@ -52,9 +63,9 @@ it("«Отказы»: сводка здоровья числами флота, �
   await screen.findByText(`${health.machines.online} из ${health.machines.total}`);
   expect(screen.getByText(/отказов за час/).previousElementSibling!.textContent).toBe(String(health.refused));
   const first = refused.find((r) => r.type !== "report" && r.why)!;
-  fireEvent.click(rows()[refused.indexOf(first)]!);
+  fireEvent.click(rows()[refused.indexOf(first)]);
   await waitFor(() => expect(screen.getByText(first.trace)).toBeTruthy());
-  expect(document.body.textContent!.toLowerCase()).toContain(first.why!.toLowerCase());
+  expect(document.body.textContent.toLowerCase()).toContain(first.why!.toLowerCase());
 });
 
 it("«Журнал флота»: события флота строками; поиск оставляет подходящие", async () => {
@@ -62,19 +73,19 @@ it("«Журнал флота»: события флота строками; п�
   const { events } = await ask(ledgerRead, { limit: 80 });
   expect(events.length).toBeGreaterThan(1);
   await waitFor(() => expect(rows()).toHaveLength(events.length));
-  const one = events[0]!, same = events.filter((e) => e.what === one.what);
+  const one = events[0], same = events.filter((e) => e.what === one.what);
   expect(same.length).toBeLessThan(events.length);
   fireEvent.change(screen.getByLabelText("Поиск по журналу"), { target: { value: one.what } });
   await waitFor(() => expect(rows()).toHaveLength(same.length));
-  expect(rows()[0]!.textContent).toContain(one.text ?? one.what);
+  expect(rows()[0].textContent).toContain(one.text ?? one.what);
 });
 
 it("«Журнал машины»: строки машины из адреса; номер запроса из адреса сужает их", async () => {
   tab("machine", "?m=server");
   const { lines } = await ask(machineJournal, { to: "@server", limit: 80 });
   expect(lines.length).toBeGreaterThan(0);
-  const shown = (l: (typeof lines)[number]) => screen.queryAllByText((_, el) => el?.tagName === "P" && el.textContent!.endsWith(journalWord(l)));
-  await waitFor(() => expect(shown(lines[0]!).length).toBeGreaterThan(0));
+  const shown = (l: (typeof lines)[number]) => screen.queryAllByText((_, el) => el?.tagName === "P" && el.textContent.endsWith(journalWord(l)));
+  await waitFor(() => expect(shown(lines[0]).length).toBeGreaterThan(0));
   expect(lines.filter((l) => !shown(l).length)).toEqual([]);
   expect(asked(machineJournal)).toEqual({ to: "@server", limit: 80 });
   cleanup();

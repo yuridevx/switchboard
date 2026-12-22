@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -17,6 +17,8 @@ const INIT_MS = 60_000; // предел готовности процесса: �
 const STEP_MS = 30_000;
 /** предел ожидания «после хода»: считается от времени постановки операции */
 const AFTER_MS = 6 * 3_600_000;
+/** Сколько прежняя модель пишет суть перед сменой: замер 22 дек. — 7–14 с. */
+const GIST_MS = 120_000;
 /** предел запроса, который ждёт своего перехода: все ступени снятия и запас */
 const MOVE_MS = 4 * STEP_MS;
 const isBusy = (s: unknown) => s === "busy" || s === "waiting";
@@ -57,7 +59,7 @@ type Ev = (
   | { t: "state"; n: number; state: SessionState }
   | { t: "ended"; n: number }
   | { t: "exit"; n: number; x: Exit }
-  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "told" | "after" }
+  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "told" | "after" | "brief" }
 ) & { no?: (e: Refusal) => void; yes?: () => void };
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "late";
@@ -445,7 +447,8 @@ export class Session {
     /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, ключи документа копятся. Сессия уже свободна — срабатывает сразу. */
     defer: (ev: Extract<Ev, { t: "defer" }>) => {
       const was = this.rec.after;
-      const op = ev.op;
+      // новый выбор вместо ждущего: о чём прежнюю модель уже просили, второй раз не просят
+      const op = ev.op.op === "move" && was?.prior ? { prior: was.prior, ...ev.op } : ev.op;
       // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
       if (op.op === "restart" && !was && (this.run ? this.run.closing || this.run.dropped : this.building)) {
         // причина запуска прежняя: процесса ещё не было, он поднимается по той же просьбе
@@ -543,8 +546,6 @@ export class Session {
         if (run.held) await Promise.race([run.held.hello, run.held.exited]);
         // держатель вышел, не поприветствовав: готовности нет — запуск кончит событие его выхода
         if (run.held && !run.held.greet) return;
-        // процесс пережил подмену Host на том же движке: набор серверов инструментов — как у нового Host; очередь это не держит
-        if (kind === "attach" && rec.sdk === k.version && this.run === run && !run.closing) await this.fit(run, parts.launch.servers);
         this.post({ t: "ready", n });
       });
     },
@@ -653,6 +654,10 @@ export class Session {
       if (ev.what === "calm") return asIs();
       const run = this.run;
       if (!run || run.n !== ev.n) return;
+      if (ev.what === "brief") {
+        k.log.warn("gist_late", { callsign, why: `суть разговора не дописана за ${GIST_MS / 1000} с — смена идёт без неё` });
+        return void run.wire.interrupt().catch(() => {});
+      }
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
       if (ev.what === "ready") {
         if (run.ready || run.closing) return;
@@ -843,17 +848,6 @@ export class Session {
     this.raise("resume");
   }
 
-  /** Процесс пережил подмену Host: набор серверов инструментов — как у нового Host. Сбой — журнал, сессия работает дальше. */
-  private async fit(run: Run, servers: Record<string, unknown>): Promise<void> {
-    const { k, callsign } = this;
-    const stuck = (why: string) => k.log.warn("fit", { callsign, why: `серверы инструментов не обновлены: ${why}` });
-    const work = async () => {
-      const errors = await run.wire.fit(servers);
-      if (Object.keys(errors).length) stuck(JSON.stringify(errors));
-    };
-    await waitOr<void>(k.clock, work(), STEP_MS, () => stuck(`нет ответа за ${STEP_MS / 1000} с`)).catch((e: Error) => stuck(e.message));
-  }
-
   // ───────────────────────── «после хода» ─────────────────────────
 
   /** Процесс можно снять, ничего не оборвав: ход кончен, фоновых работ нет и модель ответила на их итог — или процесса уже нет. */
@@ -871,6 +865,7 @@ export class Session {
     this.rec.after = undefined;
     this.disarm("after");
     this.disarm("calm");
+    this.disarm("brief");
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
@@ -1299,6 +1294,17 @@ export class Session {
   pause(on: boolean): void {
     this.paused = on;
     if (!on) this.wake();
+  }
+
+  /** Последний ход прежней модели перед сменой: просьба записать суть разговора. Пока она пишет, ввод придержан: пришедшее сообщение — уже
+   *  новой модели; отпускает его тот, кто меняет. Не дописала за предел — ход прерывается. Просьба — команда Host процессу: записью становится
+   *  сразу и другому процессу не достанется. false — ход не начался. */
+  async brief(text: string): Promise<boolean> {
+    this.input(text, { from: `@${this.k.machine}`, words: text, tag: { kind: GIST } });
+    if (!(await this.began())) return false;
+    this.pause(true);
+    this.arm("brief", GIST_MS, { t: "late", n: this.run?.n ?? 0, what: "brief" });
+    return true;
   }
 
   /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени.

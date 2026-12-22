@@ -15,7 +15,7 @@ import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
 import { KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
-import { said, say, turn as script } from "./turn.mjs";
+import { PUZZLE, said, say, turn as script } from "./turn.mjs";
 
 // инструменты харнеса для родов действий — таблица обвязки: ею же обвязка держит ход на шаге сценария
 const H = TOOLS;
@@ -112,6 +112,22 @@ await check(async (t) => {
     if (!outs.length) throw new Failed("в ходе нет записи ответа со счётом токенов");
     for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Failed(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
     return `записей со счётом в ходе ${outs.length} · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
+  });
+
+  // чьё: дизайн «Размышление в истории» — у ответа число токенов размышления, часть выхода, и текст; читает их история флота, а не файл машины
+  if (!t.lacks("clickhouse")) await partTurn("размышление: в истории флота у ответа число токенов размышления — часть выхода — и его текст", async () => {
+    const { records, end } = await s.turn(PUZZLE);
+    const from = records[0].seq;
+    const outs = (await s.history(end.seq)).records.filter((r) => r.kind === "out" && r.seq >= from && r.seq <= end.seq);
+    const seen = short(outs.map((r) => ({ usage: r.usage, parts: r.parts.map((p) => `${p.t} ${p.text?.length ?? 0}`) })), 300);
+    const told = outs.find((r) => r.usage?.think > 0);
+    if (!told) throw new Failed(`числа размышления у ответа нет: ${seen}`);
+    if (told.usage.think > told.usage.out) throw new Failed(`размышление больше выхода: ${seen}`);
+    const text = outs.flatMap((r) => r.parts).filter((p) => p.t === "think").map((p) => p.text).join("\n").trim();
+    // настоящая подписка ChatGPT отдаёт сводку рассуждения не в каждом ходе, хотя Host просит её всегда (проба 22 дек. 2026, gpt-6.3-astra: при 563 токенах
+    // рассуждения есть, при 600 нет): от неё проверка ждёт только число
+    if (!text && (t.lacks("mind") || process.env.SB2_HARNESS !== "codex")) throw new Failed(`текста размышления нет: ${seen}`);
+    return `размышление ${told.usage.think} из ${told.usage.out} токенов · ${text ? `текст ${text.length} знаков` : "сводку провайдер не дал"}`;
   });
 
   await partTurn("Ф14 вызовы через прокси: каждый вызов модели прошёл через прокси машины и назвал сессию и ключ", async () => {
@@ -239,8 +255,10 @@ await check(async (t) => {
   await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
     const got = [];
     for (const mode of ["plan", "edits", "auto", "ask"]) {
-      const r = await t.call("session.update", { to: a.callsign, patch: { mode } }), now = (await a.row()).spec.mode;
-      if (r.ok && now !== mode) throw new Failed(`режим ${mode} принят, а в документе ${now}`);
+      const r = await t.call("session.update", { to: a.callsign, patch: { mode } });
+      let now = (await a.row()).spec.mode;
+      // ответ на правку приходит раньше, чем её строка доходит до картины флота
+      if (r.ok) await t.wait(`режим ${mode} в документе сессии`, async () => (now = (await a.row()).spec.mode) === mode, () => `режим ${mode} принят, а в документе ${now}`);
       if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
       if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
       got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);

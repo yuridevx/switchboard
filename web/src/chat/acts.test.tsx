@@ -75,7 +75,7 @@ async function lost(text: string) {
 it("сообщение не ушло: строка с причиной; «Отправить ещё раз» шлёт тот же текст, строка остаётся одна", async () => {
   await lost("Проверь подвал");
   refuse = undefined;
-  fireEvent.click(within(mine("Проверь подвал")[0]!).getByRole("button", { name: "Отправить ещё раз" }));
+  fireEvent.click(within(mine("Проверь подвал")[0]).getByRole("button", { name: "Отправить ещё раз" }));
   await waitFor(() => expect(sent(message).map((m) => [m.to, m.text])).toEqual([[FREE, "Проверь подвал"], [FREE, "Проверь подвал"]]));
   await waitFor(() => expect(mine("не ушло")).toEqual([]));
   expect(mine("Проверь подвал")).toHaveLength(1);
@@ -83,7 +83,7 @@ it("сообщение не ушло: строка с причиной; «Отп
 
 it("сообщение не ушло: «Убрать» снимает строку, второго запроса нет", async () => {
   await lost("И шапку");
-  fireEvent.click(within(mine("И шапку")[0]!).getByRole("button", { name: "Убрать" }));
+  fireEvent.click(within(mine("И шапку")[0]).getByRole("button", { name: "Убрать" }));
   expect(mine("И шапку")).toEqual([]);
   expect(sent(message)).toHaveLength(1);
 });

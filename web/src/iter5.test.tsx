@@ -36,7 +36,7 @@ describe("новая сессия", () => {
     for (const label of ["Модель", "Режим", "Проект"]) expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     // «Усилие» — когда каталог модели формы пришёл: уровни у неё есть
     expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
-    expect((screen.getByLabelText("Размышлять перед ответом") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Размышлять перед ответом").checked).toBe(true);
     await waitFor(() => expect(screen.getByText("Кусочки")).toBeTruthy());
   });
 });

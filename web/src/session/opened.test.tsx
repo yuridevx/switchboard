@@ -62,15 +62,15 @@ describe("карточка сессии, открытой ходом", () => {
     const all = [...document.querySelectorAll<HTMLElement>(".feed .opened")];
     expect(all.map((x) => [x.tagName, x.querySelector(".sub")!.textContent])).toEqual([
       ["A", "poe2-judge-build-opus@server · свободна"], ["A", "poe2-chat-chewbacca@server · свободна"], ["DIV", "poe2-probe@server · сессии уже нет"]]);
-    expect(all[0]!.querySelector(".t")!.textContent).toBe("Судья билда");
-    expect(all[0]!.querySelector(".modelmark")!.getAttribute("data-family")).toBe("Opus");
-    fireEvent.click(all[0]!);
+    expect(all[0].querySelector(".t")!.textContent).toBe("Судья билда");
+    expect(all[0].querySelector(".modelmark")!.getAttribute("data-family")).toBe("Opus");
+    fireEvent.click(all[0]);
     await waitFor(() => expect(at()).toBe("/work/poe2-judge-build-opus@server"));
   });
   it("состояние в карточке — нынешнее из картины флота: сессия занялась — карточка говорит, чем; убрали — «сессии уже нет» без перехода", async () => {
     rows(opened(JSON.stringify({ callsign: "poe2-judge-boss@server" })));
     expect(card("poe2-judge-boss@server").querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · свободна");
-    const s = useFleet.getState().sessions["poe2-judge-boss@server"]!;
+    const s = useFleet.getState().sessions["poe2-judge-boss@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, [s.callsign]: { ...s, state: "busy", doing: "читает журнал боя" } } });
     await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · работает · читает журнал боя"));
     expect(card(s.callsign).getAttribute("href")).toBe("#/work/poe2-judge-boss@server");
@@ -93,7 +93,7 @@ describe("карточка сессии, открытой ходом", () => {
   });
   // чьё: протокол — имя сессии и машины допускает «_» и заглавные (NAME); позывной карточки — поле callsign ответа session.open
   it("позывной с «_» карточка берёт из ответа целиком и ведёт в ту же сессию", () => {
-    const s = useFleet.getState().sessions["poe2-judge-boss@server"]!;
+    const s = useFleet.getState().sessions["poe2-judge-boss@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, "qa_one@server": { ...s, callsign: "qa_one@server" } } });
     rows(opened(JSON.stringify({ callsign: "qa_one@server" })));
     expect(card("qa_one@server").getAttribute("href")).toBe("#/work/qa_one@server");
@@ -125,7 +125,7 @@ describe("позывной живой сессии в тексте — ссыл�
     await waitFor(() => expect(calls()).toEqual([]));
   });
   it("позывной с «_» и заглавными — ссылка целиком", async () => {
-    const s = useFleet.getState().sessions["poe2-own-boss@server"]!;
+    const s = useFleet.getState().sessions["poe2-own-boss@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, "QA_one@server": { ...s, callsign: "QA_one@server" } } });
     md("Пробу ведёт QA_one@server.", null);
     await waitFor(() => expect(calls()).toEqual(["QA_one@server"]));

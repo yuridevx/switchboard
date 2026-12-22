@@ -41,9 +41,9 @@ describe("якорь ленты", () => {
     const a = mark(f.box, f.rows)!, seen = [...f.rows.children].slice(3, 12), was = seen.map(f.top);
     f.rows.prepend(...heights(80).map((x) => f.row(x + 11)));
     // без якоря окно показало бы страницу раньше: строки ушли на её высоту
-    expect(Math.abs(f.top(seen[0]!) - was[0]!)).toBeGreaterThan(5000);
+    expect(Math.abs(f.top(seen[0]) - was[0])).toBeGreaterThan(5000);
     hold(f.box, a);
-    seen.forEach((el, i) => expect(Math.abs(f.top(el) - was[i]!)).toBeLessThanOrEqual(2));
+    seen.forEach((el, i) => expect(Math.abs(f.top(el) - was[i])).toBeLessThanOrEqual(2));
   });
 
   it("человек крутит ленту, пока страница встаёт: окно проходит своё, выросшее над ним — не добавляется", () => {
@@ -59,7 +59,7 @@ describe("якорь ленты", () => {
   it("строка над окном раскрылась и свернулась, картинка над окном догрузилась: видимое стоит", () => {
     const f = feed(heights(80));
     f.box.scrollTop = 2000;
-    const above = f.rows.children[2]!;
+    const above = f.rows.children[2];
     for (const to of [900, 20, 480]) {
       const a = mark(f.box, f.rows)!, was = f.top(a.el);
       f.resize(above, to);
@@ -72,7 +72,7 @@ describe("якорь ленты", () => {
     const f = feed(heights(20));
     const edge = f.row(22, "loading");
     f.rows.prepend(edge);
-    const first = f.rows.children[1]!, a = mark(f.box, f.rows)!, was = f.top(first);
+    const first = f.rows.children[1], a = mark(f.box, f.rows)!, was = f.top(first);
     expect(a.el).toBe(first);
     edge.after(...heights(80).map((x) => f.row(x)));
     hold(f.box, a);
@@ -82,7 +82,7 @@ describe("якорь ленты", () => {
   it("строки-якоря в ленте уже нет: окно сдвигается на сколько выросло содержимое", () => {
     const f = feed(heights(80));
     f.box.scrollTop = 310;
-    const a: Anchor = mark(f.box, f.rows)!, below = f.rows.children[9]!, was = f.top(below);
+    const a: Anchor = mark(f.box, f.rows)!, below = f.rows.children[9], was = f.top(below);
     const r = a.el.getBoundingClientRect();
     a.el.replaceWith(f.row(r.bottom - r.top));
     f.rows.prepend(f.row(200));
