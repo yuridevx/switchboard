@@ -14,6 +14,7 @@ import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { api, isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
+import { given } from "./given.ts";
 import { onOpenFromPush } from "./lib/push.ts";
 import { eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
@@ -25,6 +26,7 @@ import { openFromQuery } from "./shell/open.ts";
 import { Find, Keys, More } from "./shell/Find.tsx";
 import { NewSession } from "./shell/NewSession.tsx";
 import { Shell } from "./shell/Shell.tsx";
+import { giveSpeech } from "./speech/index.ts";
 import { theme } from "./theme.ts";
 
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
@@ -87,7 +89,7 @@ const isConsent = location.pathname.replace(/\/+$/, "") === "/consent";
 const lacks = browserLacks();
 
 // Ошибка отрисовки: React отдаёт её сюда с местом в дереве; без этого браузер показывает безымянную «Script error.»
-createRoot(document.getElementById("root")!, rootErrors(report)).render(
+const start = () => createRoot(document.getElementById("root")!, rootErrors(report)).render(
   lacks.length ? (
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <div className="hole" role="alert" style={{ height: "100dvh", flexDirection: "column", gap: 8, padding: 24, textAlign: "center" }}>
@@ -104,3 +106,7 @@ createRoot(document.getElementById("root")!, rootErrors(report)).render(
   </MantineProvider>
   ),
 );
+
+// Адрес флота не назван — страница живёт на моке: он и речь по сценарию грузятся отдельными кусками, вход ждёт их. На настоящем флоте вход рисуется сразу.
+if (isMock) void Promise.all([import("./mock/fleet.ts"), import("./mock/speech.ts")]).then(([{ createMock }, { scriptedSpeech }]) => (Object.assign(given, { createMock }), giveSpeech(scriptedSpeech()), start()));
+else start();
