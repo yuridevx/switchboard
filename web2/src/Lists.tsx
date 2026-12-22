@@ -109,7 +109,7 @@ export function Sessions({ room }: { room: Room }) {
       </header>
       {asks.map(({ t }) => <TicketCard key={t.id} t={t} room={room} here />)}
       {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={held.get(x.s.callsign)?.stuck} />)}
-      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.word(held.get(x.s.callsign)!.waits[0].waits![0])} />)}</Fold>}
+      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.wait(held.get(x.s.callsign)!.waits[0])} />)}</Fold>}
       {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length && !wait.length}>
         {spaces.map((sp) => <Folder key={sp.prefix} sp={sp} room={room} />)}
         {rest.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}

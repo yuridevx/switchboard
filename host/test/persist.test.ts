@@ -319,6 +319,36 @@ describe("непрерывный режим", () => {
     expect(claude.inputs()[2]).toContain("число «Ошибок в час» вернулось в цель: 0 при цели ≤ 0");
   });
 
+  // чьё: слово владельца 22 дек. — «сделать промпты конфигурируемы в настройке»
+  it("12 · текст режима: свой у проекта — в контексте первого хода он, подстановки раскрыты; сменили — новый со следующим сжатием; служба молчит — текст флота", async () => {
+    let persist: string | undefined = "Наш круг. Срок: {till}. Сводка: {sheet}.";
+    await fleet();
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st!.services.handlers["work.dictionary"] = () => {
+      if (persist === undefined) throw new Refusal("offline", "службы нет");
+      return { kinds: [], places: [], tags: [], asks: [], writers: [], persist };
+    };
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, ...claude.spec, project: "site", persist: now() + 8 * HOUR }, prompt: "удаляй дубликаты" }, PULT)).ok).toBe(true);
+    await taken(claude, 1);
+    // текст стоит уже в первом ходе, перед словами человека
+    expect(claude.inputs()[0]).toMatch(/Наш круг\. Срок: 30 октября[^{}]*, осталось 8 ч\. Сводка: [^{}]*\.md\..*удаляй дубликаты/);
+    expect(claude.inputs()[0]).not.toContain("# Непрерывный режим");
+    await claude.answer("готово");
+    persist = "Новый круг.";
+    await claude.anew();
+    // текст спрашивают у служб: вложение встаёт в очередь или уходит процессу после отметки
+    await until(() => [...claude.inputs(), ...st!.kernel.disk.inputs(s().rec.serial).map((x) => JSON.stringify(x))].some((x) => x.includes("Новый круг.")), "новый текст пришёл");
+    await claude.settle();
+    await say(claude, "дальше");
+    expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
+    await claude.answer("готово");
+    persist = undefined;
+    expect((await st!.request("session.update", { to: CS, patch: { persist: now() + 9 * HOUR } }, PULT)).ok).toBe(true);
+    await say(claude, "ещё");
+    expect(claude.inputs().at(-1)).toContain("# Непрерывный режим");
+    expect(journal("text")).toMatchObject([{ level: "warn" }]);
+  });
+
   // чьё: слово владельца — «остановили — стоит до вашего слова»
   it("7 · ход прервали: отдыха нет, ввода нет до самого срока; сообщение — и отдых снова ставится концом хода", async () => {
     await going(claude, 48 * HOUR);
