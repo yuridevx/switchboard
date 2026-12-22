@@ -171,11 +171,12 @@ export async function bytes(ctx: Net, repo: string, paths: string[], etag?: stri
   return null;
 }
 
-/** Слит ли PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса. PR с таким номером нет — no_pr. */
-export async function merged(ctx: Net, repo: string, n: number): Promise<boolean> {
+/** Исход PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса; открыт — null. PR с таким номером нет — no_pr. */
+export async function prOutcome(ctx: Net, repo: string, n: number): Promise<"merged" | "closed" | null> {
   const got = await api(ctx, "GET", `/repos/${repo}/pulls/${n}`, `token ${await reader(ctx, repo, { pull_requests: "read" })}`);
   if (got.status === 404) throw new Refusal("no_pr", `в ${repo} нет PR #${n}`);
-  return json<{ merged: boolean }>(got).merged;
+  const pr = json<{ merged: boolean; state: string }>(got);
+  return pr.merged ? "merged" : pr.state === "closed" ? "closed" : null;
 }
 
 /** Репозитории флота — соседнему модулю служб. Не заданы — пустой список. */

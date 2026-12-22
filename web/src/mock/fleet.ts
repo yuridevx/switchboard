@@ -3,8 +3,8 @@ import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, inTurn, type PointGit,
+  accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  MEMORY_WRITERS, type Model, effortsOf, inTurn,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -112,7 +112,7 @@ export function createMock(o: MockOptions = {}) {
     const name = callsign.slice(0, callsign.indexOf("@"));
     return {
       callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
-      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", backup: true, ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
+      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
       account: "yuri@example.com", cache: filled(context, 0, windowOf({ key: CLAUDE, model: model ?? M })), ...rest,
     };
   };
@@ -123,8 +123,8 @@ export function createMock(o: MockOptions = {}) {
   add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", last: T - 6 * MIN,
     ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", tool: "AskUserQuestion", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
-  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, project: "research", backup: true } }));
-  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, parent: "lead@laptop", project: "research", backup: true } }));
+  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, project: "research" } }));
+  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, parent: "lead@laptop", project: "research" } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
   add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site" }));
   add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site",
@@ -425,7 +425,7 @@ export function createMock(o: MockOptions = {}) {
   for (const a of archive) if (a.key) places.set(a.sid, Array.from({ length: a.points }, (_, i) => ({ talk: talkOf(a.callsign), seq: Math.round(((talks.get(a.callsign)?.length ?? 0) * (i + 1)) / a.points) })));
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
-  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: JSON.stringify({ state: "clean", files: 0, unpushed: 0, branch: "main", commit: (0xa41f9c2 + i * 7919).toString(16).padEnd(40, "0") } satisfies PointGit), ...places.get(s.sid)?.[i] }));
+  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], ...places.get(s.sid)?.[i] }));
   /** Ревизия назначений сборки. */
   let rev = 0;
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
@@ -602,13 +602,6 @@ export function createMock(o: MockOptions = {}) {
     return { items: rest.slice(0, limit), cut: rest.length > limit };
   };
 
-  /** Что будет с папкой при открытии из точки — проверка машины. */
-  const folderCheck = (cwd: string, machine: string): OpenCheck => {
-    const dir = cwd || "~/projects/site";
-    const shared = Object.values(sessions).filter((s) => machineOf(s.callsign) === machine && s.spec.cwd === dir && s.state !== "stopped").map((s) => s.callsign);
-    const folder = /nope|other/.test(dir) ? "other" : /new|empty/.test(dir) ? "empty" : shared.length ? "shared" : /dirty/.test(dir) ? "dirty" : "same";
-    return { folder, dir, files: folder === "dirty" ? 3 : 0, branch: "sb/point", sessions: folder === "shared" ? shared : [] };
-  };
   /** Сессия с прошлым разговора встаёт на машине: документ, первый свободный номер к имени, строка в картине. */
   const seat = (m: string, spec: SessionRow["spec"], o: { number?: boolean; title?: string }): string => {
     let name = spec.name;
@@ -627,14 +620,13 @@ export function createMock(o: MockOptions = {}) {
    *  перенос, который прежняя машина отпустила, продолжает её разговор. Памяти нет — отказ no_memory. */
   /** копии, чья история ещё не догнала события машины */
   const lagging = new Set<string>();
-  const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { dry?: boolean; number?: boolean; prompt?: string }): { callsign: string } | { check: OpenCheck } => {
+  const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { number?: boolean; prompt?: string }): { callsign: string } => {
     if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
     const open = (way: "own" | "memory", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
     const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
     if (here && !source.point) {
       if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
-      if (f.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
       // документ копии — документ источника с названными отличиями; родитель остаётся у источника
@@ -655,9 +647,6 @@ export function createMock(o: MockOptions = {}) {
     // откат на месте: сессия этого разговора стоит на этой машине, новой не называют
     const back = !source.move && !given.name && machineOf(src.callsign) === m ? rowOf(src) : undefined;
     if (back && back.state !== "stopped" && back.state !== "failed") throw new Refusal("running", `${back.callsign} ещё идёт: остановите её перед откатом`);
-    const check = folderCheck(given.cwd ?? src.cwd ?? "", m);
-    if (f.dry) return { check };
-    if (check.folder === "other") throw new Refusal("bad_dir", `${check.dir}: другой репозиторий`);
     if (back) {
       // та же сессия запускается с памятью точки: отметка в её разговоре скрывает записи после точки
       setRow(back.callsign, { state: "idle", last: now(), error: undefined });
@@ -667,7 +656,7 @@ export function createMock(o: MockOptions = {}) {
     // документ — тот, с каким сессия сохранялась, с названными отличиями: провайдер и модель точки, если их не назвали
     const was = rowOf(src);
     const name = given.name ?? src.callsign.split("@")[0]!;
-    const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
+    const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
     const c = seat(m, doc, { number: f.number, title: title ?? was?.title });
     // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
     const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
@@ -720,12 +709,11 @@ export function createMock(o: MockOptions = {}) {
 
     "session.open": (f) => {
       const m = mach(f);
-      if (f.dry && !f.source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       if (f.source) {
         const opened = openSource(m, f.source, f.spec ?? {}, f);
         // первая задача идёт тем же путём, что любое сообщение
-        if ("callsign" in opened && f.prompt) H.message!({ to: opened.callsign, text: f.prompt });
+        if (f.prompt) H.message!({ to: opened.callsign, text: f.prompt });
         return opened;
       }
       let name = String(f.spec.name);
@@ -736,7 +724,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", backup: true, ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       setTimeout(() => {
         if (!sessions[c]) return;

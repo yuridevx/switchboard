@@ -10,6 +10,9 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 
+/** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память. */
+export type Old = { id: string; key?: string; seq?: number };
+
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
   /** постоянный номер сессии: ключ её строк в базе; позывной — поле записи */
@@ -35,8 +38,17 @@ export type CoreRecord = {
   /** копия: чей разговор скопирован. Его память нужна копии, пока она жива: Codex хранит копию ссылкой на исходный, Claude Code — ссылками на
    *  файлы вывода исходного (опыт 22 дек. 2026) */
   base?: string;
-  /** прежние разговоры харнеса этой сессии — до очистки, отката новым номером и перевода; key — провайдер, чей движок их вёл. Уходят вместе с ней */
-  old?: Array<{ id: string; key?: string }>;
+  /** прежние разговоры харнеса этой сессии — до очистки, отката новым номером и перевода. Уходят вместе с ней; вернулся
+   *  прежний харнес — продолжает последний свой, и отсюда тот уходит */
+  old?: Old[];
+  /** место памяти нынешнего разговора харнеса, когда она дошла не до конца: после какой записи разговора флота нужен вид (0 — с начала) и до
+   *  какой включительно (upto — её ставит откат: его отметка ляжет после запуска). msg — сообщение, с которым ход вид взял: память полна,
+   *  и место нужно только откату к этому сообщению */
+  view?: { after: number; upto?: number; msg?: string };
+  /** отметка «открыт историей», которая ждёт готовности нового процесса: смена, которая не встала, следа в разговоре не оставляет */
+  open?: { was?: string; by: string; carried?: { records: number; of: number } };
+  /** идёт служебный ход: Host попросил модель записать суть разговора, и чужого сообщения этот ход не взял */
+  service?: true;
   error?: string;
   /** заголовок сессии, не названной в документе: начало первой задачи, потом — как разговор назвал харнес. Названная в документе
    *  своё имя держит там (spec.title), и здесь его копии нет */
@@ -109,7 +121,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   /** запись идёт внутри операции tx: в счёт идёт вся операция, а не её строки */
   private inTx = false;
@@ -152,6 +164,7 @@ export class Disk {
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
       delSections: this.db.prepare("delete from section where serial = ?"),
+      sections: this.db.prepare("select owner, value from section where serial = ? order by owner"),
       inputs: this.db.prepare("select id, value from input where serial = ? order by n"),
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
       delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
@@ -193,6 +206,11 @@ export class Disk {
   /** Принятый ввод сессии по порядку приёма: номер сообщения и строка. */
   inputs(serial: string): Array<[string, Waiting]> {
     return (this.q.inputs.all(serial) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
+  }
+
+  /** Разделы сессии у всех хозяев. */
+  sections(serial: string): Record<string, unknown> {
+    return Object.fromEntries((this.q.sections.all(serial) as Array<{ owner: string; value: string }>).map((r) => [r.owner, JSON.parse(r.value)]));
   }
 
   putInput(serial: string, id: string, w: Waiting): void {

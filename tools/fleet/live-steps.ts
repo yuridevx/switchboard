@@ -48,10 +48,10 @@ await check(async (t: any) => {
   // точка и поиск: блоки разговора идут в хранилище по подписанным ссылкам
   if (!lacks("r2")) await stepOne("точка после остановки: остановленная сессия сохранена в архив, сбоя точки в строке нет", async () => {
     const word = "beacon" + tag;
-    const s = await t.session({ name: "point", backup: true, prompt: script(say(word)) });
+    const s = await t.session({ name: "point", prompt: script(say(word)) });
     await t.must("session.stop", { to: s.callsign });
     await t.wait("сессия остановлена", async () => (await s.row())?.state === "stopped");
-    const saved = await t.wait("сессия в архиве", async () => (await t.must("points.list", { machine })).sessions.find((x: { callsign: string; points: number }) => x.callsign === s.callsign && x.points > 0));
+    const saved = await t.wait("точка с разговором сессии в архиве", async () => (await t.must("points.list", { machine })).sessions.find((x: { callsign: string; talk?: string }) => x.callsign === s.callsign && x.talk));
     // точки сессии в архиве — своё: убираются вместе с остальным
     t.defer(`точки сессии ${s.callsign}`, (go: any) => go("points.delete", { sid: saved.sid }));
     const row = await s.row();

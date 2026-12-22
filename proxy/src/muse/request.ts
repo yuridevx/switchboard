@@ -254,9 +254,6 @@ function cacheKey(req: Json): string | null {
 }
 
 export type MetaCtx = {
-  requestedModel: string;
-  metaModel: string;
-  effort: string;
   showThinking: boolean;
   stopSequences: string[];
   webSearch: SearchConfig | null;
@@ -305,9 +302,6 @@ export function toMetaRequest(req: Json, dialect: Dialect = PLAIN): { body: Json
   return {
     body,
     ctx: {
-      requestedModel: req.model,
-      metaModel: body.model,
-      effort,
       showThinking,
       stopSequences: ((req.stop_sequences ?? []) as unknown[]).filter((s): s is string => typeof s === "string" && s.length > 0),
       webSearch: state.webSearch,

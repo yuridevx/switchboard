@@ -31,7 +31,9 @@ export type TagDef = z.infer<typeof TagDef>;
 /** Словарь документов проекта. Определение мастерской не применено — словарь пуст. */
 export const Dictionary = z.object({ kinds: z.array(KindDef), places: z.array(PlaceDef), tags: z.array(TagDef), asks: z.array(z.string()),
   /** кто пишет память проекта — строки-семейства из определения мастерской; определение не применено — список флота */
-  writers: z.array(z.string()).default(MEMORY_WRITERS) });
+  writers: z.array(z.string()).default(MEMORY_WRITERS),
+  /** текст непрерывного режима проекта; своего нет — поля нет: действует текст флота */
+  persist: z.string().optional() });
 export type Dictionary = z.infer<typeof Dictionary>;
 
 /** Словарь документов проекта для машины и страницы — из применённого определения мастерской.

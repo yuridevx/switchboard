@@ -1,7 +1,7 @@
 // Правила замены текста запроса к модели: список — у службы правил (rewrite.get), движок — в договоре. Читаются при открытии канала с Host
 // и по слову «правила изменились». Пока не прочитаны ни разу, вызов модели не уходит: без правил он унёс бы текст, который флот велел убрать.
-import { compileRules, Refusal, rewriteGet, type Logger } from "@sb/protocol";
-import { reader, say, type Fleet } from "./fleet.ts";
+import { compileRules, Refusal, rewriteGet, say, type Logger } from "@sb/protocol";
+import { reader, type Fleet } from "./fleet.ts";
 
 export type Rules = ReturnType<typeof rules>;
 

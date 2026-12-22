@@ -1,10 +1,10 @@
 // «Работа»: верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова строки о деле: чем занята, на чём стоит.
-import { boardGet, CallError, HUMAN, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
+import { boardGet, CallError, HUMAN, linkOf, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
-import { ago } from "../lib/time.ts";
+import { ago, resetWord } from "../lib/time.ts";
 import { type Cell, cellOf, type Hands, handsOf, moves } from "../lib/worklist.ts";
 import { spoken } from "../session/index.ts";
 import "./work.css";
@@ -23,7 +23,11 @@ export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.filter((b) =>
 const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
 
 /** Чего ждёт тикет — коротко, для строки списка. */
-const waitWord = (w: string) => (w.startsWith("number:") ? "числа" : w.startsWith("check:") ? "проверки" : w.startsWith("wait:") ? "события" : /#\d+$/.test(w) ? `запроса ${w.slice(w.indexOf("#"))}` : "другого тикета");
+const waitWord = ({ waits, term }: WsRow) => {
+  if (!waits?.length) return term ? `до ${resetWord(term.at)}` : "";
+  const { kind, name } = linkOf(waits[0]);
+  return kind === "check" ? "проверки" : kind === "pr" ? `запроса ${name.slice(name.indexOf("#"))}` : "другого тикета";
+};
 /** Дело сессии одной фразой: чего ждёт, почему упала, чем занята, чем кончила — пока человек этого не прочёл, — на каком тикете стоит. */
 export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undefined {
   if (s.ask) return s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text;
@@ -32,7 +36,7 @@ export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undef
   if (s.doing || moves(s)) return s.doing ?? (s.background ? "идёт фоновая работа" : undefined);
   const done = s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
   if (done) return done;
-  return hands?.stuck[0]?.title ?? (hands?.waits.length ? `ждёт ${waitWord(hands.waits[0].waits![0])}: ${hands.waits[0].title}` : undefined);
+  return hands?.stuck[0]?.title ?? (hands?.waits.length ? `ждёт ${waitWord(hands.waits[0])}: ${hands.waits[0].title}` : undefined);
 }
 
 /** Знак вставшей работы: один тикет — открывает его, несколько — доски проекта. */

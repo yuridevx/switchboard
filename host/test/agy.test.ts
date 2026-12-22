@@ -15,6 +15,7 @@ import { hookScript } from "../src/core/engine/agy.ts";
 import type { Hold } from "../src/core/holders.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
@@ -1454,5 +1455,56 @@ describe("движок agy: точки хода хуками agy", () => {
     await new Promise((done) => hook.on("close", done));
     expect(JSON.parse(out)).toMatchObject({ decision: "deny" });
     expect(JSON.stringify(st!.journal())).not.toContain(HOOK);
+  });
+});
+
+describe("движок agy: память в архив", () => {
+  // чьё: факты — 11 дек. точка падала на исчезнувшем -shm; 22 дек. вывод шагов agy дал у одной сессии 14 тысяч файлов и 1,4 ГБ рядом с базой в 0,4 ГБ
+  it("база разговора едет копией средством SQLite — с записанным в журнал и без хвоста чужой записи; вывода шагов нет, файл разговора есть; возврат к точке кладёт базу без журнала прежней", async () => {
+    const kept = new Map<string, Buffer>();
+    const store = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on("data", (d: Buffer) => parts.push(d)).on("end", () => {
+        if (req.method === "PUT") kept.set(req.url!, Buffer.concat(parts));
+        res.writeHead(200).end(req.method === "PUT" ? "" : kept.get(req.url!));
+      });
+    });
+    await new Promise<void>((r) => store.listen(0, "127.0.0.1", r));
+    const url = (h: string) => `http://127.0.0.1:${(store.address() as { port: number }).port}/${h}`;
+    let put: any;
+    try {
+      await fleet(points());
+      st!.services.handlers["points.put"] = (f: any) => ((put = f), f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries(f.files.flatMap((x: any) => x.blocks).map((h: string) => [h, url(h)])), done: false });
+      await st!.open("site", GEMINI);
+      await say("раз", 1);
+      const agy = st!.agy(CS), sid = agy.sid, root = join(agy.dir, "antigravity-cli"), file = join(root, "conversations", `${sid}.db`);
+      const live = new DatabaseSync(file);
+      live.exec("pragma journal_mode = wal; create table steps (idx integer primary key, text text); insert into steps values (1, 'раз')");
+      const dir = join(root, "brain", sid);
+      for (const name of ["plan.md", ".system_generated/logs/transcript.jsonl", ".system_generated/logs/transcript_full.jsonl", ".system_generated/steps/1/output.txt", ".system_generated/tasks/task-1.log"]) {
+        mkdirSync(join(dir, name, ".."), { recursive: true });
+        writeFileSync(join(dir, name), "строка\n");
+      }
+      expect(statSync(`${file}-wal`).size).toBeGreaterThan(0);
+      expect((await st!.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+      const point = put;
+      expect(point.files.map((f: { path: string }) => f.path)).toEqual([`conversations/${sid}.db`, `brain/${sid}/.system_generated/logs/transcript.jsonl`, `brain/${sid}/plan.md`, "session.json"]);
+      // разговор пошёл дальше точки, и прежняя программа ушла, не сведя журнал
+      live.exec("insert into steps values (2, 'после точки')");
+      agy.end();
+      expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+      expect(statSync(`${file}-wal`).size).toBeGreaterThan(0);
+      st!.services.handlers["points.get"] = () => ({
+        session: { sid, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1, spec: point.spec }, point: { point: point.point, at: 1 },
+        files: point.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: url(hash) })) })),
+      });
+      expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: point.point } }, PULT)).toMatchObject({ ok: true });
+      const back = new DatabaseSync(file, { readOnly: true });
+      expect(back.prepare("select text from steps").all().map((r) => r.text)).toEqual(["раз"]);
+      back.close();
+      live.close();
+    } finally {
+      store.close();
+    }
   });
 });

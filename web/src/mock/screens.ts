@@ -56,7 +56,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   let prices: Prices = { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } };
   let alerts: AlertPrefs = { min: 50 };
   let bot: { bot: string; on: boolean } = { bot: "switchboard_fleet_bot", on: true };
-  const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-profiles: сведение example/sb-research не прошло: нет доступа", who: "@laptop" }];
+  const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-memory: ветка памяти не получена: git не ответил за 120 с", who: "@laptop" }];
 
   return {
     /* пропуска и люди */

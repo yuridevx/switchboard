@@ -7,7 +7,7 @@ import { AGY, AGY_ENTRY, proxyChanged, proxySecret, proxySessions, READ_MS, type
 import { FRESH_MS } from "../src/ladder.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { FakeHost, T0, until } from "../stand/index.ts";
-import { A, ALL, ask, asked, B, by, changed, fiveClosed, fleetOf, frames, model, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+import { A, ALL, ask, asked, B, by, changed, fiveClosed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
 const ORG = "OAuth authentication is currently not allowed for this organization.";
@@ -30,6 +30,18 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }, { serial: S1, account: A, why: "лимит" }]);
     // итог один, и аккаунт в нём — тот, которым вызов ушёл
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200 }]);
+  });
+
+  // чьё: код — имя модели у вызова одно, модель пары: тело с ним считается раз и уходит на каждом проходе
+  it("вызов с чужим именем модели перешёл на следующий аккаунт: оба получили одно и то же тело с моделью пары", async () => {
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A), rung(B, { pressure: 2, until: T0 + HOUR })], routes: ALL });
+    const res = ask(s, secret, { body: JSON.stringify({ model: "glm-5", max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    const first = await reply(s, 0, 429, fiveClosed(T0 + HOUR), LIMIT), second = await reply(s, 1);
+    expect((await res).status).toBe(200);
+    expect([by(first), by(second)]).toEqual([B, A]);
+    expect(JSON.parse(first.body)).toEqual({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: "привет" }] });
+    expect(second.body).toBe(first.body);
   });
 
   it("негодный вход: 401 — службе «вход умер» с версией значения, проектом сессии и словами отказа провайдера, вызов идёт на следующий аккаунт", async () => {

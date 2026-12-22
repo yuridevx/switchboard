@@ -4,11 +4,7 @@
 // сразу и сообщением сессии не уходит, окна изменений над чатом нет, журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
 import { docsSite, message, projectBook, projectLog, projectSay, projectText, sessionOpen, sessionUpdate, siteDb, workDictionary } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -17,37 +13,17 @@ vi.hoisted(() => {
 });
 
 import * as apiModule from "../api.ts";
-import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { useUi } from "../common.tsx";
 import { Conversation } from "../session/Conversation.tsx";
 import { NewForm } from "../shell/NewSession.tsx";
-import { Steps } from "../shell/Page.tsx";
-import { Docs } from "./Docs.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
+import { all, at, called, docs, one } from "../test-docs.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 let mock: Mock;
-/** Где страница и с каким состоянием перехода: часть, которую документ покажет. */
-const At = () => { const l = useLocation(); return <output data-testid="at" data-sel={(l.state as { sel?: string } | null)?.sel ?? ""}>{l.pathname}</output>; };
-const at = () => screen.getByTestId("at");
-function wrap(ui: ReactNode, to: string) {
-  reads.clear(); // каждая отрисовка страницы теста читает заново
-  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}><At /><Steps />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
-}
-/** Экран «Документы» — теми же адресами, что в приложении. */
-const docs = (to: string) => wrap(
-  <Routes>
-    {["/docs/:project?", "/docs/:project/at/*", "/docs/:project/page/:page", "/docs/:project/tag/:tag"].map((p) => <Route key={p} path={p} element={<Docs />} />)}
-    <Route path="*" element={null} />
-  </Routes>, to);
-const page = (ui: ReactNode, to = "/") => wrap(<Routes><Route path="*" element={ui} /></Routes>, to);
-const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
-const one = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T & HTMLElement>(sel);
-const all = <T extends Element = HTMLElement>(sel: string) => [...document.querySelectorAll<T & HTMLElement>(sel)];
 const SAY_BUTTONS = /^(Да|Нет|Снять)$/;
 /** Файл записи «Бота» текстом — то, что показывает вид для агента. */
 const mdOf = (name: string) => mock.text(`http://mock/${name}.md?site=bot&page=${name}`);
@@ -56,17 +32,8 @@ const links = (root: Element | null) => [...(root?.querySelectorAll("a") ?? [])]
 /** Сообщения рабочей сессии мока «Бота». */
 const toChat = (spy: { mock: { calls: unknown[][] } }) => called(spy, message).filter((m) => m.to === "show@server").map((m) => m.text as string);
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-  // вид текста для агента — отрисованный: выбор одного теста не переходит в другой
-  setLocal("docs.md.source", false);
-  setLocal("docs.session.tags.bot", []);
-  useUi.setState({ inspector: false });
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp("sample")));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталон «Расход Cloudflare и список документов» — экран «Документы»", () => {
   // эталон 9 — факт: экран каждые 15 секунд брал реестр проекта целиком и журнал целиком — у PoE2 сотни тысяч знаков на опрос без изменений

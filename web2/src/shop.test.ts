@@ -18,7 +18,7 @@ test("узкое место — конец цепочки; за ним видн�
 });
 
 test("держать может и не тикет: запрос на слияние, событие, число", () => {
-  expect(jams(row("a", ["acme/shop#12"]), row("b", ["acme/shop#12", "wait:new-carts"]), row("c", ["wait:new-carts"]))).toEqual([["acme/shop#12", ["a", "b"], []], ["wait:new-carts", ["b", "c"], []]]);
+  expect(jams(row("a", ["acme/shop#12"]), row("b", ["acme/shop#12", "acme/shop#13"]), row("c", ["acme/shop#13"]))).toEqual([["acme/shop#12", ["a", "b"], []], ["acme/shop#13", ["b", "c"], []]]);
 });
 
 test("один ждущий — не узкое место; встречные ссылки не зацикливают счёт", () => {

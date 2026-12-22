@@ -9,7 +9,7 @@
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, changedWhat, CHECK_EARLY, checkRun, errFields, inGoal, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -17,9 +17,8 @@ import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
-import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { applied, byLink, lined, MEASURES, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
+import { applied, byLink, lined, MEASURES, named, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -115,6 +114,7 @@ on(PASS, async (env, fleet, input, w) => {
   const d = db(env, fleet, project);
   const was = await d.first<Stored>("SELECT * FROM numbers WHERE name = ?", name);
   const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
+  let crossed = false;
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
     historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.row.sha, ...data } })
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
@@ -122,7 +122,9 @@ on(PASS, async (env, fleet, input, w) => {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
     await history("early" in got ? "early" : "silent", got.why);
   } else {
-    const out = !inGoal(got.value, x.goal), words = `${shown(got.value)} при цели ${x.goal}`, link = numberLink(name);
+    const out = !inGoal(got.value, x.goal);
+    crossed = out !== !!was?.out;
+    const words = `${shown(got.value)} при цели ${x.goal}`, link = numberLink(name);
     let ticket: string | undefined;
     if (out && !was?.out && x.board)
       ticket = (await post(env, w, fleet, project, link, {
@@ -151,7 +153,8 @@ on(PASS, async (env, fleet, input, w) => {
     ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
-  await changed({ platform: w.platform, fleet }, NAME);
+  // машинам — только переход через цель: по нему просыпается сессия, которая его ждёт
+  await changed({ platform: w.platform, fleet }, NAME, crossed ? changedWhat("book", project) : undefined);
 });
 
 // определение мастерской применяется: тексты запросов читаются из его папки — файла нет, определение не принято; числа, которых
@@ -163,14 +166,7 @@ onApply(async (ctx, project, def, from) => {
       throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
     });
   const names = Object.keys(def.numbers);
-  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => {
-    const path = [from.folder, x.query!].filter(Boolean).join("/");
-    try {
-      return [name, (await file(ctx, from.repo, path)).text];
-    } catch (e) {
-      throw e instanceof Refusal && e.word === "no_file" ? new Refusal("bad_workshop", `numbers.${name}.query: в ${from.repo} нет файла ${path}`) : e;
-    }
-  })));
+  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => [name, await named(ctx, from, `numbers.${name}.query`, x.query!)])));
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],

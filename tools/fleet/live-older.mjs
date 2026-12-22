@@ -118,4 +118,16 @@ await check(async (t) => {
     });
     await page.context().close();
   }
+
+  // дизайн «Машины и места», шаг 2: разговор, о сохранении которого никто не просил, уходит в архив не позже двух минут от первой перемены.
+  // Стоит последним: пока шли ходы, срок почти вышел
+  if (!t.lacks("r2")) await t.step("пока шли ходы, разговор сохранился сам: перемена ждала снимка не дольше двух минут", async () => {
+    const { machine } = s;
+    const p = await t.wait("точка по сроку в журнале машины", async () => (await t.must("machine.journal", { to: `@${machine}`, session: cs, limit: 200 })).lines.find((l) => l.msg === "point" && l.waited > 0));
+    if (p.level !== "info" || p.waited > 130_000) throw new Failed(`точка: ${p.why ?? ""} ждала ${p.waited} мс`);
+    const talk = (await s.records()).at(-1).talk;
+    const at = (await t.must("points.list", { talk })).points.find((x) => x.point === p.point);
+    if (!at?.seq) throw new Failed(`точки ${p.point} у разговора ${talk} в архиве нет`);
+    return `точка ${p.point} — запись ${at.seq}; ждала ${p.waited} мс, снималась ${p.ms} мс`;
+  });
 });
