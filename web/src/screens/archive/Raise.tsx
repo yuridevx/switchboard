@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { nFiles } from "../../lib/time.ts";
+import { okName } from "../../lib/names.tsx";
 import { openOn, useFleet } from "../../store/fleet.ts";
 import { Course, type Progress } from "./Course.tsx";
 
@@ -106,7 +107,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
     }
   };
   const said = check ? checkWord(check, files) : null;
-  const badName = kind !== "rollback" && kind !== "move" && !/^[a-z0-9][a-z0-9_-]*$/i.test(name);
+  const badName = kind !== "rollback" && kind !== "move" && !okName(name);
   if (steps) return (
     <Stack gap="sm">
       <Course label="Ход" steps={steps.map((st, key) => ({ key, state: st.state, what: st.word, why: st.why }))} />

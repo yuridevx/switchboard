@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGY_HOOK, FETCH_MS, PROXY_DOOR, proxyWord, ProxyDoor, Refusal, RUN_MS, within, type InputOf, type Logger, type OutputOf, type Timer, type proxyChanged, type proxyFetch, type proxyRun, type proxySecret, type proxySessions } from "@sb/protocol";
+import { AGY_HOOK, FETCH_MS, PROXY_DOOR, proxyWord, ProxyDoor, Refusal, within, type InputOf, type Logger, type OutputOf, type Timer, type proxyChanged, type proxyFetch, type proxySecret, type proxySessions } from "@sb/protocol";
 import { answers } from "./answer.ts";
 import { carry } from "./carry.ts";
 import { channel, type Channel } from "./channel.ts";
@@ -62,13 +62,6 @@ export async function start(o: Options): Promise<Proxy> {
         return { seats: places.snapshot(sessions) };
       },
       "proxy.secret": ({ who }: InputOf<typeof proxySecret>) => ({ secret: sign.of(who) }),
-      /** Маршрут разового запуска живёт RUN_MS: дольше его вызовы дверь не пускает. */
-      "proxy.run"({ pair }: InputOf<typeof proxyRun>) {
-        const id = `r-${randomUUID()}`;
-        known.runs.set(id, { pair });
-        o.clock.setTimeout(() => known.runs.delete(id), RUN_MS);
-        return { id, secret: sign.of(id) };
-      },
       "proxy.changed"(c: InputOf<typeof proxyChanged>) {
         if (c.what === "limits") void asked.stale(c.at);
         else if (c.what === "keys") (values.clear(), steps.changed());

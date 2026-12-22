@@ -95,6 +95,8 @@ export async function alike(s: Stand, id: string, titles: string[]): Promise<str
 export const movedAt = (s: Stand, id: string, at: number) => shopDb(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
 /** Сохранённое определение проекта — эти слова как есть, мимо проверки: такой его оставила прежняя сборка. */
 export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
+/** Строка ящика роли, которую везёт машине побудка, начатая в миг at и не дождавшаяся ответа. */
+export const carried = (s: Stand, role: string, text: string, at: number) => shopDb(s).run("INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", `${role} ${at}-w`, `event:${text}`, text);
 /** Отложенный стук, поставленный прежней сборкой: вид и номер правила часов — те, под которыми он лежит. */
 export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });
 
