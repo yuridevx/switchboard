@@ -133,6 +133,16 @@ describe("вид разговора: сводка и последний ход",
     expect(lines.find((l) => l.startsWith("[пропущено записей: "))).toBeTruthy();
     expect(lines.at(-1)!.startsWith("[ты] шаг-300 ")).toBe(true);
   });
+
+  // чьё: приёмка запроса — при месте впритык последняя запись шла целиком, а не концом: предел не держался
+  it("сводка длиннее места и последняя запись длиннее остатка: обе режутся, вид в пределе, конец последней записи на месте", () => {
+    for (const room of [1200, 2000, 5000]) {
+      const v = transcript([asked(1, "СТАРОЕ"), said(2, "а"), end(3), ...gist(4, "с".repeat(20_000)), asked(7, `${"я".repeat(20_000)} КОНЕЦ`)], room);
+      expect(v.text.length).toBeLessThanOrEqual(room);
+      expect(v.text).toContain("… [сводка обрезана, всего 20000 знаков]");
+      if (room > 1200) expect(inner(v.text, VIEW_BRIEF).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
+    }
+  });
 });
 
 // чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error
