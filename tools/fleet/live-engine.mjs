@@ -339,6 +339,22 @@ await check(async (t) => {
     return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
   });
 
+  // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
+  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
+    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const before = await marks();
+    // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
+    await act.turn(script(say("занято 900000")));
+    await act.turn(script(say("после сводки")));
+    await t.wait("отметка сжатия по порогу", async () => (await marks()) > before);
+    await act.idle();
+    const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`после сжатия по порогу строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    const got = (await marks()) - before;
+    if (got !== 1) throw new Failed(`отметок сжатия ${got}, ожидалась одна`);
+    return "отметка одна · память видна модели следующего хода";
+  });
+
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.
   // У Antigravity шага нет: на модели с маленьким окном agy 1.5.31 ход не начинает вовсе — и с запуска, и после смены («maxMessageTokens
   // must be positive, got 0»: проба в коробке 16 дек., окно 64 тыс. — отказ, 200 тыс. — работает), а разговор больше 200 тыс. токенов

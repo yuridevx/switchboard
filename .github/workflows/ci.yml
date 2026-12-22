@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        part: [protocol, platform, services, host, proxy, web, memory, tools, keeper]
+        part: [protocol, platform, services, host, proxy, web, web2, memory, tools, keeper]
         include:
           - { os: windows-latest, part: host }
           - { os: windows-latest, part: proxy }
@@ -92,7 +92,7 @@ jobs:
         if: matrix.part == 'keeper' && runner.os == 'Linux'
 
   # macOS (Apple Silicon): машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
-  # Идёт только на изменении из списка работы «изменённое»; раннера не дали — GitHub отменяет работу без шагов, «проверка» это отличает
+  # Идёт только на изменении из списка работы «изменённое»; раннера не дали — GitHub кончает работу без шагов, «проверка» это отличает
   keeper-macos:
     name: keeper · macos
     needs: changes
@@ -281,7 +281,7 @@ jobs:
           if-no-files-found: ignore
 
   # одна обязательная проверка ветки main: зелёная, когда зелёные все части и коробка; работа macOS — зелёная, не шла по своему условию
-  # или отменена GitHub до первого шага: раннера не нашлось. Наличие раннера — внешний мир, ворота слияния он не держит
+  # или кончена GitHub до первого шага: раннера не нашлось. Наличие раннера — внешний мир, ворота слияния он не держит
   check:
     name: проверка
     needs: [changes, part, keeper-macos, box]
@@ -295,17 +295,17 @@ jobs:
       FLEET_PR_HOOK: ${{ secrets.FLEET_PR_HOOK }}
     steps:
       - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "success"
-      # отменённую работу macOS судят по её записи в этом прогоне: раннера и шагов нет — её не брали, это предупреждение;
-      # раннер был или шаги шли — отмена посреди тестов, красное. Запись не прочлась — красное
+      # не прошедшую работу macOS судят по её записи в этом прогоне, а не по слову исхода: у работы без раннера GitHub ставит то cancelled,
+      # то abandoned. Раннера и шагов нет — её не брали, это предупреждение; раннер был или шаги шли — красное. Запись не прочлась — красное
       - name: keeper · macos
         env:
           RESULT: ${{ needs.keeper-macos.result }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          case "$RESULT" in success | skipped) exit 0 ;; cancelled) ;; *) exit 1 ;; esac
+          case "$RESULT" in success | skipped) exit 0 ;; esac
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
           test "$(jq '[.jobs[] | select(.name == "keeper · macos")] | length == 1 and all(.runner_id == 0 and (.steps | length) == 0)' <<<"$jobs")" = "true"
-          echo "::warning title=keeper · macos::раннер macOS работу не взял, GitHub её отменил: тесты Keeper на macOS в этом прогоне не шли"
+          echo "::warning title=keeper · macos::раннер macOS работу не взял: тесты Keeper на macOS в этом прогоне не шли"
           echo "⚠ keeper · macos: раннер работу не взял, тесты Keeper на macOS не шли" >> "$GITHUB_STEP_SUMMARY"
       # исход проверок запроса — флоту: мастерская пишет его строкой в тикет со ссылкой на этот запрос и будит держателя.
       # Отправка не удалась — проверку это не красит: исход виден и в GitHub
