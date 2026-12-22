@@ -1,7 +1,7 @@
 // Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
 // хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex, READ_MS } from "@sb/protocol";
 import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
@@ -470,6 +470,20 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect(await s.ask("keys.set", { name: "chatgpt/gpt@example.com", protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
     return { s, exp };
   }
+
+  // чьё: дев-флот 22 дек. — GitHub молчал 15 с, машина ждёт службы 10: открытие сессии отказало «службы не ответили», причины человек не видел
+  it("GitHub молчит: каталог отказывает его словами раньше, чем машина перестаёт ждать службы", async () => {
+    const { s } = await logged(24);
+    const ends = new AbortController(), waits: number[] = [];
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (waits.push(ms), ends.signal));
+    s.state.net = (url, init) => (url === REPO ? new Promise<Response>((_, no) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason))) : new Response("нет", { status: 404 }));
+    const asked = s.ask("keys.models", { name: "chatgpt" }, "klaptop");
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
+    expect(waits[0]).toBeLessThan(READ_MS);
+    ends.abort(new Error("срок вышел"));
+    expect(await asked).toMatchObject({ ok: false, error: "catalog_failed", why: "каталог chatgpt: GitHub не ответил — срок вышел" });
+    spy.mockRestore();
+  });
 
   // эталон 4 — чьё: слово пользователя 18 нояб. — «как с мюзов»; факт: обмен сразу после входа отвечает 200
   it("4 · вход по refresh-токену: запись ключа меняет его у OpenAI на вход; в списке — хвост токена доступа и адрес бэкенда; OpenAI отказал — ключ не записан", async () => {
