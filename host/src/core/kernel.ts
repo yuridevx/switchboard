@@ -16,7 +16,7 @@ import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
 import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
-import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
+import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine } from "./engine/claude.ts";
@@ -206,7 +206,7 @@ export class Kernel {
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
-    this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
+    this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
@@ -505,7 +505,8 @@ export class Kernel {
     this.ownEnv();
     this.refuseStart(this.gate());
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
-    // протокола (прежняя сборка) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего не запускается
+    // протокола (Host вернули на прежнюю сборку) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего
+    // не запускается
     const seen = this.holders.records();
     const files = seen.flatMap((r) => r.file ?? []);
     const foreign = new Map(seen.flatMap((r) => (r.off?.word === "foreign" ? [[r.id, r.off.why] as const] : [])));
@@ -575,11 +576,9 @@ export class Kernel {
         if (!(await this.killOrphan(f))) for (const rec of leaving.filter((r) => r.serial === f.id)) leaving.splice(leaving.indexOf(rec), 1);
       }),
       ...live.map(async (s) => {
-        // запись по договору главнее чужой: от прежнего держателя мог остаться неубранный файл. Запись прежней сборки лежит под
-        // позывным, нынешней — под постоянным номером сессии
         const held = files.find((f) => f.id === s.rec.serial);
-        const why = held ? undefined : (foreign.get(s.rec.serial) ?? foreign.get(s.callsign));
-        if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
+        const why = held ? undefined : foreign.get(s.rec.serial);
+        if (why) return s.fail(`${why}: процесс её держателя не тронут, новый рядом не запущен — машину переводит агент`);
         // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
         // он снимается, новый харнес начинает свой разговор
         // процесс Claude Code у сессии на аккаунте ChatGPT — не перевод: прежняя сборка вела такие сессии на Claude Code, нынешняя — на Codex.
