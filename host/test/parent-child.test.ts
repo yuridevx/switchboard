@@ -77,23 +77,47 @@ describe("родитель и дочь", () => {
   });
 });
 
-describe("вопрос дочери, которой задачу дала сессия", () => {
-  // чьё: договор поручения, «Правила машины» — вопрос сессии словами, а не встроенным вопросом
-  it("встроенный вопрос отказан словами: кого спросить; вопроса в строке нет, родителю и человеку ничего не ушло", async () => {
+// чьё: дизайн поручения (docs/designs/errand/contract.md), слово владельца 22 дек.
+describe("поручение: ввод с номером тикета", () => {
+  const TICKET = "site-w12";
+  const notice = (kind: "task" | "result", text: string, from: string, to = KID) => st!.request("notice", { to, kind, text, ticket: TICKET }, from);
+
+  it("дали поручение — ввод вида task от поручившей с номером тикета; в записи разговора номер в теге; конец хода поручившей ничего не шлёт", async () => {
     await family();
-    expect(await st!.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q1")).toMatchObject({ behavior: "deny", message: expect.stringContaining(`спроси ${BOSS} сам`) });
+    expect((await notice("task", "проверь правку двери", BOSS)).ok).toBe(true);
+    await until(() => got(KID).length === 2, "поручение у держателя");
+    expect(got(KID)[1]).toBe(`<fleet from="${BOSS}" kind="task" ticket="${TICKET}">\nпроверь правку двери\n</fleet>`);
+    await st!.turn(KID, [], "проверила");
     await st!.settle(BOSS);
-    expect([got(BOSS), st!.services.of("reach.send"), (st!.link.rows(KID).at(-1)!.row as { ask?: unknown }).ask ?? null]).toEqual([[], [], null]);
+    // сдаёт поручение возврат тикета, а не конец хода
+    expect(got(BOSS)).toEqual([]);
+    expect(st!.talk().filter((r) => r.kind === "in" && r.session === KID).at(-1)).toMatchObject({ from: BOSS, tag: { kind: "task", ticket: TICKET }, text: "проверь правку двери" });
   });
 
-  // чьё: договор поручения — задачу ставит запрос notice; ответ на задачу адресата вопросов не меняет
-  it("задачу дал человек, пришёл ответ другой сессии — вопрос по-прежнему у человека; дала задачу сессия — отказ", async () => {
+  it("поручение вернулось поручившей видом result — ответ целиком; кому она задаёт вопросы, он не меняет", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("kid", {}, PULT);
-    expect((await st.request("notice", { to: KID, kind: "result", text: "готово" }, BOSS)).ok).toBe(true);
+    const long = "ответ ".repeat(2_000).trim();
+    expect((await notice("result", long, "helper@server")).ok).toBe(true);
+    await until(() => got(KID).length === 1, "возврат у поручившей");
+    expect(got(KID)[0]).toBe(`<fleet from="helper@server" kind="result" ticket="${TICKET}">\n${long}\n</fleet>`);
     void st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q2");
     expect(await until(() => st!.services.of("reach.send")[0], "зов человека")).toMatchObject({ to: "~yuri@example.com", ask: "toolu_q2" });
-    expect((await st.request("notice", { to: KID, kind: "task", text: "проверь трафик" }, BOSS)).ok).toBe(true);
-    expect(await st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q3")).toMatchObject({ behavior: "deny", message: expect.stringContaining(BOSS) });
+  });
+
+  // чьё: договор поручения, «Правила машины»
+  it("задачу дала сессия — встроенный вопрос отказан словами, кого и как спросить; вопроса в строке нет, никому ничего не ушло", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("kid", {}, PULT);
+    expect((await notice("task", "проверь трафик", BOSS)).ok).toBe(true);
+    expect(await st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q3")).toMatchObject({ behavior: "deny", message: expect.stringContaining(`спроси ${BOSS} сам`) });
+    expect([st.services.of("reach.send"), (st.link.rows(KID).at(-1)!.row as { ask?: unknown }).ask ?? null]).toEqual([[], null]);
+  });
+
+  it("адресат остановлен — отказ: поручение останется у того, кто его давал", async () => {
+    await family();
+    expect((await st!.request("session.stop", { to: KID }, PULT)).ok).toBe(true);
+    await until(() => st!.kernel.sessions.get(KID)?.state === "stopped", "остановлена");
+    expect(await notice("task", "проверь", BOSS)).toMatchObject({ ok: false, error: "stopped" });
   });
 });

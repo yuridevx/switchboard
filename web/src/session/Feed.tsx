@@ -21,8 +21,9 @@ import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { Md } from "./Md.tsx";
+import { restOf } from "./Persist.tsx";
 
-import { useFleet } from "../store/fleet.ts";
+import { lampOf, useFleet } from "../store/fleet.ts";
 
 export { Md };
 
@@ -234,7 +235,7 @@ function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const offline = useFleet((f) => f.machines[machineOf(callsign) ?? ""]?.online === false);
   const body = (
     <>
-      {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
+      {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
       <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
@@ -282,7 +283,7 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
     if (p.k === "tool") {
       // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
       const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
-      const card = sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : null;
+      const card = sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : sent === "session_rest" ? restOf(call) : null;
       if (card) (flush(), out.push(card));
       else stack.push(p.id);
       continue;
@@ -458,7 +459,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "res":
       return <div className="turn-end">{r.bits.join(" · ")}</div>;
     case "sum":
-      return <Fold icon={IconArchive} title={r.stats}><Md text={r.text} /></Fold>;
+      return <Fold icon={ICONS[r.icon ?? "archive"]} title={r.stats}><Md text={r.text} /></Fold>;
   }
 });
 

@@ -170,13 +170,42 @@ describe("архив: место точки в разговоре флота", (
     expect(all.sessions.map((x) => [x.sid, x.talk])).toEqual([["s3", undefined], ["s2", "t-c"], ["s1", "t-b"]]);
   });
 
-  // дизайн «Gemini во флоте: один разговор, любые харнесы» — точка: место в разговоре, память харнеса и снимок папки; разговор точка не хранит — его отдаёт история флота
+  // дизайн «Gemini во флоте: один разговор, любые харнесы» — точка: место в разговоре и память харнеса; разговор точка не хранит — его отдаёт история флота
   it("points.put заводит только реестр: сессию, точку, ссылки на блоки и место; ни текста разговора, ни таблиц поиска в записях архива нет", async () => {
     const s = await stand();
     await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
     const d = records(s.env, s.fleet, "archive", [], "laptop");
     const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
     const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
-    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, specs: 0, bases: 0, places: 1, serials: 1, sweeps: 0 });
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, ends: 0, specs: 0, bases: 0, places: 1, serials: 1, sweeps: 0 });
+  });
+});
+
+// чьё: замер 22 дек. — у памяти сессии сотни блоков, а от точки к точке меняется пара; строка на блок каждой точки дала бы миллионы записей в сутки
+describe("архив: блоки линии — отрезками", () => {
+  it("неизменный блок пишется один раз на всю линию; вернувшийся — новым отрезком; точка убрана — уходят только блоки, которых нет ни в одной другой", async () => {
+    const s = await stand();
+    const text = (n: string) => `блок ${n}\n`, hash = (n: string) => sha256hex(text(n));
+    const put = async (sid: string, point: string, blocks: string[]) => {
+      const f = { sid, callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: "a.jsonl", blocks: await Promise.all(blocks.map(hash)), size: 9 }] };
+      const first = (await s.ask("points.put", f, "klaptop")).result as { upload: Record<string, string>; done: boolean };
+      for (const b of blocks) if (first.upload[await hash(b)]) await s.env.FILES.put(blockKey(s.fleet, "laptop", await hash(b)), await gzip(text(b)));
+      if (!first.done) expect((await s.ask("points.put", { ...f, commit: true }, "klaptop")).ok).toBe(true);
+      return Object.keys(first.upload).length;
+    };
+    const there = async () => (await Promise.all(["А", "Б", "х1", "х2", "х3"].map(async (b) => ((await s.env.FILES.head(blockKey(s.fleet, "laptop", await hash(b)))) ? [b] : [])))).flat().join(" ");
+    const refs = async () => (await records(s.env, s.fleet, "archive", [], "laptop").first<{ n: number }>("SELECT count(*) AS n FROM refs"))!.n;
+    // конец памяти в каждой точке свой, начало прежнее; х1 вернулся в четвёртой: память возвращали к точке
+    expect([await put("s1", "p1", ["А", "Б", "х1"]), await put("s1", "p2", ["А", "Б", "х2"]), await put("s1", "p3", ["А", "Б", "х3"]), await put("s1", "p4", ["А", "Б", "х1"])]).toEqual([3, 1, 1, 0]);
+    expect(await refs()).toBe(6);
+    expect(await put("s2", "p1", ["Б", "х3"])).toBe(0);
+    for (const point of ["p1", "p2", "p3"]) expect((await s.ask("points.delete", { sid: "s1", point })).ok).toBe(true);
+    // х2 не держит никто; х1 — в последней точке, х3 — у соседней сессии
+    expect(await there()).toBe("А Б х1 х3");
+    expect(await refs()).toBe(5);
+    expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
+    expect(await there()).toBe("Б х3");
+    expect((await s.ask("points.delete", { sid: "s2" })).ok).toBe(true);
+    expect([await there(), await refs()]).toEqual(["", 0]);
   });
 });

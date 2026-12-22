@@ -159,7 +159,6 @@ const ABLE: Able = {
     commands: "у Codex списка команд нет: его команды — запросы протокола",
     status: "сводки состояния Codex в app-server не отдаёт: расход и окно — действием «занятость контекста»",
   },
-  modes: { all: true, ask: true, ...Object.fromEntries((["plan", "edits", "auto"] as const).map((m) => [m, "у Codex в app-server два режима — «разрешено всё» и «спрашивать»: плана, правок без вопроса и «авто» он не отдаёт"])) as Record<"plan" | "edits" | "auto", string> },
   tunes: { mode: true, effort: true, fast: "у Codex нет настройки fast", style: "у Codex нет настройки style", thinking: "у Codex нет настройки thinking: глубину рассуждения задаёт effort" },
 };
 /** Режим разрешений словами Codex. «Разрешено всё» — без вопросов о действиях, но с формами серверов инструментов: never глушит и их. Иначе

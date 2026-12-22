@@ -11,6 +11,7 @@
 .psum [data-cell] { width: 9px; height: 9px; padding: 0; border: 0; border-radius: 2.5px; flex: none; background: var(--st-idle-weak); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-idle) 40%, transparent); }
 .psum [data-cell=ask] { background: var(--st-waiting); box-shadow: none; }
 .psum [data-cell=run] { background: var(--st-busy); box-shadow: none; }
+.psum [data-cell=rest] { background: linear-gradient(90deg, var(--st-busy) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
 .psum [data-cell=stuck] { background: var(--st-waiting-weak); box-shadow: inset 0 0 0 2px var(--st-waiting); }
 .psum [data-cell=new] { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
 .pmap { display: flex; flex-wrap: wrap; gap: 3px; }

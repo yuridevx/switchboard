@@ -83,6 +83,13 @@ async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
  *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
+/** Кому из роли отдать поручение: свободному, иначе менее занятому живому, кроме but; с кем работает человек, тех не берут, и сессию под
+ *  поручение не открывают — держать его под именем роли некому. */
+export async function handsIn(sh: Shop, role: string, but: string | null): Promise<SessionRow | undefined> {
+  const able = (await byLoad(sh, role)).filter((x) => alive(x) && x.row!.state !== "stopping" && !withHuman(x) && x.row!.serial !== but);
+  return (able.find(free) ?? able[0])?.row;
+}
+
 /* ===== Ящик ===== */
 
 /** Ключ строки о событии: он у каждого события свой. Ключ числа вне цели — его имя: новая строка числа заменяет прежнюю. */
@@ -115,7 +122,7 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
  *  fresh — сколько там новых тикетов; heard — до какой строки хронологии ему уже сказано. Взятое: done — машина приняла, undo — отказала. */
 type News = { waits: string[]; held: number; own: string[]; board: string[]; fresh: number; heard: number; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
- *  ему не пересказывается. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
+ *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть. */
 async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promise<News> {
   const who = me.callsign, serial = me.row?.serial ?? "", now = Date.now(), sent = `${now}-${newId()}`;
@@ -128,7 +135,8 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
     take
       ? ["UPDATE pending SET role = role || ' ' || ?1 WHERE role IN (SELECT value FROM json_each(?2)) RETURNING rowid AS at, key, text", sent, boxes]
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
-    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1 ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
+    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${ticket} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on],
     [`${text} WHERE ${free} AND t.n <= ${ticket} AND l.rowid > ${line} AND l.by <> ?1
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
@@ -159,16 +167,15 @@ const WAIT_MS = 24 * 3_600_000;
 async function stalled({ d, project, def }: Shop, serial: string): Promise<Aside> {
   const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
     "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
-  const waits = await waiting(d, project, def, held), now = Date.now();
-  // ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю
-  // тикет, чья проверка по расписанию отвечает «рано», ждёт её, сколько бы ни шло: её спрашивает система, срок ожидания к нему не применяется
-  const asked = (t: { n: number }) => waits.get(t.n)!.some((l) => l.startsWith(checkLink("")));
-  const idle = held.filter((t) => !waits.get(t.n)!.length), long = held.filter((t) => waits.get(t.n)!.length && !asked(t) && now - t.moved > WAIT_MS);
+  const open = await waiting(d, project, def, held), now = Date.now(), asked = (l: string) => l.startsWith(checkLink(""));
+  // срок придёт сам; ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю.
+  // Проверку, чей ответ «рано», спрашивает система, сколько бы ни шло: срок ожидания к ней не применяется
+  const due = held.filter((t) => { const { waits, term } = open.get(t.n)!; return !term && (!waits.length || (!waits.some(asked) && now - t.moved > WAIT_MS)); });
+  const tell = (t: (typeof held)[number]) => { const { waits } = open.get(t.n)!; return waits.length
+    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
+    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или назови срок (in и or)`; };
   // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
-  const tell = (t: (typeof held)[number]) => waits.get(t.n)!.length
-    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.get(t.n)!.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
-    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`;
-  return { marks: [...idle, ...long].map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: [...idle, ...long].map(tell) };
+  return { marks: due.map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: due.map(tell) };
 }
 
 /* ===== Побудка ===== */
@@ -247,9 +254,8 @@ export async function resumed(sh: Shop): Promise<void> {
   }
 }
 
-/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей.
- *  mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
-export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
+/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
+export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
 /** Стук дошёл: названному, держателю названного тикета из этой роли либо роли. Роли или сессии больше нет — отказ словом. Машина отказала —
  *  тоже отказ, и стук не ждёт: просивший знает, что его не услышали. */
 export async function knocked(sh: Shop, k: Knock): Promise<string> {

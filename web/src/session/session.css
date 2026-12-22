@@ -198,6 +198,7 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 .ctxring.bad .arc { stroke: var(--st-failed); }
 
 /* «Идут сейчас» сворачивается до одной строки */
+.switch-why { margin-right: auto; }
 .runs-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; border: 0; background: none; padding: 2px 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; text-align: left; }
 .runs-head:hover { color: var(--mantine-color-text); }
 .runs-head svg, .runs-head > span:first-of-type { flex: none; }
@@ -220,14 +221,16 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
   .docval .n { display: inline; }
   .docval .mp-word { max-width: 96px; }
 }
-/* совсем узкая колонка (до 460: разговор рядом с другим экраном, телефон): ряд значков — одна строка без отступа, значения слева,
-   действия справа на той же линии. Сжимается только имя модели; число у кольца контекста уходит в подсказку — долю показывает дуга. */
+/* совсем узкая колонка (до 460: разговор рядом с другим экраном, телефон): без отступа, значения слева, действия справа. Не поместились в одну
+   строку — действия встают второй: на телефоне так всегда. Место — имени модели: провайдера и числа кусочков здесь нет; число у кольца
+   контекста уходит в подсказку — долю показывает дуга. Уже 28 точек значок не бывает: в меньший пальцем не попасть. */
 @container dock (max-width: 460px) {
-  .composer-opts { flex-wrap: nowrap; gap: 0; }
-  .docvals { flex: 1 1 0; min-width: 0; gap: 0; }
-  .docval, .ctxring, .cacheclock { padding-inline: 3px; }
-  .docval:has(> .mp-word) { flex: 0 1 auto; min-width: 34px; }
+  .composer-opts { gap: 2px 0; }
+  .docvals { flex: 1 1 auto; min-width: 0; gap: 0; }
+  .docval, .ctxring, .cacheclock { padding-inline: 2px; min-width: 28px; justify-content: center; }
+  .docval:has(> .mp-word) { flex: 0 1 auto; padding-inline: 4px; }
   .docval .mp-word { max-width: none; min-width: 0; }
+  .docval .mp-on, .docval .n { display: none; }
   .ctxring > span { display: none; }
   .docacts { gap: 0; }
   .docacts .far { margin-left: 0; }
@@ -254,6 +257,9 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 /* модель в ряду: провайдер и модель, которая ответила вместо выбранной */
 .docval.loud, .mp-drift { color: var(--st-waiting); }
 .mp-on { color: var(--muted); }
+/* знак непрерывного режима */
+.persist-mark { display: inline-flex; align-items: center; gap: 5px; }
+.persist-mark.on { color: var(--st-busy); }
 
 /* файлы в ленте: отправленный файл, сайт, загруженное человеком; лист «целиком» */
 .fileshow { position: relative; }

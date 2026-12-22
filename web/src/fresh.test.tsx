@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны дизайна «Страница узнаёт об изменении», шаг форм, окна и документа: форма настроек показывает кэш чтений и держит
 // только правки человека; окно ряда времени кончается минутой запроса; рамка документа перемонтируется с новой версией.
-// Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-144.
+// Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн «Страница узнаёт об изменении», тикет pmx6r0757-144.
 import { MantineProvider } from "@mantine/core";
 import { obsSeries, obsStats, pricesGet, pricesSet, projectBook, projectSay, rewriteGet, rewriteSet } from "@sb/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";

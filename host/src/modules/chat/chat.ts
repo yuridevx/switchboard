@@ -86,12 +86,13 @@ export function make(): Module {
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
+    const attrs = o.ticket ? { ticket: o.ticket } : {};
     if (kind === "task") merge(s, { asker: from });
-    return deliver(s, from, text, envelope(from, kind, o.body ?? text), uuid, o.priority ?? "next", { tag: { kind }, ...(o.files?.length ? { files: o.files } : {}) });
+    return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
   /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них и файлы с местом
@@ -258,9 +259,9 @@ export function make(): Module {
         return r;
       },
 
-      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. */
-      notice({ to, kind, text }: { to: string; kind: "task" | "result" | "news"; text: string }, ctx: Ctx) {
-        return accept(session(to), ctx.from, kind, text);
+      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — поручение, с которым они пришли. */
+      notice({ to, kind, text, ticket }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string }, ctx: Ctx) {
+        return accept(session(to), ctx.from, kind, text, { ticket });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */

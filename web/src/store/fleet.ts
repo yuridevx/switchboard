@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, inTurn, applyFrame, emptyPicture, type Frame, type LinkState, type MachineRow, type Picture, type SessionRow, type You } from "@sb/protocol";
+import { asks, applyFrame, emptyPicture, type Frame, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -23,6 +23,12 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
+/** Что с сессией прямо сейчас — порядок один на все экраны: ждёт сброса лимита (упёршейся в него машина тоже ставит отдых), работает — ходом или
+ *  фоном, — отдыхает до своего часа. Иначе — её состояние. */
+export const phaseOf = (s: SessionRow): "limit" | "works" | "rest" | null => (s.wait ? "limit" : works(s) ? "works" : s.rest ? "rest" : null);
+/** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя. */
+export const lampOf = (s: SessionRow): SessionState | "rest" => { const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
+
 /** Машина держит сессии; машина для скриптов — нет: на ней один Keeper. */
 export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
 /** Где сейчас можно открыть или поднять сессию. */
@@ -47,9 +53,9 @@ export function isMine(p: Picture, s: SessionRow, seen = new Set<string>()): boo
   return parent ? isMine(p, parent, seen) : false;
 }
 
-/** Группа списка: ждёт этого человека — вопрос ему или сбой; идёт; свободна; стоит. Вопрос другому — ход, который идёт. */
+/** Группа списка: ждёт этого человека — вопрос ему или сбой; работает — ходом или фоном; свободна; стоит. Вопрос другому — ход, который идёт. */
 export type Group = "wait" | "run" | "idle" | "down";
-export const groupOf = (s: SessionRow, me: string): Group => (s.state === "failed" || asks(s, me) ? "wait" : inTurn(s.state) ? "run" : s.state === "idle" ? "idle" : "down");
+export const groupOf = (s: SessionRow, me: string): Group => (s.state === "failed" || asks(s, me) ? "wait" : works(s) ? "run" : s.state === "idle" ? "idle" : "down");
 const ORDER: Group[] = ["wait", "run", "idle", "down"];
 /** Срочность для человека: вопрос ему, дальше — по группам; внутри — новые первыми. */
 export const byUrgency = (me: string) => {

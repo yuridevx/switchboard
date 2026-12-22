@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
-// Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-142.
+// Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн «Страница узнаёт об изменении», тикет pmx6r0757-142.
 import { MantineProvider } from "@mantine/core";
 import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectBook, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";

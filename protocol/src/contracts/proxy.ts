@@ -6,6 +6,7 @@ import { Callsign, Empty, frame, request, z } from "../define.ts";
 import { b64url, PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./services.ts";
+import type { Mode } from "./session.ts";
 
 /** Имя разового запуска — пробы аккаунта: один маршрут на один короткий запуск программы модели. */
 export const RunId = z.string().regex(/^r-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "имя запуска вида r-<uuid>");
@@ -21,6 +22,17 @@ export const AGY_HOOK = "agy-hook";
 export const CODEX = "codex";
 /** Харнес сессии по провайдеру её документа (key): аккаунты Antigravity ведёт agy, подписку ChatGPT — Codex, остальных — Claude Code. */
 export const harnessOf = (key?: string): typeof CLAUDE | typeof AGY | typeof CODEX => (key === GEMINI ? AGY : key === CHATGPT ? CODEX : CLAUDE);
+const CODEX_MODES = "у Codex в app-server два режима — «разрешено всё» и «спрашивать»: плана, правок без вопроса и «авто» он не отдаёт";
+/** Режимы разрешений у харнеса: true — есть, иначе причина словами. Таблица полная: режим или харнес без ответа не собирается. */
+const MODES_OF: Record<ReturnType<typeof harnessOf>, Record<Mode, true | string>> = {
+  [CLAUDE]: { all: true, ask: true, plan: true, edits: true, auto: true },
+  [AGY]: { all: true, ask: true, plan: true, edits: true, auto: "режима «авто» у agy нет: ему нужна песочница терминала, которой флот не даёт — выберите «спрашивать», «правки» или «план»" },
+  [CODEX]: { all: true, ask: true, plan: CODEX_MODES, edits: CODEX_MODES, auto: CODEX_MODES },
+};
+/** Есть ли режим у сессии на провайдере key: true либо причина, почему нет. */
+export const modeOn = (key: string | undefined, mode: Mode): true | string => MODES_OF[harnessOf(key)][mode];
+/** Режим после смены провайдера на key: прежний, если он там есть, иначе «спрашивать» — прав у сессии не прибавляется. */
+export const modeCarry = (key: string | undefined, mode: Mode): Mode => (modeOn(key, mode) === true ? mode : "ask");
 /** Общий вход сессий Codex: только вызовы к подписке ChatGPT и только сессий этого вида; сессию называет её номер в адресе вызова.
  *  Codex шлёт вход токеном вида JWT из своей записи входа: настоящего входа у процесса нет — в записи заглушка (codexStub). */
 export const CODEX_ENTRY = "codex";

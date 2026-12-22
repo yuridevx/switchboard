@@ -1,7 +1,7 @@
 // Сьют фич движка сессии: node tools/fleet/live-engine.mjs <флот> <устройство> <машина>
 // Один набор проверок против нейтрального договора — записей разговора и запросов флота: тело одно, харнес — параметр (SB2_HARNESS,
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
-// Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
+// Фича — шаг; номер фичи (Ф2, Ф11) — из дизайна «Gemini во флоте: один разговор, любые харнесы».
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
 // points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
@@ -314,6 +314,33 @@ await check(async (t) => {
     return "запись под новым тегом названа в том же ходе";
   });
 
+  // чьё: слово владельца 22 дек. — «система не дает закончить ход без решения»; правила — договор «Поручение»
+  await partPoints("поручение: ход без решения возвращён один раз, второй конец отдаёт его поручившей; назвала срок — держит; остановили — вернулось с причиной", async () => {
+    const giver = await t.session({ name: "eng-give", project: DOCS }), taker = await t.session({ name: "eng-take", project: DOCS });
+    const act = async (fields) => {
+      const done = answerOf((await giver.turn(script(H.fleet("board_do", fields), say("поручено")))).records, "board_do");
+      if (done.refused) throw new Failed(`board_do ${fields.do}: ${short(done.text, 200)}`);
+      return JSON.parse(done.text);
+    };
+    const back = (id, line) => t.wait(`поручение ${id} вернулось: ${line}`, async () => {
+      const { ticket } = await t.must("board.get", { ticket: id });
+      return ticket.holder === giver.callsign && ticket.lines.some((l) => l.text.includes(line)) && ticket;
+    });
+    // двойник о поручении не решает: отвечает «ок» и на задачу, и на возвращённый ход
+    const { id } = await act({ do: "post", to: taker.callsign, title: `Проба поручения ${tag}`, gist: "Ответить на задачу", ready: "ответ на задачу" });
+    await back(id, "ход дважды кончился без решения");
+    const bounced = (await t.must("machine.journal", { to: "@" + machine, session: taker.callsign, limit: 200 })).lines.filter((l) => l.msg === "work" && l.kind === "errand");
+    if (bounced.length !== 1) throw new Failed(`ход возвращён раз: ${bounced.length}, а должен один`);
+    await t.wait("ответ на поручение во вводе поручившей", async () => (await giver.records()).some((r) => r.kind === "in" && r.tag?.kind === "result" && r.tag.ticket === id));
+    // второй круг: держатель называет срок — ход кончается, поручение у него; его остановили — вернулось с причиной
+    await act({ do: "give", ticket: id, to: taker.callsign, line: "ещё раз", machine: script(H.fleet("board_do", { do: "add", ticket: id, in: "1h", or: "верну как есть" }), say("жду")) });
+    await t.wait("срок назван, поручение у держателя", async () => { const { ticket } = await t.must("board.get", { ticket: id }); return ticket.holder === taker.callsign && ticket.term; });
+    await taker.idle();
+    await t.must("session.stop", { to: taker.callsign });
+    await back(id, "сессия остановлена");
+    await t.must("board.do", { do: "close", ticket: id, outcome: "dropped", line: "проба кончена" });
+    return `${id}: возвращён ход 1 раз · ушла держательница — поручение у ${giver.callsign}`;
+  });
   await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
     // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих
     let listed, piece;
@@ -536,7 +563,7 @@ await check(async (t) => {
     await b.idle();
     await t.must("session.stop", { to: b.callsign });
     await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
-    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point, files: "keep" } });
+    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });
     if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
     await b.idle();
     const [first, second, after] = await recalls(b, kept, late, cut);
@@ -566,7 +593,7 @@ await check(async (t) => {
 
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
-    const a = await t.session({ name: "eng-mem", backup: true });
+    const a = await t.session({ name: "eng-mem" });
     await a.turn(script(H.command("echo " + word), say("запомнил")));
     const last = (await a.records()).at(-1);
     const saved = await t.must("points.save", { to: a.callsign, label: "сьют движка" });

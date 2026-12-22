@@ -117,7 +117,8 @@ describe("мастерская: события служб", () => {
       spy.mockRestore();
     }
     const warns = logged.map((l) => JSON.parse(l) as { msg: string; level: string; key?: string; word?: string }).filter((l) => l.msg === "событие службы не легло на доску мастерской");
-    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "memory/fixed/plan", word: "no_rule" });
+    // журнал общий на процесс: рядом может стоять строка соседнего события, поэтому своя узнаётся по ключу
+    expect(warns).toContainEqual(expect.objectContaining({ level: "warn", key: "memory/fixed/plan", word: "no_rule" }));
     expect(await board(s)).toEqual([]);
   });
 });
@@ -134,6 +135,23 @@ describe("словарь проекта — из определения маст
   it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской", async () => {
     const s = await shop();
     expect(result(await dictionary(s))).toEqual({ kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS, writers: MEMORY_WRITERS });
+  });
+
+  // чьё: слово владельца 22 дек. — текст непрерывного режима настраивает проект
+  it("текст непрерывного режима — из файла, который назвало определение; файла нет — определение не принято, текст прежний; имя сняли — текста нет", async () => {
+    const { s, repo } = await shopOf();
+    const put = async (persist?: string) => {
+      repo.files[FILE] = JSON.stringify({ ...DEF, ...(persist ? { persist } : {}) });
+      return s.ask("workshop.apply", { project: "site" });
+    };
+    const text = async () => result<{ persist?: string }>(await dictionary(s)).persist;
+    repo.files[FILE.replace("workshop.json", "mode.md")] = "Наш круг: {till}";
+    expect(await put("mode.md")).toMatchObject({ ok: true });
+    expect(await text()).toBe("Наш круг: {till}");
+    expect(await put("none.md")).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringMatching(/^persist: в team\/roles нет файла .*none\.md$/) });
+    expect(await text()).toBe("Наш круг: {till}");
+    expect(await put()).toMatchObject({ ok: true });
+    expect(await text()).toBeUndefined();
   });
 
   it("определение не применено: словарь пуст, отказа нет", async () => {

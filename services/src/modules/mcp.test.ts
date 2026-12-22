@@ -54,7 +54,7 @@ describe("сервер MCP", () => {
     expect(open.description).toContain("Открыть");
     expect(open.inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["to", "spec"]) });
     // с from в документе называют только отличия: откуда взять прошлое разговора — поля from
-    expect(Object.keys(open.inputSchema.properties.source.properties).sort()).toEqual(["files", "move", "point", "session", "talk", "upto"]);
+    expect(Object.keys(open.inputSchema.properties.source.properties).sort()).toEqual(["move", "point", "session", "talk", "upto"]);
   });
 
   // чьё: слово владельца 10 дек. («все контролируется мсп»)

@@ -35,6 +35,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS credits (name TEXT PRIMARY KEY, balance REAL NOT NULL, at INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
+/** Таблицы, где строка принадлежит ключу по имени: с ним переименовываются и удаляются. */
+const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "credits", "subs", "pays"];
 
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
@@ -49,6 +51,7 @@ type Stored = { name: string; provider: Protocol; value: string; base: string | 
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
 type Zero = Pick<Seen, "name" | "win" | "at">;
 
+const WINDOWS_OF = "SELECT name, win, used, resets, at, over FROM windows";
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
 /** Токен `claude setup-token` действует год. */
 const TOKEN_MS = 365 * 24 * 3_600_000;
@@ -140,27 +143,36 @@ async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalo
   }
 }
 
-/** Обмен refresh-токена Google на токен доступа. Google отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchangeGoogle(ctx: Out, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null, proxy?: string): Promise<Login> {
-  let res: Response;
-  try {
-    res = await out(ctx, { account: name, what: "exchange" }, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
-      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: login.client ?? "", client_secret: login.secret ?? "", grant_type: "refresh_token", refresh_token: login.refresh }).toString(),
-    });
-  } catch (e) {
-    throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google не ответил — ${e instanceof Error ? e.message : String(e)}`);
-  }
-  const text = await res.text();
-  if (res.status >= 500 || res.status === 429) throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google ответил ${res.status}`);
-  let j: { access_token?: string; expires_in?: number; refresh_token?: string; error?: string; error_description?: string } = {};
-  try {
-    j = JSON.parse(text);
-  } catch {
-    // ответ не JSON — причина ниже по статусу
-  }
-  if (!res.ok || !j.access_token || !j.expires_in) throw new Refusal("bad_token", `вход Antigravity ${name}: ${[j.error, j.error_description].filter(Boolean).join(": ") || `Google ответил ${res.status}`}`);
-  return { access: j.access_token, refresh: j.refresh_token ?? login.refresh, until: Date.now() + j.expires_in * 1000, ...(login.client ? { client: login.client } : {}), ...(login.secret !== undefined ? { secret: login.secret } : {}) };
+/** Что у сервера входа своё: чей он — словами отказа, запрос обмена и чтение ответа. token — новый вход; нет его — said: слова отказа. */
+type Exchange = { who: string; server: string; url: string; ask: Ask; read(j: Record<string, any>): { token?: Login; said: unknown[] } };
+/** Google: срок токена называет ответ, клиент входа остаётся в значении ключа. */
+const googleExchange = ({ refresh, client = "", secret }: Omit<Login, "access">, base?: string | null): Exchange => ({
+  who: "Antigravity", server: "Google", url: base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN,
+  ask: { headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client, client_secret: secret ?? "", grant_type: "refresh_token", refresh_token: refresh }).toString() },
+  read: (j) => ({
+    said: [j.error, j.error_description],
+    ...(j.access_token && j.expires_in ? { token: { access: j.access_token, refresh: j.refresh_token ?? refresh, until: Date.now() + j.expires_in * 1000, ...(client ? { client } : {}), ...(secret !== undefined ? { secret } : {}) } } : {}),
+  }),
+});
+/** OpenAI: срок — в самом токене. */
+const openaiExchange = ({ refresh }: Pick<Login, "refresh">, base?: string | null): Exchange => ({
+  who: "ChatGPT", server: "OpenAI", url: ownGpt(base) ? `${ownGpt(base)}/oauth/token` : OPENAI_TOKEN,
+  ask: { headers: { "content-type": "application/json" }, body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }) },
+  read: (j) => ({
+    said: typeof j.error === "string" ? [j.error, j.error_description] : [j.error?.code, j.error?.message],
+    ...(j.access_token && expiryOf(j.access_token) !== undefined ? { token: { access: j.access_token, refresh: j.refresh_token ?? refresh } } : {}),
+  }),
+});
+/** Обмен refresh-токена на новый вход. Сервер отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
+async function exchange(ctx: Out, name: string, x: Exchange, proxy?: string): Promise<Login> {
+  const no = (word: "upstream" | "bad_token", why: string) => new Refusal(word, `вход ${x.who} ${name}: ${why}`);
+  const res = await out(ctx, { account: name, what: "exchange" }, proxy, x.url, { method: "POST", ...x.ask })
+    .catch((e: unknown) => { throw no("upstream", `сервер входа ${x.server} не ответил — ${e instanceof Error ? e.message : String(e)}`); });
+  if (res.status >= 500 || res.status === 429) throw no("upstream", `сервер входа ${x.server} ответил ${res.status}`);
+  // ответ не JSON — причина по статусу
+  const { token, said } = x.read((await res.json().catch(() => null)) ?? {});
+  if (!res.ok || !token) throw no("bad_token", said.filter(Boolean).join(": ") || `${x.server} ответил ${res.status}`);
+  return token;
 }
 
 /** Новый вход — в запись сравнением с прочитанным значением: обмены одного срока идут разом, и запись уже мог сменить другой.
@@ -186,10 +198,10 @@ async function refuse(d: Db, name: string, tail: string, why: string | null): Pr
 async function renewed(ctx: Out, s: Stored): Promise<Login> {
   const d = db(ctx.env, ctx.fleet);
   try {
-    return await saveLogin(d, s, await (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base, egress(s).proxy) : exchangeGoogle(ctx, s.name, loginOf(s), s.base, egress(s).proxy)));
+    return await saveLogin(d, s, await exchange(ctx, s.name, (s.provider === CHATGPT ? openaiExchange : googleExchange)(loginOf(s), s.base), egress(s).proxy));
   } catch (e) {
     if (!(e instanceof Refusal) || e.word !== "bad_token") throw e;
-    const now = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, s.name);
+    const now = await keyOf(d, s.name);
     if (now && now.value !== s.value && hasLogin(now.provider)) return loginOf(now);
     if (await refuse(d, s.name, tailOf(s), e.why ?? null)) {
       ctx.log.error("account.token", { module: NAME, account: s.name, word: "bad_token", why: `${s.name}: сервер входа не принял вход аккаунта — аккаунт выбыл из выбора; ${e.why}` });
@@ -279,33 +291,6 @@ function expiryOf(access: string): number | undefined {
   }
 }
 
-/** Обмен refresh-токена на новый вход. OpenAI отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchange(ctx: Out, name: string, refresh: string, base: string | null | undefined, proxy?: string): Promise<Login> {
-  let res: Response;
-  const own = ownGpt(base);
-  try {
-    res = await out(ctx, { account: name, what: "exchange" }, proxy, own ? `${own}/oauth/token` : OPENAI_TOKEN, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }),
-    });
-  } catch (e) {
-    throw new Refusal("upstream", `вход ChatGPT ${name}: сервер входа OpenAI не ответил — ${e instanceof Error ? e.message : String(e)}`);
-  }
-  const text = await res.text();
-  if (res.status >= 500 || res.status === 429) throw new Refusal("upstream", `вход ChatGPT ${name}: сервер входа OpenAI ответил ${res.status}`);
-  let j: { access_token?: string; refresh_token?: string; error?: string | { code?: string; message?: string }; error_description?: string } = {};
-  try {
-    j = JSON.parse(text);
-  } catch {
-    // ответ не JSON — причина ниже по статусу
-  }
-  if (!res.ok || !j.access_token || expiryOf(j.access_token) === undefined) {
-    const said = typeof j.error === "string" ? [j.error, j.error_description] : [j.error?.code, j.error?.message];
-    throw new Refusal("bad_token", `вход ChatGPT ${name}: ${said.filter(Boolean).join(": ") || `OpenAI ответил ${res.status}`}`);
-  }
-  return { access: j.access_token, refresh: j.refresh_token ?? refresh };
-}
-
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }> };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
 async function chatgptCatalog(ctx: Out, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
@@ -334,6 +319,10 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   };
 }
 
+/** Ключ по имени; provider — и только этого вида. */
+const keyOf = (d: Db, name: string, provider?: Protocol): Promise<Stored | null> => d.first<Stored>(`${SELECT} WHERE keys.name = ?1 AND (?2 IS NULL OR keys.provider = ?2)`, name, provider ?? null);
+/** Записать дополнения ключа целиком. */
+const putOpts = (name: string, opts: Opts): Op => ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify(opts)];
 const optsOf = (s: Stored): Opts => (s.opts ? (JSON.parse(s.opts) as Opts) : {});
 /** Свойства ключа наружу — и в список, и машине с токеном: адрес, настройки и окружение сессии. */
 function extras(s: Stored) {
@@ -377,7 +366,7 @@ async function ladder(d: Db): Promise<Ladder> {
 /** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
 async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
-    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows"),
+    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(WINDOWS_OF),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
     d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
     d.all<Zero>("SELECT name, win, at FROM zeros"),
@@ -407,7 +396,7 @@ const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) =
 export type Resource = { name: string; kind: AccountKind; paid?: number; tier?: Tier; sub?: Sub; resets: Record<string, number> };
 export async function resources(env: Env, fleet: string): Promise<Resource[]> {
   const d = db(env, fleet);
-  const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows")]);
+  const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(WINDOWS_OF)]);
   return rows.flatMap((s): Resource[] => {
     const kind = kindOf(s.provider), o = optsOf(s);
     if (!kind) return [];
@@ -419,7 +408,7 @@ export async function resources(env: Env, fleet: string): Promise<Resource[]> {
 /** Пароль базы — соседу по службам (книге метрик): значение ключа вида clickhouse, только проекту, которому ключ принадлежит.
  *  Читается в момент вопроса: смена ключа действует со следующего запроса. Ключа нет, он другого вида или чужого проекта — отказ словом. */
 export async function password(env: Env, fleet: string, name: string, project: string): Promise<string> {
-  const s = await db(env, fleet).first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+  const s = await keyOf(db(env, fleet), name);
   if (!s || s.provider !== DATABASE) throw new Refusal("no_key", `ключа флота ${name} вида ${DATABASE} нет: пароль базы записывает keys_set {name, protocol: "${DATABASE}", value, project}`);
   const own = optsOf(s).project;
   if (own !== project) throw new Refusal("no_key", `ключ ${name} — пароль базы проекта ${own}; проекту ${project} он не дан`);
@@ -429,10 +418,10 @@ export async function password(env: Env, fleet: string, name: string, project: s
 /** Запись подписки ресурса — одна, действующая: новая заменяет прежнюю. Старшинство записей решает план. Страницам — кадр. */
 export async function setSub(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, sub: Sub): Promise<void> {
   const d = db(env, fleet);
-  const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+  const s = await keyOf(d, name);
   if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `ресурса ${name} у флота нет`);
   await d.batch([
-    ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...optsOf(s), sub } satisfies Opts)],
+    putOpts(name, { ...optsOf(s), sub }),
     ["INSERT OR REPLACE INTO subs (name, start, at, sub) VALUES (?, ?, ?, ?)", name, sub.start, sub.at, JSON.stringify(sub)],
   ]);
   await told({ platform: w.platform, fleet });
@@ -463,11 +452,11 @@ export async function paysOn(env: Env, fleet: string, from: number, to: number):
  *  Claude: цикл «платёж и кенсел» — его. Машинам — кадр, если запись сменилась. */
 export async function setPaid(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, paid: number): Promise<void> {
   const d = db(env, fleet);
-  const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
+  const s = await keyOf(d, name, CLAUDE);
   if (!s) throw new Refusal("not_found", `аккаунта Claude ${name} у флота нет: срок «оплачено до» есть только у него`);
   const o = optsOf(s);
   if (o.paid === paid) return;
-  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...o, paid } satisfies Opts));
+  await d.run(...putOpts(name, { ...o, paid }));
   await told({ platform: w.platform, fleet });
 }
 
@@ -478,12 +467,12 @@ export async function setPaid(env: Env, fleet: string, w: Pick<Outside, "platfor
  *  после неё не записывается: час записи окна — час смены. */
 export async function setTier(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, tier: Tier | null): Promise<void> {
   const d = db(env, fleet);
-  const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
+  const s = await keyOf(d, name, CLAUDE);
   if (!s) throw new Refusal("not_found", `аккаунта Claude ${name} у флота нет: тариф есть только у него`);
   const { tier: was, ...rest } = optsOf(s);
   if ((was ?? null) === tier) return;
   await d.batch([
-    ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(tier ? { tier } : {}) } satisfies Opts)],
+    putOpts(name, { ...rest, ...(tier ? { tier } : {}) }),
     // счётчик у каждого тарифа свой: и окна, и час, от которого тратится запас Fable, у нового тарифа начинаются сейчас
     ...(was && tier ? [
       ["UPDATE windows SET used = 0, over = 0, at = ? WHERE name = ?", Date.now(), name] satisfies Op,
@@ -499,18 +488,11 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   const kind = kindOf(s.provider);
   if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
   if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
-  if (await d.first(`${SELECT} WHERE keys.name = ?`, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
+  if (await keyOf(d, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
   const pools = await d.all<PoolRow>("SELECT name, accounts FROM pools");
   const moved = (names: string[]) => names.map((n) => (n === s.name ? to : n));
   await d.batch([
-    ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE windows SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE zeros SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE subs SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE pays SET name = ? WHERE name = ?", to, s.name],
+    ...OWNED.map((t): Op => [`UPDATE ${t} SET name = ? WHERE name = ?`, to, s.name]),
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -543,7 +525,6 @@ function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
   if (said.includes("anthropic")) return "anthropic";
   return said.includes("openai-response") || said.includes("openai") ? "openai" : undefined;
 }
-/** Семейство модели Claude — слово её имени: claude-opus-4-8 → Opus. */
 /** Модель каталога — как её отдал провайдер: имя и окно, если он их назвал, и протокол. */
 function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
   const name = m.display_name ?? m.name;
@@ -578,7 +559,7 @@ async function catalog(ctx: Out, base: string, headers: Record<string, string>, 
 async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   const d = db(ctx.env, ctx.fleet);
   if (!isAccount(name)) {
-    const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+    const s = await keyOf(d, name);
     const kind = s && kindOf(s.provider);
     if (!s || kind) throw new Refusal("no_key", kind ? `${name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${name} нет`);
     if (s.provider === DATABASE) throw new Refusal("no_key", `${name} — пароль базы, а не провайдер модели: моделей у него нет`);
@@ -623,7 +604,7 @@ export const keys: Module = {
     handle(keysList, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const [rows, on, seen, routes, pools] = await Promise.all([
-        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows ORDER BY name, win"),
+        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
         d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
         d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
       ]);
@@ -645,7 +626,7 @@ export const keys: Module = {
     handle(keysSet, async (i, ctx) => {
       // эти имена заняты провайдерами «аккаунты флота»
       const d = db(ctx.env, ctx.fleet);
-      const was = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
+      const was = await keyOf(d, i.name);
       // новое имя записи — отдельной правкой: вместе с ним ничего не меняется
       if (i.rename !== undefined) {
         if (!was || was.provider !== i.protocol) throw new Refusal("not_found", `ключа ${i.name} вида ${i.protocol} нет`);
@@ -674,7 +655,8 @@ export const keys: Module = {
       if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
       // проверка входа идёт с адреса, с которого аккаунт будет работать: прокси из этой же записи, иначе — уже стоящий у аккаунта
       const via = i.proxy === undefined ? (was ? egress(was).proxy : undefined) : proxy;
-      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value, i.base ?? was?.base, via) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null, via) : undefined;
+      const base = i.base ?? was?.base, swap = i.value === undefined ? undefined : i.protocol === CHATGPT ? openaiExchange({ refresh: i.value }, base) : i.protocol === GEMINI ? googleExchange(agyLogin(i.name, i.value), base) : undefined;
+      const login = swap && (await exchange(ctx, i.name, swap, via));
       const before = was ? optsOf(was) : {};
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
@@ -713,10 +695,10 @@ export const keys: Module = {
         ];
       });
       await d.batch([
-        ["INSERT OR REPLACE INTO keys (name, provider, value, base, at) VALUES (?, ?, ?, ?, ?)", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? was!.value), i.base ?? was?.base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
+        ["INSERT OR REPLACE INTO keys (name, provider, value, base, at) VALUES (?, ?, ?, ?, ?)", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? was!.value), base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
         // запись значения, пусть и прежнего, снимает выбытие: человек говорит «вход годен» — посредник машины пробует аккаунт сразу
         ...(i.value !== undefined ? [["DELETE FROM refused WHERE name = ?", i.name] as Op] : []),
-        Object.keys(opts).length ? ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", i.name, JSON.stringify(opts)] : ["DELETE FROM keyopts WHERE name = ?", i.name],
+        Object.keys(opts).length ? putOpts(i.name, opts) : ["DELETE FROM keyopts WHERE name = ?", i.name],
       ]);
       await told(ctx);
       // тариф — своей записью: её же зовёт план подписок
@@ -774,14 +756,7 @@ export const keys: Module = {
       const pools = await d.all<PoolRow>("SELECT name, accounts FROM pools");
       const without = (json: string) => (JSON.parse(json) as string[]).filter((n) => n !== i.name);
       await d.batch([
-        ["DELETE FROM keys WHERE name = ?", i.name],
-        ["DELETE FROM keyopts WHERE name = ?", i.name],
-        ["DELETE FROM windows WHERE name = ?", i.name],
-        ["DELETE FROM zeros WHERE name = ?", i.name],
-        ["DELETE FROM refused WHERE name = ?", i.name],
-        ["DELETE FROM credits WHERE name = ?", i.name],
-        ["DELETE FROM subs WHERE name = ?", i.name],
-        ["DELETE FROM pays WHERE name = ?", i.name],
+        ...OWNED.map((t): Op => [`DELETE FROM ${t} WHERE name = ?`, i.name]),
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);
@@ -835,9 +810,9 @@ export const keys: Module = {
      *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
     handle(keysLimits, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
+      const s = await keyOf(d, i.name);
       if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
-      const was = await d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows WHERE name = ?", i.name);
+      const was = await d.all<Seen>(`${WINDOWS_OF} WHERE name = ?`, i.name);
       const five = was.find((w) => w.win === FIVE), at = Math.max(0, ...i.limits.map((l) => l.at));
       // окно over — слово успешного ответа: аккаунт ответил сверх окна. Без ok оно не записывается — отказ не открывает аккаунт, закрытый отказом 429
       const heard = i.ok ? i.limits : i.limits.filter((l) => !l.over);
@@ -884,7 +859,7 @@ export const keys: Module = {
 
     handle(keysValue, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
+      const s = await keyOf(d, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
       // пароль базы читают только службы: машине он не нужен
       if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели`);

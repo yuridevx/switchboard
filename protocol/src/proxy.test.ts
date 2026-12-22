@@ -2,13 +2,28 @@
 // эталоны общего правила сравнения аккаунтов над фактами лестницы. Источник свойств — дизайн, согласованный советом 3 дек.; чьё у эталонов сравнения —
 // над каждым.
 import { describe, expect, it } from "vitest";
-import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, type Channel, type Ladder, type Rung } from "./index.ts";
+import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, Mode, modeCarry, modeOn, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, type Channel, type Ladder, type Rung } from "./index.ts";
 
 const S = "s-0a1b2c3d-0000-4000-8000-000000000001", R = "r-0a1b2c3d-0000-4000-8000-000000000002";
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
 const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude", window: 1_000_000 };
 const session = { serial: S, callsign: "site@laptop", project: "site", harness: "claude", pair, seat: { account: A, at: 5 } };
 const takes = (schema: { safeParse(v: unknown): { success: boolean } }, v: unknown) => schema.safeParse(v).success;
+
+describe("режимы разрешений у программ модели", () => {
+  // чьё: договор смены модели — режим, которого у новой программы нет, становится «спрашивать»: прав у сессии не прибавляется
+  it("режим есть либо причина словами; при смене программы свой режим остаётся, чужой становится «спрашивать»", () => {
+    const has = (key?: string) => Mode.options.filter((m) => modeOn(key, m) === true);
+    expect([has("claude"), has("gemini"), has("chatgpt")]).toEqual([["all", "ask", "plan", "edits", "auto"], ["all", "ask", "plan", "edits"], ["all", "ask"]]);
+    // ключ провайдера и документ без ключа — Claude Code
+    expect([has(undefined), has("deepseek")]).toEqual([has("claude"), has("claude")]);
+    for (const key of ["claude", "gemini", "chatgpt"]) for (const m of Mode.options) {
+      const can = modeOn(key, m);
+      expect([key, m, modeCarry(key, m)]).toEqual([key, m, can === true ? m : "ask"]);
+      if (can !== true) expect(can).toMatch(/режим/);
+    }
+  });
+});
 
 describe("канал Host ↔ посредник: семь сообщений", () => {
   it("имена договора: четыре запроса посреднику и три его кадра, хозяин — proxy; лестница — запрос службы ключей только машине", () => {

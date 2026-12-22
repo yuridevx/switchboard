@@ -108,6 +108,9 @@ func (s launchd) Register(bin string) error {
 	return err
 }
 
+// Clean — рядом с демоном система для программ ничего не держит.
+func (s launchd) Clean() error { return nil }
+
 func (s launchd) Remove() error {
 	if s.loaded() {
 		if _, err := sudo("launchctl", "bootout", s.target()); err != nil {

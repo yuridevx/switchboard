@@ -17,7 +17,8 @@ import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
-import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
+import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
+import { watchLoad } from "./load.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
 
@@ -119,19 +120,22 @@ async function check([title, file, args, env, , laneOf]) {
   }
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
+const load = watchLoad();
 const inTurn = async (checks) => { for (const c of checks) await check(c); };
 await inTurn(lane(ALONE));
-await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
+const crowd = (name) => Promise.all(lane(name).map(check));
+await Promise.all([crowd(QUIET).then(() => crowd(HEAVY)), inTurn(lane(NOISY))]);
 
+const tight = load();
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed - unproven.length} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
 const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
 const missed = missing(unproven);
-console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, why].filter(Boolean).join(" · ")}`);
+console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, why].filter(Boolean).join(" · ")}\n${tight}`);
 if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живой список::${missed}`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why, tight].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
 // выход — концом скрипта: process.exit обрывает итог, который ещё не ушёл в канал журнала CI
 process.exitCode = failed ? 1 : 0;
