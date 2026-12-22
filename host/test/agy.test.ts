@@ -10,9 +10,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
+import type { Hold } from "../src/core/holders.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
+import type { Held2 } from "../stand/held2.ts";
 import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -43,10 +45,11 @@ function answering(s: Stand): Stand {
   return s;
 }
 /** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним.
- *  Службы отвечают до старта нового ядра. */
-async function swap(more: { agy?: () => string | undefined } = {}): Promise<Stand> {
+ *  Службы отвечают до старта нового ядра. between — что процесс делает, пока Host нет. */
+async function swap({ between, ...more }: { agy?: () => string | undefined; between?: () => void } = {}): Promise<Stand> {
   const { home, holders } = st!;
   await st!.kernel.shutdown("подмена");
+  between?.();
   st = answering(await stand({ home, holders, modules: [chat(), model()], start: false, ...more }));
   await st.kernel.start();
   return st;
@@ -360,6 +363,33 @@ describe("движок agy", () => {
     await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
     expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "подмена пережита" });
     expect(again.rec.last).toBeDefined();
+  });
+
+  // чьё: находка совета prod61 (Astra, Opus, Neon) — начало длинной строки подтверждалось сразу, а с ним и несохранённый вывод до него:
+  // новый Host считал его потерянным и снимал живой процесс
+  it("подмена Host посреди длинной строки вывода, слова до неё ещё не запись: процесс тот же, слова и строка целы", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS), held = agy.wire as Held2;
+    await say("расскажи", 1);
+    agy.say("начало, ");
+    const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: agy.sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "длинная строка" } } } }) + "\n");
+    // снаружи начало строки не видно: ни записи, ни подтверждения оно не даёт — сигнал берётся у самого клиента держателя
+    const client = (st!.kernel.sessions.get(CS) as unknown as { run: { held: Hold } }).run.held;
+    let begun: unknown;
+    Object.defineProperty(client, "head", { get: () => begun, set: (v) => ((begun = v), signal()) });
+    // держатель режет длинную строку: первый кусок — без перевода строки
+    held.write(line.subarray(0, 60));
+    await until(() => begun !== undefined, "начало строки у прежнего Host");
+    // всё, что прежний Host сказал держателю об этом куске, дошло: строка ввода идёт тем же соединением следом
+    client.stdin.write('{"jsonrpc":"2.0","method":"after"}\n');
+    await until(() => agy.notes.some((n) => n.method === "after"), "сказанное до строки ввода дошло");
+    // куски одной строки держатель шлёт подряд: конец её приходит, пока Host нет
+    await swap({ between: () => (held.write(line.subarray(60)), agy.end()) });
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.state === "idle" && st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    expect([again.launched, st!.agy(CS) === agy]).toEqual(["attach", true]);
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "начало, длинная строка" });
   });
 
   it("модель agy сказала слово и позвала инструмент, Host подменён, ход кончился без новых слов: ход отвечен", async () => {
