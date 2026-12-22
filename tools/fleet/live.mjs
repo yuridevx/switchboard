@@ -6,7 +6,8 @@
 // Новая функция добавляет свою проверку строкой в list.mjs — и та идёт на каждом слиянии в коробке.
 // Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
 // Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел.
-// Выход 0 — всё прошло.
+// Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
+// не красит, её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +19,7 @@ import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
-import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
+import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -56,7 +57,9 @@ const t00 = Date.now();
 const table = [];
 let failed = 0, okAll = 0, badAll = 0;
 const fell = []; // метки красных проверок: по ним собираются следы
-const reds = []; // красные шаги прогона: счёт по словам причины — в итог
+const reds = []; // шаги красных проверок: счёт по словам причины — в итог
+const unproven = []; // непроверенные проверки: название и причина
+const MARK = { [PASSED]: "✓", [UNPROVEN]: "○", [RED]: "✗" };
 /** Проверка от запуска до своего блока в журнале: блок печатается целиком, когда она кончилась. */
 async function check([title, file, args, env, , laneOf]) {
   // название, дорожку, метку и файл для шагов проверке называет список: проверка на входе check (harness.mjs) отдаёт шаги строками журнала
@@ -70,12 +73,14 @@ async function check([title, file, args, env, , laneOf]) {
   const out = r.stdout + (words ? "\n" + words : "");
   // шаги — строки журнала самой проверки; не отдала ни одной и кончилась не нулём — красная строка о ней самой
   const steps = stamp(title, told, r.status, words, { ...journal, t: Date.now() });
+  const end = verdict(r.status, steps, place);
+  // пометка строки шага: разбор истории (tools/test/summary.mjs) не зовёт такой шаг плавающим
+  if (end === UNPROVEN) for (const s of steps) if (!s.ok) s.unproven = true;
   if (STEPS) appendSteps(STEPS, steps);
-  reds.push(...steps.filter((s) => !s.ok));
   const lines = out.split("\n").filter((l) => /^[✓✗]/.test(l));
   const ok = steps.filter((s) => s.ok).length, bad = steps.length - ok;
   const sec = (r.ms / 1000).toFixed(0);
-  const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : " · код " + r.status;
+  const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : end === UNPROVEN ? " · " + UNPROVEN : " · код " + r.status;
   const block = [`\n== ${title}: ${ok} из ${ok + bad} · ${sec} с${why}`];
   // журнал прогона открыт всем: строки идут как есть на любом флоте, секрет пропуска срезан
   for (const l of lines) block.push(sealed(l).slice(0, 260));
@@ -85,8 +90,9 @@ async function check([title, file, args, env, , laneOf]) {
   console.log(block.join("\n"));
   okAll += ok;
   badAll += bad;
-  if (r.status !== 0) (failed++, fell.push(tag));
-  table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
+  if (end === RED) (failed++, fell.push(tag), reds.push(...steps.filter((s) => !s.ok)));
+  if (end === UNPROVEN) unproven.push({ title, cause: sealed(steps.find((s) => !s.ok).cause) });
+  table.push(`| ${MARK[end]} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
 }
 // проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
 // проверки, поэтому её ставит запуск списка, до первой проверки; повтор ничего не меняет
@@ -114,12 +120,14 @@ const inTurn = async (checks) => { for (const c of checks) await check(c); };
 await inTurn(lane(ALONE));
 await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
 
-const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
+const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed - unproven.length} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
 const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
-console.log(failed ? `\n${total} · проверок со сбоями: ${failed} · ${why}` : `\n${total} · живой флот прошёл весь список`);
+const missed = missing(unproven);
+console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, why].filter(Boolean).join(" · ")}`);
+if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живой список::${missed}`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${total}${why ? `\n\n${why}` : ""}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
 process.exit(failed ? 1 : 0);
