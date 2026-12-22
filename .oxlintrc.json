@@ -8,9 +8,7 @@
     "docs/**",
     // тесты, стенды, моки и обвязка живых проверок
     "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "*/src/mock/**", "web/shots/**",
-    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**",
-    // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
-    "services/src/via-proxy.ts"
+    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**"
   ],
   "rules": {
     // приведение типа, которое ничего не меняет: за ним не видно, где тип и правда чужой
