@@ -1,7 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  contract, fail, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
@@ -10,14 +10,14 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 
 type PassRec = { kid: string; addr: string; person: string; hash: string; wait: number; at: number; seen: number | null };
-type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null; kind: MachineKind | null };
-/** Строки машин с их видом: вид лежит своей таблицей — строка есть только у машины с видом. */
-const MACHINES = "SELECT m.*, k.kind AS kind FROM machines m LEFT JOIN kinds k ON k.name = m.name";
+type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null; kind: MachineKind | null; away: number };
+/** Строки машин с их видом: вид лежит своей таблицей — строка есть только у машины с видом. Своей же — отметка «свой адрес выхода» (away). */
+const MACHINES = "SELECT m.*, k.kind AS kind, a.name IS NOT NULL AS away FROM machines m LEFT JOIN kinds k ON k.name = m.name LEFT JOIN away a ON a.name = m.name";
 
 const machineRow = (m: MachineRec): MachineRow => ({
   name: m.name, owner: m.owner, online: !!m.online, since: m.since,
   ...(m.build != null ? { build: m.build } : {}), ...(m.sdk ? { sdk: m.sdk } : {}), ...(m.os ? { os: m.os } : {}), ...(m.keeper != null ? { keeper: !!m.keeper } : {}),
-  ...(m.kind ? { kind: m.kind } : {}),
+  ...(m.kind ? { kind: m.kind } : {}), ...(m.away ? { foreign: true as const } : {}),
 });
 
 /** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
@@ -47,6 +47,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
       CREATE TABLE IF NOT EXISTS kinds(name TEXT PRIMARY KEY, kind TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS away(name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS gone(name TEXT PRIMARY KEY, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(callsign TEXT PRIMARY KEY, machine TEXT NOT NULL, row TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_machine ON sessions(machine);
@@ -118,7 +119,7 @@ export class FleetObject extends DurableObject<Env> {
     const machines = [...this.reach(rec.person)];
     // вид машин — тем же ответом: вход служб спрашивает право запроса (gate) только там, где оно может отказать
     const scripts = this.q<{ name: string }>("SELECT name FROM kinds WHERE kind = 'scripts'").map((r) => r.name).filter((n) => machines.includes(n));
-    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}) };
+    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}), ...(kindOf(rec.addr) === "machine" && this.machine(machineOf(rec.addr)!)?.away ? { foreign: true as const } : {}) };
   }
 
   /* ===== Запросы объекту флота ===== */
@@ -147,7 +148,7 @@ export class FleetObject extends DurableObject<Env> {
       case "redeem":
         return await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined);
       case "invite":
-        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh, i.kind, i.again) };
+        return { result: await this.invite(fleet, who!, i) };
       case "consent":
         return { result: await this.consent(fleet, who!, i) };
       case "passes": {
@@ -257,7 +258,7 @@ export class FleetObject extends DurableObject<Env> {
     return { code: invite, kid, addr, client: i.doc ?? {} };
   }
 
-  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean, machineKind?: MachineKind, again?: boolean): Promise<{ kid: string; invite: string }> {
+  private async invite(fleet: string, who: Who, { addr, owner, fresh, kind: machineKind, again, foreign }: InputOf<typeof invite>): Promise<{ kid: string; invite: string }> {
     const kind = kindOf(addr);
     let person: string;
     if (kind === "device") {
@@ -282,6 +283,9 @@ export class FleetObject extends DurableObject<Env> {
       // вид прежний, если его не назвали; строка машины стоит до приёма: без неё до нового имени никто не достаёт
       if (!again || machineKind) this.q("DELETE FROM kinds WHERE name = ?", name);
       if (machineKind) this.q("INSERT INTO kinds(name, kind) VALUES(?, ?)", name, machineKind);
+      // адрес выхода — у компьютера, а не у имени: новый компьютер называет свой
+      this.q("DELETE FROM away WHERE name = ?", name);
+      if (foreign) this.q("INSERT INTO away(name) VALUES(?)", name);
       if (again) this.seat(name, person);
     }
     return out;
@@ -325,8 +329,8 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM passes WHERE kid = ?", kid);
     this.q("DELETE FROM invites WHERE kid = ?", kid);
     if (kindOf(rec.addr) === "machine") {
-      if (rec.wait) this.q("DELETE FROM kinds WHERE name = ?", machineOf(rec.addr)!);
-      else this.removeMachine(machineOf(rec.addr)!);
+      // у имени остался другой пропуск — отозвано приглашение нового компьютера, машина на месте; пропусков нет — машины нет
+      if (!this.q("SELECT 1 FROM passes WHERE addr = ?", rec.addr).length) this.removeMachine(machineOf(rec.addr)!);
     }
     for (const [ws, c] of this.pages()) if (c.kid === kid) shut(ws, "revoked");
     return { drop: { kids: [kid] } };
@@ -338,6 +342,7 @@ export class FleetObject extends DurableObject<Env> {
     this.q("INSERT OR REPLACE INTO gone(name, owner) SELECT name, owner FROM machines WHERE name = ?", name);
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
+    this.q("DELETE FROM away WHERE name = ?", name);
     this.reachCache.clear();
     for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }

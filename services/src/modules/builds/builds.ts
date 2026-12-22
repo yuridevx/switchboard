@@ -32,7 +32,19 @@ const contentKey = (fleet: string, sha256: string) => `builds/${fleet}/sha256/${
 export const keeperFile = (os: string, arch = os === "darwin" ? "arm64" : "amd64") => `keeper-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
 const filesOf = (b: Stored) => JSON.parse(b.files) as BuildFile[];
 /** Ссылка на скачивание файла по отпечатку содержимого. */
-const getLink = (ctx: Ctx, sha256: string) => link(ctx.env, "GET", contentKey(ctx.fleet, sha256));
+const getLink = (ctx: Pick<Ctx, "env" | "fleet">, sha256: string) => link(ctx.env, "GET", contentKey(ctx.fleet, sha256));
+
+/** Файл Keeper стоящей сборки со ссылкой на скачивание. */
+export async function keeperLink(c: Pick<Ctx, "env" | "fleet">, os: string, arch?: string): Promise<{ build: number; file: string; url: string; sha256: string }> {
+  const d = db(c.env, c.fleet), row = (await d.first<FleetRow>("SELECT stable, pins FROM fleet WHERE one = 1"))!;
+  if (row.stable == null) throw new Refusal("not_found", "флоту не назначена сборка");
+  const b = await d.first<Stored>("SELECT * FROM builds WHERE build = ?", row.stable);
+  const name = keeperFile(os, arch);
+  const f = (b ? filesOf(b) : []).find((x) => x.name === name);
+  if (!f) throw new Refusal("not_found", `в сборке ${row.stable} нет файла ${name}`);
+  // номер — сборки, в которой файл собран: его называет сам файл Keeper
+  return { build: f.build, file: name, url: await getLink(c, f.sha256), sha256: f.sha256 };
+}
 
 export const builds: Module = {
   name: NAME,
@@ -95,16 +107,7 @@ export const builds: Module = {
       return { told, rev };
     }),
 
-    handle(buildsKeeper, async (i, ctx) => {
-      const row = (await db(ctx.env, ctx.fleet).first<FleetRow>("SELECT stable, pins FROM fleet WHERE one = 1"))!;
-      if (row.stable == null) throw new Refusal("not_found", "флоту не назначена сборка");
-      const b = await db(ctx.env, ctx.fleet).first<Stored>("SELECT * FROM builds WHERE build = ?", row.stable);
-      const name = keeperFile(i.os, i.arch);
-      const f = (b ? filesOf(b) : []).find((x) => x.name === name);
-      if (!f) throw new Refusal("not_found", `в сборке ${row.stable} нет файла ${name}`);
-      // номер — сборки, в которой файл собран: его называет сам файл Keeper
-      return { build: f.build, file: name, url: await getLink(ctx, f.sha256), sha256: f.sha256 };
-    }),
+    handle(buildsKeeper, (i, ctx) => keeperLink(ctx, i.os, i.arch)),
 
     handle(buildsPlan, async (i, ctx) => {
       const machine = ctx.who.addr.slice(1);

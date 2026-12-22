@@ -177,6 +177,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
   ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
   ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
+  // провайдер — двойник коробки: час компьютера он отматывает сам. Сессия спящего поднимается из снимка в R2 и истории флота
+  ["заказанный компьютер", "live-hire.mjs", [fleet, device], {}, "коробка", HEAVY, ["cloud", "r2", "clickhouse"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
