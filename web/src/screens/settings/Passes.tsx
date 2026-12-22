@@ -1,15 +1,15 @@
 // «Настройки → Пропуска»: устройства людей и машины; выдать ссылку с QR, отозвать.
 import { invite, passes, revoke, type PassRow } from "@sb/protocol";
-import { Badge, Button, Group, SegmentedControl, Stack, Table, TextInput } from "@mantine/core";
+import { Badge, Button, Group, SegmentedControl, Stack, Table } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
+import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
-const nameOf = (p: PassRow) => (p.addr.startsWith("@") ? p.addr.slice(1) : p.addr.split("~")[0]);
 /** Кто пригласил — словами: человек или сессия. */
 export const byWord = (by?: string) => (!by ? "" : by.includes("~") ? personWord(by.slice(by.indexOf("~"))) : by);
 
@@ -22,9 +22,9 @@ export function Passes() {
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
   const all = list.data?.passes ?? [];
   const drop = (p: PassRow) => confirmDanger({
-    title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameOf(p)}?` : p.addr.startsWith("@") ? `Отозвать пропуск машины ${nameOf(p)}?` : `Отозвать пропуск «${nameOf(p)}» — ${personWord(p.person)}?`,
+    title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameIn(p.addr)}?` : p.addr.startsWith("@") ? `Отозвать пропуск машины ${nameIn(p.addr)}?` : `Отозвать пропуск «${nameIn(p.addr)}» — ${personWord(p.person)}?`,
     body: p.addr === me?.addr ? "Эта страница сразу выйдет из флота. Вернуться можно только новым приглашением с другого устройства." : p.wait ? "Ссылка перестанет приниматься." :p.addr.startsWith("@") ? "Машина уйдёт из флота: её Host и Keeper отключатся, сессии пропадут из картины. Вернуть — новым приглашением и установкой." : "Устройство сразу потеряет доступ, его соединения закроются. Вернуть — новой ссылкой.",
-    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameOf(p)}`)),
+    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameIn(p.addr)}`)),
   });
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>
@@ -35,7 +35,7 @@ export function Passes() {
             {rows.map((p) => (
               <Table.Tr key={p.kid}>
                 <Table.Td className="mono">
-                  <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameOf(p)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
+                  <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameIn(p.addr)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
                 </Table.Td>
                 <Table.Td data-l="Чьё">{personWord(p.person)}</Table.Td>
                 <Table.Td data-l="Пригласил" className="muted">{byWord(p.by)}</Table.Td>
@@ -54,8 +54,8 @@ export function Passes() {
     <Stack>
       <Group align="end" gap="sm">
         <SegmentedControl value={kind} onChange={pick} data={[{ value: "phone", label: "Телефон" }, { value: "pult", label: "Пульт" }, { value: "program", label: "Программа" }]} aria-label="Что подключаем" />
-        <TextInput label="Имя устройства" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} w={170} />
-        <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={async () => { const r = await act(invite, { addr: name + (me?.person ?? "") }); if (r) { setMade({ invite: r.invite, program: kind === "program" }); } }}>Выдать приглашение</Button>
+        <NameInput label="Имя устройства" value={name} onName={setName} w={170} />
+        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: name + (me?.person ?? "") }); if (r) { setMade({ invite: r.invite, program: kind === "program" }); } }}>Выдать приглашение</Button>
       </Group>
       {group("Устройства людей", all.filter((p) => !p.addr.startsWith("@")))}
       {group("Машины", all.filter((p) => p.addr.startsWith("@")))}

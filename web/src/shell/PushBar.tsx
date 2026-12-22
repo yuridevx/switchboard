@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api, isMock, keyStore, sayError } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { enablePush, pushState, renewPush, type PushState } from "../lib/push.ts";
+import { Bar } from "./FailedBar.tsx";
 
 export const PUSH_WORD: Record<PushState, string> = {
   on: "Уведомления включены на этом устройстве",
@@ -40,10 +41,9 @@ export function PushBar() {
   }, []);
   if (state !== "off" || hidden) return null;
   return (
-    <div className="banner" role="status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-      <span style={{ flex: 1, minWidth: 0 }}>{PUSH_WORD.off}</span>
+    <Bar text={PUSH_WORD.off}>
       <Button size="compact-xs" onClick={async () => setState(await turnOnPush())}>Включить</Button>
       <CloseButton size="sm" aria-label="Скрыть" onClick={() => setHidden(true)} />
-    </div>
+    </Bar>
   );
 }

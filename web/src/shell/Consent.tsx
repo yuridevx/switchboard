@@ -1,11 +1,12 @@
 // Согласие на вход внешнего клиента (OAuth): человек разрешает клиенту действовать от его имени и возвращается к нему с кодом.
 // Адрес экрана — путь /consent?client_id=…&redirect_uri=…&code_challenge=…&state=…
 import { consent } from "@sb/protocol";
-import { Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Group, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../api.ts";
 import { personWord } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { NameInput, okName } from "../lib/names.tsx";
 
 export type ConsentAsk = { client: string; back: string; challenge: string; state: string };
 
@@ -71,10 +72,10 @@ export function Consent() {
           <dt>От имени</dt><dd>{personWord(you?.person ?? "")}</dd>
         </dl>
         <Text size="sm">Клиент получит пропуск устройства и сможет всё, что можете вы: писать сессиям, открывать новые, запускать команды на ваших машинах. Отозвать — «Настройки → Пропуска».</Text>
-        <TextInput label="Имя устройства клиента" className="mono" value={label} onChange={(e) => setLabel(e.currentTarget.value.toLowerCase())} error={/^[a-z0-9][a-z0-9_-]*$/.test(label) ? undefined : "латиница, цифры, дефис"} />
+        <NameInput label="Имя устройства клиента" value={label} onName={setLabel} error={okName(label) ? undefined : "латиница, цифры, дефис"} />
         {why && <Text c="red" size="sm">{why}</Text>}
         <Group>
-          <Button loading={busy} disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(label)} onClick={() => void allow()}>Разрешить</Button>
+          <Button loading={busy} disabled={!okName(label)} onClick={() => void allow()}>Разрешить</Button>
           <Button variant="default" onClick={() => location.replace(backUrl(ask, { error: "access_denied" }))}>Отказать</Button>
         </Group>
       </Stack>
