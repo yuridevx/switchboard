@@ -728,6 +728,10 @@ export function kit(o) {
     // годных аккаунтов нет — вызов до провайдера не дошёл: признак — строка account.wait журнала либо слово отказа посредника no_account
     // в причине шага; он старше ответов 5xx
     const wait = lines.find((l) => l.msg === "account.wait");
+    // служба ключей не дождалась каталога моделей от провайдера: её отказ стоит в причине шага этими словами (keys.ts, CATALOG_SAY_MS).
+    // Прочие слова catalog_failed и «службы не ответили» — не молчание провайдера: по ним слово не ставится
+    const silent = /\bcatalog_failed каталог \S+: ([^:·—]+) не ответил за \d+ с/.exec(fallen.why);
+    if (!fallen.cause && silent) fallen.cause = `${ENVIRONMENT} (каталог: ${silent[1]} не ответил)`;
     if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });

@@ -45,7 +45,7 @@ export function summarize(runs) {
       const p = at(s.place);
       p.steps++;
       if (!s.ok) p.redSteps++;
-      // аккаунт не дал проверить (verdict, tools/fleet/steps.mjs) — исхода у шага нет
+      // внешний мир не дал проверить (verdict, tools/fleet/steps.mjs) — исхода у шага нет
       if (!s.unproven) note(`${r.tree} · ${s.place} · ${s.module} · ${s.msg}`, s.ok, r.id, `${s.place} · ${s.module} › ${s.msg}`);
     }
   }
