@@ -13,7 +13,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
-import { filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { Reply } from "./reply.ts";
@@ -467,7 +467,8 @@ export function agyEngine(a: AgyOpts): Engine {
           const form = method === "elicitation/create" ? questionOf(params?.requestedSchema) : undefined;
           if (form) {
             const answer = await conn.question((signal) => o.decide("AskUserQuestion", { questions: form.questions }, { toolUseID: params.toolCallId, signal }), said);
-            return answer.behavior === "allow" ? { action: "accept", content: form.content((answer.updatedInput?.answers ?? {}) as Record<string, string>) } : { action: "cancel" };
+            const given = answersTo(form.questions, answer);
+            return given ? { action: "accept", content: form.content(given) } : { action: "cancel" };
           }
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);

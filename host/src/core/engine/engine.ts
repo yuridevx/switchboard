@@ -91,6 +91,13 @@ export function formed(method: SdkMethod, value: unknown): unknown {
   const at = r.error.issues[0]!;
   throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
 }
+/** Ответы на вопросы модели словами: вопрос → ответ. Отказ со словами — тот же ответ на каждый: иначе модель узнает только, что вопрос снят, а
+ *  что делать вместо него — нет. Снят без слов — ответа нет. */
+export function answersTo(questions: Array<{ question: string }>, r: PermissionResult): Record<string, string> | undefined {
+  if (r.behavior === "allow") return (r.updatedInput?.answers ?? {}) as Record<string, string>;
+  return "message" in r ? Object.fromEntries(questions.map((q) => [q.question, r.message])) : undefined;
+}
+
 /** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
 export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
   if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
