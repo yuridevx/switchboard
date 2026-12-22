@@ -769,7 +769,7 @@ describe("своя память до места, остальное — из р�
     const view = s.rec.view;
     expect(view).toMatchObject({ after: expect.any(Number) });
     expect(await st!.request("points.save", { to: CS, move: true }, PULT)).toMatchObject({ ok: true });
-    expect([s.state, s.rows().session.view]).toEqual(["stopped", view]);
+    expect([s.state, s.rec.view]).toEqual(["stopped", view]);
   });
 
   // чьё: договор смены, «Правило» — отметка очистки скрыла записи до ухода: память первой негодна
