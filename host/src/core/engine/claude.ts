@@ -49,12 +49,10 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
 const WIDE = "[1m]", NAME_WINDOW = 200_000;
 export const procModel = (model: string, window?: number): string => ((window ?? 0) > NAME_WINDOW && !model.endsWith(WIDE) ? model + WIDE : model);
 
-/** Перезапуск — просьба ядру Host: движок её не исполняет. */
-const RESTART = "перезапуск ведёт ядро Host";
-/** Claude Code умеет все действия над разговором и все настройки, кроме перезапуска. */
+/** Claude Code умеет все действия над разговором и все настройки. */
 const ABLE: Able = {
   acts: {
-    interrupt: true, compact: true, clear: true, reload: true, restart: RESTART, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
+    interrupt: true, compact: true, clear: true, reload: true, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
@@ -488,8 +486,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             if (typeof q[name] !== "function") throw new Unable(`Claude не умеет ${name}`);
             return q[name](...a);
           };
-          // перезапуск — просьба ядру Host, до движка она не доходит (ABLE)
-          if (method === "restart") throw new Unable(RESTART);
           if (method === "reload") {
             // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
             const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
