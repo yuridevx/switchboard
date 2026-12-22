@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BOX, FLEET, PROD } from "./list.mjs";
-import { causes, readSteps, sealed, stamp, verdict } from "./steps.mjs";
+import { causes, missing, readSteps, sealed, stamp, verdict } from "./steps.mjs";
 
 const ctx = { t: 1795262131000, place: "коробка linux", commit: "cd023190", run: 44585875108 };
 /** Строка шага, какой её пишет проверка (вход check обвязки). */
@@ -72,4 +72,14 @@ test("исход проверки: аккаунт не дал проверить
   assert.equal(verdict(null, [closed], FLEET), "красная"); // процесс снят по пределу
   for (const place of [BOX, PROD]) assert.equal(verdict(1, [closed], place), "красная");
   assert.equal(verdict(0, [step("сессия открыта", true)], FLEET), "прошла");
+});
+
+// чьё: решение оркестратора уборки 22 дек. 2026 — по числу молчаний каталога решают, возвращаться ли к правке продукта: оно видно отдельно
+test("непроверенное словами итога: аккаунты и каталог — каждый со своим числом, у каждой проверки её причина", () => {
+  assert.equal(missing([]), "");
+  assert.equal(missing([
+    { title: "аккаунты и модели", cause: "окружение (аккаунты: ближайший сброс в 10:00)" },
+    { title: "движок codex: жизнь процесса", cause: "окружение (каталог: GitHub не ответил)" },
+    { title: "смена модели", cause: "окружение (аккаунты)" },
+  ]), "не проверено 3 (аккаунты 2, каталог 1): аккаунты и модели — окружение (аккаунты: ближайший сброс в 10:00); движок codex: жизнь процесса — окружение (каталог: GitHub не ответил); смена модели — окружение (аккаунты)");
 });

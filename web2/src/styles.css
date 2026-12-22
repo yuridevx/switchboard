@@ -73,8 +73,8 @@ main { background: var(--sheet); }
 .lamps .lamp[data-lamp=ask], .lamps .lamp[data-lamp=fail] { width: 9px; height: 9px; }
 .lamps button:hover .lamp, .lamps [aria-current] .lamp { outline: 1.5px solid var(--ink); outline-offset: 1.5px; }
 .count { min-width: 20px; padding: 2px 6px; border-radius: 10px; background: var(--ask); color: #241800; font: 600 13px/16px var(--tight); text-align: center; }
-.fleetline { margin-top: 6px; }
-.cups { display: flex; gap: 3px; height: 18px; }
+.rooms .fleetline { margin-top: 6px; grid-template-columns: auto minmax(0, 1fr); }
+.cups { display: flex; justify-content: end; gap: clamp(1px, 1%, 3px); height: 18px; }
 .cups i { width: 6px; border-radius: 2px; background: linear-gradient(to top, var(--soft) calc(var(--left) * 100%), var(--line) 0); }
 .cups i[data-low] { background: linear-gradient(to top, var(--fail) max(3px, calc(var(--left) * 100%)), var(--line) 0); }
 .offline { margin: 6px; padding: 6px 10px; border-radius: 7px; background: var(--fail); color: #fff; font-size: 14px; }
