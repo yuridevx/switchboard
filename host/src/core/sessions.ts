@@ -8,8 +8,6 @@ import type { Kernel } from "./kernel.ts";
 import { OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
 
-/** Предел шага перечитывания: как ступень остановки сессии. */
-const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
@@ -323,9 +321,9 @@ export function coreModule(k: Kernel): CoreModule {
   self.requests = {
     async "session.open"({ spec, prompt, mkdir, number, source }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource }, ctx) {
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
-      // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
+      // проект — ядро, теги — память; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
-      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и кусочки всё равно ставятся по документу открывшей
+      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и теги всё равно ставятся по документу открывшей
       const { parent: named, ...rest } = spec;
       const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
@@ -400,9 +398,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»
       if (method === "restart") return void quiet(s.restart(ctx.from)), {};
-      const asked = harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
-      // часов у движка нет: предел перечитывания держит ядро
-      return method === "reload" ? within(asked, RELOAD_MS, () => new Refusal("sdk_error", `${to}: reload — харнес не ответил за ${RELOAD_MS / 1000} с`), k.clock) : asked;
+      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
     },
   };
 

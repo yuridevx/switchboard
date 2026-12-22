@@ -1,15 +1,15 @@
 // Работа проекта. Мастерская: числа вне цели → что держит остальных → карта досок → стопки → роли. Круг — сессия, квадрат — тикет.
 // Проект без досок показывает сделанное за сутки.
-import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, roleKnock, type RoleDef, roleSessions, type WsBoard, type WsOutcome, type WsPieces, type WsPace } from "@sb/protocol";
+import { boardDo, boardGet, type BookNumber, goalUnit, HUMAN, roleKnock, type RoleDef, roleSessions, type WsBoard, type WsOutcome, type WsPieces, pileOf, type WsPile } from "@sb/protocol";
 import { useState } from "react";
 import { act, again, useRead } from "./api.ts";
 import { lampOf, type Room, titleOf, useFleet } from "./fleet.ts";
 import { Digest } from "./Lists.tsx";
 import { go, href, useRoute } from "./route.ts";
-import { type Jam, jamsOf, type Shop, type Ticket, useShop, waitingFor } from "./shop.ts";
+import { type Jam, jamsOf, type Pace, type Shop, type Ticket, useShop } from "./shop.ts";
 import { Ago, day, Field, LampDot, Prose } from "./ui.tsx";
 
-const PACE: Record<WsPace, string> = { ready: "можно брать", moves: "движется", stuck: "стоит", wait: "ждёт" };
+const PACE: Record<Pace, string> = { ready: "можно брать", work: "в работе", stuck: "стоит", wait: "ждёт" };
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
 /** Тикет квадратом: место на карте, цвет — ход. */
@@ -22,18 +22,18 @@ export function Work({ room }: { room: Room }) {
   const shop = useShop(room), [only, setOnly] = useState<string>();
   if (!room.workshop) return <Digest rooms={[room]} />;
   // доска человека стоит в списке слева карточками: брать её тикеты работникам нечего
-  const boards = shop.boards.filter((b) => b.owner !== HUMAN), jams = jamsOf(shop.tickets, shop.word);
+  const boards = shop.boards.filter((b) => b.owner !== HUMAN), jams = jamsOf(shop.tickets);
   const out = shop.numbers.filter((n) => n.out || n.main), fine = shop.numbers.filter((n) => !out.includes(n));
   return (
     <div className="shop">
       {shop.paused && <p className="paused">Мастерская на паузе</p>}
       {shop.error && <p className="mark" data-bad>{shop.error}</p>}
       {out.length > 0 && <div className="numbers">{out.map((n) => <Num key={n.name} n={n} room={room} />)}</div>}
-      {jams.length > 0 && <section><h2>Держит остальных</h2>{jams.slice(0, 6).map((j) => <JamRow key={j.on.key} j={j} shop={shop} room={room} />)}</section>}
+      {jams.length > 0 && <section><h2>Держит остальных</h2>{jams.slice(0, 6).map((j) => <JamRow key={j.on.id} j={j} shop={shop} room={room} />)}</section>}
       <section className="boards">
         <h2>Доски</h2>
         {boards.map((b) => <BoardRow key={b.name} b={b} shop={shop} room={room} on={only === b.name} pick={() => setOnly(only === b.name ? undefined : b.name)} />)}
-        <p className="legend">{(["moves", "stuck", "ready", "wait"] as const).map((p) => <span key={p}><i className="mark-t" data-pace={p} />{PACE[p]} {boards.flatMap((b) => b.tickets).filter((t) => shop.pace(t) === p).length}</span>)}</p>
+        <p className="legend">{(["work", "stuck", "ready", "wait"] as const).map((p) => <span key={p}><i className="mark-t" data-pace={p} />{PACE[p]} {boards.flatMap((b) => b.tickets).filter((t) => shop.pace(t) === p).length}</span>)}</p>
       </section>
       <Piles boards={boards.filter((b) => !only || b.name === only)} shop={shop} room={room} named={!only} />
       {shop.def && <Roles room={room} shop={shop} />}
@@ -55,24 +55,23 @@ function Holder({ t, shop, now }: { t: Ticket; shop: Shop; now?: boolean }) {
   return <>{s && <LampDot lamp={lampOf(f, s)} />}{s ? titleOf(s) : t.holder}{shop.pace(t) === "stuck" && <i className="stuckword"> · стоит</i>}{now && s?.now?.text && ` · ${s.now.text}`}</>;
 }
 
-/** Узкое место: слева — чего ждут и кто это ведёт, справа — кто за ним стоит, прямо и по цепочке. */
-function JamRow({ j, shop, room }: { j: Jam; shop: Shop; room: Room }) {
-  const t = j.on.ticket, n = j.first.length + j.then.length;
+/** Узкое место: слева — тикет, на котором держится цепочка, и кто его ведёт, справа — кто за ним стоит. */
+function JamRow({ j: { on, behind }, shop, room }: { j: Jam; shop: Shop; room: Room }) {
   return (
-    <article className="jam" data-pace={t && shop.pace(t)}>
+    <article className="jam" data-pace={shop.pace(on)}>
       <div>
-        {t ? <a className="cover" href={href({ at: "ticket", id: t.id, in: room.id })}><b>{t.title}</b></a> : <b>{j.on.word}</b>}
-        {t && <p className="meta"><Holder t={t} shop={shop} now /></p>}
+        <a className="cover" href={href({ at: "ticket", id: on.id, in: room.id })}><b>{on.title}</b></a>
+        <p className="meta"><Holder t={on} shop={shop} now /></p>
       </div>
-      <span className="behind"><b>{n}</b><span className="marks">{j.first.map((x) => <Mark key={x.id} t={x} shop={shop} room={room} />)}{j.then.length > 0 && <i>›</i>}{j.then.map((x) => <Mark key={x.id} t={x} shop={shop} room={room} />)}</span></span>
+      <span className="behind"><b>{on.behind}</b><span className="marks">{behind.map((x) => <Mark key={x.id} t={x} shop={shop} room={room} />)}</span></span>
     </article>
   );
 }
 
-const ORDER: WsPace[] = ["stuck", "moves", "ready", "wait"];
+const ORDER: Pace[] = ["stuck", "work", "ready", "wait"];
 /** Доска строкой: её тикеты квадратами по ходу; нажатие оставляет в стопках только её. */
 function BoardRow({ b, shop, room, on, pick }: { b: WsBoard; shop: Shop; room: Room; on: boolean; pick(): void }) {
-  const mine = b.tickets.map((t) => shop.tickets.get(t.id)!), old = Math.min(...mine.filter((t) => shop.pace(t) === "ready").map((t) => t.since));
+  const mine = b.tickets.map((t) => shop.tickets.get(t.id)!), old = Math.min(...mine.filter((t) => pileOf(t) === "ready").map((t) => t.since));
   return (
     <article className="board-row" aria-current={on || undefined}>
       <button className="cover" aria-pressed={on} onClick={pick}><b>{b.title}</b></button>
@@ -83,15 +82,15 @@ function BoardRow({ b, shop, room, on, pick }: { b: WsBoard; shop: Shop; room: R
   );
 }
 
-const PILES: Array<[string, WsPace[]]> = [["Можно брать", ["ready"]], ["В работе", ["stuck", "moves"]], ["Ждёт", ["wait"]]];
+const PILES: Array<[string, WsPile]> = [["Можно брать", "ready"], ["В работе", "work"], ["Ждёт", "wait"]];
 function Piles({ boards, shop, room, named }: { boards: WsBoard[]; shop: Shop; room: Room; named: boolean }) {
   const all = boards.flatMap((b) => b.tickets.map((t) => shop.tickets.get(t.id)!)).sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent));
-  return <div className="piles">{PILES.map(([word, paces]) => {
-    const mine = all.filter((t) => paces.includes(shop.pace(t)));
+  return <div className="piles">{PILES.map(([word, pile]) => {
+    const mine = all.filter((t) => pileOf(t) === pile);
     const row = (t: Ticket) => <TicketRow key={t.id} t={t} shop={shop} room={room} named={named} />;
     // ждущие — по тому, чего ждут: причина одна строкой на всех, а не у каждого тикета
     const why = [...Map.groupBy(mine, shop.wait)].sort((a, b) => b[1].length - a[1].length);
-    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{paces[0] === "wait" ? why.map(([key, list]) => <div key={key} className="why"><h3>{key}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
+    return <section key={word}><h2>{word} <em>{mine.length}</em></h2>{pile === "wait" ? why.map(([key, list]) => <div key={key} className="why"><h3>{key}</h3>{list.map(row)}</div>) : mine.map(row)}</section>;
   })}</div>;
 }
 function TicketRow({ t, shop, room, named }: { t: Ticket; shop: Shop; room: Room; named: boolean }) {
@@ -159,7 +158,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
   };
   if (!t) return <p className="mark" data-bad={!!got.error}>{got.error}</p>;
   const who = (by: string) => (f.sessions[by] ? <a href={href({ at: "session", id: by, in: r.in })}>{titleOf(f.sessions[by])}</a> : by === f.you?.person ? "вы" : by.replace(/^[.~]/, "").split("@")[0]);
-  const board = shop.boards.find((b) => b.name === t.board), own: Ticket = { ...t, boardTitle: board?.title ?? "" }, behind = waitingFor(shop.tickets, id);
+  const board = shop.boards.find((b) => b.name === t.board), own: Ticket = { ...t, boardTitle: board?.title ?? "" }, behind = [...shop.tickets.values()].filter((x) => x.root === id), ups = t.root ? [t.root] : t.waits ?? [];
   const knock = async () => { if (await act(roleKnock, { project: room!.id, role: board!.owner, text: line.trim() || t.title, ticket: id }, "Постучали")) setLine(""); };
   return (
     <div className="talk">
@@ -170,11 +169,12 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
         <p className="ready"><b>Готово, когда</b> {t.ready}</p>
         {t.pieces && <p><b>Куски</b> {PIECES.filter(([k]) => t.pieces![k]).map(([k, word]) => `${word} ${t.pieces![k]}`).join(" · ")}</p>}
         {!t.outcome && t.term && <p><b>Срок</b> {day(t.term.at)}: {t.term.or}</p>}
-        {!t.outcome && (own.waits?.length || behind.length > 0) && (
+        {!t.outcome && (ups.length > 0 || !!own.behind) && (
           <div className="chain">
-            {own.waits?.map((w) => <Link key={w} to={shop.tickets.get(w)} word={shop.word(w)} side="ждёт" shop={shop} />)}
+            {ups.map((w) => <Link key={w} to={shop.tickets.get(w)} word={shop.word(w)} side="ждёт" shop={shop} />)}
             <p className="here">{t.title}</p>
             {behind.map((x) => <Link key={x.id} to={x} word={x.title} side="держит" shop={shop} />)}
+            {!behind.length && !!own.behind && <p className="meta">за ним {own.behind}</p>}
           </div>
         )}
         <ol className="lines">{t.lines.map((l, i) => <li key={i} data-sys={l.sys || undefined}><Ago at={l.at} /><div><b>{who(l.by)}</b><Prose text={l.text} /></div></li>)}</ol>

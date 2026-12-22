@@ -4,14 +4,15 @@
 // Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий, удалённый репозиторий — папка (memory-world.ts); «машины» —
 // два стенда на одном удалённом репозитории. Ожидания — по сигналам: строка журнала модуля, запрос службе, ввод у процесса.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git».
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+// Всё здесь — видимое ветке и автору: коммит, файлы копии, письма. Имён команд git, числа их запусков и того, что лежит в копии до отправки, тесты
+// не держат: это устройство пакета (memory/git/src/git.test.ts, последняя группа). Строка журнала записи — только сигнал ожидания.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { Refusal } from "@sb/protocol";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
@@ -48,7 +49,7 @@ let shopWriters: string[] | undefined;
 
 /** Машина флота: стенд Host на общем удалённом репозитории. Сигнал о новом коммите служба раздаёт всем машинам кадром «изменилось». */
 async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
-  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false, ...o });
+  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), memory({ url: () => remote })], start: false, ...o });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
@@ -68,7 +69,7 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
 
 /** Сессия стенда: позывной, копия памяти и то, что о ней пишет журнал модуля. */
 async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE) {
-  const { s } = await st.open(name, { project: "site", memory: true, tags: ["ui"], ...spec }, PULT);
+  const { s } = await st.open(name, { project: "site", tags: ["ui"], ...spec }, PULT);
   const cs = s.callsign, dir = join(st.home, "memory", "copies", st.kernel.sessions.get(cs)!.rec.serial);
   const told = (why: string, more: Record<string, unknown> = {}) => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === why && Object.entries(more).every(([k, v]) => (l as Record<string, unknown>)[k] === v));
   let n = 0;
@@ -228,7 +229,7 @@ describe("судья записи: кто вправе писать и слов�
   it("словарь проекта не ответил при открытии сессии с памятью: сессия не открыта — отказ с причиной, а не сообщение «читаешь»", async () => {
     const st = await machine();
     st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
-    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop", memory: true } }, PULT);
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop" } }, PULT);
     expect(r).toMatchObject({ ok: false, why: expect.stringContaining("работа проекта молчит") });
   });
 
@@ -393,13 +394,15 @@ describe("судья записи: кто вправе писать и слов�
 });
 
 describe("гонка правок и остановка", () => {
-  // сведение двух копий и отправка после убранных меток — свойства пакета git (memory/git/src/git.test.ts); здесь — ответ автору
+  // чьё: закреплённая секция «Работает как память Claude» — «Не свёл — автор получает сообщение и сводит файл в своей копии»; «один раз» — код.
+  // Сведение двух копий и отправка после убранных меток — свойства пакета git (memory/git/src/git.test.ts); здесь — ответ автору
   it("правка не свелась с веткой: автору приходит список файлов с метками — один раз, пока метки в тех же файлах", async () => {
     const st = await machine();
     const a = await open(st, "a");
     await a.turn("прод — 9443");
     // то же место записи тем временем поправили другие, сигнала о ветке машина ещё не получила
     commit(["seed", "чужая правка", { "site/memory/ports.md": PORTS.replace("порт 443", "порт 8443") }]);
+    const theirs = tip();
     a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
     await written(a, "conflict");
     await until(() => a.letters().length === 1, "список файлов у автора");
@@ -407,9 +410,10 @@ describe("гонка правок и остановка", () => {
     expect(readFileSync(join(a.dir, "site", "memory", "ports.md"), "utf8")).toContain("<<<<<<<");
     // метки на месте, правка в другом файле: запись снова не свелась, второго письма о том же нет
     a.edit("site/memory/more.md", record("more", ["ui"], "Ещё запись."));
-    await written(a, "conflict", 2);
+    await until(() => a.told("write").length === 2, "вторая запись дошла до исхода");
     await st.settle(a.cs);
     expect(a.letters()).toHaveLength(1);
+    expect(tip()).toBe(theirs);
   });
 
   // чьё: находка pmx6r0757-w583 — 18 дек. сессия простояла так 2 часа 10 минут: 209 строк журнала, автору ни одной
@@ -427,13 +431,14 @@ describe("гонка правок и остановка", () => {
     theirs({ [FILE]: NEXT(9100) });
     await until(() => apart().length === 1, "письмо о споре");
     expect(apart()[0]).toContain(`спорит с чужой — ${FILE}. Поправь файл в копии ${a.dir}`);
-    const got = a.told("changed").length;
     for (const n of [2, 3]) {
       theirs({ "site/memory/base.md": record("base", ["ui"], `База на машине db${n}.`) });
       await until(() => b.told("changed", { at: tip() }).length === 1, `правка ${n} у соседки`);
     }
     await st.settle(a.cs);
-    expect([apart().length, a.told("changed").length]).toEqual([1, got]);
+    // берёт ли копия, пока спор идёт, чужие правки других файлов — не закреплено
+    expect(apart()).toHaveLength(1);
+    const got = a.told("changed").length;
     // автор вернул файлу текст ветки: правки снова доходят
     sh(a.dir, ["checkout", "origin/main", "--", FILE]);
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
@@ -442,6 +447,40 @@ describe("гонка правок и остановка", () => {
     await refuse(NEXT(9200), 2);
     theirs({ [FILE]: NEXT(9300) });
     await until(() => apart().length === 2, "новый спор назван");
+  });
+
+  // чьё: приёмка pmx6r0757-w477 (22 дек.) — доступ приложения к репозиторию сменили: прежний токен негоден, а его срок ещё идёт
+  it("git отказал при отправке и при получении: токен репозитория до срока не держим — следующая команда берёт новый", async () => {
+    const st = await machine(), a = await open(st, "a"), asked = () => st.services.of("github.token").length;
+    const failed = () => st.journal().filter((l) => l.msg === "memory" && l.level === "warn").length;
+    const put = (n: number) => a.edit("site/memory/stand.md", record("stand", ["ui"], `Стенд, правка ${n}.`));
+    put(1);
+    await written(a, "sent");
+    expect(asked()).toBe(1);
+    // отправку отклоняет сам репозиторий: для git это отказ, а не гонка за ветку
+    const hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    try {
+      put(2);
+      await until(() => failed() === 1, "отправка отказана");
+    } finally {
+      rmSync(hook);
+    }
+    put(3);
+    await written(a, "sent", 2);
+    expect(asked()).toBeGreaterThan(1);
+    const had = asked();
+    // ветку получить неоткуда
+    renameSync(remote, `${remote}.away`);
+    try {
+      st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+      await until(() => failed() === 2, "получение отказано");
+    } finally {
+      renameSync(`${remote}.away`, remote);
+    }
+    put(4);
+    await written(a, "sent", 3);
+    expect(asked()).toBeGreaterThan(had);
   });
 
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
@@ -467,7 +506,7 @@ describe("гонка правок и остановка", () => {
     expect(tip()).not.toBe(was);
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(a.told("write", { state: "sent" })).toHaveLength(1);
-    expect(old.journal().filter((l) => l.msg === "memory" && String(l.why).includes("снят")).map((l) => l.why)).toEqual(["запись копии в ветку не прошла — git status: снят"]);
+    expect(old.journal().filter((l) => l.msg === "memory" && String(l.why).includes("снят")).map((l) => String(l.why))).toEqual([expect.stringMatching(/^запись копии в ветку не прошла — git \S+: снят$/)]);
   });
 
   // что с убранным замком запись проходит, проверяет пакет git
@@ -480,14 +519,14 @@ describe("гонка правок и остановка", () => {
     await a.turn("запиши стенд");
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
     await until(() => locked().length === 1 && a.letters().length === 1, "отказ записи с замком — в журнале и у автора");
-    expect(String(locked()[0]!.why)).toMatch(/запись копии в ветку не прошла — git add: .*index\.lock': File exists/);
+    expect(String(locked()[0]!.why)).toMatch(/запись копии в ветку не прошла — git \S+: [\s\S]*index\.lock': File exists/);
     expect(a.letters()[0]).toMatch(/git не взял замок .*index\.lock/);
     expect(a.letters()[0]).toContain("Это не несведённые правки");
     // получение правок ветки встаёт на том же замке: причина та же словами git, автору второй раз не пишется
     commit(["seed", "чужая правка", { "site/memory/base.md": record("base", ["ui"], "База на машине db1.") }]);
     st.link.deliver({ type: "changed", what: `memory/${REPO}` });
     await until(() => locked().length === 2, "отказ получения с замком — в журнале");
-    expect(String(locked()[1]!.why)).toMatch(/правки ветки не получены — git merge: [\s\S]*index\.lock': File exists/);
+    expect(String(locked()[1]!.why)).toMatch(/правки ветки не получены — git \S+: [\s\S]*index\.lock': File exists/);
     expect(a.letters()).toHaveLength(1);
     expect(st.journal().filter((l) => l.msg === "memory" && (l as Record<string, unknown>).word === "stuck")).toHaveLength(0);
     expect(a.told("write", { state: "conflict" })).toHaveLength(0);

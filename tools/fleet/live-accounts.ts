@@ -87,7 +87,7 @@ await check(async (t: any) => {
     // окна из заголовков ответа посредник сообщает службе ключей: список аккаунтов — её запрос
     let got = "аккаунта в списке нет";
     const list = await t.wait("окна аккаунта из заголовков ответа — у службы ключей", async () => {
-      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === row.account);
+      const a = (await t.must("keys.list", {})).keys.find((x: any) => x.name === row.account);
       got = JSON.stringify(a ?? null).slice(0, 240);
       return a?.ok && a.limits.some((l: any) => l.name === "seven_day" && l.at) && a;
     }, () => got);
@@ -166,10 +166,10 @@ await check(async (t: any) => {
       t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
     });
     // «обновить лимиты»: посредник машины пробует аккаунты, которых флот не слышал, — негодный выбывает с причиной
-    await t.must("account.list", { fresh: true });
+    await t.must("keys.fresh", {});
     let seen = "аккаунта в списке нет";
     const out = await t.wait("машина пробовала новый аккаунт и вывела его", async () => {
-      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === BOGUS);
+      const a = (await t.must("keys.list", {})).keys.find((x: any) => x.name === BOGUS);
       seen = a ? `ok ${a.ok}, причина ${a.why ?? "—"}` : "аккаунта в списке нет";
       return a?.ok === false && a;
     }, () => seen);
@@ -264,7 +264,7 @@ await check(async (t: any) => {
   /** Аккаунту двойника — свежий токен без заказа, и лимиты спрошены заново: уборка шага, который заказал аккаунту отказ. */
   const restore = (name: string, base: string, n = 0) => t.defer(`токен ${name}`, async (go: any) => {
     const r = await go("keys.set", { name, protocol: KIND, base, value: value(`${t.tag}-${n}000000000000000`) });
-    await go("account.list", { fresh: true });
+    await go("keys.fresh", {});
     return r;
   });
   // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity — пять часов (его называет запрос квоты)
@@ -293,10 +293,10 @@ await check(async (t: any) => {
     // аккаунт возвращён в этом же шаге: свежий токен, «обновить лимиты» — посредник пробует его, служба открывает окно. Следующей проверке
     // нужны оба аккаунта, а уборка в конце проверки ответа службы не ждёт
     await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-0000000000000000`) }));
-    await t.must("account.list", { fresh: true });
+    await t.must("keys.fresh", {});
     let seen = "аккаунта в списке нет";
     await t.wait(`окна ${full} открыты у службы ключей`, async () => {
-      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === full);
+      const a = (await t.must("keys.list", {})).keys.find((x: any) => x.name === full);
       seen = JSON.stringify(a?.limits ?? null).slice(0, 240);
       return a?.ok && a.limits.length && a.limits.every((l: any) => l.used < 1);
     }, () => seen);
@@ -337,7 +337,7 @@ await check(async (t: any) => {
     // аккаунты вернулись: свежие токены, окна спрошены заново
     // новое значение ключа — новая версия входа: «вход умер» прежней версии её не закрывает
     await reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
-    await t.must("account.list", { fresh: true });
+    await t.must("keys.fresh", {});
     // сессию со сбоем поднимает просьба: теперь аккаунты годны — запуск принят
     await t.must("session.start", { to: s.callsign });
     const word = `back-${t.tag}`;

@@ -11,6 +11,7 @@ import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
+import { phaseWord } from "./lib/work.ts";
 import { lampOf, machineOfCall, useFleet } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
@@ -42,6 +43,9 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
     message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
   });
 }
+
+/** Что с сессией прямо сейчас, словом: сжатие, фраза phaseWord, иначе состояние. Одно на шапку, строку режима, карточку в ленте и поиск. */
+export const wordOf = (s: SessionRow): string => (s.compacting ? "сжимает контекст" : phaseWord(s) ?? STATE_WORD[s.state]);
 
 export function Lamp({ state, offline }: { /** у строки сессии — lampOf */ state: SessionState | "rest"; offline?: boolean }) {
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;

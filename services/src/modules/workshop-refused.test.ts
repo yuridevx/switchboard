@@ -17,7 +17,7 @@ it("определение не принято: отказ bad_workshop назы
     ["файл не JSON", "{", ["workshop.json"]],
     ["определение другого проекта", { ...DEF, project: "other" }, ["project", "other", "site"]],
     ["роль с именем человека", roles({ human: ROLE }), ["roles.human"]],
-    ["кусочек не из репозиториев флота", roles({ coder: { ...coder, pieces: ["alien/roles/coder"] } }), ["roles.coder.pieces", "alien/roles/coder"]],
+    ["ключ, которого в договоре нет", roles({ coder: { ...coder, memory: true } }), ["roles.coder", "memory"]],
     ["один адрес у двух ролей", roles({ "move-owner": { ...owner, wake: { hook: "ci" } } }), ["roles.move-owner.wake.hook", "ci", "coder"]],
     ["тег не из словаря", roles({ coder: { ...coder, tags: ["fight"] } }), ["roles.coder.tags", "fight"]],
     ["роль ждёт числа, которого нет", roles({ coder: { ...coder, wake: { numbers: ["ghost"] } } }), ["roles.coder.wake.numbers", "ghost"]],

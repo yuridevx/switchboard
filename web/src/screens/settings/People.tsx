@@ -1,5 +1,5 @@
 // «Настройки → Люди и проекты»: кто в каких проектах, до каких машин достаёт, устройства человека; пригласить, назвать, удалить.
-import { invite, peopleList, peopleRemove, peopleSet, projectSet, type PersonRow } from "@sb/protocol";
+import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
@@ -14,10 +14,6 @@ import { InviteLink } from "./Invite.tsx";
 /** Приглашение из строки человека: его устройство (имя~почта) или его машина (@имя с владельцем). */
 export function inviteFor(person: string, kind: "device" | "machine", name: string): { addr: string; owner?: string } {
   return kind === "machine" ? { addr: "@" + name, owner: person } : { addr: name + person };
-}
-/** До каких машин человек достаёт: свои и машины тех, с кем у него общий проект; админ — до всех. */
-export function reachOf(p: PersonRow, everyone: PersonRow[], machines: Array<{ name: string; owner: string }>): string[] {
-  return machines.filter((m) => p.admin || m.owner === p.person || everyone.some((o) => o.person === m.owner && o.projects.some((x) => p.projects.includes(x)))).map((m) => m.name);
 }
 
 export function People() {
@@ -56,7 +52,7 @@ export function People() {
               </Table.Td>
             ))}
             <Table.Td ta="center" data-l="Админ"><Switch style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} — админ`} disabled={!admin || p.person === me} checked={p.admin} onChange={async (e) => (await act(peopleSet, { person: p.person, admin: e.currentTarget.checked }))} /></Table.Td>
-            <Table.Td data-l="Достаёт до машин"><Group gap={4}>{reachOf(p, everyone, Object.values(machines)).map((m) => <Badge key={m} variant={machines[m]?.owner === p.person ? "light" : "default"} color={machines[m]?.owner === p.person ? "teal" : undefined} className="mono" title={machines[m]?.owner === p.person ? "его машина" : "через общий проект"}>{m}</Badge>)}</Group></Table.Td>
+            <Table.Td data-l="Достаёт до машин"><Group gap={4}>{p.machines.map((m) => <Badge key={m} variant={machines[m]?.owner === p.person ? "light" : "default"} color={machines[m]?.owner === p.person ? "teal" : undefined} className="mono" title={machines[m]?.owner === p.person ? "его машина" : "через общий проект"}>{m}</Badge>)}</Group></Table.Td>
             <Table.Td data-l="Устройства">
               <Group gap={4}>
                 {(p.devices ?? []).map((d) => (

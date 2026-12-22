@@ -7,7 +7,7 @@ import { Serial } from "../wire.ts";
 import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
-import { SessionNow, SessionState, Spec } from "./session.ts";
+import { atWork, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./services.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
@@ -64,17 +64,17 @@ export const workFits = (f: WakeWork, e: { when: WakeWork["when"]; kind?: string
   f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && (!f.asks || !!e.asks);
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
- *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти; memory — работники роли на памяти проекта вместо кусочков.
+ *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. */
 export const RoleDef = z.strictObject({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
-  at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(),
+  at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), tags: z.array(z.string()).optional(),
 });
 export type RoleDef = z.infer<typeof RoleDef>;
-/** Документ работника name роли r в проекте project. memory — сессия на памяти проекта: кусочков она не несёт. */
+/** Документ работника name роли r в проекте project. */
 export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
-  name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.pieces && !r.memory ? { pieces: r.pieces } : {}), ...(r.tags ? { tags: r.tags } : {}), ...(r.memory ? { memory: true } : {}), title: r.title,
+  name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.tags ? { tags: r.tags } : {}), title: r.title,
 });
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
 export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
@@ -176,13 +176,9 @@ export type WsRow = z.infer<typeof WsRow>;
  *  «в работе» (work); иначе — «можно брать» (ready). */
 export type WsPile = "ready" | "work" | "wait";
 export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t.waits?.length || t.term ? "wait" : t.state === "taken" ? "work" : "ready");
-/** Как идёт открытый тикет: стопка «в работе» делится на «движется» (moves) — держатель сейчас работает — и «стоит» (stuck).
- *  Работает ли держатель, говорит тот, у кого строка его сессии: идёт ход или фоновая работа. */
-export type WsPace = Exclude<WsPile, "work"> | "moves" | "stuck";
-export function paceOf(t: Pick<WsRow, "state" | "waits" | "term" | "holder">, works: (holder: string) => boolean): WsPace {
-  const pile = pileOf(t);
-  return pile !== "work" ? pile : works(t.holder!) ? "moves" : "stuck";
-}
+/** С какого часа тикет стоит, если стоит и сейчас. Доска прочитана раньше, а row, строка сессии держателя, живая: он взялся за дело — тикет уже не
+ *  стоит. Держатель ждёт ответа или лимита либо его в картине нет — верно то, что сказала служба. */
+export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">): number | undefined => (row && atWork(row) ? undefined : t.stands);
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({
@@ -209,7 +205,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}] — запись документа и выкладка сайта будят роль, тикета нет}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — текст непрерывного режима). Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя.",
+  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}] — запись документа и выкладка сайта будят роль, тикета нет}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — текст непрерывного режима). Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),

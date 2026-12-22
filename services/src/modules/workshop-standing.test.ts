@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import { apply, post, shop } from "../../test/coders.ts";
-import { type Open, standing, type World } from "./workshop/standing.ts";
+import { type Open, standing, type World, type World } from "./workshop/standing.ts";
 
 const HOUR = 3_600_000, NOW = 100 * HOUR, P = "site";
 const role = (at = "@box", size?: number) => ({ title: "Роль", duties: "дела", boards: [], at, cwd: "~", key: "claude", model: "opus", ...(size ? { size } : {}) });
@@ -15,7 +15,7 @@ const session = (name: string, more: Record<string, unknown> = {}, spec: Record<
 const LIVELY = session("other", { last: NOW - 1 });
 const t = (n: number, ago: number, waits: number[] = [], more: Partial<Open> = {}): Open => ({ n, board: "work", state: "free", holder: null, moved: NOW - ago * HOUR, waits: waits.map((x) => `${P}-w${x}`), ...more });
 const held = (n: number, ago: number, by: string, more: Partial<Open> = {}): Open => t(n, ago, [], { state: "taken", holder: `s-${by}`, ...more });
-const count = (open: Open[], sessions: SessionRow[] = [LIVELY], machines = [{ name: "box", online: true }, { name: "gone", online: false }]) =>
+const count = (open: Open[], sessions: SessionRow[] = [LIVELY], machines: World["machines"] = [{ name: "box", online: true }, { name: "gone", online: false }, { name: "asleep", online: false, kind: "hired" }]) =>
   standing(open, { project: P, def, sessions, machines, now: NOW });
 /** Стоит ли тикет 1: сколько часов; нет — undefined. */
 const hours = (open: Open[], sessions?: SessionRow[]) => { const at = count(open, sessions).get(1)!.stands; return at === undefined ? undefined : (NOW - at) / HOUR; };
@@ -100,6 +100,11 @@ describe("кому говорить о стоящем", () => {
     for (const [more, spec, why] of [[{ state: "stopped" }, {}, "сессия остановлена"], [{ callsign: "coder@gone" }, {}, "машина gone не на связи"], [{}, { project: "else" }, "сессия другого проекта"], [{ ask: { at: 0 } }, {}, "ждёт ответа на свой вопрос"]] as const)
       expect(steps(held(1, 40, "coder"), [session("coder", more, spec), lead])![0]).toEqual({ to: "holder", why });
     expect(steps(held(1, 40, "x", { holder: "~yuri@example.com" }), [lead])![0]).toEqual({ to: "holder", why: "держит человек" });
+  });
+
+  // чьё: стык дизайнов, проход 3 — спящий компьютер не мёртв: слово о тикете его и разбудит
+  it("держатель на спящем заказанном компьютере — «машина не на связи» о нём не говорят: говорить ему", () => {
+    expect(steps(held(1, 40, "coder"), [session("coder", { callsign: "coder@asleep" }), session("lead")])).toEqual([{ to: "holder" }, { to: "owner" }]);
   });
 
   it("роль-хозяин: работников ещё нет — откроет побудка, её машина не на связи — нет; хватает одного живого, с которым не работает человек", () => {

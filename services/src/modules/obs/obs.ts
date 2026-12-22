@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, lost, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
+import { type AlertPrefs, alertsGet, alertsSet, canReach, errFields, failWord, type HostMetrics, lost, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -133,14 +133,13 @@ const row = (s: Stored): ObsRow => ({
 });
 
 /** Ошибку, пойманную на месте, видит её автор, админ и тот, кто достаёт до машины автора: одно правило для сводки и списка отказов. */
-const seesReport = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || who.machines.includes(machineOf(author) ?? "");
+const seesReport = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || canReach(who, machineOf(author) ?? "");
 
 /** Строку о чужой машине видит только тот, кто до неё достаёт, и админ; строку ошибки с места — по правилу отчёта. */
 const visible = (who: Who) => (s: Pick<Stored, "dst"> & Partial<Pick<Stored, "type" | "src">>) => {
   if (s.type === REPORT) return seesReport(who, s.src!);
-  if (who.admin || !s.dst) return true;
-  const m = machineOf(s.dst);
-  return !m || who.machines.includes(m);
+  const m = s.dst && machineOf(s.dst);
+  return !m || canReach(who, m);
 };
 
 export const obs: Module = {
@@ -189,7 +188,6 @@ export const obs: Module = {
     /** Здоровье флота одним ответом: то, с чего начинают разбор, — без пяти отдельных запросов. */
     handle(obsHealth, async (_i, ctx) => {
       const now = Date.now();
-      const sees = (m: string) => ctx.who.admin || ctx.who.machines.includes(m);
       const [machines, sessions, failures, got] = await Promise.all([
         ctx.platform.machines(ctx.fleet),
         ctx.platform.sessions(ctx.fleet),
@@ -202,19 +200,19 @@ export const obs: Module = {
           ["SELECT at FROM alerts WHERE kind = 'watch'"],
         ]),
       ]);
-      const mine = machines.filter((m) => sees(m.name));
-      const seen = sessions.filter((s) => sees(machineOf(s.callsign) ?? ""));
+      const mine = machines.filter((m) => canReach(ctx.who, m.name));
+      const seen = sessions.filter((s) => canReach(ctx.who, machineOf(s.callsign) ?? ""));
       const watched = (got[3]![0] as { at: number } | undefined)?.at;
       return {
         machines: { total: mine.length, online: mine.filter((m) => m.online).length, offline: mine.filter(lost).map((m) => ({ name: m.name, since: m.since })) },
         sessions: { total: seen.length, failed: seen.filter((s) => s.state === "failed").map((s) => s.callsign), waiting: seen.filter((s) => s.state === "waiting").length },
         refused: (got[0] as unknown as Pick<Stored, "dst">[]).filter(visible(ctx.who)).length,
-        failures: failures.filter((f) => sees(f.machine!)),
+        failures: failures.filter((f) => canReach(ctx.who, f.machine!)),
         reports: (got[1] as unknown as { at: number; who: string; level: string; why: string }[]).filter((r) => seesReport(ctx.who, r.who)).map(({ why, ...r }) => {
           const cut = why.indexOf(": ");
           return { ...r, part: why.slice(0, cut), msg: why.slice(cut + 2) };
         }),
-        hosts: (got[2] as unknown as { machine: string; data: string }[]).filter((h) => sees(h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
+        hosts: (got[2] as unknown as { machine: string; data: string }[]).filter((h) => canReach(ctx.who, h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
         ...(watched ? { watched } : {}),
       };
     }),
@@ -228,7 +226,7 @@ export const obs: Module = {
     }),
 
     handle(obsSeries, async (i, ctx) => {
-      if (!ctx.who.admin && !ctx.who.machines.includes(i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
+      if (!canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const rows = await db(ctx.env, ctx.fleet).all<{ data: string }>(
         "SELECT data FROM (SELECT at, data FROM hosts WHERE machine = ? AND at >= ? AND at < ? ORDER BY at DESC LIMIT ?) ORDER BY at",
         i.machine, i.since ?? 0, i.until ?? Number.MAX_SAFE_INTEGER, Math.min(i.limit ?? 1440, 10_080),

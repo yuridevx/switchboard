@@ -7,7 +7,7 @@
 // не строкой запуска (проба 16 дек. 2026, Codex 0.177.4: адрес бэкенда ChatGPT из config треда запросы процесса не уводит — он нужен
 // процессу; с обоими адресами ключами запуска прямых соединений с chatgpt.com нет).
 // Точки хода модулей Codex даёт своими хуками-командами (hooks.json папки данных): команда шлёт событие в дверь событий Host. События и
-// ответы — формы хуков Claude Code: PreToolUse — before, PostToolUse — after, Stop — end.
+// ответы — формы хуков Claude Code: PreToolUse — before, Stop — end.
 // Ввод посреди хода — запросом turn/steer: Codex берёт его на границе шага.
 // Действия над разговором — запросами app-server (пробы 15–16 дек. 2026, Codex 0.177.4): очистка — новый тред в том же процессе;
 // сжатие — thread/compact/start, отметка по элементу contextCompaction; откат — thread/revert до хода, копия — thread/fork по ход.
@@ -38,7 +38,7 @@ export type CodexOpts = { bin: () => string | undefined; dir: string; /** две
 const RPC_MS = 60_000;
 
 /** События Codex, на которые встают точки хода, и предел хука, секунды. */
-const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "Stop"], HOOK_S = 60;
+const HOOK_EVENTS = ["PreToolUse", "Stop"], HOOK_S = 60;
 const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/codex/hook";
 /** Общие настройки папки данных: обновления, аналитика и то, что ходит к бэкенду ChatGPT мимо вызовов модели, выключены. Сессионного
  *  здесь нет: папка одна на все сессии Codex машины. */
@@ -149,8 +149,6 @@ const OUTPUT_TAIL = 30_000;
 const ABLE: Able = {
   acts: {
     interrupt: true, clear: true, compact: true, contextUsage: true, mcpStatus: true, hooks: true, sideQuestion: true, taskStop: true, taskOutput: true,
-    // скилы сессия Codex получает сообщением памяти, а не папкой скилов харнеса: перечитывать у процесса нечего
-    reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего",
     restoreFiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет",
     mcpToggle: SERVERS, mcpReconnect: SERVERS, mcpAuthenticate: SERVERS,
     tasks: TO_BACKGROUND,
@@ -299,11 +297,12 @@ export function codexEngine(a: CodexOpts): Engine {
         stopping.add(id);
         await conn.call("thread/backgroundTerminals/terminate", { threadId: sid, processId: found.processId }, limit).catch((e) => { stopping.delete(id); throw e; });
       };
-      /** Команда начата: работа флота. */
+      /** Команда начата: работа флота. Ввод посреди хода отпускает команду, которая ещё не началась, и ход может кончиться раньше её начала
+       *  (проба 22 дек. 2026, 0.179.0-2): её никто не ждёт — она в фоне сразу. */
       const began = (it: Item): Live[] => {
         if (it.type !== "commandExecution" || typeof it.id !== "string" || running.has(it.id)) return [];
-        running.set(it.id, { text: "", total: 0, cut: false, bg: false, answer: answers });
-        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: false, at: o.now() }];
+        running.set(it.id, { text: "", total: 0, cut: false, bg: !busy, answer: answers });
+        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: !busy, at: o.now() }];
       };
       /** Ход пошёл дальше — словом модели, другим инструментом, командой нового ответа или своим концом: команды прежних, которые ещё идут, —
        *  в фоне. Команду, конца которой модель ждёт опросом, Codex клиенту не называет (проба 22 дек. 2026): она остаётся командой хода. */
@@ -385,8 +384,8 @@ export function codexEngine(a: CodexOpts): Engine {
           else if (method === "item/started") {
             const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
             if (step) return conn.emit({ ...step, moved: true, keep: keep() });
-            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят
-            const live = [...behind(it.type === "commandExecution" ? answers : Infinity), ...began(it)], records = tool(it, false);
+            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят; ввод посреди хода — слово не модели
+            const live = [...(it.type === "userMessage" ? [] : behind(it.type === "commandExecution" ? answers : Infinity)), ...began(it)], records = tool(it, false);
             if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
           } else if (method === "item/commandExecution/outputDelta") {
             const run = running.get(String(p.itemId)), delta = String(p.delta ?? "");
@@ -616,7 +615,7 @@ export function codexEngine(a: CodexOpts): Engine {
           await interrupt();
           return formed("interrupt", {});
         },
-        // событие хука Codex → точка хода: ответ — в форме хуков Claude Code. Тексты в контекст — additionalContext; запрет — с причиной;
+        // событие хука Codex → точка хода: ответ — в форме хуков Claude Code. Запрет — с причиной;
         // возврат хода — block со словами. Точки нет — пустой ответ
         async hook(event) {
           const p = o.points, name = String(event.hook_event_name ?? "");
@@ -627,7 +626,6 @@ export function codexEngine(a: CodexOpts): Engine {
             const paths = patch ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1]!.trim()) : [];
             return paths.length ? paths.map((path) => ({ tool, kind, input: { path, content: patch } })) : [{ tool, kind, input }];
           };
-          const added = (texts: string[]) => (texts.length ? { hookSpecificOutput: { hookEventName: name, additionalContext: texts.join("\n\n") } } : {});
           if (name === "PreToolUse") {
             let why: string | undefined | void;
             const all = calls();
@@ -641,11 +639,6 @@ export function codexEngine(a: CodexOpts): Engine {
               conn.emit({ records: [...reply.call(id, call), reply.result(id, why, true)], moved: true, keep: keep() });
             }
             return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
-          }
-          if (name === "PostToolUse") {
-            const texts: string[] = [];
-            for (const c of calls()) for (const t of (await p.after?.(c)) ?? []) if (!texts.includes(t)) texts.push(t);
-            return added(texts);
           }
           if (name === "Stop") {
             const words = await p.end?.();

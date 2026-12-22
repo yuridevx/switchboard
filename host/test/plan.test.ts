@@ -49,17 +49,6 @@ describe("план v2: запросы сессии", () => {
     expect(r.result).toEqual([{ name: "fleet", status: "connected", tools: 2 }]);
   });
 
-  // чьё: код — перечитывание запущенные серверы не трогает, кроме серверов плагинов
-  it("перечитывание: скилы и агенты с диска, затем переподключение только подключённых серверов плагинов", async () => {
-    st = await stand({ modules: [chat()] });
-    const { q } = await st.open("site");
-    const seen: string[] = [];
-    (q as any).reloadPlugins = async () => (seen.push("reload"), { mcpServers: [{ name: "plugin:x", status: "connected" }, { name: "plugin:y", status: "failed" }, { name: "fleet", status: "connected" }] });
-    (q as any).reconnectMcpServer = async (name: string) => void seen.push("reconnect " + name);
-    expect(await st.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: true });
-    expect(seen).toEqual(["reload", "reconnect plugin:x"]);
-  });
-
   it("session.read от сессии — отказ not_client: читает человек", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
@@ -84,8 +73,8 @@ describe("план v2: запросы сессии", () => {
     const s = await st.kernel.open({ name: "old", cwd: st.dir, slot: "main" } as never, { by: PULT });
     expect(s.rec.spec).toEqual({ name: "old", cwd: st.dir });
     expect(st.journal().find((l) => l.msg === "doc_keys")).toMatchObject({ callsign: "old@laptop", keys: ["slot"] });
-    await expect(st.kernel.open({ name: "pieced", cwd: st.dir, pieces: ["x"] }, { by: PULT })).rejects.toMatchObject({ word: "bad_spec" });
-    expect(st.kernel.sessions.has("pieced@laptop")).toBe(false);
+    await expect(st.kernel.open({ name: "tagged", cwd: st.dir, tags: ["x"] }, { by: PULT })).rejects.toMatchObject({ word: "bad_spec" });
+    expect(st.kernel.sessions.has("tagged@laptop")).toBe(false);
   });
 });
 

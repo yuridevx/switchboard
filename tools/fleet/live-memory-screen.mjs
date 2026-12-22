@@ -32,7 +32,7 @@ await check(async (t) => {
   const inBook = async () => (await t.must("memory.project.book", { project: PROJECT })).parts.find((p) => p.id === part);
 
   await t.step("сессия на памяти проекта кладёт в запись секцию, которая ждёт слова, — реестр памяти у службы называет её", async () => {
-    writer = await t.session({ name: "memory-screen", project: PROJECT, memory: true, tags: [TAG], ...WRITER });
+    writer = await t.session({ name: "memory-screen", project: PROJECT, tags: [TAG], ...WRITER });
     const dir = String((await told("start")).dir).replaceAll("\\", "/");
     // одна команда — один коммит: ждущие секции прошлых прогонов убраны, новая предложена заменой закреплённой. Скрипт — base64: кавычек оболочке не достаётся
     const put = `

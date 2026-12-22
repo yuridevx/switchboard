@@ -1,5 +1,5 @@
 // Настройки: доступ до машин, приглашения, правила прокси, сбои и цены.
-import { alertsGet, alertsSet, createApi, peopleList, pricesSet, ProxyRule, rewriteGet } from "@sb/protocol";
+import { alertsGet, alertsSet, createApi, pricesSet, ProxyRule, rewriteGet } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
@@ -10,7 +10,7 @@ import { Settings } from "../Settings.tsx";
 import { alertsToSave, Fleetwide, pricesOfRows, rowsOfPrices } from "./Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./Invite.tsx";
 import { byWord } from "./Passes.tsx";
-import { inviteFor, reachOf } from "./People.tsx";
+import { inviteFor } from "./People.tsx";
 import { callRef, newRule, ProxyRules, ruleFlaw, ruleLine } from "./Proxy.tsx";
 import { githubReturn } from "./Rest.tsx";
 
@@ -23,15 +23,6 @@ describe("настройки", () => {
   const T = 1_800_000_000_000;
   const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
   const ask = (m: Mock) => createApi(m.transport);
-  it("кто до каких машин достаёт: свои, общий проект, админ — до всех", async () => {
-    const m = quiet();
-    const { people } = await ask(m).call(peopleList, {});
-    const machines = Object.values(m.state.machines);
-    const of = (name: string) => reachOf(people.find((p) => p.name === name)!, people, machines).sort();
-    expect(of("Аня")).toEqual(["anya-pc", "base2", "hub", "laptop", "mac", "server"]);
-    expect(of("Олег")).toEqual(["base2", "hub", "laptop", "mac", "server"]);
-    expect(of("Юра").length).toBe(6);
-  });
   it("кто пригласил — словами: человек — почтой, сессия — позывным", () => {
     expect([byWord("pult~yuri@example.com"), byWord("site@laptop"), byWord(undefined)]).toEqual(["yuri@example.com", "site@laptop", ""]);
   });

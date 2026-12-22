@@ -163,7 +163,7 @@ export class FleetObject extends DurableObject<Env> {
       case "whoami":
         return { result: { addr: who!.addr, person: who!.person, admin: who!.admin, machines: who!.machines, fleet } };
       case "people.list":
-        return { result: this.peopleList() };
+        return { result: this.peopleList(who!) };
       case "people.set":
         return this.peopleSet(i);
       case "people.remove":
@@ -347,11 +347,13 @@ export class FleetObject extends DurableObject<Env> {
     for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }
 
-  private peopleList(): { people: PersonRow[]; projects: Project[] } {
+  private peopleList(who: Who): { people: PersonRow[]; projects: Project[] } {
+    const mine = this.q<MachineRec>(MACHINES).map((m) => m.name).filter((m) => this.reaches(who.person, m));
     const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
     const passes = this.passRows(this.q<PassRec>("SELECT * FROM passes ORDER BY at"));
     const people = this.q<{ person: string; name: string | null; admin: number; at: number }>("SELECT * FROM people ORDER BY at").map((p) => ({
       person: p.person, ...(p.name ? { name: p.name } : {}), admin: !!p.admin, projects: members.filter((m) => m.person === p.person).map((m) => m.project), at: p.at,
+      machines: mine.filter((m) => this.reaches(p.person, m)),
       online: this.online(p.person),
       devices: passes.filter((d) => d.person === p.person).map((d) => ({ kid: d.kid, addr: d.addr, wait: d.wait, online: !!d.online, at: d.at, ...(d.seen ? { seen: d.seen } : {}) })),
     }));

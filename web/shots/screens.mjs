@@ -93,7 +93,6 @@ export const SCREENS = [
   ["fleet-plan", "/fleet/plan"],
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
-  ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   ["workshop", "/workshop/arena"],
   ["workshop-book", "/workshop/arena", async (p) => { await p.getByRole("tab", { name: "Книга", exact: true }).click(); await p.locator(".wlist [data-number]").first().waitFor(); }],
@@ -101,6 +100,12 @@ export const SCREENS = [
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  // цепочка ожиданий: чем держится; вопрос человеку — «идём так» и час
+  ["workshop-chain", "/workshop/arena/t/arena-w64"],
+  ["workshop-question", "/workshop/arena/t/arena-w41"],
+  // поручение: кто кому, у кого оно сейчас
+  ["workshop-panel", "/workshop/arena/panel"],
+  ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
   ["observe", "/observe/refused"],
   ["observe-failed", "/observe/refused", async (p) => { await p.locator("tbody tr").first().click({ force: true }); }],
@@ -118,9 +123,6 @@ export const SCREENS = [
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
   ["work-project-menu", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
-  ["fleet-profiles-settings", "/fleet/profiles", async (p) => { await p.getByText("Веб", { exact: true }).click(); await p.getByText("Эксплуатация", { exact: true }).click(); if (p.viewportSize().width === 390) await p.getByRole("button", { name: "Что в наборе" }).click(); await p.getByRole("tab", { name: "Настройки" }).click(); }],
-  ["fleet-profiles-files", "/fleet/profiles", async (p) => void (await p.getByRole("tab", { name: "Файлы" }).click()), "wide"],
-  ["fleet-profiles-repos", "/fleet/profiles", click("Репозитории")],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-again", "/machine/base2", click("Поставить заново")],

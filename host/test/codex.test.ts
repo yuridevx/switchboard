@@ -848,13 +848,13 @@ describe("движок Codex: точки хода хуками Codex", () => {
   // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code
   it("запуск пишет хуки Codex в папку данных; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
     let why: string | undefined = "нельзя", again: string | undefined = "доделай";
-    const p = probe("probe", { before: () => why, after: ["ПОСЛЕ"], end: () => again });
+    const p = probe("probe", { before: () => why, end: () => again });
     const seen = p.seen;
     await fleet(p.module);
     await st!.open("site", CHATGPT);
     const cx = st!.codex(CS);
     const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PreToolUse", "Stop"]);
     expect(String(hooks.Stop[0].hooks[0].command)).toContain(process.execPath);
     // чьё: факт пробы на Windows-машине дев-флота 16 дек. 2026 — в PowerShell строка в кавычках без оператора вызова не исполняется: хук кончался кодом 1
     expect([hookCommand("C:\\Program Files\\nodejs\\node.exe", "D:\\data\\fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "win32"), hookCommand("/usr/bin/node", "/data/fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "linux")])
@@ -867,7 +867,6 @@ describe("движок Codex: точки хода хуками Codex", () => {
     why = undefined;
     expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c2" })).body).toEqual({});
     expect(seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
-    expect((await hook({ ...base, hook_event_name: "PostToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_response: "a", tool_use_id: "c2" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ПОСЛЕ" } });
     expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: false, last_assistant_message: "готово" })).body).toEqual({ decision: "block", reason: "доделай" });
     expect(seen.at(-1)).toEqual(["end"]);
     again = undefined;
@@ -1111,9 +1110,9 @@ describe("движок Codex: действия над разговором", () 
     expect(cx.of("thread/sample")).toEqual([{ threadId: cx.sid, expectedTurnId: cx.mem(cx.sid)[0]!.id, prompt: "что дальше?" }]);
     expect([st!.talk().length, cx.turns.length]).toEqual([records, 1]);
     // чьё: слово ведущей 16 дек. — причины отказа видны до вызова: строка сессии называет их по записи движка; умеемого и перезапуска в ней нет
-    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "reload", "status", "tasks"]);
+    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "status", "tasks"]);
     expect(row().unable.tasks).toContain("уводит сама модель");
-    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
+    for (const [method, word] of [["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
       const r = await call(method, ["x"]);
       expect(r).toMatchObject({ ok: false, error: "not_supported" });
       expect(String((r as { why?: string }).why)).toContain(word);
@@ -1149,6 +1148,31 @@ describe("движок Codex: действия над разговором", () 
     expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
     expect(got.at(-1)).toMatchObject({ kind: "tool", id: "c1", text: "ready\n", error: true });
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  // чьё: договор живого куска — фоновую работу страница показывает строкой; порядок строк — проба 22 дек. 2026, 0.179.0-2: ввод посреди хода
+  // отпускает команду, которая ещё не началась, модель её не ждёт — item/started приходит за turn/completed
+  it("команда Codex началась за концом хода: она в фоне сразу, вызов и итог — по записи, следующий ход кончается своими словами", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), lives: Array<Record<string, unknown>> = [];
+    s.tell = ((tell) => function (this: unknown, l: Record<string, unknown>) { if (l.t === "task") lives.push(l); return tell.call(this, l as never); })(s.tell);
+    await say("прогони тесты", 1);
+    cx.say("запустил");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    cx.run("c1", "npm test");
+    await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");
+    expect(lives).toMatchObject([{ t: "task", id: "c1", title: "npm test", bg: true }]);
+    cx.ran("c1", "npm test", "ok\n");
+    await until(() => !s.rec.tasks, "работа кончена");
+    await say("что вышло?", 2);
+    cx.say("зелёные");
+    cx.end();
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 2, "второй ход кончился");
+    expect(st!.talk().map((r) => [r.kind, r.kind === "out" ? r.parts[0]?.t : r.kind === "tool" ? r.id : (r as { text?: string }).text])).toEqual([
+      ["in", "прогони тесты"], ["out", "text"], ["end", "запустил"], ["out", "call"], ["tool", "c1"], ["in", "что вышло?"], ["out", "text"], ["end", "зелёные"],
+    ]);
   });
 
   // чьё: закреплено «Одно действие — три харнеса» — прерывание; факт — проба 22 дек. 2026, 0.179.0-2: turn/interrupt команду хода не снимает

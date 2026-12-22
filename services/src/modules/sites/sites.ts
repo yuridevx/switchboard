@@ -5,8 +5,7 @@
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
 // Источник файлов у сайта один: список «путь → хэш» выкладки либо папки проекта в git — оттуда файл читается в момент запроса, копии нет:
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
-// sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают. Оба источника разом — только у
-// адреса docs-<проект>, пока часть проекта лежит в службе документов: её страницы — в списке, страницы записей — из git.
+// sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
 import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
@@ -215,8 +214,7 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   };
   const was = await siteOf(env, label);
   if (was) mine(was);
-  // список файлов адреса документов ведёт их служба: он остаётся
-  const placed = (site: Site) => i.name !== docsSite(i.project) && Object.keys(site.files).length > 0;
+  const placed = (site: Site) => Object.keys(site.files).length > 0;
   // источник и автор те же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
   if (!was || JSON.stringify(was.git) !== JSON.stringify(git) || (i.by !== undefined && was.callsign !== i.by) || placed(was))
     await amend(env, label, (site) => {

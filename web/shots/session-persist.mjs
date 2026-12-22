@@ -33,7 +33,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"], [360, 780
     const tag = `${w} ${scheme}`, press = async (l) => { if (touch) { await l.tap(); gestures.touch++; } else { await l.click(); gestures.mouse++; } };
     const shot = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(out, `persist-${name}.${w}.${scheme}.png`) }); shots++; };
     page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
-    page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
+    page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
     const bar = page.getByRole("group", { name: "Непрерывный режим" }), sign = page.getByRole("button", { name: "Непрерывно" });
     try {
       await page.goto(`${base}#/work/shop-deploy@server`);
