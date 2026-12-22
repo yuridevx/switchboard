@@ -1,10 +1,10 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { ACTION_WORD, answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, inTurn, isUp, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { isBusy, lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
+import { lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
@@ -82,7 +82,7 @@ export function laterWords(later: string[] = []): string {
 function Passport({ s }: { s: SessionRow }) {
   const f = useFleet(), models = useModels();
   const [sure, setSure] = useState(false), [title, setTitle] = useState(titleOf(s));
-  const to = s.callsign, off = s.state === "stopped" || s.state === "failed";
+  const to = s.callsign, off = !isUp(s.state);
   const patch = (p: SpecEdit) => act(sessionUpdate, { to, patch: p });
   const call = async (method: "compact" | "restart", done: string) => callSession(api, to, method).then(() => toast(done), (e) => toast(sayError(e), true));
   return (
@@ -102,7 +102,7 @@ function Passport({ s }: { s: SessionRow }) {
         {!off && <button disabled={!!s.unable?.compact} title={s.unable?.compact} onClick={() => call("compact", "Сжимаю разговор")}>Сжать</button>}
         {!off && <button onClick={() => call("restart", "Перезапущу, когда затихнет")}>Перезапустить</button>}
         {onlineAt(f, to) && <button onClick={() => fork(s)}>Форк</button>}
-        <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to }).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
+        <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to, after_turn: true }, inTurn(s.state) ? "Сессия уберётся после хода" : undefined).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
       </div>
     </div>
   );
@@ -268,7 +268,7 @@ function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[]
     return () => kinds.forEach((k) => removeEventListener(k, on));
   }, []);
   const some = !!text.trim() || files.length > 0;
-  const busy = isBusy(s) || s.state === "waiting", off = s.state === "stopped" || s.state === "failed";
+  const busy = inTurn(s.state), off = !isUp(s.state);
   useEffect(() => void setDraft(s.callsign, text), [text, s.callsign]);
   const [rising, setRising] = useState(false);
   const push = async (now = false) => {
@@ -289,7 +289,7 @@ function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[]
       <input ref={pick} type="file" multiple hidden onChange={(e) => (add(e.target.files!), (e.target.value = ""))} />
       <button type="button" className="clip" aria-label="Приложить файл" onClick={() => pick.current!.click()}><svg viewBox="0 0 20 20" aria-hidden><path d="m16.5 9-6.8 6.8a4 4 0 0 1-5.7-5.7l7-7a2.7 2.7 0 0 1 3.8 3.8l-7 7a1.3 1.3 0 0 1-1.9-1.9l6.3-6.3" /></svg></button>
       <Field value={text} onChange={setText} onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), add(e.clipboardData.files))} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
-      {isBusy(s) && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
+      {busy && s.state !== "waiting" && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
       {busy && some && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
       {some && <button className="solid" disabled={rising}>{busy ? "В очередь" : "Отправить"}</button>}
     </form>

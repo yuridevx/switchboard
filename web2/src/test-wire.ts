@@ -47,11 +47,11 @@ export function testWire() {
     },
     /** кадр картины как есть */
     raw: (f: unknown) => to("page", f),
-    /** картина флота: одна машина и одна сессия */
-    picture(session: Partial<SessionRow> = {}, machine: Partial<MachineRow> = {}) {
+    /** картина флота: одна машина и одна сессия; sessions — свои сессии вместо неё */
+    picture(session: Partial<SessionRow> = {}, machine: Partial<MachineRow> = {}, sessions?: object[]) {
       to("page", {
         type: "roster", rev: 1, you: { addr: MY, person: ME, admin: true }, machines: [{ name: "box", owner: ME, online: true, since: 1, ...machine }],
-        sessions: [{ callsign: C, state: "idle", by: MY, since: 1, spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
+        sessions: sessions ?? [{ callsign: C, state: "idle", by: MY, since: 1, spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
       });
     },
   };

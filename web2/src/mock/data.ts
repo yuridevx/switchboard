@@ -20,6 +20,7 @@ export const HOUSES: House[] = [
       { name: "shop-code-2", title: "Кодер: поиск", busy: true, now: "индекс по артикулу, прогон на копии базы", model: ASTRA },
       { name: "shop-judge", title: "Приёмка: оплата и возвраты", result: "Приняла возвраты: 12 случаев, отобранных до правки, все сошлись с банком.", model: NEON },
       { name: "shop-design", title: "Дизайн: быстрый заказ", unread: true, later: ["build", "style"], result: "Прототип готов: заказ в два нажатия вместо шести. Показала три состояния — пустая корзина, одна карта, оплата не прошла." },
+      { name: "shop-price", title: "Прайс: сверка с поставщиком", ask: { kind: "question", to: "shop-lead@hz-1", text: "В прайсе 14 позиций без цены. Пропустить их или остановить загрузку?", options: [{ label: "Пропустить" }, { label: "Остановить" }] } },
       { name: "shop-load", title: "Нагрузка: распродажа", busy: true, now: "третий прогон, 1 800 заказов в минуту" },
     ], crowd: [["shop-probe", 11], ["shop-job-import", 6], ["shop-job-mail", 5]],
     boards: [

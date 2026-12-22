@@ -1,5 +1,5 @@
 // Флот: чем он платит и на чём стоит — ресурсы с их окнами и машины. Только показывает: настройку меняет сессия по слову человека.
-import { type Account, accountList, barsOf, isAccount, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
+import { type Account, accountList, barsOf, inTurn, isAccount, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
 import { useState } from "react";
 import { useRead } from "./api.ts";
 import { machineOf, useFleet } from "./fleet.ts";
@@ -19,7 +19,7 @@ export function FleetPage() {
       <section>
         <h2>Машины</h2>
         {machines.map((m) => {
-          const seats = Object.values(f.sessions).filter((s) => machineOf(s.callsign) === m.name), busy = seats.filter((s) => s.state === "busy").length;
+          const seats = Object.values(f.sessions).filter((s) => machineOf(s.callsign) === m.name), busy = seats.filter((s) => inTurn(s.state)).length;
           return <div key={m.name} className="machine"><LampDot lamp={m.online ? "busy" : "off"} /><b>{m.name}</b><span className="meta">{[m.os, m.build && `сборка ${m.build}`, seats.length && `сессий ${seats.length}`, busy && `работают ${busy}`].filter(Boolean).join(" · ")}</span>{!m.online && <Ago at={m.since} />}</div>;
         })}
       </section>

@@ -1,5 +1,5 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type Ask, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, inTurn, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { answerWords } from "./ask.ts";
@@ -163,7 +163,7 @@ export function useTalk(callsign: string): Talk {
   const [up, setUp] = useState<Up>();
   const [meta, setMeta] = useState<{ loading: boolean; error?: string }>({ loading: true });
   const online = onlineAt(useFleet(), callsign);
-  const busy = useFleet().sessions[callsign]?.state === "busy";
+  const state = useFleet().sessions[callsign]?.state, busy = !!state && inTurn(state);
   const ready = useRef<Promise<unknown>>(Promise.resolve());
 
   /** Страница раньше — из того разговора, на котором стоит верх ленты. */
