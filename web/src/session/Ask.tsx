@@ -1,12 +1,12 @@
 // Вопрос сессии человеку — карточками в ленте разговора: варианты кнопками, разрешение, план, форма, ссылка.
 // Несколько вопросов — карточка на каждый, все видны сразу и прокручиваются вместе с лентой. Ответ уходит через несколько секунд: до этого его можно отменить.
-import { answer, type Ask, formAnswer, formFields, formReady } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, type AskAction, formAnswer, formFields, formReady } from "@sb/protocol";
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { act } from "../api.ts";
 import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { ACTION_WORD, type Action, actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
+import { actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
 import { Md } from "./Feed.tsx";
 
 const KIND: Record<Ask["kind"], string> = { question: "Вопрос", permission: "Разрешение", plan: "План", form: "Форма", url: "Ссылка" };
@@ -70,7 +70,7 @@ function Actions({ ask, send }: { ask: Ask; send: Send }) {
   const words = ACTION_WORD[ask.kind === "plan" ? "plan" : "permission"];
   const [deny, setDeny] = useState(false);
   const [why, setWhy] = useState("");
-  const go = (a: Action) => send(actionAnswer(a, why), a === "deny" && why.trim() ? `${words[a]}: ${why.trim()}` : words[a]);
+  const go = (a: AskAction) => send(actionAnswer(a, why), a === "deny" && why.trim() ? `${words[a]}: ${why.trim()}` : words[a]);
   if (deny) {
     return (
       <Group gap={6}>

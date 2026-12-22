@@ -1,0 +1,60 @@
+// Мастерская с двумя кодерами: определение, сессии и действия над ней запросами и кадрами. Один мир тестов досок, побудок и отказов.
+import type { Frame, Reply, SessionRow, WsTicket } from "@sb/protocol";
+import type { Stand } from "./stand.ts";
+import { FILE, type Repo, repoFleet, signed } from "./workshop.ts";
+
+export const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
+/** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
+export const DEF = {
+  project: "site",
+  roles: {
+    coder: { ...ROLE, size: 2, pieces: ["team/roles/coder"], wake: { every: "30m", pr: true, hook: "ci" } },
+    "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", pieces: ["team/roles/coder"], memory: true },
+  },
+  boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
+};
+export const MIN = 60_000;
+/** Определение с числом книги: ссылка number: держит тикет, только пока число есть в определении. */
+export const NUMBERED = { ...DEF, numbers: { deaths: { title: "Смертей в час", owner: "coder", check: { at: "@laptop", run: "true", for: "30s" }, goal: "≤ 7.7 в час", every: "1h", board: "problems" } } };
+/** Человек стенда, который закрывает тикеты без позывного: строка о закрытии — от него. */
+export const HUMAN = "~yuri@example.com";
+export const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
+export const session = (callsign: string, n: number, state: SessionRow["state"] = "idle"): SessionRow => ({ callsign, serial: serial(n), state, spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
+export const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
+
+/** Флот с проектом-мастерской «site»; sessions — сессии, которые уже есть во флоте. */
+export async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; repo: Repo }> {
+  const repo: Repo = { files: { [FILE]: JSON.stringify(def) }, sha: "c1" };
+  const s = await repoFleet(repo, { CH_URL: "https://ch.test:8443/" });
+  const net = s.state.net;
+  s.state.net = (url, init) => {
+    const path = new URL(url).pathname;
+    // запросы репозитория team/site у GitHub: не слиты, пока тест не скажет иначе
+    if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
+    if (path === "/repos/team/site/pulls/404") return new Response("{}", { status: 404 });
+    if (/^\/repos\/team\/site\/pulls\/\d+$/.test(path)) return Response.json({ merged: false });
+    return net(url, init);
+  };
+  s.state.sessions = sessions;
+  return { s, repo };
+}
+export const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
+export const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
+export const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
+export const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
+export const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
+export const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
+/** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
+export const wakes = (s: Stand) => {
+  const got = sent(s, "role.wake").map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text!.split("\n") }));
+  s.seen.delivered.length = 0;
+  return got;
+};
+export const busy = (s: Stand, callsign: string, state: SessionRow["state"] = "busy") => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, state } : r)));
+/** Событие приложения GitHub флоту: запрос team/site#number закрыт — слит или нет. */
+export async function github(s: Stand, number: number, merged: boolean): Promise<number> {
+  const raw = JSON.stringify({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
+  return (await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-hub-signature-256": await signed(raw) }, body: raw })).status;
+}
+export const hook = (s: Stand, url: string, body: object) => s.http(new URL(url).pathname, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const refused = (r: Reply) => (r.ok ? "ok" : r.error);

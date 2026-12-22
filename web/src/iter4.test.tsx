@@ -48,7 +48,7 @@ describe("числа Host", () => {
     expect(pts[0]).toMatchObject({ p50: 0, p95: 0, calls: 0 });
   });
   it("сессии по состояниям — словами, только где кто-то есть", () => {
-    expect(sessionsWord({ idle: 2, busy: 1, failed: 0, waiting: 1 })).toBe("работает 1 · ждёт вас 1 · свободна 2");
+    expect(sessionsWord({ idle: 2, busy: 1, failed: 0, waiting: 1 })).toBe("работает 1 · ждёт ответа 1 · свободна 2");
     expect(sessionsWord({})).toBe("нет");
   });
   it("строка машины в сводке: только то, что есть — очередь, провайдер, сбои", () => {

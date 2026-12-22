@@ -4,7 +4,8 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule, RuleScope } from "./rewrite.ts";
-import { Plan, ProgramName, Serial } from "../wire.ts";
+import { type KeeperState, Plan, ProgramName, Serial } from "../wire.ts";
+import type { MachineRow } from "./fleet.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -18,6 +19,37 @@ export type BuildFile = z.infer<typeof BuildFile>;
  *  программ запустить не на чем — частью плана он не называется (посредник сборок до того, как каталог стал класть его в план). */
 export const partOf = (f: Pick<BuildFile, "name" | "needs">): string | undefined =>
   f.name.startsWith("keeper-") ? "keeper" : f.name.endsWith(".tgz") && f.needs ? f.name.slice(0, -".tgz".length) : undefined;
+/** Части назначенной сборки: имя части → отпечаток кода и сборка, где собран её файл. rev — ревизия назначения: её знает только тот, кто назначал. */
+export type Assigned = { rev?: number; [part: string]: Pick<BuildFile, "print" | "build"> | number | undefined };
+/** Части сборки каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
+export const buildParts = (files: BuildFile[]): Record<string, Pick<BuildFile, "print" | "build">> =>
+  Object.fromEntries(files.flatMap((f) => { const part = partOf(f); return part ? [[part, { print: f.print, build: f.build }]] : []; }));
+/** Имена частей назначения: всё, что оно называет, кроме ревизии. */
+export const assignedParts = (want: Assigned): string[] => Object.keys(want).filter((name) => name !== "rev");
+/** Чего машине не хватает до назначенной сборки, словами: пусто — встала. Правило одно: его зовут выкладка и страница.
+ *  Встала — служба машины (Keeper) исполнила эту или более позднюю ревизию, отпечатки её частей — те, что в сборке, каждая часть, которую
+ *  она ведёт процессом, готова, а Host вышел на связь со сборкой своей части. Номера сборок не сверяются: часть, чей код не менялся,
+ *  сборка называет прежним файлом с прежним номером. state — ответ keeper.state, null — служба не ответила; row — строка машины в картине. */
+export function behind(state: KeeperState | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
+  if (!state) return "служба машины не отвечает";
+  const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
+  const title = (name: string) => (name === "host" ? "Host" : "часть " + name);
+  const keeper = part("keeper");
+  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
+  if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
+  // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
+  if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
+  if (keeper.print !== print("keeper")) return "файл Keeper не тот, что в сборке";
+  // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
+  if (row?.kind === "scripts") return "";
+  for (const name of assignedParts(want).filter((n) => n !== "keeper")) {
+    const p = part(name);
+    if (p?.print !== print(name)) return `${title(name)} — не та, что в сборке`;
+    if (p!.state !== "ready") return `${title(name)} ${p!.state}`;
+  }
+  const host = part("host");
+  return row?.online && row.build === host?.build ? "" : `Host сборки ${host?.build} не на связи`;
+}
 /** Слово сбоя части в журнале флота: его пишет машина с причиной, по нему зовут админов и кончают ожидание выкладки. */
 export const failWord = (part: string): string => part + ".failed";
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
@@ -901,7 +933,7 @@ export type PlanStep = z.infer<typeof PlanStep>;
  *  от него до шага «10x» — окна с tier 5x, от шага «10x» на месяц — прогноз 10x; разрыва между ними нет. Шаги считаются из тарифа ресурса и paid:
  *  тарифа, срока или часа сброса недели нет — шагов нет.
  *  У ChatGPT и Antigravity paid — день продления: подписка продлевается сама, окна идут без разрыва, шагов нет. */
-export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional() });
+export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional(), /** платежи Claude на отрезке, записанные часом: час и что куплено, суммы у них нет; счёт того же дня и тарифа — тот же платёж, он стоит в bills */ pays: z.array(PlanStep).optional() });
 export type PlanAccount = z.infer<typeof PlanAccount>;
 /** Запись подписки ресурса — из счёта или записанная руками (границы подписки); файл и текст счёта нигде не хранятся. invoice — номер счёта или
  *  заказа: у ручной записи его нет. tier — тариф строкой, как его называет продавец (у Claude — 5x или 10x). start и end — дни периода, ГГГГ-ММ-ДД;
@@ -913,7 +945,7 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** План на отрезке: по каждому ресурсу флота — его полосы, оплата и запись подписки. Считается на каждый запрос из часов сброса окон ресурса. */
 export const strategyGet = request("strategy.get", {
   owner: "strategy", target: "service", reads: true, example: {"from":1796256000000,"to":1796860800000}, uses: ["keys"],
-  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Antigravity paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже.",
+  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Antigravity paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже; pays — платежи, записанные часом и ещё без счёта: {at — час, tier — что куплено}, суммы у них нет.",
   input: z.object({ from: z.number(), to: z.number() }), output: z.object({ accounts: z.array(PlanAccount) }),
 });
 /** Границы подписки ресурса руками либо час платежа аккаунта Claude с купленным тарифом — одним вызовом что-то одно. */
