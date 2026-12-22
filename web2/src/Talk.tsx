@@ -1,0 +1,255 @@
+// Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
+import { answer, type Ask, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { act, api, sayError, useRead, useReads } from "./api.ts";
+import { isBusy, lampOf, machineOf, nameOf, titleOf, useFleet, useSession } from "./fleet.ts";
+import { go, href, useRoute } from "./route.ts";
+import { type Item, type Step, useMarkRead, useTalk } from "./talk.ts";
+import { Ago, Field, LampDot, modelWord, Prose, span, toast, useNow } from "./ui.tsx";
+
+const draftKey = (c: string) => `sb2.draft.${c}`;
+const setDraft = (c: string, text: string) => (text ? localStorage.setItem(draftKey(c), text) : localStorage.removeItem(draftKey(c)));
+
+export function TalkPage({ callsign }: { callsign: string }) {
+  const s = useSession(callsign);
+  // черновик меняют и сама страница (откат, форк): поле перечитывает его с новым ключом
+  const [rev, redraft] = useState(0);
+  return (
+    <div className="talk">
+      <Head callsign={callsign} s={s} />
+      <Feed key={callsign} callsign={callsign} s={s} rev={rev} onDraft={(text) => (setDraft(callsign, text), redraft((n) => n + 1))} />
+    </div>
+  );
+}
+
+/* ===== Шапка ===== */
+
+function Head({ callsign, s }: { callsign: string; s?: SessionRow }) {
+  const f = useFleet(), r = useRoute(), [open, setOpen] = useState(false);
+  const back = r.in !== undefined ? { at: "room" as const, id: r.in } : { at: "today" as const };
+  const size = s?.cache?.size, window = useRead(keysModels, s?.spec.key ? { name: s.spec.key } : null).data?.models.find((m) => m.id === s?.spec.model)?.window;
+  return (
+    <header className="head">
+      <a className="back" href={href(back)} aria-label="Назад">‹</a>
+      {s && <LampDot lamp={lampOf(f, s)} />}
+      <h1>{s ? titleOf(s) : callsign}</h1>
+      {s && size && window ? <span className="gauge" title={`Занято ${Math.round(size / 1000)} из ${Math.round(window / 1000)} тыс. токенов`} style={{ "--full": Math.min(1, size / window) } as React.CSSProperties} /> : null}
+      {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{modelWord(s.spec.model)}{s.spec.effort ? ` · ${s.spec.effort}` : ""}</button>}
+      {s && open && <Passport s={s} />}
+    </header>
+  );
+}
+
+/** Модели аккаунтов флота — одним списком. */
+export function useModels() {
+  const got = useReads(keysModels, [{ name: CLAUDE }, { name: CHATGPT }, { name: GEMINI }]);
+  return ([CLAUDE, CHATGPT, GEMINI] as const).map((key, i) => ({ key, word: KIND_WORD[key], models: got[i]?.data?.models ?? [] }));
+}
+export function ModelSelect({ value, onChange }: { value: { key?: string; model?: string }; onChange(key: string, model: string): void }) {
+  const shelves = useModels(), own = `${value.key} ${value.model}`;
+  const known = shelves.some((x) => x.key === value.key && x.models.some((m) => m.id === value.model));
+  return (
+    <select aria-label="Модель" value={own} onChange={(e) => { const [key, model] = e.target.value.split(" "); onChange(key!, model!); }}>
+      {!known && <option value={own}>{modelWord(value.model)}</option>}
+      {shelves.map((x) => <optgroup key={x.key} label={x.word}>{x.models.map((m) => <option key={m.id} value={`${x.key} ${m.id}`}>{m.line && !m.name ? modelWord(m.id) : (m.name ?? modelWord(m.id))}</option>)}</optgroup>)}
+    </select>
+  );
+}
+/** Уровни усилия — только те, что есть у модели. */
+export function EffortSelect({ value, onChange }: { value: { key?: string; model?: string; effort?: string }; onChange(patch: { model?: string; effort?: string }): void }) {
+  const models = useModels().find((x) => x.key === value.key)?.models ?? [], levels = effortsOf(models, value.model ?? "");
+  const line = models.find((m) => m.id === value.model)?.line?.level;
+  if (!levels.length) return null;
+  return <select aria-label="Усилие" value={line ?? value.effort ?? ""} onChange={(e) => onChange(effortPick(models, value.model!, e.target.value) ?? {})}>{!line && !value.effort && <option value="">Усилие</option>}{levels.map((l) => <option key={l.level}>{l.level}</option>)}</select>;
+}
+
+/** Паспорт сессии: чем она занята, на чём идёт, что с ней можно сделать. Один уровень, всё на виду. */
+function Passport({ s }: { s: SessionRow }) {
+  const f = useFleet(), models = useModels();
+  const [sure, setSure] = useState(false), [title, setTitle] = useState(titleOf(s));
+  const to = s.callsign, off = s.state === "stopped" || s.state === "failed";
+  const patch = (p: SpecEdit) => act(sessionUpdate, { to, patch: p });
+  const call = async (method: "compact" | "restart", done: string) => callSession(api, to, method).then(() => toast(done), (e) => toast(sayError(e), true));
+  return (
+    <div className="passport">
+      <input aria-label="Название" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== titleOf(s) && patch({ title: title || null })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+      <div className="fields">
+        <ModelSelect value={s.spec} onChange={(key, model) => {
+          const list = models.find((x) => x.key === key)!.models, was = effortsOf(models.find((x) => x.key === s.spec.key)?.models ?? [], s.spec.model ?? "").find((l) => l.model === s.spec.model && l.level === s.spec.effort)?.level ?? s.spec.effort;
+          void patch({ key, ...effortCarry(list, model, was) });
+        }} />
+        <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />
+      </div>
+      <p className="meta">{[to, s.spec.cwd, s.account?.split("/").at(-1), f.sessions[s.spec.parent ?? ""] && `дочь ${s.spec.parent}`].filter(Boolean).join(" · ")}</p>
+      <div className="acts">
+        {off ? <button onClick={() => act(sessionStart, { to })}>Запустить</button> : <button onClick={() => act(sessionStop, { to })}>Остановить</button>}
+        {!off && <button disabled={!!s.unable?.compact} title={s.unable?.compact} onClick={() => call("compact", "Сжимаю разговор")}>Сжать</button>}
+        {!off && <button onClick={() => call("restart", "Перезапущу, когда затихнет")}>Перезапустить</button>}
+        <button onClick={() => fork(s)}>Форк</button>
+        <button data-bad onBlur={() => setSure(false)} onClick={() => (sure ? void act(sessionRemove, { to }).then((r) => r && go({ at: "today" })) : setSure(true))}>{sure ? "Точно убрать" : "Убрать"}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Форк — одно нажатие: имя исходной с номером, остальное как у неё. text — слово, с которого человек хочет пойти иначе. */
+async function fork(s: SessionRow, upto?: number, text?: string): Promise<void> {
+  const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { name: nameOf(s.callsign), parent: null }, number: true, source: { session: s.callsign, ...(upto === undefined ? {} : { upto }) } });
+  if (r?.failed) toast(r.failed, true);
+  if (!r?.callsign) return;
+  if (text) setDraft(r.callsign, text);
+  go({ at: "session", id: r.callsign });
+}
+
+/* ===== Лента ===== */
+
+function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow; rev: number; onDraft(text: string): void }) {
+  const t = useTalk(callsign), box = useRef<HTMLDivElement>(null), stick = useRef(true);
+  useMarkRead(callsign);
+  useLayoutEffect(() => {
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [t.items, s?.ask]);
+  const f = useFleet(), me = f.you?.person ?? "";
+  return (
+    <>
+      <div className="feed" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        <div className="page">
+          {t.more && <button className="quiet" onClick={t.older}>Раньше</button>}
+          {t.error && <p className="mark" data-bad>{t.error}</p>}
+          {t.items.map((x) => <Entry key={x.key} x={x} me={me} s={s} onDraft={onDraft} resend={(text) => (t.drop(x.key), void t.send(text))} />)}
+          {s?.ask && <AskBox key={s.ask.id} to={callsign} ask={s.ask} />}
+        </div>
+      </div>
+      {s && <Composer key={rev} s={s} send={(text, now) => ((stick.current = true), t.send(text, now ? { priority: "now" } : {}))} />}
+    </>
+  );
+}
+
+const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", ticket: "тикет", wake: "побудка" };
+function Entry({ x, me, s, onDraft, resend }: { x: Item; me: string; s?: SessionRow; onDraft(text: string): void; resend(text: string): void }) {
+  const f = useFleet(), [full, setFull] = useState(false);
+  if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;
+  if (x.t === "said") return <div className="said"><p>{x.q}</p><b>{x.a}</b></div>;
+  if (x.t === "turn") return <Turn x={x} s={s} />;
+  const mine = !x.from || x.from.endsWith(me), from = f.sessions[x.from], long = !mine && x.text.length > 280;
+  const lost = x.wait && x.wait !== "sending" && x.wait !== "queued";
+  return (
+    <section className="word" data-mine={mine || undefined} data-wait={x.wait ? (lost ? "lost" : "on") : undefined}>
+      {!mine && <header className="meta">{from ? <a href={href({ at: "session", id: x.from })}>{titleOf(from)}</a> : x.from.replace(/^\./, "")}{x.tag && KINDS[x.tag.kind] ? ` · ${KINDS[x.tag.kind]}` : ""}</header>}
+      {mine ? <p className="plain">{x.text}</p> : <Prose text={long && !full ? x.text.slice(0, 240) + "…" : x.text} />}
+      {long && <button className="quiet" onClick={() => setFull(!full)}>{full ? "Свернуть" : "Целиком"}</button>}
+      {x.files?.map((file) => <span key={file.name} className="meta">{file.name}</span>)}
+      <footer className="meta">
+        {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={() => resend(x.text)}>Ещё раз</button></> : null}
+        {!x.wait && s && mine && <span className="hover">
+          <button className="quiet" onClick={() => void act(sessionRewind, { to: s.callsign, upto: x.key }).then((r) => r && onDraft(r.text ?? x.text))}>Откатить сюда</button>
+          <button className="quiet" onClick={() => void fork(s, (x.seq ?? 1) - 1, x.text)}>Форк отсюда</button>
+        </span>}
+      </footer>
+    </section>
+  );
+}
+
+const VERB: Record<Step["kind"], string> = { command: "команда", edit: "правка", read: "чтение", search: "поиск", fetch: "страница", agent: "субагент", todos: "план", ask: "вопрос", plan: "план", other: "", note: "" };
+function StepRow({ s }: { s: Step }) {
+  const [open, setOpen] = useState(false);
+  if (s.kind === "note") return <li className="note"><Prose text={s.label} /></li>;
+  return (
+    <li data-bad={s.error || undefined}>
+      <button aria-expanded={open} disabled={!s.text} onClick={() => setOpen(!open)}>
+        <span className="verb">{VERB[s.kind] || "·"}</span><span className="what">{s.label}{s.count > 1 ? ` и ещё ${s.count - 1}` : ""}</span>
+        <span className="meta">{[modelWord(s.model), s.steps && `шагов ${s.steps}`, s.open && "идёт", s.error && "ошибка"].filter(Boolean).join(" · ")}</span>
+      </button>
+      {open && <pre>{s.text}</pre>}
+    </li>
+  );
+}
+
+function Turn({ x, s }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow }) {
+  const f = useFleet(), now = useNow(), live = x.ms === undefined && !!s && isBusy(s), [open, setOpen] = useState<boolean>();
+  const done = x.steps.filter((p) => p.kind !== "note").reduce((n, p) => n + p.count, 0);
+  // идёт — видны последние шаги; кончено — работа одной строкой, на виду ответ
+  const shown = (open ?? false) ? x.steps : live ? x.steps.slice(-4) : [];
+  const time = x.ms ?? (live ? now - x.from : 0);
+  return (
+    <section className="turn">
+      {x.steps.length > 0 && <button className="work" aria-expanded={open ?? false} onClick={() => setOpen(!open)}>{live ? "Работает" : "Работа"} · шагов {done}{time > 1000 ? ` · ${span(time)}` : ""}</button>}
+      {shown.length > 0 && <ol className="steps">{shown.map((p) => <StepRow key={p.id} s={p} />)}</ol>}
+      {x.text && <Prose text={x.text} />}
+      {x.opened.map((c) => {
+        const o = f.sessions[c];
+        return o ? <a key={c} className="opened" href={href({ at: "session", id: c })}><LampDot lamp={lampOf(f, o)} /><b>{titleOf(o)}</b><span className="meta">{o.now?.text ?? c}</span></a> : <p key={c} className="mark">{c}: сессии уже нет</p>;
+      })}
+      {(x.stop === "error" || x.stop === "refused") && <p className="mark" data-bad>{x.why ?? "Ход кончился ошибкой"}</p>}
+      {x.stop === "interrupted" && <p className="mark">прервано</p>}
+      {x.ms !== undefined && x.text && s && <footer className="meta hover">
+        <button className="quiet" onClick={() => void navigator.clipboard.writeText(x.text).then(() => toast("Скопировано"))}>Копировать</button>
+        <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>
+        <Ago at={x.from + x.ms} />
+      </footer>}
+    </section>
+  );
+}
+
+/* ===== Вопрос ===== */
+
+type Q = { question: string; multiSelect?: boolean; options?: Array<{ label: string; description?: string }> };
+function AskBox({ to, ask }: { to: string; ask: Ask }) {
+  const raw = (ask.input as { questions?: Q[] } | undefined)?.questions;
+  const qs: Q[] = ask.kind === "question" && raw?.length ? raw : [{ question: ask.text, multiSelect: ask.multi, options: ask.options?.map((o) => ({ label: o.label, description: o.about })) }];
+  const [picked, setPicked] = useState<string[][]>(() => qs.map(() => [])), [own, setOwn] = useState<string[]>(() => qs.map(() => "")), [why, setWhy] = useState("");
+  const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
+  const all = (p = picked) => qs.map((_, i) => [...p[i]!, ...(own[i]!.trim() ? [own[i]!.trim()] : [])]);
+  const submit = (p = picked) => say({ answers: Object.fromEntries(qs.map((q, i) => [q.question, all(p)[i]!.join(", ")])) });
+  if (ask.kind === "url") return <div className="ask"><p>{ask.text}</p><div className="acts"><a className="solid" href={ask.url} target="_blank" rel="noreferrer" onClick={() => say({ action: "accept" })}>Открыть</a><button onClick={() => say({ action: "decline" })}>Не нужно</button></div></div>;
+  if (ask.kind !== "question") return (
+    <div className="ask">
+      <Prose text={ask.text} />
+      {ask.kind === "permission" && ask.input ? <pre>{str(ask.input)}</pre> : null}
+      <Field value={why} onChange={setWhy} label={ask.kind === "plan" ? "Что доработать" : "Почему нет"} />
+      <div className="acts"><button className="solid" onClick={() => say({ action: "allow" })}>{ask.kind === "plan" ? "Одобрить" : "Разрешить"}</button>{ask.kind === "permission" && <button onClick={() => say({ action: "allow_always" })}>Разрешать всегда</button>}<button onClick={() => say({ action: "deny", ...(why.trim() ? { message: why.trim() } : {}) })}>{ask.kind === "plan" ? "Доработать" : "Отклонить"}</button></div>
+    </div>
+  );
+  const single = qs.length === 1 && !qs[0]!.multiSelect;
+  return (
+    <div className="ask">
+      {qs.map((q, i) => (
+        <fieldset key={q.question}>
+          <legend>{q.question}</legend>
+          {q.options?.map((o) => (
+            <button key={o.label} className="option" aria-pressed={picked[i]!.includes(o.label)} onClick={() => {
+              const has = picked[i]!.includes(o.label), next = picked.map((p, k) => (k !== i ? p : q.multiSelect ? (has ? p.filter((l) => l !== o.label) : [...p, o.label]) : [o.label]));
+              setPicked(next);
+              if (single) void submit(next);
+            }}><b>{o.label}</b>{o.description && <span>{o.description}</span>}</button>
+          ))}
+          <Field value={own[i]!} onChange={(v) => setOwn(own.map((x, k) => (k === i ? v : x)))} onSend={() => all().every((p) => p.length) && void submit()} label="Свой ответ" />
+        </fieldset>
+      ))}
+      {(!single || own[0]!.trim()) && <button className="solid" disabled={!all().every((p) => p.length)} onClick={() => submit()}>Ответить</button>}
+    </div>
+  );
+}
+const str = (v: unknown) => (typeof v === "object" && v && "command" in v ? String(v.command) : JSON.stringify(v, null, 2));
+
+/* ===== Ввод ===== */
+
+function Composer({ s, send }: { s: SessionRow; send(text: string, now: boolean): Promise<boolean> }) {
+  const [text, setText] = useState(() => localStorage.getItem(draftKey(s.callsign)) ?? "");
+  const busy = isBusy(s) || s.state === "waiting", off = s.state === "stopped" || s.state === "failed";
+  useEffect(() => void setDraft(s.callsign, text), [text, s.callsign]);
+  const push = (now = false) => {
+    if (!text.trim()) return;
+    void (off ? act(sessionStart, { to: s.callsign }).then((r) => r && send(text.trim(), now)) : send(text.trim(), now));
+    setText("");
+  };
+  return (
+    <form className="composer" onSubmit={(e) => (e.preventDefault(), push())}>
+      <Field value={text} onChange={setText} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
+      {isBusy(s) && !text.trim() && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
+      {busy && text.trim() && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
+      {text.trim() && <button className="solid">{busy ? "В очередь" : "Отправить"}</button>}
+    </form>
+  );
+}
+
