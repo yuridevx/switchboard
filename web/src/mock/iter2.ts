@@ -41,7 +41,7 @@ export function iter2Handlers(c: MockCtx, base: H): H {
     // у каждой третьей сессии архива — ветка: точка, поднятая не с последней
     "points.list": (f) => {
       const r = base["points.list"]!(f) as { points?: Array<{ point: string; base?: string }> };
-      if ((f.sid || f.talk) && r.points && r.points.length > 3) r.points = r.points.map((p, i, all) => (i === all.length - 1 ? { ...p, base: all[1]!.point } : p));
+      if ((f.sid || f.talk) && r.points && r.points.length > 3) r.points = r.points.map((p, i, all) => (i === 0 ? { ...p, base: all.at(-2)!.point } : p));
       return r;
     },
     // лимиты с временем замера: старше часа подписаны «от ЧЧ:ММ»; вход с датой окончания

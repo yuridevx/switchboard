@@ -174,16 +174,35 @@ describe("архив: разговор и точки", () => {
     await waitFor(() => expect(parts().length).toBe(3));
     expect(asked("points.list")).toEqual([{ talk }]);
     const points = (await answer(apiModule.api.call(pointsList, { talk }))).points!;
-    expect(points.map((p) => p.seq)).toEqual([1, 2, 3]);
+    // архив отдаёт точки новыми первыми, лента идёт по времени
+    expect(points.map((p) => p.seq)).toEqual([3, 2, 1]);
     // три записи — три места: за строкой каждой записи стоит точка этого места
     expect(parts().map((p) => [/Перенеси журналы старше 30 дней/.test(p.textContent!), /Перенесено 1 284 файла/.test(p.textContent!)])).toEqual([[true, false], [false, true], [false, false]]);
-    expect(parts().map((p) => p.querySelector(".pointmark button")!.textContent!.split(" · ")[0])).toEqual(points.map((p) => p.label));
+    expect(parts().map((p) => p.querySelector(".pointmark button")!.textContent!.split(" · ")[0])).toEqual(points.map((p) => p.label).reverse());
     // последняя точка выбрана сама: после неё разговора нет, приглушать нечего
     expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, false, false]);
     fireEvent.click(parts()[0]!.querySelector(".pointmark button")!);
     await waitFor(() => expect(at()).toBe(`/archive/${talk}?point=p1`));
     expect(parts().map((p) => p.classList.contains("after-point"))).toEqual([false, true, true]);
     expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+  });
+
+  // чьё: факт — архив флота отдаёт точки новыми первыми (points.list, 22 дек.), страница считала последней самую старую: удаление получало отказ changed
+  it("последняя точка — новейшая: она без срока и стоит первой строкой; удаление называет архиву её", async () => {
+    await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));
+    page(`/archive/${BILLING}`);
+    const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    const { points } = await answer(apiModule.api.call(pointsList, { talk: BILLING }));
+    expect(points![0]!.at).toBeGreaterThan(points!.at(-1)!.at);
+    fireEvent.click(rows()[0]!);
+    expect(rows()[0]!.nextElementSibling!.textContent).toContain("последняя, хранится без срока");
+    fireEvent.click(screen.getByLabelText("Действия с разговором"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Удалить/, hidden: true }));
+    fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "billing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
+    await waitFor(() => expect(asked("points.delete")).toEqual([{ sid: expect.any(String), expect: points![0]!.point }]));
+    await waitFor(() => expect(at()).toBe("/archive"));
   });
 
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без точек; поднимают из точки архива — без неё поднимать не из чего

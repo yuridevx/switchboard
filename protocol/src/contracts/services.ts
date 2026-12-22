@@ -133,8 +133,8 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid или talk — точки одной сессии (talk — разговор флота); since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
-  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
+  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid, talk или serial — точки, новые первыми: одной записи архива (sid), разговора флота (talk) или сессии по её постоянному номеру (serial) — у сессии бывает несколько записей; since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
+  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), serial: Serial.optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), cut: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит и когда линии точек редели в последний раз. */
@@ -151,10 +151,12 @@ export const pointsGet = request("points.get", {
   input: z.object({ sid: z.string().optional(), talk: z.string().optional(), session: z.string().optional(), point: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
   output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })) }),
 });
-/** Удаляет владелец машины и админ, иначе not_owner. expect — последняя точка, которую видел удаляющий: в архиве уже другая — отказ changed. */
+/** Удаляет владелец машины и админ, иначе not_owner. Что удалить — одно из двух: sid — запись архива или одна её точка point; expect — последняя
+ *  точка, которую видел удаляющий: в архиве уже другая — отказ changed. serial — всё, что положила в архив сессия с этим постоянным номером:
+ *  записей у неё бывает несколько; нет ни одной — удалять нечего, это не отказ. */
 export const pointsDelete = request("points.delete", {
-  owner: "archive", target: "service", tool: "Удалить сессию архива или одну её точку.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
-  input: z.object({ sid: z.string(), point: z.string().optional(), expect: z.string().optional() }), output: Done,
+  owner: "archive", target: "service", tool: "Удалить запись архива (sid) или одну её точку (point); serial вместо sid — все записи сессии с этим постоянным номером.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
+  input: z.object({ sid: z.string().optional(), serial: Serial.optional(), point: z.string().optional(), expect: z.string().optional() }), output: Done,
 });
 
 /* ===== Связь с людьми (reach) ===== */
