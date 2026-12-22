@@ -31,7 +31,7 @@ export type HireOrder = z.infer<typeof HireOrder>;
 
 export const hireSet = request("hire.set", {
   owner: "hire", target: "service", admin: true,
-  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def, как к нему ходить: kind address — три просьбы POST на url с ключом флота key (сам ключ кладёт keys_set), sizes — размеры с ценой часа в долларах, step — шаг счёта (hour или second), foreign: true — у компьютера свой адрес выхода; def: null — убрать. limit — сколько долларов можно потратить за месяц: month, project — для одного проекта, без него — на весь флот; month: null — снять. Без предела флота платный компьютер не закажется.",
+  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def, как к нему ходить: kind address — три просьбы POST на url с ключом флота key (сам ключ кладёт keys_set), sizes — размеры с ценой часа в долларах — настоящей: по ней держится предел, 0 — только тому, за что никто не платит, step — шаг счёта (hour или second), foreign: true — у компьютера свой адрес выхода; def: null — убрать. limit — сколько долларов можно потратить за месяц: month, project — для одного проекта, без него — на весь флот; month: null — снять. Без предела флота платный компьютер не закажется.",
   example: { limit: { month: 100 } },
   input: z.object({
     driver: z.object({ name: Name, def: HireDriver.nullable() }).optional(),

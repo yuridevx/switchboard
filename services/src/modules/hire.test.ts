@@ -167,10 +167,10 @@ describe("заказ компьютера", () => {
     expect(r.filter((x) => x.ok)).toHaveLength(1);
     expect(r.filter((x) => x.error === "over_limit")).toHaveLength(9);
     expect([w.did().length, (await w.get()).orders.length]).toEqual([1, 1]);
-    // вид work занимает первый час: предел 0,35 — на три
+    // вид work занимает предел на следующий час: предел 0,35 — на двух, третьему не хватит, когда стоящие начнут второй час
     const x = await world({}, 0.35);
     await Promise.all(names.map((name) => x.order({ name })));
-    expect([x.did().length, (await x.get()).spent]).toEqual([3, 0.3]);
+    expect([x.did().length, (await x.get()).spent]).toEqual([2, 0.2]);
   });
 
   it("трое спящих с письмами, а предела — на одного: такт поднимает одного, отправители двоих узнают", async () => {
@@ -212,13 +212,25 @@ describe("заказ компьютера", () => {
     expect(await w.order({ keep: "always" })).toMatchObject({ error: "bad_input", why: expect.stringContaining("с именем") });
   });
 
-  it("предел опустили ниже занятого — новых нет, стоящий «навсегда» цел", async () => {
+  // чьё: договор, раздел 4 — always и sessions заняли предел при заказе: ниже занятого он не встаёт, иначе «предел 0,05» значил бы 74 $
+  it("предел ниже занятого «навсегда» — отказ с именем и суммой, снять его — тоже; отпустили — встаёт", async () => {
     const w = await world({}, 100);
     await up(w, { keep: "always" });
-    await w.s.ask("hire.set", { limit: { month: 0.05 } });
-    expect(await w.order({ name: "new" })).toMatchObject({ error: "over_limit" });
-    await w.tick(5 * HOUR);
-    expect([w.did(), (await w.get()).orders.map((o) => o.state)]).toEqual([["create box"], ["up"]]);
+    for (const month of [0.05, null]) expect(await w.s.ask("hire.set", { limit: { month } })).toMatchObject({ error: "in_use", why: expect.stringMatching(/box.*74\.4/) });
+    expect((await w.get()).limit).toBe(100);
+    await w.s.ask("hire.release", { name: "box" });
+    expect(await w.s.ask("hire.set", { limit: { month: 0.05 } })).toMatchObject({ ok: true });
+  });
+
+  // чьё: договор, раздел 4 — предел держит и стоящих: проба 22 дек., десять разом вошли во второй час, предел 1,1 — потрачено 2
+  it("много занятых work у самого предела — следующий час начинают только те, кому хватает: потрачено не больше предела", async () => {
+    const w = await world({}, 1.1), names = Array.from({ length: 10 }, (_, n) => `m${n}`), answer = w.s.state.answer;
+    w.s.state.answer = (f) => (f.type === "machine.sleep" && !f.force ? ok(f.id!, { busy: "идёт ход" }) : answer(f));
+    for (const name of names) if ((await w.order({ name })).ok) { w.join(name); w.row("site@" + name, { state: "busy" }); }
+    for (const min of [1, 57, 3, 54, 3, 3, 54, 3, 3]) await w.tick(min * MIN);
+    const got = await w.get();
+    expect(got.spent).toBeGreaterThan(0.9);
+    expect(got.spent).toBeLessThanOrEqual(1.1);
   });
 
   it("цена неизвестна — отказ, а не ноль; платного провайдера без слова владельца не настроить и не заказать", async () => {
@@ -248,7 +260,7 @@ describe("заказ компьютера", () => {
   });
 
   // чьё: договор, раздел 4 — «выбран — work сохраняется и засыпает (machine.sleep с force)»
-  it("предел кончился — занятый компьютер вида work сохраняется и засыпает до следующего оплаченного часа, письма не поднимают его, отправитель это знает", async () => {
+  it("предел кончился — занятый компьютер вида work сохраняется и засыпает до следующего оплаченного часа, письма его не поднимают, отправитель это знает", async () => {
     const w = await world({}, 0.2);
     await up(w);
     w.row("site@box", { state: "busy" });
@@ -261,13 +273,12 @@ describe("заказ компьютера", () => {
     await w.tick(MIN);
     expect(w.s.seen.delivered.findLast((f) => f.type === "machine.sleep")).toMatchObject({ to: "@box", force: true, from: ".hire" });
     expect(w.did()).toEqual(["create box", "destroy box"]);
-    expect(await w.s.ask("message", { to: "site@box", text: "ау" })).toMatchObject({ ok: true, result: { queued: true } });
+    // чьё: просьба code-front — просящий видит причину сразу, а просьба в очередь не ложится
+    expect(await w.s.ask("message", { to: "site@box", text: "ау" })).toMatchObject({ error: "over_limit", why: expect.stringContaining("предел флота") });
     await w.tick();
     expect(w.did()).toEqual(["create box", "destroy box"]);
     expect(await w.get()).toMatchObject({ spent: 0.2, orders: [{ state: "asleep" }] });
     expect((await w.get()).orders[0]).not.toHaveProperty("waits");
-    // чьё: просьба code-front — странице нечем было объяснить, почему спящего не подняли
-    expect((await w.get()).orders).toMatchObject([{ why: expect.stringContaining("предел флота") }]);
     // предел назвали больше — следующее письмо поднимает без нового заказа
     await w.s.ask("hire.set", { limit: { month: 5 } });
     await w.s.ask("message", { to: "site@box", text: "ау" });
@@ -466,6 +477,29 @@ describe("сверка с провайдером", () => {
     w.join("box");
     await w.tick();
     expect(w.did()).toEqual(["create box", "destroy чужой"]);
+  });
+
+  // чьё: договор, раздел 4 — сверка идёт, пока настроен провайдер: компьютер появляется и тогда, когда заказа уже нет
+  it("провайдер промолчал и создал позже, или заказ отпустили, пока он создавал, — компьютера не остаётся", async () => {
+    const w = await world(), net = w.s.state.net;
+    w.mute = true;
+    expect(await w.order({ name: "late" })).toMatchObject({ error: "timeout" });
+    w.mute = false;
+    await w.tick();
+    w.computers.set("late", { alive: true, born: w.now });
+    await w.tick();
+    expect([...w.computers.keys()]).toEqual([]);
+    let open!: () => void, asked!: () => void;
+    const gate = new Promise<void>((r) => (open = r)), came = new Promise<void>((r) => (asked = r));
+    w.s.state.net = async (url, init) => { if (url === URL && JSON.parse(String(init!.body)).do === "create") { asked(); await gate; } return net(url, init); };
+    const order = w.order({ name: "gone" });
+    await came;
+    expect(await w.s.ask("hire.release", { name: "gone" })).toMatchObject({ ok: true });
+    await w.tick();
+    open();
+    await order;
+    await w.tick();
+    expect([...w.computers.keys()]).toEqual([]);
   });
 
   // чьё: договор, раздел 4 — «повтор create второго компьютера не даёт»: новый под именем неубитого прежнего не встал бы

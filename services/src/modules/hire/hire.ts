@@ -94,9 +94,10 @@ function bill(o: Order, def: HireDriver, now: number): Op[] {
  *  прошли бы под один остаток. always и sessions занимают предел до конца месяца, и полный месяц в него должен влезать тоже: первого числа их никто не
  *  остановит. Предел флота не назван — строка без числа: платного компьютера нет. */
 const OVER = `SELECT project, month, gone, need FROM (
-  SELECT project, month, gone, CASE WHEN ?4 THEN hourly * ?5 + ?6 ELSE max((hourly + ?6) * ?5, (hourly + ?6) * ${MONTH_H} - gone) END AS need FROM (
+  SELECT project, month, gone, CASE WHEN ?4 THEN hourly * ?5 + ?6 ELSE max((hourly + ?6) * ?5, (hourly + ?6) * ${MONTH_H} - gone) END + soon AS need FROM (
     SELECT l.project, l.month, (SELECT coalesce(sum(s.sum), 0) FROM spent s WHERE s.month = ?1 AND (l.project = '' OR s.project = l.project)) AS gone,
-      (SELECT coalesce(sum(x.price), 0) FROM orders x WHERE x.name <> ?2 AND x.state = 'up' AND x.keep <> 'work' AND (l.project = '' OR x.project = l.project)) AS hourly
+      (SELECT coalesce(sum(x.price), 0) FROM orders x WHERE x.name <> ?2 AND x.state = 'up' AND x.keep <> 'work' AND (l.project = '' OR x.project = l.project)) AS hourly,
+      (SELECT coalesce(sum(x.price), 0) FROM orders x WHERE x.name <> ?2 AND x.state = 'up' AND x.keep = 'work' AND (l.project = '' OR x.project = l.project)) AS soon
     FROM limits l WHERE l.project IN ('', ?3))
   UNION ALL SELECT '', NULL, 0, ?6 WHERE NOT EXISTS (SELECT 1 FROM limits WHERE project = ''))
 WHERE ?6 > 0 AND (month IS NULL OR gone + need > month + 1e-6)`;
@@ -127,7 +128,7 @@ async function startOf(c: World, o: Order, input: string): Promise<driver.Start>
 
 /** Платного провайдера включает владелец — настройкой выкладки, а не инструментом: до его слова денег не тратит никто, и админ тоже. */
 function allowed(env: Env, price: number): void {
-  if (price > 0 && env.HIRE_PAID !== "1") throw new Refusal("not_paid", "платных провайдеров владелец флота ещё не разрешил: настраивается и заказывается только цена 0");
+  if (price > 0 && env.HIRE_PAID !== "1") throw new Refusal("not_paid", "платных провайдеров владелец флота ещё не разрешил: нужно его слово с числом предела на месяц");
 }
 
 /** Новый компьютер под именем заказа. Поднимает его тот, кто снял отметку «спит»: другому такту делать нечего. Предел денег — до провайдера.
@@ -333,7 +334,7 @@ on(NAME, async (env, fleet, _input, w) => {
   if (orders.some((o) => o.state === "up" && waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
   // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
   for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
-  if (!orders.length && [...lists.values()].every((l) => l && !l.length)) await drop(env, fleet, { id: NAME });
+  if (!defs.size) await drop(env, fleet, { id: NAME });
 });
 
 /* ===== Дорога к спящему ===== */
@@ -356,6 +357,11 @@ onAsleep(async (w, fleet, f) => {
   if (def?.name === sessionRemove.name && o.state === "asleep" && !queued.length && rows.length === 1 && rows[0]!.callsign === f.to) {
     await forget(c, o, `последняя сессия ${f.to} убрана`);
     return ok(id, {});
+  }
+  // спящего из-за денег не поднять — просящий узнаёт сразу, и просьба в очередь не ложится
+  if (def?.wakes && o.state === "asleep") {
+    const price = (await driversOf(c)).get(o.driver)?.sizes[o.size]?.price ?? 0, now = Date.now(), over = overWord(await d.all<Over>(OVER, ...overOf(o, price, now)));
+    if (over) return no("over_limit", over);
   }
   if (!def?.wakes) return no("asleep", `компьютер ${name} ${o.state === "up" ? "ещё встаёт" : "спит"}: его поднимет сообщение сессии или session_open`);
   const open = def.name === sessionOpen.name, callsign = def.target === "machine" ? opensAs(f) : f.to, known = queued.some((q) => opensAs(q) === callsign) || rows.some((s) => s.callsign === callsign);
@@ -395,8 +401,13 @@ export const hire: Module = {
         if (def) await cloudKey(ctx.env, ctx.fleet, def.key);
         ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
       }
+      if (i.limit && (i.limit.month !== null || !i.limit.project)) {
+        const held = await d.all<{ name: string; price: number }>("SELECT name, price FROM orders WHERE state = 'up' AND keep <> 'work' AND price > 0 AND (?1 = '' OR project = ?1)", i.limit.project ?? "");
+        if (held.reduce((n, o) => n + o.price * MONTH_H, 0) > (i.limit.month ?? 0) + 1e-6) throw new Refusal("in_use", `предел меньше занятого: ${held.map((o) => `${o.name} — ${dollars(o.price * MONTH_H)} в месяц`).join(", ")} — сначала отпустите их`);
+      }
       if (i.limit) ops.push(i.limit.month === null ? ["DELETE FROM limits WHERE project = ?", i.limit.project ?? ""] : ["INSERT OR REPLACE INTO limits (project, month) VALUES (?, ?)", i.limit.project ?? "", i.limit.month]);
       await d.batch(ops);
+      if (i.driver?.def) await set(ctx.env, ctx.fleet, { id: NAME, kind: NAME, every: MINUTE });
       await changed(ctx, NAME);
       return {};
     }),
@@ -434,7 +445,6 @@ export const hire: Module = {
       if (there && there.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("name_taken", `имя ${name} носит машина другого человека`);
       const [fresh] = await d.all("INSERT OR IGNORE INTO orders (name, named, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING name", o.name, o.named, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
       if (!fresh) throw new Refusal("name_taken", `компьютер ${name} уже заказан другой просьбой: правит его следующий hire_order с этим именем`);
-      await set(ctx.env, ctx.fleet, { id: NAME, kind: NAME, every: MINUTE });
       try {
         await start(c, o, now, ctx.who);
       } catch (e) {
