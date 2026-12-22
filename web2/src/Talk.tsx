@@ -166,7 +166,7 @@ function StepRow({ s }: { s: Step }) {
 }
 
 function Turn({ x, s }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow }) {
-  const f = useFleet(), now = useNow(), live = x.ms === undefined && !!s && isBusy(s), [open, setOpen] = useState<boolean>();
+  const f = useFleet(), now = useNow(), live = !!x.live, [open, setOpen] = useState<boolean>();
   const done = x.steps.filter((p) => p.kind !== "note").reduce((n, p) => n + p.count, 0);
   // идёт — видны последние шаги; кончено — работа одной строкой, на виду ответ
   const shown = (open ?? false) ? x.steps : live ? x.steps.slice(-4) : [];
