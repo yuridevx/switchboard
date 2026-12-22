@@ -1107,9 +1107,9 @@ describe("движок Codex: действия над разговором", () 
     expect(cx.of("thread/sample")).toEqual([{ threadId: cx.sid, expectedTurnId: cx.mem(cx.sid)[0]!.id, prompt: "что дальше?" }]);
     expect([st!.talk().length, cx.turns.length]).toEqual([records, 1]);
     // чьё: слово ведущей 16 дек. — причины отказа видны до вызова: строка сессии называет их по записи движка; умеемого и перезапуска в ней нет
-    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "reload", "status", "tasks"]);
+    expect(Object.keys(row().unable).sort()).toEqual(["agents", "commands", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "permissionRules", "status", "tasks"]);
     expect(row().unable.tasks).toContain("уводит сама модель");
-    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
+    for (const [method, word] of [["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
       const r = await call(method, ["x"]);
       expect(r).toMatchObject({ ok: false, error: "not_supported" });
       expect(String((r as { why?: string }).why)).toContain(word);

@@ -33,7 +33,7 @@ type Stage = "turn" | "close" | "kill";
  *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
 type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** процесс снят Host без просьбы: не ответил на начало, движок отказал, поток шагов сломался */ dropped?: boolean };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
- *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
+ *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
 
 /** Событие очереди сессии. no и yes — исход тому, кто его положил: отказ таблицы словом или «обработано». */

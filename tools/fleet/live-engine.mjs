@@ -295,12 +295,16 @@ await check(async (t) => {
   const memoryLine = (s, why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
     (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
   let p;
-  await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта в контексте модели", async () => {
+  await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта и строка скила в контексте модели; тот же скил — в меню «/»", async () => {
     p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
     const line = await memoryLine(p, "start");
-    const reply = await p.turn(script(say("{в контексте Стенд коробки}")));
+    const reply = await p.turn(script(say("{в контексте Стенд коробки} · {в контексте " + MEMORY.skillAbout + "}")));
     if (!reply.has(MEMORY.stand)) throw new Failed(`строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
-    return `${p.callsign} · записей ${line.records}`;
+    // чьё: дизайн «Скилы — одна система на все модели»: строка одна у любого харнеса, меню «/» берёт список у памяти, а не у программы модели
+    if (!reply.has(MEMORY.skill)) throw new Failed(`строки скила в контексте модели нет · ${reply.quote}`);
+    const { skills } = await t.must("memory.skills", { to: p.callsign });
+    if (!skills.some((k) => k.name === MEMORY.skill && k.about === MEMORY.skillAbout)) throw new Failed(`скила ${MEMORY.skill} в меню нет: ${skills.map((k) => k.name).join(", ").slice(0, 300)}`);
+    return `${p.callsign} · записей ${line.records} · скилов ${skills.length}`;
   });
 
   // чьё: дизайн «Память проекта — папка в git», секция «Память приходит сообщением»: новое посреди хода модель видит до его конца — на любом харнесе

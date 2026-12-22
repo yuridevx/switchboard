@@ -49,17 +49,6 @@ describe("план v2: запросы сессии", () => {
     expect(r.result).toEqual([{ name: "fleet", status: "connected", tools: 2 }]);
   });
 
-  // чьё: код — перечитывание запущенные серверы не трогает, кроме серверов плагинов
-  it("перечитывание: скилы и агенты с диска, затем переподключение только подключённых серверов плагинов", async () => {
-    st = await stand({ modules: [chat()] });
-    const { q } = await st.open("site");
-    const seen: string[] = [];
-    (q as any).reloadPlugins = async () => (seen.push("reload"), { mcpServers: [{ name: "plugin:x", status: "connected" }, { name: "plugin:y", status: "failed" }, { name: "fleet", status: "connected" }] });
-    (q as any).reconnectMcpServer = async (name: string) => void seen.push("reconnect " + name);
-    expect(await st.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: true });
-    expect(seen).toEqual(["reload", "reconnect plugin:x"]);
-  });
-
   it("session.read от сессии — отказ not_client: читает человек", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

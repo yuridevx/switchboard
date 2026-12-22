@@ -52,16 +52,16 @@ export const procModel = (model: string, window?: number): string => ((window ??
 /** Claude Code умеет все действия над разговором и все настройки. */
 const ABLE: Able = {
   acts: {
-    interrupt: true, compact: true, clear: true, reload: true, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
+    interrupt: true, compact: true, clear: true, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
   modes: { all: true, ask: true, plan: true, edits: true, auto: true },
 };
 
-/** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
+/** Действие договора session.call → метод query() и ответ SDK в форме договора.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
-const ACTIONS: Record<Exclude<SdkMethod, "reload" | "compact" | "restart">, [sdk: string, reply: (r: any) => unknown]> = {
+const ACTIONS: Record<Exclude<SdkMethod, "compact" | "restart">, [sdk: string, reply: (r: any) => unknown]> = {
   interrupt: ["interrupt", () => ({})],
   mcpToggle: ["toggleMcpServer", () => ({})],
   mcpReconnect: ["reconnectMcpServer", () => ({})],
@@ -451,12 +451,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             if (typeof q[name] !== "function") throw new Unable(`Claude не умеет ${name}`);
             return q[name](...a);
           };
-          if (method === "reload") {
-            // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
-            const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
-            await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
-            return formed(method, {});
-          }
           if (method === "restoreFiles") {
             const r = ((await run("rewindFiles", args[0], { dryRun: args[1] === true })) ?? {}) as { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
             return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;

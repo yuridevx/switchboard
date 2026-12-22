@@ -13,11 +13,11 @@ import { listen } from "./double.mjs";
 export const REPO = "box/projects";
 /** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия проекта;
  *  ищет проверка «память проекта» (tools/fleet/live-memory-git.mjs). Метки — то, что проверка ждёт в ответе модели. */
-export const MEMORY = { fleet: "box-fleet-3317", fleetFile: "fleet/CLAUDE.md", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report" };
+export const MEMORY = { fleet: "box-fleet-3317", fleetFile: "fleet/CLAUDE.md", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report", skillAbout: "Когда пишешь итог прогона коробки" };
 const memoryRecord = (name, description, tags, body) => `---\nname: ${name}\ndescription: ${description}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const MEMORY_FILES = {
   [MEMORY.fleetFile]: `Общая инструкция флота коробки, метка ${MEMORY.fleet}.\n`,
-  [`fleet/skills/${MEMORY.skill}/SKILL.md`]: `---\nname: ${MEMORY.skill}\ndescription: Когда пишешь итог прогона коробки\n---\n\nНазови число зелёных строк.\n`,
+  [`fleet/skills/${MEMORY.skill}/SKILL.md`]: `---\nname: ${MEMORY.skill}\ndescription: ${MEMORY.skillAbout}\n---\n\nНазови число зелёных строк.\n`,
   "docs/memory/stand.md": memoryRecord("stand", `Стенд коробки, метка ${MEMORY.stand}`, [], "Стенд коробки стоит на её первой машине."),
   "docs/memory/late.md": memoryRecord("late", `Поздняя запись коробки, метка ${MEMORY.late}`, [MEMORY.lateTag], "Запись под тегом, которого у сессии сначала нет."),
 };

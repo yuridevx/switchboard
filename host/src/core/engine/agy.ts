@@ -6,7 +6,7 @@
 // Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
 // этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
-// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; форму сервера
+// Чего agy не несёт: настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
@@ -185,7 +185,6 @@ const ABLE: Able = {
     // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
     // команда не объявлена — просивший получает отказ (barred)
     compact: true,
-    reload: "скилы и серверы agy читает при открытии разговора: перечитать их у живого разговора нечем",
     restoreFiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем",
     mcpToggle: SERVERS, mcpReconnect: SERVERS, mcpStatus: SERVERS, mcpAuthenticate: SERVERS,
     tasks: TASKS, taskStop: TASKS, taskOutput: TASKS,

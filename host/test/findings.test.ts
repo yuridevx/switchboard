@@ -61,15 +61,6 @@ describe("находки: пределы шагов SDK на часах ядра
     expect(s.rec.sessionId).toBe(sid);
   });
 
-  it("перечитывание: Claude не ответил за предел — отказ sdk_error", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site");
-    (st.sdk.last(CS) as any).reloadPlugins = silent;
-    const asked = st.request("session.call", { to: CS, method: "reload" }, PULT);
-    await st.clock.due(30_000);
-    expect(await asked).toMatchObject({ ok: false, error: "sdk_error" });
-  });
-
   it("копия до записи: Claude не отдал разговор за предел — отказ sdk_error, копия не открыта", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

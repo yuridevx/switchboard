@@ -164,31 +164,25 @@ describe("память сессии: она целиком — вложение�
 });
 
 describe("скилы памяти", () => {
-  it("Claude Code: раздела скилов в сообщении нет, папка памяти со скилами подключена плагином харнеса", async () => {
+  // чьё: дизайн «Скилы — одна система на все модели» (слово владельца 22 дек.): Claude получает скилы тем же текстом, что GPT и Gemini
+  it("Claude Code: скилы — строками сообщения памяти, плагинов в запуске нет; встроенная память выключена", async () => {
     await fleet();
     const { q } = await open(CLAUDE);
     const [mem] = await said("привет");
-    expect(mem!.text).not.toContain("## Скилы");
-    // плагины — обе папки памяти: в общей скил есть, у проекта их ещё нет
-    expect(optsOf(q).plugins).toEqual([{ type: "local", path: join(copy(), "fleet") }, { type: "local", path: join(copy(), "site") }]);
+    expect(mem!.text).toContain("## Скилы\n- report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)");
+    expect(optsOf(q).plugins).toBeUndefined();
+    expect(optsOf(q).settings).toMatchObject({ autoMemoryEnabled: false });
     expect(existsSync(join(copy(), "fleet", "skills", "report", "SKILL.md"))).toBe(true);
   });
 
-  // чьё: закреплённое «Скил — папка той же памяти»: «Новый скил доходит до работающих сессий без перезапуска: у Claude — перечитыванием скилов»
-  it("первый скил проекта: папка проекта подключена плагином с запуска, скил лёг в неё — позван reloadPlugins, файл в копии", async () => {
+  it("меню «/»: memory.skills отдаёт тот же список — имя и когда брать; сессия не на памяти — пусто, а не отказ", async () => {
     await fleet();
-    const { q } = await open(CLAUDE);
-    await said("привет");
-    await st!.turn(CS);
-    const plugin = join(copy(), "site");
-    expect(existsSync(join(plugin, "skills"))).toBe(false);
-    expect(optsOf(q).plugins).toContainEqual({ type: "local", path: plugin });
-    let reloads = 0;
-    (q as unknown as Record<string, unknown>).reloadPlugins = async () => (reloads++, {});
-    push({ "site/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Когда выкладываешь сайт\n---\nПорядок выкладки.\n" });
+    await open(CLAUDE);
+    expect(await st!.request("memory.skills", { to: CS }, PULT)).toMatchObject({ ok: true, result: { skills: [{ name: "report", about: "Когда пишешь итог выкладки" }] } });
+    push({ "site/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Когда выкладываешь сайт\n---\nПорядок.\n" });
     changed();
-    await until(() => reloads === 1, "плагины перечитаны");
-    expect(existsSync(join(plugin, "skills", "deploy", "SKILL.md"))).toBe(true);
+    await until(() => told("changed").length === 1, "правки ветки получены");
+    expect(await st!.request("memory.skills", { to: CS }, PULT)).toMatchObject({ result: { skills: [{ name: "report" }, { name: "deploy" }] } });
   });
 
   it("agy: скилы — строками сообщения памяти: имя, когда брать, файл", async () => {
@@ -221,18 +215,17 @@ describe("скилы памяти", () => {
     expect(text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Скил изменён: report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)\n- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)\n</fleet>\n${END}`);
   });
 
-  it("«память изменилась» со скилами у Claude Code: вложения нет, позван reloadPlugins", async () => {
+  it("«память изменилась» со скилами у Claude Code: новый и изменённый — строкой на ближайшем шаге", async () => {
     await fleet();
-    const { q } = await open(CLAUDE);
+    await open(CLAUDE);
     await said("привет");
     await st!.turn(CS);
-    let reloads = 0;
-    (q as unknown as Record<string, unknown>).reloadPlugins = async () => (reloads++, {});
-    push({ "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр.\n" });
-    changed();
-    await until(() => reloads === 1, "плагины перечитаны");
-    expect(told("changed")[0]).toMatchObject({ told: false });
-    expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+    const change = async (n: number, files: Record<string, string>) => { push(files); changed(); await until(() => told("changed").length === n, "правки ветки получены"); };
+    await change(1, { "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр.\n" });
+    expect((await said("а теперь?"))[0]!.text).toContain("- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)");
+    await st!.turn(CS);
+    await change(2, { "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр и число.\n" });
+    expect((await said("и ещё?"))[0]!.text).toContain("- Скил изменён: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)");
   });
 });
 
@@ -494,7 +487,6 @@ describe("ключ, проект и копия", () => {
     for (const [name, spec] of [["alone", {}], ["bare", { project: "bare" }]] as const) {
       const { q, proc } = await st!.open(name, { ...spec, ...CLAUDE }, PULT);
       expect(optsOf(q).settings).toMatchObject({ autoMemoryEnabled: false });
-      expect(optsOf(q).plugins ?? []).toEqual([]);
       expect((await st!.request("message", { to: `${name}@laptop`, text: "привет" }, PULT)).ok).toBe(true);
       await until(() => proc.inputs.length === 1, `сообщение у ${name}`);
       expect(JSON.stringify(proc.inputs[0])).not.toContain("Память проекта");

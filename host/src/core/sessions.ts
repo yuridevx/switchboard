@@ -9,8 +9,6 @@ import type { Kernel } from "./kernel.ts";
 import { OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
 
-/** Предел шага перечитывания: как ступень остановки сессии. */
-const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
@@ -399,9 +397,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»
       if (method === "restart") return void quiet(s.restart(ctx.from)), {};
-      const asked = harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
-      // часов у движка нет: предел перечитывания держит ядро
-      return method === "reload" ? within(asked, RELOAD_MS, () => new Refusal("sdk_error", `${to}: reload — харнес не ответил за ${RELOAD_MS / 1000} с`), k.clock) : asked;
+      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
     },
   };
 

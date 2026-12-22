@@ -7,7 +7,7 @@ import type { Meter, Window } from "./meter.ts";
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
 
 /** Вклад модуля в опции запуска сессии. env, settings и остальные ключи — у ключа один хозяин; добавка к системному
- *  промпту, плагины и точки хода складываются от всех модулей. Хуков харнеса модуль не отдаёт: на ход он подписан точками. */
+ *  промпту и точки хода складываются от всех модулей. Хуков харнеса модуль не отдаёт: на ход он подписан точками. */
 export type QueryPart = {
   env?: Record<string, string>;
   settings?: Record<string, unknown>;
@@ -15,8 +15,6 @@ export type QueryPart = {
   append?: string;
   /** окно модели документа, токены: хозяин один — хозяин пары «провайдер · модель» */
   window?: number;
-  /** плагины Claude Code — папки на диске: скилы памяти проекта */
-  plugins?: unknown[];
   /** точки хода сессии, на которые подписан модуль: они замкнуты на то, что вклад собрал на этом запуске процесса */
   points?: ModulePoints;
   /** данные ниже по силе: уступают тому же ключу env и settings у любого модуля и в конфликт не идут */

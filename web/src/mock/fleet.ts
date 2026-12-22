@@ -401,7 +401,7 @@ export function createMock(o: MockOptions = {}) {
   }
   if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name,
     // чего Codex не умеет — причинами из записи его движка: кнопки таких действий не активны
-    unable: { commands: "у Codex списка команд нет: его команды — запросы протокола", tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
+    unable: { commands: "у Codex списка команд нет: его команды — запросы протокола", tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };
@@ -840,7 +840,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: просьба о перезапуске ждёт конца хода — знак в строке сессии; у свободной новый процесс встаёт сразу, и ждать больше нечего
       if (f.method === "restart") return void setRow(c, { later: sessions[c].state === "busy" ? [...new Set([...(sessions[c].later ?? []), "restart"])] : undefined }), {};
       if (f.method === "mcpToggle") return void (args[1] ? mcpOff.delete(args[0]) : mcpOff.add(args[0])), {};
-      if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop" || f.method === "tasks") return {};
+      if (f.method === "mcpReconnect" || f.method === "taskStop" || f.method === "tasks") return {};
       if (f.method === "mcpAuthenticate") return { url: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] } satisfies CallReply<"mcpAuthenticate">;
       if (f.method === "taskOutput") return (String(args[0]).startsWith("big") ? { text: "…\n  ➜  Local:   http://localhost:5173/\n", total: 48_000, truncated: true } : { text: "> dev\n> vite\n\n  VITE v8.3.7  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n", total: 96, truncated: false }) satisfies CallReply<"taskOutput">;
       if (f.method === "commands") return [{ name: "compact", about: "Сжать контекст" }, { name: "clear", about: "Начать разговор заново" }, { name: "review", about: "Ревью текущих правок", hint: "[что смотреть]" }, { name: "deliver", about: "Довести принятое до конца" }, { name: "design", about: "Дизайн в персоне архитектора" }] satisfies CallReply<"commands">;

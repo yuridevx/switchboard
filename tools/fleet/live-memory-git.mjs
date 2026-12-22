@@ -1,7 +1,7 @@
 // Живая проверка «Память проекта»: node tools/fleet/live-memory-git.mjs [флот] [устройство] [машина]
 // Поток между частями. Сессия проекта, у которого названа папка, работает на его памяти в git: адрес папки компьютер сессии берёт из записи
 // проекта (поле repo, ставит project_set), вход в git — токеном приложения GitHub флота, клон и рабочая копия — на его диске. Память целиком
-// приходит модели вложением перед первым сообщением; скилы папки памяти Claude Code берёт сам — папка идёт ему плагином; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
+// приходит модели вложением перед первым сообщением; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
 // Определение проекта и его память — в репозитории проектов флота: его называет сам флот. В коробке файлы кладёт она (tools/box/docs.mjs,
 // tools/box/github.mjs); на дев-флоте те же файлы лежат в его репозитории проектов — папки docs и fleet, проект docs заведён там один раз.
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
@@ -44,14 +44,6 @@ await check(async (t) => {
     const p = await told("prepared");
     const steps = ["clone", "fetch", "copy", "receive", "read"].filter((k) => p[k] !== undefined).map((k) => `${k} ${p[k]}`).join(", ");
     return `${s.callsign} · коммит ${String(line.at).slice(0, 7)} · записей ${line.records}, инструкции: ${line.instructions.join(", ")} · вклад памяти ${p.cold ? "холодный" : "тёплый"}: ${p.ms} мс, процессов git ${p.git} (${steps})`;
-  });
-
-  await t.step("скил из общей папки памяти — в списке скилов процесса Claude Code: папка идёт плагином без манифеста", async () => {
-    // список называет сам харнес (supportedCommands), а не текст ответа модели
-    const commands = await t.must("session.call", { to: s.callsign, method: "commands" });
-    const k = commands.find((c) => c.name === MEMORY.skill || c.name.endsWith(":" + MEMORY.skill));
-    if (!k) throw new Failed(`скила ${MEMORY.skill} в списке харнеса нет: ${commands.map((c) => c.name).join(", ").slice(0, 400)}`);
-    return k.name;
   });
 
   await t.step("вложение посреди идущего хода: память, положенная, пока ход стоит на шаге, видна модели до конца этого хода", async () => {

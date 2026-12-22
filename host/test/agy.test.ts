@@ -471,12 +471,11 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, — тоже отказ с причиной, во ввод ничего не ушло", async () => {
+  it("сжатие, пока agy не объявил свою команду, — отказ not_supported с причиной, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS).prompts.length;
     const before = lines();
-    expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
     expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не объявил команду сжатия") });
     // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»

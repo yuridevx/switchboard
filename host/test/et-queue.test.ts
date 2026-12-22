@@ -333,7 +333,7 @@ describe("очередь сессии: отпечаток запуска", () =>
   // условие ведущей потока: подмена Host без правок документов — перезапусков 0
   it("подмена Host без правок: набор запуска тот же — процесс остаётся, перезапусков 0", async () => {
     const holders = new FakeHolders();
-    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" }, plugins: [{ type: "local", path: "/opt/plugin" }] }) });
+    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" } }) });
     const first = keep(await stand({ holders, modules: [mod()] }));
     const { s } = await first.open("site");
     const applied = s.rec.applied;
