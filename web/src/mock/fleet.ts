@@ -53,6 +53,9 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   workshop: ["workshop.pause"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
+/** Скилы памяти: столько же, сколько у живой сессии проекта, — меню длиннее окна списка. */
+const SKILLS = [["acceptance", "Проверяет чужую работу и выносит приговор правке не автором"], ["artifacts", "Страница для владельца: собрать, проверить, выложить"], ["base-connection", "Подключить базу к книге метрик"], ["board-owner", "Ведёт доску как её роль-хозяин"], ["book-number", "Заводит, правит и снимает число книги"], ["council", "Совет трёх моделей: оценка и круги до согласия"], ["deliver", "Довести принятое до конца"], ["job-lead", "Ведёт одно дело от причины до результата"], ["lines", "Линии кода: что взять и куда отдать находку"], ["own-workshop", "Завести мастерскую своего проекта"], ["owner-word", "Принимает слово владельца и доводит его без пересказа"], ["retro", "Ретро процесса: одна измеримая правка"], ["session-close", "Сдаёт работу сессии и закрывает её"], ["ticket-post", "Заводит тикет на доску: наблюдение с числом"], ["world-mark", "Ведёт смену мира, в котором работает проект"]] as const;
+
 export function createMock(o: MockOptions = {}) {
   const now = o.now ?? (() => Date.now());
   const T = now();
@@ -398,7 +401,7 @@ export function createMock(o: MockOptions = {}) {
   }
   if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name,
     // чего Codex не умеет — причинами из записи его движка: кнопки таких действий не активны
-    unable: { tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
+    unable: { commands: "у Codex списка команд нет: его команды — запросы протокола", tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };
@@ -820,7 +823,9 @@ export function createMock(o: MockOptions = {}) {
       return out;
     },
     "session.call": (f) => {
-      const { c } = sess(f);
+      const { c, s: seat } = sess(f);
+      // как Host: чего программа модели не умеет, то отказ её словами
+      if (seat.unable?.[f.method as string]) throw new Refusal("not_supported", seat.unable[f.method as string]);
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
       if (f.method === "interrupt") {
         live.delete(c);
@@ -938,6 +943,7 @@ export function createMock(o: MockOptions = {}) {
       if (!blob) throw new Refusal("no_file", `содержимого ${String(f.hash).slice(0, 12)}… в хранилище нет`);
       return { url: URL.createObjectURL(blob) };
     },
+    "memory.skills": () => ({ skills: SKILLS.map(([name, about]) => ({ name, about })) }),
     "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
     /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
      *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */

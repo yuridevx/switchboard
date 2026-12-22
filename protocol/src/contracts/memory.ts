@@ -63,6 +63,13 @@ export type Found = z.infer<typeof Found>;
 export const Said = z.object({ who: z.string(), words: z.string(), at: WordAt.optional() });
 export type Said = z.infer<typeof Said>;
 
+/** Скилы сессии — тем же списком, что идёт ей в сообщении памяти: их показывает меню «/» у любого харнеса. Сессия не на памяти — пусто. */
+export const memorySkills = request("memory.skills", {
+  owner: "host-memory", target: "session", reads: true,
+  input: z.object({ to: Callsign }),
+  output: z.object({ skills: z.array(z.object({ name: z.string(), about: z.string() })) }),
+});
+
 /** Следующая запись памяти в этом ходе идёт по слову человека. Без ссылки — его сообщение взято в идущий ход (сверяет машина);
  *  at: session и id — его сообщение в разговоре другой сессии проекта (сверяет служба по истории флота). Слова в коммит берёт машина
  *  из сверенного сообщения. Слова нет или ссылка не сошлась — отказ no_word. */

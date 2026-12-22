@@ -180,6 +180,14 @@ describe("ввод и документ", () => {
     expect(commandPicks(sdk, "").map((p) => p.label)).toEqual(["/compact", "/review", "/btw", "/model"]);
     expect(commandPicks(sdk, "re")).toEqual([{ label: "/review", about: "[что] · Ревью", insert: "/review " }]);
     expect(commandPicks(undefined, "b").map((p) => p.label)).toEqual(["/btw"]);
+  });
+  // чьё: закреплённая секция «Меню и лента одинаковы у любой модели» (22 дек.)
+  it("скилы памяти стоят в меню первыми; скил, который программа знает и сама, — один раз, из памяти; список не обрезан", () => {
+    const skills = [{ name: "deliver", about: "из памяти" }, { name: "retro", about: "Ретро" }], sdk = [{ name: "/deliver", about: "из программы" }, { name: "compact" }];
+    expect(commandPicks(sdk, "", skills).map((p) => [p.label, p.about])).toEqual([["/deliver", "из памяти"], ["/retro", "Ретро"], ["/compact", undefined], ["/btw", expect.any(String)], ["/model", expect.any(String)]]);
+    expect(commandPicks([], "", Array.from({ length: 30 }, (_, i) => ({ name: `s${i}`, about: "" })))).toHaveLength(32);
+  });
+  it("вопрос сбоку — «/btw» с текстом", () => {
     expect(sideQuestion("/btw  а тесты зелёные?")).toBe("а тесты зелёные?");
     expect(sideQuestion("/btw")).toBeNull();
     expect(sideQuestion("обычный текст")).toBeNull();
