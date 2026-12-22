@@ -78,9 +78,7 @@ const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e):
 
 let localSeq = 0;
 const HISTORY = 80;
-/** Сколько записей берёт страница, когда лента дочитывает до известного места: предел запроса истории. */
-const FAR = 200;
-/** Сколько записей берёт один запрос дочитки: предел запроса истории. */
+/** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
 
 export function useTalk(callsign: string): Talk {
@@ -228,7 +226,7 @@ export function useTalk(callsign: string): Talk {
     setOlder("loading");
     const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
     const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
-    api.call(sessionHistory, { ...ask, limit: far ? FAR : HISTORY }).then((r) => {
+    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
       if (mine !== turn.current) return;
       const page = placed(r.records, r.troubles);
       if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
