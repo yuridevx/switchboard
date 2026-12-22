@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, type PointGit,
+  MEMORY_WRITERS, type Model, effortsOf, inTurn, type PointGit,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -125,11 +125,11 @@ export function createMock(o: MockOptions = {}) {
   add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], wing: "wing@laptop", project: "research", backup: true } }));
   add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", lead: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
-  add(row("header-css@laptop", "busy", undefined, { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
-  add(row("header-shots@laptop", "waiting", undefined, { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
+  add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
+  add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
     ask: ask({ kind: "question", title: "Ширины снимков", text: "На каких ширинах снимать шапку?", tool: "AskUserQuestion", options: [{ label: "390 и 1280" }, { label: "390, 768 и 1280" }] }, 4) }));
-  add(row("shots-diff@laptop", "idle", undefined, { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site", pieces: ["base"] }));
-  add(row("ingest-check@server", "idle", undefined, { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest", pieces: ["base"] }));
+  add(row("shots-diff@laptop", "idle", "site", { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site", pieces: ["base"] }));
+  add(row("ingest-check@server", "idle", "infra", { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest", pieces: ["base"] }));
   // четыре больших вопроса разом: карточка на каждый, всё прокручивается вместе с лентой
   const longQ = (about: string, n: number) => `${about}\n\n` + Array.from({ length: n }, (_, i) => `${i + 1}. ${["Проверил текущую схему и её ограничения", "Сравнил с тем, что уже лежит в репозитории", "Посчитал, сколько файлов это затронет", "Оценил, что сломается у соседних команд", "Нашёл место, где это решение уже пробовали"][i % 5]} — пункт ${i + 1} разбора, от которого зависит ответ.`).join("\n");
   add(row("survey@laptop", "waiting", "site", { title: "Перенос сайта на новую сборку", last: T - 5 * MIN, pieces: ["base", "web"],
@@ -425,7 +425,7 @@ export function createMock(o: MockOptions = {}) {
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
   const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: JSON.stringify({ state: "clean", files: 0, unpushed: 0, branch: "main", commit: (0xa41f9c2 + i * 7919).toString(16).padEnd(40, "0") } satisfies PointGit), ...places.get(s.sid)?.[i] }));
-  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: [{ name: "keeper-darwin-arm64", sha256: "c".repeat(64), size: 9_400_000, print: "k" + b, build: b }] })) };
+  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
     { kid: "k4c5d6", addr: "phone" + ME, person: ME, wait: false, at: T - 38 * DAY, seen: T - 3 * HOUR },
@@ -808,7 +808,7 @@ export function createMock(o: MockOptions = {}) {
     "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
-      if (f.after_turn && sessions[c]?.state === "busy") return removeAfter.add(c), { after_turn: true };
+      if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
       return setRow(c, null), {};
     },
     "session.rewind": (f) => {
@@ -1024,11 +1024,6 @@ export function createMock(o: MockOptions = {}) {
       const path = f.path ?? "~/projects";
       return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
-    "keeper.state": (f) => {
-      const m = mach(f);
-      return { build: machines[m].build, host: { build: machines[m].build, state: "running", since: machines[m].since }, os: machines[m].os };
-    },
-
     "builds.list": () => builds,
     "builds.deploy": (f) => {
       if (f.machine) {

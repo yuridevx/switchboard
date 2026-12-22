@@ -130,8 +130,10 @@ export interface Module {
   frames?: Record<string, (f: Frame, ctx: Ctx) => void>;
   /** ключи документа сессии: проверка значения; негодное — throw Refusal своим словом. s — нет при открытии */
   spec?: Record<string, (value: unknown, s: SessionApi | null) => void | Promise<void>>;
-  /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом */
-  doc?(spec: Spec, keys: string[]): void | Promise<void>;
+  /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом.
+   *  window — окно контекста модели документа, токены: его называет хозяин пары «провайдер · модель», когда правка её меняет. Проверка ничего не пишет:
+   *  правку ещё могут отклонить */
+  doc?(spec: Spec, keys: string[]): void | { window?: number } | Promise<void | { window?: number }>;
   /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; parent — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
   fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
@@ -230,7 +232,7 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии (корень и пути от него; разговора ещё нет — пусто);
    *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка; key — провайдер документа сессии,
    *  которая откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string };
+  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

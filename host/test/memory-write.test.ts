@@ -91,9 +91,15 @@ async function open(st: Stand, name: string, spec: Record<string, unknown> = CLA
     st.proc(cs).send({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
     await st.proc(cs).settle();
   };
+  /** Ход кончился: итог, затем «свободна» — как их шлёт харнес. */
+  const end = async () => {
+    st.proc(cs).send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
+    st.proc(cs).send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => s.state === "idle", "ход кончен");
+  };
   /** Сообщения флота, пришедшие процессу сессии: ответы модуля памяти автору. */
   const letters = () => st.proc(cs).inputs.map((i) => (typeof i.message.content === "string" ? i.message.content : (i.message.content as Array<{ text: string }>).map((c) => c.text).join("\n"))).filter((t) => t.includes(`<fleet from="@${st.kernel.machine}" kind="message">`));
-  return { s, cs, dir, told, edit, turn, letters };
+  return { s, cs, dir, told, edit, turn, end, letters };
 }
 type Seat = Awaited<ReturnType<typeof open>>;
 /** Запись сессии дошла до исхода: строка журнала модуля с этим состоянием. */
@@ -342,6 +348,27 @@ describe("судья записи: кто вправе писать и слов�
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
     expect(since(was).map((c) => c.words)).toEqual([`${a.cs}: stand`]);
+  });
+
+  // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
+  it("слово действует на записи одного хода: запись в конце хода со словом его несёт, запись следующего хода — ни посреди, ни в конце — нет, и закреплённое в ней — отказ", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    const was = tip(), PORT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`);
+    /** Правка инструментом без общего рода: в ветку её несёт только конец хода. */
+    const late = async (path: string, text: string) => (writeFileSync(join(a.dir, path), text), await a.end());
+    await a.turn("Порт стенда теперь 9000.");
+    expect((await st.request("memory.word", { to: a.cs }, a.cs)).ok).toBe(true);
+    await late("site/memory/ports.md", PORT(9000));
+    await written(a, "sent");
+    expect(since(was)[0]!.words).toContain("> Порт стенда теперь 9000.");
+    await a.turn("сделай сама", "boss@laptop");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent", 2);
+    await late("site/memory/ports.md", PORT(9001));
+    await written(a, "refused");
+    expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
+    expect(since(was).map((c) => c.words).filter((w) => w.includes("Слово человека"))).toHaveLength(1);
   });
 
   it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {

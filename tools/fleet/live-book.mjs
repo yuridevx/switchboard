@@ -5,9 +5,11 @@
 // когда у места есть ClickHouse. Число — условие побудки роли: срочный свободный тикет на её доске уводит от цели готовую меру «срочные
 // без хозяина» (запрос к событиям тикетов в истории флота), и службы будят роль — строка побудки с источником number стоит в истории флота.
 // Определение — в репозитории кусочков коробки, папку проекта в нём называет запись проекта; кончив, проверка применяет определение
-// без чисел из соседней папки: сроки мер сняты.
+// без чисел из соседней папки: сроки мер сняты. В коробке последним шагом — значения всех готовых мер на известных строках истории.
 import { REPO } from "../box/github.mjs";
 import { ANSWER, BOARD, BY_COMMAND, BY_QUERY, BY_URGENT, BY_WRITE, FOLDER, FOLDER_OFF, LINES, OWN, PROJECT, ROLE, URGENT_TITLE } from "../box/book.mjs";
+import { mismatches } from "../box/measures.mjs";
+import { MEASURES } from "../../services/src/modules/workshop/measures.ts";
 import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
@@ -80,5 +82,13 @@ await check(async (t) => {
     }, () => `строк о побудках: ${wakes}`);
     if (!woke.text.includes(URGENT_TITLE) || !woke.text.includes(id)) throw new Failed(`сводка побудки не называет число и тикет ${id}: ${woke.text.slice(0, 300)}`);
     return `${BY_URGENT}: ${calm.value} → ${out.value} при цели ${out.goal} · разбужен ${woke.data.worker}`;
+  });
+
+  // свои строки проверка кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя.
+  // Таблицы истории к этому шагу завели службы: шаг стоит последним
+  if (process.env.SB2_BOX_CH) await t.step("готовые меры на известных строках истории дают известные значения", async () => {
+    const bad = await mismatches(new URL(process.env.SB2_BOX_CH), `measures-${t.tag}`, MEASURES);
+    if (bad.length) throw new Failed(bad.join("; "));
+    return `мер ${Object.keys(MEASURES).length}`;
   });
 });

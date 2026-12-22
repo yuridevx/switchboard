@@ -5,7 +5,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
-import { MAX_FRAME } from "@sb/protocol";
+import { MAX_FRAME, openPort } from "@sb/protocol";
 
 /** Событие хука → ответ хуку в форме его харнеса. sent — ответ ушёл хук-команде. */
 export type OnHook = (event: Record<string, unknown>, sent: (done: () => void) => void) => Promise<unknown>;
@@ -66,14 +66,10 @@ export function hookDoor(o: { file: string; warn(why: string): void }): HookDoor
       try {
         was = Number(readFileSync(o.file, "utf8")) || 0;
       } catch {
-        // файла порта нет: первый старт на этой машине — порт любой свободный
+        // файла порта нет: первый старт на этой машине — дверь берёт первый свой
       }
       server = createServer((req, res) => void serve(req, res));
-      await new Promise<void>((done, failed) => {
-        server!.once("error", (e) => failed(new Error(`дверь событий хуков на порту ${was} не открылась: ${e.message}`)));
-        server!.listen(was, "127.0.0.1", () => done());
-      });
-      const port = (server.address() as { port: number }).port;
+      const port = await openPort(server, was).catch((e: Error) => { throw new Error(`дверь событий хуков${was ? ` на порту ${was}` : ""} не открылась: ${e.message}`); });
       at = `http://127.0.0.1:${port}`;
       writeFileSync(o.file, String(port));
     },
