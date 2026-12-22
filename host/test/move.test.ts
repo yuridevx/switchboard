@@ -226,7 +226,7 @@ describe("перевод разговора между харнесами", () =
   });
 
   // чьё: устав — «система ловит и отказывает словом»; дизайн «Gemini во флоте», эталон 11
-  // чьё: слово пользователя 6 дек. «переписка хранилась всегда» — запись прежнего харнеса после перевода остаётся на диске
+  // чьё: код — память прежнего харнеса живёт, пока жива сессия, и уходит вместе с ней (gone.test.ts, «очистка»)
   it("эталон «перевод» · Claude Code → agy: запись прежнего разговора у Claude Code на месте", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
@@ -275,6 +275,31 @@ describe("перевод разговора между харнесами", () =
     expect(st!.sdk.last(CS)!.calls.map((c) => c.name)).toContain("setModel");
   });
 
+  // чьё: факт — прод 7–8 дек.: после отказа по размеру сессия выпала из снимка посреднику, как только открыли соседнюю, и 38 ходов подряд
+  // кончились 403; дев-флот 22 дек. — 3 из 3
+  it("отказ too_long, потом открыта соседняя сессия: в снимке посреднику отказанная сессия с прежней парой, её ход кончается ответом", async () => {
+    await fleet({ window: 1000 });
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
+    await st!.open("near", CLAUDE);
+    expect(st!.proxy.sessions!.map((x) => [x.callsign, x.pair.key, x.pair.model]).sort()).toEqual([["near@laptop", "claude", FABLE], [CS, "claude", FABLE]]);
+    await told("Дальше");
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: "Иду дальше" }])]);
+    expect(recordsOf(s.rec.talk).filter((x) => x.kind === "out").at(-1)).toMatchObject({ parts: [{ t: "text", text: "Иду дальше" }] });
+  });
+
+  // чьё: слово code-chief 22 дек. — «проверка ничего не пишет»: вклад в запуск пишет записи модулей (пара, копия памяти, «дано»), ради проверки его не зовут
+  it("проверка окна перед переводом вкладов модулей не собирает: после отказа их столько же, сколько запусков", async () => {
+    let composed = 0;
+    await fleet({ window: 1000, modules: [{ name: "probe", compose: () => (composed++, {}) }] });
+    await st!.open("site", CLAUDE);
+    await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
+    const launches = composed;
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
+    expect([launches > 0, composed]).toEqual([true, launches]);
+  });
+
   // чьё: код — так смена ключа с перезапуском ждёт хода сейчас (sessions.ts, session.update: moving && midTurn); дизайн «Gemini во флоте», эталон 12
   it("эталон 12 «Перевод ждёт хода»: посреди хода ответ сразу — now пуст, later называет key и model; идущий ход доходит до конца на прежнем харнесе, после него перевод случается сам", async () => {
     await fleet();
@@ -303,6 +328,44 @@ describe("перевод разговора между харнесами", () =
     expect(T[3]).toMatchObject({ what: "open", way: "history", harness: "agy", was: "claude", by: PULT });
     expect(s.rec.spec).toMatchObject(GEMINI);
     expect(st!.agy(CS).of("session/new")).toHaveLength(1);
+  });
+
+  // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины» («ждёт конца хода и фоновых работ»); факт дев-флота 22 дек. — смена
+  // у свободной сессии сняла фоновую команду, 4 из 4
+  it("ход кончен, фоновая команда идёт: перевод ждёт её конца, процесс до тех пор тот же; кончилась — перевод случается сам", async () => {
+    await fleet();
+    const { s, proc } = await st!.open("site", CLAUDE);
+    await told("Запусти сборку");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "сборка", task_type: "local_bash", is_backgrounded: true });
+    await st!.turn(CS, [answer("a1", [{ type: "text", text: "Запустила" }])]);
+    await until(() => s.state === "idle" && s.rec.tasks?.length === 1, "ход кончен, команда идёт");
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: [] } });
+    expect([...(r.result as { later: string[] }).later].sort()).toEqual(["key", "model"]);
+    await proc.settle();
+    expect([proc.alive, shut(), st!.holders.agys.has(CS), s.rec.spec.key]).toEqual([true, 0, false, CLAUDE.key]);
+    proc.send({ type: "system", subtype: "task_notification", task_id: "c1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец команды принят");
+    // модель на итог команды не ответила за ступень — перевод идёт
+    st!.clock.advance(30_000);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод после фоновой команды");
+    expect(s.rec.spec).toMatchObject(GEMINI);
+  });
+
+  // чьё: факт прода 13 и 20 дек. — сессию убрали и открыли заново, пока перевод ждал конца хода: строка сбоя harness_move, три раза
+  it("сессию убрали, пока перевод ждал конца хода: перевод снят, ошибки в журнале нет, сессия с тем же именем его не получает", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await told("Долгая задача");
+    st!.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+    expect((await st!.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    const { s: next } = await st!.open("site", CLAUDE);
+    await st!.settle(CS);
+    expect([next.rec.spec.key, next.rec.after, st!.holders.agys.has(CS)]).toEqual([CLAUDE.key, undefined, false]);
+    expect(st!.journal().filter((l) => l.level === "error")).toEqual([]);
   });
 });
 
@@ -521,8 +584,8 @@ describe("перевод харнеса и очередь сессии (пото
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     let seen: unknown;
-    // вклад в запуск для документа нового харнеса задержан: это и есть проверка окна
-    const slow: Module = { name: "slow", compose: async (v) => (v.spec.key === "gemini" && ((seen = v.spec.key), await gate), {}) };
+    // проверка документа нового харнеса задержана: окно его модели называет она
+    const slow: Module = { name: "slow", doc: async (spec) => { if (spec.key === "gemini") (seen = spec.key), await gate; } };
     await fleet({ modules: [slow] });
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");

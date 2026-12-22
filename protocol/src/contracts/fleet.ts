@@ -74,17 +74,14 @@ export const PersonRow = z.object({
   devices: z.array(z.object({ kid: z.string(), addr: z.string(), wait: z.boolean(), online: z.boolean(), at: z.number(), seen: z.number().optional() })).optional(),
 });
 export type PersonRow = z.infer<typeof PersonRow>;
-/** Какая система ведёт проект: фабрика или мастерская. Значение одно на проект; его читают обе системы, хозяин — запись проекта. */
-export const ProjectSystem = z.enum(["factory", "workshop"]);
-export type ProjectSystem = z.infer<typeof ProjectSystem>;
 /** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». Форма — та же, что у репозитория флота и кусочка в нём. */
 export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitPiece(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
 /** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет. */
-export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), system: ProjectSystem, repo: ProjectRepo.optional() });
+export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional() });
 export type Project = z.infer<typeof Project>;
 
 export const peopleList = request("people.list", {
-  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей) и system — какая система ведёт проект: factory (фабрика) или workshop (мастерская), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; people — люди, их проекты и кто админ.", example: {}, reads: true,
+  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; people — люди, их проекты и кто админ.", example: {}, reads: true,
   input: Empty, output: z.object({ people: z.array(PersonRow), projects: z.array(Project) }),
 });
 export const peopleSet = request("people.set", {
@@ -98,10 +95,10 @@ export const peopleRemove = request("people.remove", {
 });
 export const projectSet = request("project.set", {
   owner: "fleet", target: "fleet", admin: true,
-  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: system — какая система ведёт проект: factory (фабрика) или workshop (мастерская); name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую). Новому проекту нужно name; system не названа — фабрика. У проекта-мастерской фабрика тикетов не выдаёт, правил входа и мер не запускает, новых тикетов не принимает; её тикеты и определение остаются на месте. Вернули factory — очередь фабрики идёт со следующего события проекта; сразу — factory_pause {on: false}. Отказы: not_found (нового проекта без name или человека из members нет).",
-  example: {"project":"site","system":"workshop"},
+  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую). Новому проекту нужно name. Отказы: not_found (нового проекта без name или человека из members нет).",
+  example: {"project":"site","repo":"home/profiles/site"},
   /** project — номер проекта. */
-  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), system: ProjectSystem.optional(), repo: ProjectRepo.optional() }), output: Done,
+  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), repo: ProjectRepo.optional() }), output: Done,
 });
 export const projectRemove = request("project.remove", {
   owner: "fleet", target: "fleet", admin: true,
@@ -133,6 +130,8 @@ export const SessionBrief = z.object({
   now: SessionNow.optional(),
   /** с сессией работает этот человек, пока не скажет «дальше сама»: пиши в её тикет, а не ей */
   human: z.string().optional(),
+  /** чего ждёт от нового процесса — как в полной строке: процесс работает на прежнем, restart встанет с перезапуском по просьбе */
+  later: z.array(z.string()).optional(),
   /** ждущий вопрос: номер — для инструмента answer */
   ask: z.object({ id: z.string(), kind: z.string(), text: z.string() }).optional(),
 });
@@ -145,7 +144,7 @@ export type SpaceRow = z.infer<typeof SpaceRow>;
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
   input: z.object({
     machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
     /** слова запроса: каждое — в названии или позывном (правило found) */

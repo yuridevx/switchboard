@@ -12,7 +12,7 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { fleetTool } from "@sb/protocol";
+import { asks, fleetTool } from "@sb/protocol";
 import { answer, Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -239,12 +239,12 @@ const openedBy = (call: Tool): string | undefined => answer<{ callsign?: string 
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
-  const s = useFleet((f) => f.sessions[callsign]);
+  const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
   const body = (
     <>
       {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${s.ask ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
@@ -388,12 +388,11 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   result: { word: "Итог", icon: "circle-check" },
   question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
-  ticket: { word: "Тикет", icon: "list-checks" },
   wake: { word: "Побудка", icon: "bell" },
 };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
- *  У тикета — номер, шаг и правило входа, которым он заведён; у вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
+ *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
 function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
@@ -408,7 +407,6 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
-        {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
         {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}

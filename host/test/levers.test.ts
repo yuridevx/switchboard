@@ -4,7 +4,6 @@ import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { HOLD } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { crashed, FakeHolders, serialOf, signal, stand, until, type Stand } from "../stand/index.ts";
 import { Owner } from "../stand/owner.ts";
 
@@ -25,7 +24,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
   it("держатель по договору: после названной единицы подтверждения и ввод хозяина не слышны, вывод ему идёт; прежний ключ отвергнут, новому хозяину — заново после подтверждённого", async () => {
     holders = new FakeHolders();
     const p = await holders.addProcess(CS);
-    const w = p.wire as Held2;
+    const w = p.wire;
     const key = p.key;
     const zombie = new Owner(p.port).key(key);
     await zombie.greet();
@@ -52,7 +51,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
   it("обрыв с названного момента — у всех держателей стенда; вход держателей оборванного ядра заглушён, у нового — прежний", async () => {
     holders = new FakeHolders();
     const old = holders.view();
-    const a = await holders.addProcess("a@laptop", { old: true });
+    const a = await holders.addProcess("a@laptop");
     const b = await holders.addProcess("b@laptop");
     const keys = [a.key, b.key];
     old.cut();
@@ -60,7 +59,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
     expect([a.key, b.key].some((k) => keys.includes(k))).toBe(false);
     expect(old.records()).toEqual([]);
     await expect(old.spawn({ id: "c@laptop", program: { name: "claude", version: "1" }, command: "claude", args: [] })).rejects.toThrow("оборван");
-    expect(holders.view().records().map((r) => r.id)).toEqual(["a@laptop", serialOf("b@laptop")]);
+    expect(holders.view().records().map((r) => r.id)).toEqual([serialOf("a@laptop"), serialOf("b@laptop")]);
     expect(holders.spawns).toEqual([]);
   });
 });
@@ -114,17 +113,16 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
 
 describe("рычаг «перезагрузка»", () => {
   // чьё: дизайн потока 7, блок «Рычаги» — процессы сняты без прощания, записи остались, на прежнем порту — чужой
-  it("процессов нет, записи остались: у держателя по договору — с меткой прежней загрузки, у прежнего — как есть; на порту первой записи — чужой слушатель; новый держатель под тем же id заменяет запись", async () => {
+  it("процессов нет, записи остались: с меткой прежней загрузки; на порту первой записи — чужой слушатель; новый держатель под тем же id заменяет запись", async () => {
     holders = new FakeHolders();
-    const a = await holders.addProcess("a@laptop", { old: true });
+    const a = await holders.addProcess("a@laptop");
     const b = await holders.addProcess("b@laptop");
     const B = serialOf("b@laptop");
     const files = holders.files();
     await holders.reboot();
     expect([a.alive, b.alive, holders.procs.size]).toEqual([false, false, 0]);
     expect(holders.files()).toEqual(files);
-    expect([(holders.files()[1] as { boot?: string }).boot, holders.boot]).toEqual(["boot-1", "boot-2"]);
-    expect("boot" in holders.files()[0]!).toBe(false);
+    expect([...holders.files().map((f) => f.boot), holders.boot]).toEqual(["boot-1", "boot-1", "boot-2"]);
     expect(holders.foreign).toMatchObject({ port: a.port, conns: 0, listening: true });
     const sock = net.connect(a.port, "127.0.0.1");
     sock.on("error", () => {});
@@ -138,7 +136,7 @@ describe("рычаг «перезагрузка»", () => {
     dead.on("error", () => ((refused = true), signal()));
     await until(() => refused, "порт снятого держателя закрыт");
     await holders.spawn({ id: B, program: { name: "claude", version: "1" }, command: "claude", args: [] });
-    expect(holders.files().map((f) => [f.id, f.pid])).toEqual([[B, holders.procs.get(B)!.pid], ["a@laptop", a.pid]]);
+    expect(holders.files().map((f) => [f.id, f.pid])).toEqual([[B, holders.procs.get(B)!.pid], [serialOf("a@laptop"), a.pid]]);
     expect(holders.procs.get(B)!.pid).not.toBe(b.pid);
   });
 

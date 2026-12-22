@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseFrame, READ_MS, type Frame } from "@sb/protocol";
 import { fileDial, REDIAL_MS } from "../src/core/proxy.ts";
+import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { FakeProxy, MACHINE_PASS, stand, until, type Stand, type StandOptions } from "../stand/index.ts";
 
@@ -28,7 +29,7 @@ async function fleet(o: StandOptions = {}) {
   st = await stand({ ...o, modules: [model()], start: false });
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }] });
   st.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }] });
-  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [], system: "factory" }] });
+  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
   await st.kernel.start();
   return st;
 }
@@ -133,7 +134,7 @@ describe("канал к посреднику", () => {
     st = await stand({ proxy, modules: [model()], start: false });
     st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }] });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }] });
-    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [], system: "factory" }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
     const started = st.kernel.start();
     await until(() => st!.journal().some((l) => l.msg === "proxy_down"), "первая попытка открыть канал не удалась");
     const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });
@@ -286,5 +287,23 @@ describe("слово службы — посреднику", () => {
     for (const f of [{ what: "keys" }, { what: "rewrite" }, { what: "limits", at: 77 }, { what: "builds" }]) st!.link.deliver({ type: "changed", from: ".keys", ...f });
     await until(() => words().length === 5, "слова по кадрам службы");
     expect(st!.proxy.of("proxy.changed").slice(2).map(({ what, at }) => ({ what, ...(at !== undefined ? { at } : {}) }))).toEqual([{ what: "keys" }, { what: "rewrite" }, { what: "limits", at: 77 }]);
+  });
+});
+
+// чьё: слово владельца 22 дек. — к провайдеру через прокси аккаунта ходит машина по просьбе службы ключей; в просьбе — долгий токен аккаунта
+describe("просьба службы ключей посреднику", () => {
+  const ASK = { url: "https://auth.openai.com/oauth/token", method: "POST", headers: { "content-type": "application/json" }, body: "long-secret", proxy: "socks5://user:s3cret@proxy.example.com:1080" };
+  const passed = () => st!.proxy.calls.filter((f) => f.type === "proxy.fetch");
+
+  it("от службы ключей уходит посреднику как есть, ответ возвращается ей; человеку, сессии и другой машине — отказ, посреднику ничего не ушло; токена и пароля в журнале нет", async () => {
+    st = await stand({ modules: [machine()] });
+    st.proxy.handlers["proxy.fetch"] = () => ({ status: 200, body: '{"access_token":"new"}' });
+    for (const from of ["pult~yuri@example.com", "site@laptop", "@server", ".memory"]) expect(await st.request("proxy.fetch", { to: "@laptop", ...ASK }, from)).toMatchObject({ ok: false, error: "forbidden" });
+    expect(passed()).toEqual([]);
+    expect(await st.request("proxy.fetch", { to: "@laptop", ...ASK }, ".keys")).toMatchObject({ ok: true, result: { status: 200, body: '{"access_token":"new"}' } });
+    expect(passed()).toMatchObject([ASK]);
+    st.proxy.handlers["proxy.fetch"] = () => { throw Object.assign(new Error("нет"), { word: "upstream", why: "через прокси proxy.example.com:1080: прокси не принял имя и пароль" }); };
+    expect(await st.request("proxy.fetch", { to: "@laptop", ...ASK }, ".keys")).toMatchObject({ ok: false, error: "upstream", why: "через прокси proxy.example.com:1080: прокси не принял имя и пароль" });
+    expect(JSON.stringify(st.journal())).not.toMatch(/long-secret|s3cret/);
   });
 });

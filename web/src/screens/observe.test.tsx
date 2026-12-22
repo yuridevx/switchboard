@@ -1,0 +1,84 @@
+// «Расход» и «Наблюдение»: экран открылся и показал свои данные. Ожидаемое каждый тест берёт из ответа того же запроса, а не из слепка мока.
+// чьё: разметка тестов pmx6r0757-w588 — до неё эти экраны не открывал ни один тест.
+import { analyticsQuery, ledgerRead, machineJournal, obsHealth, obsRecent } from "@sb/protocol";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
+import { journalWord } from "../lib/journal.ts";
+import { num } from "../lib/time.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { Observe } from "./Observe.tsx";
+import { Spend } from "./Spend.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+/** ask — вопрос самого теста: мимо шпиона, чтобы запросы экрана не смешались с его запросами; часы теста, пока ответа нет, двигает waitFor. */
+let spy: { mock: { calls: unknown[][] } }, ask: typeof apiModule.api.call;
+beforeEach(async () => {
+  await fleetUp();
+  const real = apiModule.api.call.bind(apiModule.api);
+  ask = ((def: never, input: never) => waitFor(() => real(def, input))) as typeof ask;
+  spy = vi.spyOn(apiModule.api, "call");
+});
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
+
+/** Чем экран спросил последний раз: тем же спрашивает и тест. */
+const asked = (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).at(-1)?.[1] as never;
+const tab = (name: string, query = "") => page(<Routes><Route path="/observe/:tab?" element={<Observe />} /></Routes>, `/observe/${name}${query}`);
+/** Строки таблицы без шапки. */
+const rows = () => screen.getAllByRole("row").filter((r) => within(r).queryAllByRole("cell").length > 0);
+
+it("«Расход»: итог — сумма дней, в таблице строка на каждую модель с её расходом; разрез меняет строки", async () => {
+  page(<Spend />, "/spend");
+  await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+  const span = asked(analyticsQuery) as { since: string; until: string };
+  const { rows: days } = await ask(analyticsQuery, { ...span, by: "day" }), { rows: models } = await ask(analyticsQuery, { ...span, by: "model" });
+  expect(days).toHaveLength(7);
+  expect(screen.getByText("расход").previousElementSibling!.textContent).toBe(`$${num(Math.round(days.reduce((sum, d) => sum + d.cost!, 0)))}`);
+  expect(rows().map((r) => within(r).getAllByRole("cell")[1]!.textContent)).toEqual(models.map((m) => `$${num(m.cost!)}`));
+  fireEvent.click(screen.getByRole("radio", { name: "Машины" }));
+  const { rows: machines } = await ask(analyticsQuery, { ...span, by: "machine" });
+  await waitFor(() => expect(rows().map((r) => within(r).getAllByRole("cell")[0]!.textContent)).toEqual(machines.map((m) => m.key)));
+});
+
+it("«Отказы»: сводка здоровья числами флота, строка на отказ; нажатие раскрывает причину и номер запроса", async () => {
+  tab("refused");
+  const { rows: refused } = await ask(obsRecent, { limit: 80 }), health = await ask(obsHealth, {});
+  await waitFor(() => expect(rows()).toHaveLength(refused.length));
+  await screen.findByText(`${health.machines.online} из ${health.machines.total}`);
+  expect(screen.getByText(/отказов за час/).previousElementSibling!.textContent).toBe(String(health.refused));
+  const first = refused.find((r) => r.type !== "report" && r.why)!;
+  fireEvent.click(rows()[refused.indexOf(first)]!);
+  await waitFor(() => expect(screen.getByText(first.trace)).toBeTruthy());
+  expect(document.body.textContent!.toLowerCase()).toContain(first.why!.toLowerCase());
+});
+
+it("«Журнал флота»: события флота строками; поиск оставляет подходящие", async () => {
+  tab("ledger");
+  const { events } = await ask(ledgerRead, { limit: 80 });
+  expect(events.length).toBeGreaterThan(1);
+  await waitFor(() => expect(rows()).toHaveLength(events.length));
+  const one = events[0]!, same = events.filter((e) => e.what === one.what);
+  expect(same.length).toBeLessThan(events.length);
+  fireEvent.change(screen.getByLabelText("Поиск по журналу"), { target: { value: one.what } });
+  await waitFor(() => expect(rows()).toHaveLength(same.length));
+  expect(rows()[0]!.textContent).toContain(one.text ?? one.what);
+});
+
+it("«Журнал машины»: строки машины из адреса; номер запроса из адреса сужает их", async () => {
+  tab("machine", "?m=server");
+  const { lines } = await ask(machineJournal, { to: "@server", limit: 80 });
+  expect(lines.length).toBeGreaterThan(0);
+  const shown = (l: (typeof lines)[number]) => screen.queryAllByText((_, el) => el?.tagName === "P" && el.textContent!.endsWith(journalWord(l)));
+  await waitFor(() => expect(shown(lines[0]!).length).toBeGreaterThan(0));
+  expect(lines.filter((l) => !shown(l).length)).toEqual([]);
+  expect(asked(machineJournal)).toEqual({ to: "@server", limit: 80 });
+  cleanup();
+  tab("machine", "?m=server&trace=t-none");
+  await screen.findByText("Строк нет");
+  expect(asked(machineJournal)).toEqual({ to: "@server", limit: 80, of: "t-none" });
+});

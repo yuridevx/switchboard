@@ -23,7 +23,6 @@
 @media (max-width: 860px) { .kidsbtn { width: 32px; } }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; max-width: 100%; }
 .chip.warn { background: var(--st-waiting-weak); color: var(--mantine-color-text); }
-.chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 @media (max-width: 860px) { .grp .grp-acts { opacity: 1; } }
 
 /* списки с действиями в строке */
@@ -289,178 +288,30 @@
 .move-kind.token { color: var(--st-failed); }
 .move-m { flex: none; font-size: 11.5px; }
 
-/* «Фабрика»: вкладки «Цех», «Бэклог», «Входы». В цехе место — тикетам: статичное (названия дорожек, станции, свободные посты)
-   стоит мелко и тихо. Цвет — только у состояния тикета. */
-.page.factory { max-width: 1320px; display: flex; flex-direction: column; gap: 14px; }
+/* Шапка и плашки «Мастерской». Цвет — только у состояния тикета: «можно брать» — пунктир, «в работе» — залитая, «ждёт» и доска человека — жёлтые. */
+.page.workshop { max-width: 1320px; display: flex; flex-direction: column; gap: 14px; }
 .fhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; padding: 8px 12px; margin: -8px -12px; border-radius: 10px; }
 .fhead.paused { background: var(--st-waiting-weak); }
 .fhead h1 { font-size: 20px; margin: 0; }
 .fhead .grow { flex: 1; }
 .fhead .ftabs { border-bottom: 0; margin: 0 4px; flex-wrap: nowrap; }
 .fhead .ftabs button, .fhead .ftabs a { padding: 4px 9px; }
-.fgrp { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
 .fnone { color: var(--muted); font-size: 13.5px; padding: 8px 2px; }
-/* потолок: деление — место под шаг, залитое — шаг идёт */
-.fslots { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fslots i { width: 6px; height: 12px; border-radius: 2px; border: 1.5px solid var(--st-stopped); }
-.fslots i.on { background: var(--st-busy); border-color: var(--st-busy); }
-.fslots span { margin-left: 3px; }
-/* числа очереди поста — в узкой колонке имени: переносятся, а не уходят под тикеты */
-.fwho .fslots { white-space: normal; }
-
-/* поверхность цеха: дорожки и ряд свободных постов на одной плашке, между ними — линии */
-.ffloor { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
-.ffloor.flist { padding: 0 12px; }
-.flane { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 4px 12px; padding: 8px 12px; border-top: 1px solid var(--line); min-width: 0; }
-.flane:first-child, .fquiet:first-child { border-top: 0; }
-.fwho { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-top: 1px; }
-.fwho .t { font-size: 13px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
-.fwho.post { cursor: pointer; }
-/* сессии поста на несколько сессий: лампа на каждую */
-.fcrew { display: flex; flex-wrap: wrap; gap: 2px; margin-left: -5px; }
-.fcrew button { border: 0; background: none; padding: 5px; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
-.fcrew button:hover { background: var(--surface-2); }
-.fcrew .lamp { margin-top: 0; width: 8px; height: 8px; }
-.fwho.post .t { display: flex; align-items: center; gap: 7px; font-weight: 500; }
-.fwho.post:hover .t { text-decoration: underline; text-underline-offset: 3px; }
-.fwho.post .lamp, .fchip .lamp, .fbusy .lamp, .frow .lamp, .fstate .lamp { margin-top: 0; width: 8px; height: 8px; }
-
-/* рельс: станции-шаги в ряд, от станции к следующей — стрелка; тикеты стоят под своей станцией; пустая станция занимает только своё имя */
-.ftrack { display: grid; gap: 4px 8px; min-width: 0; align-items: start; }
-.ftrack.one { grid-template-columns: minmax(0, 1fr); }
-.fstop { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fstop-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-height: 17px; min-width: 0; white-space: nowrap; }
-.frail { flex: 1 1 14px; min-width: 14px; height: 0; border-top: 1.5px solid var(--st-stopped); position: relative; margin: 0 4px 0 0; opacity: 0.5; }
-.frail::after { content: ""; position: absolute; right: -3px; top: -4.75px; border: 4px solid transparent; border-right: 0; border-left: 6px solid var(--st-stopped); }
-/* дорожка в одну станцию — пост и конвейер из одного шага: тикеты стоят в ряд, первый — тот, что идёт */
-.ftrack.one .fstop { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
-.ftrack.one .ftile { flex: 0 1 264px; }
-.fbusy { display: inline-flex; align-items: center; gap: 7px; align-self: center; border: 0; background: none; padding: 4px 2px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.fbusy:hover { color: var(--mantine-color-text); }
-
-/* плашка тикета: в работе — залитая, в очереди — пунктир, ждёт человека — жёлтая, встал — красная; заголовок — главное на экране */
 .ftile { background: var(--surface-2); border: 1px solid transparent; border-radius: 8px; padding: 5px 9px 5px 24px; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; font-size: 13.5px; line-height: 1.35; }
 .ftile:hover { border-color: var(--muted); }
 .ftile.ready { background: none; border: 1px dashed var(--st-stopped); }
 .ftile.human { background: var(--st-waiting-weak); border-color: var(--st-waiting); }
-.ftile.stop { background: var(--st-failed-weak); border-color: var(--st-failed); }
 .ftile-h { display: flex; align-items: flex-start; gap: 7px; flex: 1 1 auto; min-width: 0; margin-left: -15px; font-weight: 500; }
 .ftile-h .lamp { margin-top: 5.5px; width: 8px; height: 8px; }
-.fmark { display: inline-flex; flex: none; color: var(--muted); width: 8px; justify-content: center; }
-.ftile-h .fmark { margin-top: 3.5px; }
 .ftile > .fwhen { font-size: 11.5px; }
 .ftile > .fnote { font-size: 12px; color: var(--muted); flex: 0 1 auto; min-width: 0; }
 .ftile > .chip { font-size: 11px; padding: 2px 6px; align-self: center; }
-.fat { display: none; }
 .fwhen { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .why { color: var(--st-failed); overflow-wrap: anywhere; }
-.ftile .why { font-size: 12px; }
-.ftile:focus-visible, .frow:focus-visible, .fwho.post:focus-visible, .fbusy:focus-visible, .fchip:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+.ftile:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 
-/* тихий ряд цеха: свободные посты — метками в строку; название поста — в подсказке */
-.fquiet { display: flex; flex-wrap: wrap; gap: 5px 6px; padding: 8px 12px; border-top: 1px solid var(--line); min-width: 0; }
-.fchip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; line-height: 1; padding: 5px 9px; border-radius: 999px; border: 0; background: var(--surface-2); color: var(--muted); white-space: nowrap; max-width: 100%; min-width: 0; }
-.fchip svg { flex: none; }
-button.fchip { cursor: pointer; }
-button.fchip:hover { color: var(--mantine-color-text); }
-
-/* строки: «Нужен человек» в жёлтой рамке, бэклог и закрытые на своей вкладке */
-.frow { display: grid; grid-template-columns: 10px auto minmax(0, 1fr) minmax(0, auto) 64px; align-items: center; gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; cursor: pointer; }
-.fcall > .frow:first-child, .flist > .frow:first-child, .flist > .frule:first-child { border-top: 0; }
-.frow:hover .ftitle { text-decoration: underline; text-underline-offset: 3px; }
-.frow .fid { font-size: 12px; }
-.ftitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.fwhere { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.frow .fwhen { text-align: right; }
-.frow.two { grid-template-columns: 10px auto minmax(0, 1fr) 64px; align-items: baseline; row-gap: 1px; padding: 8px 0; }
-.frow.two .lamp, .frow.two .fmark { align-self: center; }
-.frow.two .ftitle { white-space: normal; overflow-wrap: anywhere; }
-.fsubline { grid-column: 3 / -1; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* карточка «Линии»: строка на линию — имя, кто ведёт, что сдаёт, счёт; главный блокер — цветом предупреждения */
-.fline-top { padding: 8px 0; font-size: 13.5px; font-weight: 500; }
-.fline { display: grid; grid-template-columns: minmax(96px, 0.8fr) minmax(64px, 0.5fr) minmax(0, 2fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; cursor: pointer; }
-.flist > .fline:first-child { border-top: 0; }
-.fline b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.fline:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.fline-who { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-.fline-n { grid-column: -2; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fline.hot { grid-template-columns: minmax(0, 1fr) auto; margin: 0 -12px; padding: 8px 12px; background: var(--st-waiting-weak); border-top-color: var(--st-waiting); box-shadow: 0 1px 0 var(--st-waiting); }
-.fline.hot .fline-n { color: var(--mantine-color-text); font-weight: 600; }
-.fline:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
-.fcall { border: 1px solid var(--st-waiting); background: var(--st-waiting-weak); border-radius: 10px; padding: 2px 14px; }
-.fcall .frow { border-top-color: color-mix(in srgb, var(--st-waiting) 35%, transparent); font-size: 14.5px; padding: 9px 0; }
-.fcall .ftitle { font-weight: 500; }
-.fstore { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px 18px; align-items: start; }
-.fdays { display: flex; flex-direction: column; gap: 12px; }
-/* вкладка «Входы»: вход, чем срабатывает и чем проверяется, кому идёт тикет, когда сработает, тикет, который вход держит открытым */
-.frule { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) 76px minmax(0, 0.9fr); align-items: center; gap: 2px 14px; padding: 9px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; }
-.frule-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.frule .fid { font-size: 11.5px; }
-.frule .fwhen { text-align: right; }
-.frule-made { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; min-width: 0; }
-.frule-made .fchip { color: var(--mantine-color-text); }
-
-/* страница тикета: путь по станциям, история заметок, блок действий */
-.fpath { display: flex; flex-wrap: wrap; gap: 6px 0; align-items: center; font-size: 13px; }
-.fpath-st { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
-.fpath-st .frail { flex: none; width: 22px; margin-left: 2px; }
-.fdoer { display: inline-flex; flex: none; color: var(--muted); }
-.fpath-st.past { color: var(--mantine-color-text); }
-.fpath-st.past .fdoer { color: var(--st-idle); }
-.fpath-st.now { color: var(--surface); background: var(--mantine-color-text); border-radius: 999px; padding: 2px 10px; font-weight: 600; }
-.fpath-st.now .frail { margin-left: 14px; margin-right: -32px; }
-.fpath-st.now:has(.frail) { margin-right: 36px; }
-.fnotes { display: flex; flex-direction: column; border-left: 1.5px solid var(--line); margin-left: 4px; }
-.fnote-row { display: flex; gap: 12px; padding: 6px 0 8px; margin-left: -5px; min-width: 0; }
-.fnote-row .grow { flex: 1; min-width: 0; }
-.fnote-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; background: var(--surface-2); border: 1.5px solid var(--st-stopped); }
-.fnote-row.done .fnote-dot { background: var(--st-idle); border-color: var(--st-idle); }
-.fnote-row.back .fnote-dot { background: var(--st-waiting); border-color: var(--st-waiting); }
-.fnote-row.stop .fnote-dot { background: var(--st-failed); border-color: var(--st-failed); }
-.fverdict { font-weight: 600; color: var(--mantine-color-text); }
-.fnote-row.stop .fverdict { color: var(--st-failed); }
-.fact { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px 14px; }
-.fact.human { border-color: var(--st-waiting); background: var(--st-waiting-weak); }
-.fact.stop { border-color: var(--st-failed); background: var(--st-failed-weak); }
-.fact-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.fassign { display: inline-flex; gap: 6px; align-items: center; margin-left: 12px; min-width: 0; }
-.fassign .mantine-Select-root { width: 190px; }
-.fdrop { margin-left: auto; }
-
-/* телефон: название дорожки — над рельсом; рельс — одной строкой имён со стрелками, тикеты под ним столбцом, станция названа в плашке */
 @media (max-width: 860px) {
-  .flane { grid-template-columns: minmax(0, 1fr); }
-  .fwho { flex-direction: row; align-items: center; gap: 10px; }
-  .ftrack:not(.one) { display: flex; flex-wrap: wrap; gap: 4px 0; }
-  .ftrack:not(.one) .fstop { display: contents; }
-  .ftrack:not(.one) .fstop-head { order: 0; }
-  .ftrack:not(.one) .ftile { order: 1; flex: 1 1 100%; }
-  .ftrack:not(.one) .frail { flex: none; width: 14px; margin: 0 7px 0 4px; }
-  .fat { display: inline; }
-  .ftrack.one .ftile { flex: 1 1 100%; }
-  .fline { grid-template-columns: minmax(0, 1fr) auto; }
-  .fline-who { text-align: right; }
-  .fline-now { grid-column: 1; grid-row: 2; font-size: 12.5px; color: var(--muted); }
-  .fline-n { grid-column: 2; grid-row: 2; }
-  .fline.hot .fline-n { grid-row: 1; }
-  .frow { grid-template-columns: 10px auto minmax(0, 1fr) auto; }
-  .frow .ftitle { grid-column: 2 / -1; grid-row: 1; white-space: normal; }
-  .frow .lamp, .frow .fmark { grid-row: 1; }
-  .frow .fid { grid-column: 2; grid-row: 2; }
-  .frow .fwhere { grid-column: 3; grid-row: 2; }
-  .frow .fwhen { grid-column: 4; grid-row: 2; }
-  .fstore { grid-template-columns: minmax(0, 1fr); }
-  .frow.two .fsubline { grid-column: 2 / -1; grid-row: 3; }
   .fhead .ftabs { order: 9; flex: 1 1 100%; margin: 0; }
-  .frule { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; }
-  .frule > .frule-cell:nth-child(2) { grid-column: 2; grid-row: 1; }
-  .frule > .fwhen { grid-column: 3; grid-row: 1; }
-  .frule > .frule-cell:nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
-  .frule > .fwhere { grid-column: 2 / -1; grid-row: 3; }
-  .frule > .frule-made { grid-column: 2 / -1; grid-row: 4; justify-content: flex-start; }
-  .frule > .frule-made:empty { display: none; }
-  .fassign { margin-left: 0; flex: 1 1 100%; }
-  .fassign .mantine-Select-root { flex: 1; width: auto; }
 }
 
 /* ===== Документы: структура, документ и его суть, рабочая сессия ===== */
@@ -671,7 +522,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jlinks { grid-column: 3; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
 .jlinks:empty { display: none; }
 .trow { grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; }
-.tstate-w { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 /* сообщение разговора, на которое привела ссылка журнала */
 .tforms { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-right: -6px; }
 .tforms button { display: grid; place-items: center; width: 26px; height: 22px; border: 0; border-radius: 5px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
@@ -694,9 +544,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tsview > .ttags { flex-wrap: wrap; }
 .lrow.sdoc.sfixed { cursor: default; background: none; }
 .lrow.sdoc.sfixed .lrow-t { font-weight: 500; color: var(--muted); }
-.smeter { display: flex; align-items: center; gap: 8px; margin: 2px 10px 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.sbar { flex: none; width: 120px; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
-.sbar i { display: block; height: 100%; background: var(--mantine-color-text); opacity: .55; }
 /* версия документа для агента: текст как есть */
 .tagent { background: var(--surface); }
 .tagent { position: relative; }
@@ -738,7 +585,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .gline.link { cursor: pointer; }
 .gline.link:hover, .gline.link:focus-visible { background-color: var(--surface-2); outline: none; }
 .gline.ask.link:hover, .gline.ask.link:focus-visible { background-color: var(--st-waiting-weak); box-shadow: inset 0 0 0 1px var(--st-waiting); }
-.gline[data-pend], .lrow[data-pend], .lcard[data-pend] .vthumb { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
+.gline[data-pend], .lrow[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
 
 .tups { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 5px 8px 6px; }
 .tnone { font-size: 13px; color: var(--muted); }
@@ -777,14 +624,6 @@ button.etile:hover, button.etile:focus-visible { outline: 2px solid var(--mantin
 .elist[data-work] { gap: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ehere { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 
-.erows { display: flex; flex-direction: column; padding: 4px 6px; min-width: 0; }
-.erows + .erows { border-top: 1px solid var(--line); }
-.erows > b { padding: 8px 8px 2px; font-size: 13px; }
-.erow { display: grid; grid-template-columns: auto minmax(0, 1.2fr) auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 13.5px; }
-.erow:hover, .erow:focus-visible { background: var(--surface-2); outline: none; }
-.erow .lamp { margin-top: 0; }
-.erow-t { min-width: 0; overflow-wrap: anywhere; }
-.erow-n { font-size: 12.5px; }
 .equal { display: inline-flex; align-items: center; gap: 6px; width: 96px; height: 12px; }
 .equal i { display: block; height: 6px; border-radius: 3px; background: var(--st-waiting); min-width: 2px; max-width: 54px; flex: none; }
 .equal b { font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -924,51 +763,6 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
-
-/* «Схема» фабрики: входы → роли ← этапы циклов; только отрисовка */
-.fmap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.fm-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-.fm-canvas { position: relative; }
-.fm-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
-.fm-col { position: absolute; font-size: 12px; font-weight: 600; color: var(--muted); }
-.fm-cycle { position: absolute; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.fm-node { position: absolute; display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 7px; padding: 7px 10px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; transition: opacity .12s; }
-.fm-node > .fm-ico, .fm-node .fm-step { grid-row: 1 / 3; color: var(--muted); }
-.fm-ico { display: inline-flex; align-items: center; flex: none; }
-.fm-rule .fm-title { grid-column: 2; grid-row: 1; }
-.fm-rule .fm-sub { grid-row: 2; }
-.fm-rule .fm-sub, .fm-stage .fm-sub { display: block; }
-.fm-sub .fm-ico { vertical-align: -2px; margin: 0 3px 0 0; }
-.fm-sub[data-ways] .fm-ico { margin-left: 8px; }
-.fm-step { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; }
-.fm-post { grid-template-columns: 1fr auto; background: var(--surface-2); }
-.fm-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.fm-sub { grid-column: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.fm-post .fm-sub { grid-column: 1; }
-.fm-count { grid-row: 1 / 3; grid-column: 3; font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); }
-.fm-post .fm-count { grid-column: 2; background: var(--surface); }
-.fm-count i { font-style: normal; color: var(--muted); margin: 0 1px; }
-.fm-count.hot { background: var(--st-busy-weak, var(--surface-2)); font-weight: 600; }
-.fm-node.sel { border-color: var(--mantine-color-text); }
-.fm-node.dim { opacity: .32; }
-.fm-edge { fill: none; stroke: var(--muted); stroke-width: 1.4; opacity: .55; }
-.fm-edge.fm-schedule { stroke-dasharray: 7 3; }
-.fm-edge.fm-lead { stroke-dasharray: 2 4; }
-.fm-edge.fm-back { stroke: var(--st-failed, #cf3a34); stroke-dasharray: 5 4; }
-.fm-edge.near { opacity: 1; stroke-width: 2; }
-.fm-edge.dim { opacity: .12; }
-.fm-way { font-size: 10px; fill: var(--muted); }
-.fm-way.dim { opacity: .25; }
-.fm-way.near { fill: var(--mantine-color-text); }
-/* подробности узла стоят у нижнего края окна: схема выше экрана, а нажатый узел может быть наверху */
-.fm-detail { position: sticky; bottom: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; box-shadow: 0 2px 14px rgb(0 0 0 / .14); }
-.fm-detail h3 { margin: 0 0 4px; font-size: 14.5px; }
-.fm-detail h3 .mono { font-weight: 400; font-size: 12px; margin-left: 6px; }
-.fm-fact { display: grid; grid-template-columns: 150px 1fr; gap: 10px; font-size: 13px; }
-.fm-fact span { color: var(--muted); }
-.fm-fact b { font-weight: 500; overflow-wrap: anywhere; }
-.fm-made { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-@media (max-width: 860px) { .fm-fact { grid-template-columns: 1fr; gap: 0; } }
 
 /* ===== Мастерская: доски и тикет — только показ ===== */
 .wboards, .wover { display: flex; flex-direction: column; gap: 18px; }

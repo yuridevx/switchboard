@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, type ProjectSystem, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
+  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
@@ -20,13 +20,13 @@ const machineRow = (m: MachineRec): MachineRow => ({
   ...(m.kind ? { kind: m.kind } : {}),
 });
 
-/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, ждущий вопрос. */
+/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
 function brief(s: SessionRow): SessionBrief {
   const { cwd, key, model, parent, project, human } = s.spec ?? ({} as SessionRow["spec"]);
   const title = s.title ?? s.spec?.title;
   return {
     callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(parent ? { parent } : {}), ...(project ? { project } : {}),
-    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
 
@@ -40,10 +40,8 @@ export class FleetObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS systems(project TEXT PRIMARY KEY, system TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos(project TEXT PRIMARY KEY, repo TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
@@ -58,18 +56,6 @@ export class FleetObject extends DurableObject<Env> {
 
   private q<T>(sql: string, ...params: unknown[]): T[] {
     return this.ctx.storage.sql.exec(sql, ...(params as SqlStorageValue[])).toArray() as T[];
-  }
-
-  private nextRev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    const rev = (was ? Number(was.v) : 0) + 1;
-    this.q("INSERT INTO meta(k, v) VALUES('rev', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1", String(rev));
-    return rev;
-  }
-
-  private rev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    return was ? Number(was.v) : 0;
   }
 
   /* ===== Кто пришёл и до чего достаёт ===== */
@@ -185,7 +171,6 @@ export class FleetObject extends DurableObject<Env> {
         const members = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
         this.q("DELETE FROM members WHERE project = ?", i.project);
         this.q("DELETE FROM projects WHERE id = ?", i.project);
-        this.q("DELETE FROM systems WHERE project = ?", i.project);
         this.q("DELETE FROM repos WHERE project = ?", i.project);
         return { drop: this.access(members) };
       }
@@ -336,8 +321,7 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
     this.reachCache.clear();
-    const rev = this.nextRev();
-    for (const ws of viewers) send(ws, { type: "roster.delta", rev, gone: [name] });
+    for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }
 
   private peopleList(): { people: PersonRow[]; projects: Project[] } {
@@ -351,11 +335,11 @@ export class FleetObject extends DurableObject<Env> {
     return { people, projects: this.projects() };
   }
 
-  /** Проекты флота — службам и картине людей: имя, участники , какая система ведёт проект и папка проекта в git. Запись systems есть только у мастерской: не названо — фабрика; папка не названа — поля repo нет. */
+  /** Проекты флота — службам и картине людей: имя, участники и папка проекта в git; папка не названа — поля repo нет. */
   projects(): Project[] {
     const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
-    return this.q<{ id: string; name: string; system: ProjectSystem | null; repo: string | null }>("SELECT p.id, p.name, s.system, r.repo FROM projects p LEFT JOIN systems s ON s.project = p.id LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
-      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), system: p.system ?? "factory", ...(p.repo ? { repo: p.repo } : {}) }));
+    return this.q<{ id: string; name: string; repo: string | null }>("SELECT p.id, p.name, r.repo FROM projects p LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
+      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), ...(p.repo ? { repo: p.repo } : {}) }));
   }
 
   /** Смена доступа: сбросить расчёт и переподключить затронутых — они получат новую картину. */
@@ -408,16 +392,11 @@ export class FleetObject extends DurableObject<Env> {
     return { drop: { kids, persons: drop.persons } };
   }
 
-  private projectSet(i: { project: string; name?: string; members?: string[]; system?: ProjectSystem; repo?: string }): { drop?: Drop } {
+  private projectSet(i: { project: string; name?: string; members?: string[]; repo?: string }): { drop?: Drop } {
     // проверки — до первой записи: отказ не оставляет созданный или переименованный проект
     for (const p of i.members ?? []) if (!this.q("SELECT 1 FROM people WHERE person = ?", p).length) throw new Refusal("not_found", "человека " + p + " нет во флоте");
     if (i.name !== undefined) this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
     else if (!this.q("SELECT 1 FROM projects WHERE id = ?", i.project).length) throw new Refusal("not_found", "проекта " + i.project + " нет: новому проекту нужно имя — name");
-    // какая система ведёт проект: запись есть только у мастерской
-    if (i.system) {
-      this.q("DELETE FROM systems WHERE project = ?", i.project);
-      if (i.system !== "factory") this.q("INSERT INTO systems(project, system) VALUES(?, ?)", i.project, i.system);
-    }
     if (i.repo) this.q("INSERT INTO repos(project, repo) VALUES(?, ?) ON CONFLICT(project) DO UPDATE SET repo = excluded.repo", i.project, i.repo);
     if (!i.members) return {};
     const old = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
@@ -433,7 +412,6 @@ export class FleetObject extends DurableObject<Env> {
     if (kindOf(person) !== "person") return { error: "bad_input", why: "человек вида ~a@b.c" };
     if (this.q("SELECT 1 FROM people LIMIT 1").length) return { error: "exists", why: "флот уже заведён" };
     this.q("INSERT INTO people(person, admin, at) VALUES(?, 1, ?)", person, Date.now());
-    this.q("INSERT INTO meta(k, v) VALUES('fleet', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", fleet);
     const addr = "pult" + person;
     const { invite } = await this.issue(fleet, addr, person, person);
     return { invite, addr };
@@ -455,8 +433,7 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   private emit(machine: string, delta: { machines?: MachineRow[]; sessions?: Array<{ callsign: string; row: SessionRow | null }> }): void {
-    const rev = this.nextRev();
-    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", rev, ...delta });
+    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", ...delta });
   }
 
   /** Кадр страницам флота как есть; ответ — скольким отдан. Подписок нет: слушатели — живые соединения страниц. */
@@ -568,7 +545,7 @@ export class FleetObject extends DurableObject<Env> {
     const reach = this.reach(who.person);
     const machines = this.machines().filter((m) => reach.has(m.name));
     const sessions = this.rowsOn((m) => reach.has(m));
-    send(ws, { type: "roster", rev: this.rev(), you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
+    send(ws, { type: "roster", you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
     this.changed(ws);
     log.info("страница вошла", { fleet, from: who.addr });
   }

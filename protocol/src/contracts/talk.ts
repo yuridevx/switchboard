@@ -1,15 +1,16 @@
 // Запись разговора: единственная форма разговора сессии для всех читателей флота — страницы, истории, других сессий, расхода.
 // Харнес (Claude Code, agy) знает только его движок в Host: движок переводит события харнеса в записи, ядро Host ставит записи место в разговоре.
 import { Callsign, request, z } from "../define.ts";
+import { isHuman } from "../frame.ts";
 
 /** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
- *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика»; wake — побудка работника
+ *  result, question и news называет машина отправителя запросом notice; wake — побудка работника
  *  роли от службы «Мастерская». У инструмента message поля вида нет. */
-export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket", "wake"]);
+export const Kind = z.enum(["task", "message", "result", "question", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
-/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
- *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */
-export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), on: z.string().optional() });
+/** Тег входящего от флота: вид и номер вопроса, которым оно вызвано. Собирает тег только модуль разговора — видом из Kind; у записи прежних
+ *  сборок вид бывает и снятым (ticket): история её не теряет, поэтому схема записи берёт любое слово. */
+export const Tag = z.object({ kind: z.string(), ask: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -104,6 +105,20 @@ export type MarkRecord = z.infer<typeof MarkRecord>;
  *  начинается отметкой открытия с исходным разговором. Прошлое копии читается у источника: в свой разговор оно не копируется, и места у него чужие. */
 export const copiedFrom = (first: TalkRecord | undefined): { talk: string; before?: number } | undefined =>
   first?.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
+/** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
+ *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
+ *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */
+export function wordOf(r: TalkRecord): { who: string; words: string; id?: string } | null {
+  if (r.under) return null;
+  if (r.kind === "in") return isHuman(r.from) ? { who: r.from, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
+  if (r.kind !== "mark" || r.what !== "answer" || !isHuman(r.by)) return null;
+  const q = r.asked.q as { kind?: string; text?: string; input?: { questions?: { question?: string }[] } }, given = r.asked.answer as { answers?: Record<string, string> } | string | string[] | undefined;
+  if (q?.kind !== "question" || given === "cancelled") return null;
+  const flat = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : undefined;
+  const asked = q.input?.questions?.map((x) => x.question ?? "") ?? [q.text ?? ""];
+  const words = asked.flatMap((x) => { const a = flat ?? (given as { answers?: Record<string, string> } | undefined)?.answers?.[x]; return a ? [`${x} → ${a}`] : []; });
+  return words.length ? { who: r.by, words: words.join("\n"), id: r.id } : null;
+}
 
 /** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */

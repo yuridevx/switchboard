@@ -1,7 +1,7 @@
 // «Флот → План»: ресурсы на оси времени, все одним списком. По умолчанию — неделя (вчера и шесть дней вперёд), стрелки листают на длину масштаба;
 // второй масштаб — пять недель: весь цикл подписки от платежа до платежа. Строка — ресурс любого вида, в ней его полосы — те же, что на «Ресурсах»:
 // у Claude — окно Fable и неделя, у Gemini — неделя на канал, у ChatGPT — неделя. Блок полосы — окно между двумя сбросами, тем же индикатором окна:
-// у идущего окна заливка стоит во времени — потрачено 40 % — залито 40 % длины окна от его начала; заливка недели не дошла до линии «сейчас» — недобор.
+// у идущего окна заливка стоит во времени — потрачено 40 % — залито 40 % длины окна от его начала; недобор — от заливки до черты темпа службы, той же, что на «Ресурсах».
 // Прошлые и будущие окна — без заливки. У Claude на ленте — шаги цикла оплаты из плана: «5x» в час конца 10x и «10x» в час повышения; окна фазы 5x —
 // своим цветом. У ChatGPT и Gemini подписка продлевается сама — один знак дня продления. Наведение на блок — что это, начало и конец, длина; нажатие — пояснение
 // под календарём. Окна считает служба плана из часа сброса, который называет провайдер: страница их только рисует.
@@ -9,7 +9,7 @@ import { CLAUDE, resourceLabel, type PlanAccount, type PlanStep } from "@sb/prot
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, isCap, type BarRow, type Column } from "../../lib/accounts.ts";
+import { barRows, type BarRow, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
 import { KindIcon } from "./Resources.tsx";
 import { WindowMeter } from "./WindowMeter.tsx";
@@ -31,13 +31,23 @@ const tipWord = (what: string, from: number, to: number) => `${what}\n${whenWord
 const money = (amount: number, currency: string) => (currency === "USD" ? `$${amount}` : `${amount} ${currency}`);
 /** Тариф в подписи счёта: у Claude — 5x и 10x; у остальных — строкой, как его назвал продавец. */
 const TIER: Record<string, string> = { "5x": "Max 5x", "10x": "Max 10x" };
-const TELL = "Конец блока — сброс: счётчик обнуляется, непотраченное сгорает. Заливка не дошла до линии «сейчас» — ресурс недобирает; залито до конца — сессии ждут сброса.";
+const TELL = "Конец блока — сброс: счётчик обнуляется, непотраченное сгорает. Янтарное за заливкой — недобор: столько к этому часу уже пора потратить; залито до конца — сессии ждут сброса.";
 const TELL_RENEW = "Подписка продлевается сама в этот день: ресурс работает дальше без перерыва. День называет последний счёт.";
 const TELL_STEP: Record<PlanStep["tier"], string> = {
   "5x": "Здесь кончается оплаченный 10x: последнюю неделю его лимита надо выжечь к этому часу. Купить 5x и сразу нажать кенсел: у 5x свой счётчик недели, аккаунт работает на нём до повышения.",
   "10x": "Повысить до 10x и сразу нажать кенсел: остаток 5x идёт в зачёт. Час стоит за 36 часов до сброса недели, идущей после той, где кончился прежний 10x: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.",
 };
 const sumOf = (p?: PlanAccount) => (p?.bill?.tier === "10x" ? ` ${money(p.bill.amount, p.bill.currency)}` : "");
+/** Платёж на ленте: how — чем записан; when — оплаченные дни либо час платежа. */
+type Pay = { at: number; what: string; tier: string; how: string; when: string; invoice?: string };
+/** Платежи отрезка: записи подписки — в дне начала периода; платёж Claude, записанный часом, — в своём часе, суммы у него нет. */
+const paysOf = (p?: PlanAccount): Pay[] => [
+  ...(p?.bills ?? []).map((b): Pay => ({
+    at: Date.parse(b.start), what: `платёж ${money(b.amount, b.currency)}`, tier: TIER[b.tier] ?? b.tier, invoice: b.invoice,
+    how: b.invoice ? `счёт ${b.invoice}` : "записано руками", when: `${dayWord(Date.parse(b.start))} — ${dayWord(Date.parse(b.end))}`,
+  })),
+  ...(p?.pays ?? []).map((h): Pay => ({ at: h.at, what: "платёж", tier: TIER[h.tier], how: "записано часом", when: whenWord(h.at) })),
+];
 /** Что сделать в час шага. */
 const STEP: Record<PlanStep["tier"], string> = { "5x": "купить 5x", "10x": "повысить до 10x" };
 const TELL_PAID = "Срок называет счёт — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
@@ -97,7 +107,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           data-tier={w.tier} className={`gl-win${w.tier === "5x" ? " five" : ""}${live ? " live" : ""}${wait ? " wait" : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
           style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: b.word, tier: w.tier })}>
           <span className="gl-meter" style={{ left: `${((w.from - a) / wide) * 100}%`, width: `${(len / wide) * 100}%` }}>
-            <WindowMeter used={live ? used : 0} over={b.row?.over} lagTo={live && !isCap(b) ? (now - w.from) / len : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
+            <WindowMeter used={live ? used : 0} over={b.row?.over} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
           </span>
           {live && <em>{wait ? `ждёт ${leftWord(w.to, now)}` : `${Math.round(used * 100)}%`}</em>}
         </i>
@@ -138,10 +148,10 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
                     onClick={() => pick({ account: c.name, kind: "renew", from: p.paid!, to: p.paid! })}><b>↻</b></i>;
                 })()}
-                {/* платежи отрезка — записи подписки, чей период начался в его дни: знак в дне начала периода, и на прошлых неделях тоже */}
-                {p?.bills?.map((bill) => ({ bill, at: Date.parse(bill.start) })).filter(({ at }) => at >= from && at < to).map(({ bill, at }) => {
-                  const word = `${who} · платёж ${money(bill.amount, bill.currency)} · ${TIER[bill.tier] ?? bill.tier}\n${dayWord(at)} — ${dayWord(Date.parse(bill.end))}`;
-                  return <i key={`${bill.start}-${bill.invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
+                {/* платежи отрезка — знаком в дне начала периода записи подписки или в часе платежа, и на прошлых неделях тоже */}
+                {paysOf(p).filter(({ at }) => at >= from && at < to).map(({ at, what, tier, when, invoice }) => {
+                  const word = `${who} · ${what} · ${tier}\n${when}`;
+                  return <i key={`${at}-${invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
                     onClick={() => pick({ account: c.name, kind: "bill", from: at, to: at })}><b>✓</b></i>;
                 })}
                 {/* шаги цикла: шаг в отрезке стоит в своём часе; прошедший — «пора» — у левого края, пока его не закрыла запись покупки;
@@ -169,8 +179,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
         ) : sel?.kind === "renew" ? (
           <><b>{resourceLabel(sel.account)} · продление подписки</b><span className="cal-info-when">{whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_RENEW}</span></>
         ) : sel?.kind === "bill" ? (() => {
-          const bill = selRow?.p?.bills?.find((x) => Date.parse(x.start) === sel.from);
-          return bill ? <><b>{resourceLabel(sel.account)} · платёж {money(bill.amount, bill.currency)}</b><span className="cal-info-when" data-bill={bill.invoice ?? ""}>{bill.invoice ? `счёт ${bill.invoice}` : "записано руками"} · {TIER[bill.tier] ?? bill.tier} · {dayWord(Date.parse(bill.start))} — {dayWord(Date.parse(bill.end))}</span></> : null;
+          const pay = paysOf(selRow?.p).find((x) => x.at === sel.from);
+          return pay ? <><b>{resourceLabel(sel.account)} · {pay.what}</b><span className="cal-info-when" data-bill={pay.invoice ?? ""}>{pay.how} · {pay.tier} · {pay.when}</span></> : null;
         })() : sel?.kind === "step" && sel.tier ? (
           <>
             <b>{resourceLabel(sel.account)} · {STEP[sel.tier]}{sel.tier === "10x" ? sumOf(selRow?.p) : ""}</b>
@@ -194,7 +204,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
         ) : (
           <span className="cal-legend">
             <span><i className="gl-win live"><WindowMeter used={0.55} channel="other" word="потрачено" /></i>потрачено</span>
-            <span><i className="gl-win live"><WindowMeter used={0.35} lagTo={0.75} channel="other" word="недобор" /></i>недобор до «сейчас»</span>
+            <span><i className="gl-win live"><WindowMeter used={0.35} lagTo={0.75} channel="other" word="недобор" /></i>недобор</span>
             <span><i className="gl-win live"><WindowMeter used={1} channel="other" word="ждёт сброса" /></i>ждёт сброса</span>
             <span><i className="gl-win five" />окно 5x</span>
             <span><i className="gl-mark step t5x"><b>5x</b></i>{STEP["5x"]}</span><span><i className="gl-mark step t10x"><b>10x</b></i>{STEP["10x"]}</span><span><i className="gl-mark pay"><b>↻</b></i>продление</span><span><i className="gl-mark bill"><b>✓</b></i>платёж</span>

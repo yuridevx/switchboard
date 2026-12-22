@@ -1,6 +1,6 @@
 // Пара «провайдер · модель» глазами процесса: имя, которое получает Claude Code, окружение запуска и срок кэша ответа.
 // Имя модели процессу идёт как в каталоге, вместе с окном: знак широкого окна к имени ставит движок харнеса, которому он нужен.
-import { CLAUDE, type Protocol, type Usage } from "@sb/protocol";
+import { CLAUDE, harnessOf, type Protocol, type Usage } from "@sb/protocol";
 
 /** Что машина знает о паре документа: из каталога провайдера и из его ключа. Пишется при смене и при запуске процесса. */
 export type Pair = {
@@ -27,10 +27,11 @@ const SHORT_MS = 300_000;
  *  и провайдер знает модель без него (факт живой проверки: OpenRouter на имя с суффиксом отвечает 404). */
 export const wireModel = (model: string): string => (model.endsWith(WIDE) ? model.slice(0, -WIDE.length) : model);
 
-/** Точный предел окна при запуске: нужен, когда окно каталога не совпадает ни с одним из двух окон по имени. */
-export function capOf(p: Pick<Pair, "window">): number | undefined {
+/** Точный предел окна при запуске: нужен Claude Code, когда окно каталога не совпадает ни с одним из двух окон по имени. Codex и Antigravity
+ *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. */
+export function capOf(p: Pick<Pair, "key" | "window">): number | undefined {
   const w = p.window;
-  return w === undefined || w === NAME_WINDOW || w >= WIDE_WINDOW ? undefined : w;
+  return harnessOf(p.key) !== CLAUDE || w === undefined || w === NAME_WINDOW || w >= WIDE_WINDOW ? undefined : w;
 }
 
 /** Окружение запуска, которое зависит от пары: предел окна и окружение ключа. Процесс с другим окружением перезапускают после хода. */
@@ -55,8 +56,8 @@ export function cacheOf(u: Usage, model: string, pair: Pair, was: Cache | undefi
   return { at, size, read, ...(ttl ? { ttl } : {}), model };
 }
 
-/** Разговор большой: его стоит сжать — при простое и на границе тикетов. Порог один. */
-export const big = (c: Cache): boolean => c.size >= COMPACT_FROM;
+/** Разговор большой: при простое его стоит сжать. */
+const big = (c: Cache): boolean => c.size >= COMPACT_FROM;
 
 /** До какого времени кэш тёплый и когда сжать разговор при простое: оба часа считаются здесь. */
 export function hours(c: Cache): { until?: number; compact?: number } {

@@ -1,7 +1,7 @@
 // Память проекта у сессии — папка в git вместо кусочков профиля и документов. Включает её ключ документа сессии memory: true;
 // без ключа сессия живёт на прежнем пути, и этот модуль её не касается.
 // Папки сессии — общая папка флота и папка проекта в одном репозитории: адрес «репозиторий/папка» — поле repo записи проекта
-// (её хранит флот, ставит project_set), общая папка — подпапка fleet того же репозитория. Фабрика или мастерская проекту не нужны.
+// (её хранит флот, ставит project_set), общая папка — подпапка fleet того же репозитория. Мастерская проекту не нужна.
 // На машине — клон на репозиторий и рабочая копия на сессию (её папки): копия создаётся с запуском процесса и убирается с сессией.
 // Доставка — вложением в очередь ввода, без системного промпта и точек хода: память целиком — перед первым ходом процесса и после
 // отметки сжатия или очистки в разговоре; «память изменилась» — когда ветка ушла вперёд (кадр «изменилось» вида memory и
@@ -44,7 +44,7 @@ type Place = { repo: string; roots: string[] };
 type Whole = { text: string; made: { records: number; instructions: string[] } };
 type Given = Place & {
   at: string; whole?: string;
-  /** слово человека, названное сессией: действует на записи хода, который шёл, когда оно названо (turn — место начала хода) */
+  /** слово человека, названное сессией: действует только на записи хода, который шёл, когда оно названо (turn — место начала хода) */
   word?: Said & { turn: number };
   /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
   held?: "refused" | "race";
@@ -94,7 +94,7 @@ export function make(o: { /** адрес репозитория для git; те
   const texts = new Map<string, Whole>();
   /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной. Раздача правок ветки живым сессиям (later) уступает
    *  остальному — открытию сессии, записи, чтению экрана: коммит в ветку раздаётся каждой копии, и на машине с десятками копий раздача
-   *  занимает очередь на секунды; открытие сессии за ней не укладывалось в предел вклада в запуск (factory-1, 18 дек.: 34 копии — 11 с) */
+   *  занимает очередь на секунды; открытие сессии за ней не укладывалось в предел вклада в запуск (18 дек.: 34 копии — 11 с) */
   const lines = new Map<string, { busy: boolean; first: Array<() => Promise<void>>; later: Array<() => Promise<void>>; empty: Array<() => void> }>();
   function inLine<T>(repo: string, fn: () => Promise<T>, later = false): Promise<T> {
     let l = lines.get(repo);
@@ -297,8 +297,8 @@ export function make(o: { /** адрес репозитория для git; те
   }
   const reload = (s: SessionApi) => void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
 
-  /** Слово человека, которое действует на запись сейчас: названо в идущем ходе; ход кончился — на его последнюю запись. */
-  const wordOf = (s: SessionApi, g: Given): Said | undefined => (g.word && (!s.info.turn || s.info.turn.since === g.word.turn) ? { who: g.word.who, words: g.word.words, ...(g.word.at ? { at: g.word.at } : {}) } : undefined);
+  /** Слово человека, которое действует на запись хода turn: названо в этом же ходе. */
+  const wordOf = (g: Given, turn: number | undefined): Said | undefined => (g.word && g.word.turn === turn ? { who: g.word.who, words: g.word.words, ...(g.word.at ? { at: g.word.at } : {}) } : undefined);
 
   /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
@@ -354,17 +354,18 @@ export function make(o: { /** адрес репозитория для git; те
     };
   }
 
-  /** Запись копии сессии в ветку — в очередь клона. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
+  /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
   function wrote(s: SessionApi, again = false): void {
     const g = s.store<Given>().get();
     if (!s.spec.memory || !g || (writing.has(s.callsign) && !again)) return;
     writing.add(s.callsign);
-    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again))).catch(warn(s, "запись копии в ветку не прошла"));
+    const turn = s.info.turn?.since;
+    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again, turn))).catch(warn(s, "запись копии в ветку не прошла"));
   }
-  async function save(s: SessionApi, again: boolean): Promise<void> {
+  async function save(s: SessionApi, again: boolean, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
-    const t0 = host.clock.now(), word = wordOf(s, g);
+    const t0 = host.clock.now(), word = wordOf(g, turn);
     let git = 0, put: Put = { paths: [], records: [], sites: [] };
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
     const r = await write(c, {
