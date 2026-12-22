@@ -285,15 +285,6 @@ export class Kernel {
     if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${(e as Refusal).why ?? (e as Error).message}` }));
   }
 
-  /** Есть ли на этой машине хозяин запроса. */
-  owns(request: string): boolean {
-    return this.own.requests.has(request);
-  }
-
-  specOwner(key: string): Module | undefined {
-    return this.own.specs.get(key);
-  }
-
   // ───────────────────────── опции запуска ─────────────────────────
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
