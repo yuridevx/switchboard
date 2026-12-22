@@ -1,7 +1,7 @@
 // Разговор на странице: история записями из службы истории, подписка с места последней записи, кадры ленты по местам.
 // Эталоны 26 и 28 дизайна «Gemini во флоте: один разговор, любые харнесы» — часть страницы. Флот — мок: история и машина в нём — разные запросы,
 // как на флоте; отставание истории от машины тест задаёт подменой ответа истории.
-import { type FeedEvent, isRecord, notice, sessionHistory, sessionRewind, type TalkRecord } from "@sb/protocol";
+import { type FeedEvent, isRecord, notice, sessionHistory, sessionOpen, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -123,7 +123,7 @@ describe("лента страницы по местам записей", () => {
   });
 
   // чьё: договор — «seq — место последней записи разговора»: кадр, место которого дальше ленты страницы, — дыра
-  it("кадр с местом дальше следующего — дыра: история дочитывает пропущенное, лента без повторов и дыр", async () => {
+  it("кадр с местом дальше следующего — дыра: подписка заново с последнего места приносит пропущенное, лента без повторов и дыр", async () => {
     await grow(20);
     // соединение зрителя, которое теряет один кадр ленты по слову теста
     let drop = false;
@@ -138,8 +138,8 @@ describe("лента страницы по местам записей", () => {
     expect(places(result.current.events)).toEqual(range(1, 20));
     await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 22" })));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
-    expect(asked("session.history")).toEqual([{ to: C, after: 20, limit: 200 }]);
-    expect(asked("session.watch")).toEqual([{ to: C, after: 22 }]);
+    expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]);
+    expect(asked("session.history")).toEqual([]);
   });
 
   // чьё: устав — ожидаемая ветка «соединение с объектом машины оборвалось — клиенты переподключаются»
@@ -388,6 +388,140 @@ describe("история отказала", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(document.querySelector('.me[data-state="queued"]')?.textContent).toContain("И подвал"));
     expect(document.querySelectorAll(".me")).toHaveLength(1);
+  });
+
+  /** Соединение зрителя, которое тест возвращает после обрыва. */
+  const reopened = () => {
+    let back = () => {};
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && (back = () => o.onState?.("open")), open(role, o)));
+    return () => act(() => ask(Promise.resolve(back())));
+  };
+  const news = (n: number) => act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: `весть ${n}` })));
+  const DOWN = "ClickHouse не ответил";
+  /** история отказывает, пока down */
+  const downWhile = (down: () => boolean) => void (stub = (name, _input, real) => (name === "session.history" && down() ? Promise.reject(new Error(DOWN)) : real()));
+
+  // чьё: факт — прогон 51184134372 дев-флота: база истории полминуты отвечала отказом, прошлого в ленте не было, пока её не открыли заново
+  it("история отказала дважды и ответила: с каждой записью ленты прошлое просится снова, встаёт перед живыми записями без повторов", async () => {
+    await grow(20);
+    let left = 2;
+    downWhile(() => left-- > 0);
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C }]));
+    expect(result.current.error).toMatchObject({ message: DOWN });
+    await news(21);
+    expect(places(result.current.events)).toEqual([21]);
+    expect(result.current.error).toMatchObject({ message: DOWN });
+    await news(22);
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
+    expect(result.current.error).toBeNull();
+    // прошлое сошлось с живыми записями: подписка та же, и больше страница ничего не просит
+    await news(23);
+    expect(places(result.current.events)).toEqual(range(1, 23));
+    expect(asked("session.history")).toEqual(Array(3).fill({ to: C, limit: 80 }));
+    expect(asked("session.watch")).toEqual([{ to: C }]);
+  });
+
+  it("соединение вернулось — прошлое дочитано само; оно отстало от живых записей — недостающие между ними отдаёт машина", async () => {
+    await grow(20);
+    let down = true;
+    stub = async (name, _input, real) => {
+      if (name !== "session.history") return real();
+      if (down) throw new Error(DOWN);
+      const r = await real();
+      return { ...r, records: r.records.filter((x: TalkRecord) => x.seq <= 15) };
+    };
+    const back = reopened();
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch").length).toBe(1));
+    await news(21);
+    expect(places(result.current.events)).toEqual([21]);
+    down = false;
+    await back();
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+    expect(result.current.error).toBeNull();
+    expect(asked("session.watch")).toEqual([{ to: C }, { to: C, after: 21 }, { to: C, after: 15 }]);
+  });
+
+  // чьё: договор — gap: дочитку истории после обрыва просят снова тем же правилом, что первый отрезок
+  it("разрыв после подписки не дочитан — история отказала: следующая запись просит его снова, он встаёт на своё место", async () => {
+    await grow(20);
+    let down = false;
+    downWhile(() => down);
+    const plain = stub;
+    // записей 21…23 машина уже не помнит
+    stub = (name, input, real) => (name === "session.watch" && input.after === 20 ? Promise.resolve({ seq: 23, gap: true }) : plain(name, input, real));
+    let cut = false, back = () => {};
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
+      if (role !== "watch") return open(role, o);
+      back = () => o.onState?.("open");
+      return open(role, { ...o, onFrame: (f) => void (cut || o.onFrame(f)) });
+    });
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
+    await act(() => ask(Promise.resolve()));
+    cut = down = true;
+    for (const n of [21, 22, 23]) await news(n);
+    cut = false;
+    await act(() => ask(Promise.resolve(back())));
+    await waitFor(() => expect(result.current.error).toMatchObject({ message: DOWN }));
+    down = false;
+    await news(24);
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 24)));
+    expect(result.current.error).toBeNull();
+    expect(asked("session.history").slice(1).every((i) => i.after === 20)).toBe(true);
+  });
+
+  it("пока недостающее прошлое читается, живая лента его не ждёт, и второй запрос не уходит", async () => {
+    await grow(20);
+    let first = true, go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    stub = (name, _input, real) => {
+      if (name !== "session.history") return real();
+      if (first) return (first = false), Promise.reject(new Error(DOWN));
+      return held.then(real);
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    for (const n of [21, 22, 23]) await news(n);
+    act(() => result.current.reread());
+    expect(places(result.current.events)).toEqual([21, 22, 23]);
+    expect(asked("session.history")).toHaveLength(2);
+    await act(() => ask(Promise.resolve(go())));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 23)));
+  });
+
+  it("«Повторить» у слов отказа читает прошлое; пока его нет, «начало разговора» лента не говорит", async () => {
+    await grow(12);
+    let down = true;
+    downWhile(() => down);
+    talkAt(C);
+    expect(await screen.findByText(DOWN)).toBeTruthy();
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    expect(document.querySelector('[data-edge="start"]')).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("весть 12")).toBeTruthy();
+    expect(screen.queryByText(DOWN)).toBeNull();
+    expect(document.querySelector('[data-edge="start"]')).toBeTruthy();
+  });
+
+  it("у копии разговора после отказа над её началом встаёт и прошлое исходной", async () => {
+    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { parent: null }, source: { session: C } }))) as { callsign: string };
+    await ask(apiModule.api.call(sessionHistory, { to: callsign }));
+    calls.length = 0;
+    let down = true;
+    downWhile(() => down);
+    const { result } = renderHook(() => useTalk(callsign));
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    expect(result.current.view.rows).toEqual([]);
+    down = false;
+    act(() => result.current.reread());
+    await waitFor(() => expect(result.current.view.rows.length).toBeGreaterThan(3));
+    expect(asked("session.history").filter((i) => i.talk)).toHaveLength(1);
+    expect(result.current.error).toBeNull();
   });
 
   // чьё: факт — дев-флот, выкладка 47438433851: страница ушла с сессии, пока шла её история, и через 2 с подписалась на неё — уже с экрана другой
