@@ -131,6 +131,9 @@ export function make(o: { /** адрес репозитория для git; те
     });
   }
 
+  /** Начатые операции клонов кончены. */
+  const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done)))));
+
   /** Получение ветки в клон — одно на всех, кто ждёт его в очереди клона: сессий у репозитория много, ветка одна. Кто пришёл, когда
    *  получение уже идёт, встаёт на следующее: коммит, о котором ему сказали, идущее могло не застать. Клона нет — он создаётся. */
   const fetching = new Map<string, Promise<Branch>>();
@@ -817,8 +820,7 @@ export function make(o: { /** адрес репозитория для git; те
       },
     },
     /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
-    async stop() {
-      await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done))));
-    },
+    save: settled,
+    stop: settled,
   };
 }

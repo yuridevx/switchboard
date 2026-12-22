@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_REPLY, fleetTool, GIST, holdSent, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, fleetTool, GIST, holdSent, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, type Store, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -933,6 +933,14 @@ export class Session {
   /** Процесс можно снять, ничего не оборвав: ход кончен, фоновых работ нет и модель ответила на их итог — или процесса уже нет. */
   get free(): boolean {
     return (this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed";
+  }
+
+  /** Что не даёт компьютеру под сессией уснуть, словами; ничего — null. Остановленную и упавшую поднимает просьба: ждать на компьютере им нечего. */
+  get occupied(): string | null {
+    if (this.state === "stopped" || this.state === "failed") return null;
+    if (!this.free) return "идёт ход или фоновая работа";
+    if ([...this.waiting.values()].some((w) => !w.opts?.attach)) return "во вводе ждёт сообщение";
+    return awake(this.row(), this.k.clock.now()) ? "ждёт сброса лимита или часа непрерывного режима" : null;
   }
 
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */

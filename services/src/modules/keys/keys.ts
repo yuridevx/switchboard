@@ -3,7 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { versioned, claimsOf, machineOf, newId, proxyFetch, proxyWord, accountLimits, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysFresh, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
+import { versioned, claimsOf, machineOf, newId, proxyFetch, proxyWord, accountLimits, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, CLOUD, DATABASE, errFields, GEMINI, isAccount, isProvider, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysFresh, keysValue, keysModels, socksAddress, within, type PlanStep, type Who } from "@sb/protocol";
 import { relay, standing } from "../../machine.ts";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
@@ -338,6 +338,8 @@ function proxyOf(name: string, value: string): string {
   return value;
 }
 /** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
+/** Ключ — не провайдер модели: чем он назван в отказе. */
+const NOT_MODEL: Partial<Record<Protocol, string>> = { [DATABASE]: "пароль базы", [CLOUD]: "ключ провайдера компьютеров" };
 const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
 /** Куда и как машина ходит этим значением: адрес провайдера и прокси. */
 const away = (s: Stored) => ({ ...(s.base ? { base: s.base } : {}), ...egress(s) });
@@ -354,12 +356,13 @@ const FIVE = WINDOWS.other.five;
 
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
-async function ladder(d: Db): Promise<Ladder> {
-  return (await seenAll(d)).ladder;
+async function ladder(d: Db, who: Pick<Who, "foreign">): Promise<Ladder> {
+  return (await seenAll(d, who.foreign)).ladder;
 }
 
-/** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей. */
-async function seenAll(d: Db): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
+/** Ключи флота, аккаунты глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку ключей.
+ *  foreign — спросила машина со своим адресом выхода: ей аккаунтов без своего прокси нет. */
+async function seenAll(d: Db, foreign?: true): Promise<{ rows: Stored[]; accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
@@ -369,7 +372,7 @@ async function seenAll(d: Db): Promise<{ rows: Stored[]; accounts: Record<string
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
     const kind = kindOf(s.provider);
-    if (!kind) continue;
+    if (!kind || (foreign && !egress(s).proxy)) continue;
     const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
     accounts[s.name] = {
       ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
@@ -407,6 +410,13 @@ export async function password(env: Env, fleet: string, name: string, project: s
   if (!s || s.provider !== DATABASE) throw new Refusal("no_key", `ключа флота ${name} вида ${DATABASE} нет: пароль базы записывает keys_set {name, protocol: "${DATABASE}", value, project}`);
   const own = optsOf(s).project;
   if (own !== project) throw new Refusal("no_key", `ключ ${name} — пароль базы проекта ${own}; проекту ${project} он не дан`);
+  return s.value;
+}
+
+/** Ключ провайдера компьютеров — соседу по службам (службе заказа), в момент вопроса. */
+export async function cloudKey(env: Env, fleet: string, name: string): Promise<string> {
+  const s = await keyOf(db(env, fleet), name);
+  if (!s || s.provider !== CLOUD) throw new Refusal("no_key", `ключа флота ${name} вида ${CLOUD} нет: ключ провайдера компьютеров записывает keys_set {name, protocol: "${CLOUD}", value}`);
   return s.value;
 }
 
@@ -555,7 +565,7 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
     const s = await keyOf(d, name);
     const kind = s && kindOf(s.provider);
     if (!s || kind) throw new Refusal("no_key", kind ? `${name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${name} нет`);
-    if (s.provider === DATABASE) throw new Refusal("no_key", `${name} — пароль базы, а не провайдер модели: моделей у него нет`);
+    if (!isAccount(s.provider) && !isProvider(s.provider)) throw new Refusal("no_key", `${name} — ${NOT_MODEL[s.provider]}, а не провайдер модели: моделей у него нет`);
     const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
     if ("status" in r) throw new Refusal("catalog_failed", `каталог ${name}: ${r.why}`);
     return r;
@@ -783,7 +793,7 @@ export const keys: Module = {
     }),
 
     /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
-    handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet))),
+    handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet), ctx.who)),
 
     /** Окна аккаунта от машины: по окну остаётся последнее по времени. Ответ — свежая лестница. Обычные числа не рассылаются никому; сменился срок сброса окна — «изменилось» страницам.
      *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
@@ -839,15 +849,17 @@ export const keys: Module = {
         if (i.dead!.project) await serviceEvent(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, key: `account/${i.name}`, text: why, by: ctx.who.addr, trace: ctx.trace })
           .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: i.name, project: i.dead!.project, ...errFields(e) }));
       }
-      return ladder(d);
+      return ladder(d, ctx.who);
     }),
 
     handle(keysValue, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const s = await keyOf(d, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
-      // пароль базы читают только службы: машине он не нужен
-      if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели`);
+      // пароль базы и ключ провайдера компьютеров читают только службы: машине они не нужны
+      if (!isAccount(s.provider) && !isProvider(s.provider)) throw new Refusal("no_key", `${i.name} — ${NOT_MODEL[s.provider]}, а не провайдер модели`);
+      // свой адрес выхода: провайдер увидел бы аккаунт с чужого адреса — такому компьютеру только аккаунт со своим прокси
+      if (ctx.who.foreign && isAccount(s.provider) && !egress(s).proxy) throw new Refusal("no_account", `${i.name}: у компьютера ${ctx.who.addr} свой адрес выхода, а у аккаунта нет своего прокси — задайте его, keys_set {proxy}`);
       if (hasLogin(s.provider)) {
         const login = await current(ctx, s, (work) => inTime(ctx, work, (sec) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${sec} с`)));
         return { value: login.access, until: askAgain(s, login), ...away(s) };
