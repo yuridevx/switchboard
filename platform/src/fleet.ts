@@ -511,6 +511,11 @@ export class FleetObject extends DurableObject<Env> {
     return this.q<MachineRec>(MACHINES + " ORDER BY m.name").map(machineRow);
   }
 
+  /** Чья машина: имя → владелец. И убранные из флота: прошлое их сессий остаётся за владельцем. */
+  owners(): Record<string, string> {
+    return Object.fromEntries(this.q<{ name: string; owner: string }>("SELECT name, owner FROM machines UNION SELECT name, owner FROM gone").map((m) => [m.name, m.owner]));
+  }
+
   /** Строки сессий флота — службам: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */
   sessions(): SessionRow[] {
     return this.rowsOn(() => true);

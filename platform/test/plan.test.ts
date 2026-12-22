@@ -83,6 +83,7 @@ describe("приглашения и пропуска", () => {
     expect(await ask(t.fleet, t.anya, { type: "revoke", kid: t.apc.split(":")[1]! })).toMatchObject({ ok: true });
     for (const key of [t.yuri, t.anya]) expect(names((await ask(t.fleet, key, { type: "fleet.list" })).result as Frame)).not.toContain("anya-pc");
     expect((await api.machines(t.fleet)).map((m) => m.name)).not.toContain("anya-pc");
+    expect(await api.owners(t.fleet)).toMatchObject({ "anya-pc": ANYA, laptop: YURI });
     for (const who of ["yuri", "anya", "oleg"] as const) expect((await reach(t[who])).sort()).toEqual(before[who].sort());
     expect(await ask(t.fleet, t.oleg, { type: "invite", addr: "@anya-pc" })).toMatchObject({ ok: false, error: "name_taken" });
     await pass(t.fleet, t.anya, "@anya-pc");

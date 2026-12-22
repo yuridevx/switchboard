@@ -144,11 +144,11 @@ async function pointOf(env: Env, fleet: string, machine: string, sid: string, na
 }
 
 /** Постоянные номера сессий, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
-async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Map<string, string> }> {
-  const [sessions, machines] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.machines(ctx.fleet)]);
+async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Record<string, string> }> {
+  const [sessions, owner] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.owners(ctx.fleet)]);
   return {
     live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => (s.serial ? [s.serial] : []))),
-    owner: new Map(machines.map((m) => [m.name, m.owner])),
+    owner,
   };
 }
 
@@ -205,7 +205,7 @@ export const archive: Module = {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
-      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), serial: s.serial, owner: mark.owner.get(m) });
+      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), serial: s.serial, owner: mark.owner[m] });
       /** Запись архива и её точки. */
       const lineOf = async ({ machine, row }: { machine: string; row: SessionRow }) => {
         const d = db(ctx.env, ctx.fleet, machine);
@@ -270,8 +270,8 @@ export const archive: Module = {
       if (i.move) {
         // перенос забирает сессию у её машины: это решает владелец той машины или админ. Машина называет человека, который начал перенос
         const person = personOf(i.by ?? "") ?? ctx.who.person;
-        const [machines, admins] = await Promise.all([ctx.platform.machines(ctx.fleet), ctx.platform.admins(ctx.fleet)]);
-        const owner = machines.find((m) => m.name === machine)?.owner;
+        const [owners, admins] = await Promise.all([ctx.platform.owners(ctx.fleet), ctx.platform.admins(ctx.fleet)]);
+        const owner = owners[machine];
         if (person !== owner && !admins.includes(person)) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
       const p = await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
@@ -291,9 +291,9 @@ export const archive: Module = {
       if (!i.sid === !i.serial || (i.serial && (i.point || i.expect))) throw new Refusal("bad_input", "что удалить, называет одно из двух: sid — запись архива, с ней point и expect; serial — все записи сессии");
       const hits = i.sid ? [await find(ctx, { sid: i.sid })] : await bySerial(ctx, i.serial!);
       // хозяин сессии архива — владелец её машины
-      const machines = await ctx.platform.machines(ctx.fleet);
+      const owners = await ctx.platform.owners(ctx.fleet);
       for (const { machine } of hits) {
-        const owner = machines.find((m) => m.name === machine)?.owner;
+        const owner = owners[machine];
         if (!ctx.who.admin && ctx.who.person !== owner) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
       for (const { machine, row: { sid } } of hits) {
