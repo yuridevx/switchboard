@@ -6,9 +6,9 @@ import { createServer, type IncomingHttpHeaders, type Server, type ServerRespons
 import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Timer } from "@sb/protocol";
-import { type Creds, messages } from "../src/muse/handle.ts";
-import { toResponses } from "../src/muse/request.ts";
-import { MessageReducer, messageStart, StreamTranslator } from "../src/muse/stream.ts";
+import { type Creds, messages } from "../src/responses/handle.ts";
+import { toResponses } from "../src/responses/request.ts";
+import { MessageReducer, messageStart, StreamTranslator } from "../src/responses/stream.ts";
 
 type Json = Record<string, any>;
 const MODEL = "grok-4.5";

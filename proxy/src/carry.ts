@@ -12,7 +12,7 @@ import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, Unreached } from "./muse/handle.ts";
+import { countTokens, messages, sendJson, Unreached } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
 import { bytesOf, HOP, refusalText, send } from "./upstream.ts";

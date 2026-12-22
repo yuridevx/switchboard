@@ -3,7 +3,7 @@
 // посредник узнаёт снимком, остальное — его дверь. Источник свойства — над каждым эталоном.
 import { describe, expect, it } from "vitest";
 import { proxySessions } from "@sb/protocol";
-import { encodeSignature, toResponses } from "../src/muse/request.ts";
+import { encodeSignature, toResponses } from "../src/responses/request.ts";
 import { until } from "../stand/index.ts";
 import { A, ask, frames, model, reply, rung, S1, sent, session } from "./kit.ts";
 
