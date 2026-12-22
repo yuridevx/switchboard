@@ -9,6 +9,7 @@ export * from "./words.ts";
 export * from "./spaces.ts";
 export * from "./wire.ts";
 export * from "./contracts/session.ts";
+export * from "./form.ts";
 export * from "./contracts/talk.ts";
 export * from "./transcript.ts";
 export * from "./contracts/rewrite.ts";

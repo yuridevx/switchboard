@@ -4,7 +4,6 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { randomUUID } from "node:crypto";
 import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -184,10 +183,6 @@ export class FakeProxy {
       return { seats: sessions.map((s) => ({ serial: s.serial, ...this.seats.get(s.serial) })) };
     }
     if (f.type === "proxy.secret") return { secret: FakeProxy.secretOf(String(f.who)) };
-    if (f.type === "proxy.run") {
-      const id = `r-${randomUUID()}`;
-      return { id, secret: FakeProxy.secretOf(id) };
-    }
     return {};
   }
 

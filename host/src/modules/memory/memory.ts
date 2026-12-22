@@ -19,7 +19,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { ANSWER_MAX, CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
@@ -59,6 +59,8 @@ type Given = Place & {
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
 type Passed = Extract<Verdict, { ok: true }>;
 
+/** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром; key — папки и оба коммита. */
+type Compared = Record<"was" | "now", (Folder & { root: string })[]> & { key: string };
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
 /** Ветка в клоне получена: cold — клон создан этим получением; во что оно обошлось — процессы git и время. */
@@ -100,7 +102,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной. Раздача правок ветки живым сессиям (later) уступает
    *  остальному — открытию сессии, записи, чтению экрана: коммит в ветку раздаётся каждой копии, и на машине с десятками копий раздача
    *  занимает очередь на секунды; открытие сессии за ней не укладывалось в предел вклада в запуск (18 дек.: 34 копии — 11 с) */
-  const lines = new Map<string, { busy: boolean; first: Array<() => Promise<void>>; later: Array<() => Promise<void>>; empty: Array<() => void> }>();
+  const lines = new Map<string, { busy: boolean; first: Array<() => Promise<void>>; later: Array<() => Promise<void>>; empty: Array<() => void>; compared?: Compared }>();
   function inLine<T>(repo: string, fn: () => Promise<T>, later = false): Promise<T> {
     let l = lines.get(repo);
     if (!l) lines.set(repo, (l = { busy: false, first: [], later: [], empty: [] }));
@@ -109,7 +111,10 @@ export function make(o: { /** адрес репозитория для git; те
       const job = line.first.shift() ?? line.later.shift();
       line.busy = !!job;
       if (job) void job().then(next);
-      else for (const done of line.empty.splice(0)) done();
+      else {
+        line.compared = undefined;
+        for (const done of line.empty.splice(0)) done();
+      }
     };
     return new Promise<T>((done, fail) => {
       (later ? line.later : line.first).push(() => Promise.resolve().then(fn).then(done, fail));
@@ -286,14 +291,24 @@ export function make(o: { /** адрес репозитория для git; те
     }
     await advance(s, c, got.at);
   }
+  /** Папки на двух коммитах — на том, что сессии дан, и на нынешнем. Сессии репозитория почти всегда стоят на одном, поэтому сравнение у раздачи одно:
+   *  лежит при очереди клона и уходит, когда она опустела. Зовут его только из этой очереди. */
+  async function compared(c: Copy, { repo, roots, at }: Given, to: string): Promise<Compared> {
+    const line = lines.get(repo)!, key = JSON.stringify([roots, at, to]);
+    if (line.compared?.key !== key) {
+      const diff = await changed(c, roots, at, to, host.signal);
+      line.compared = { key, was: diff.map((d) => ({ root: d.root, ...folder(d.was) })), now: diff.map((d) => ({ root: d.root, ...folder(d.now) })) };
+    }
+    return line.compared;
+  }
+
   /** Копия сессии стоит на коммите ветки to: что ветка прошла с того, что сессии дано, уходит ей разницей по её тегам. given — что
    *  считать данным после этого: свой новый коммит сессии разницей не приходит. */
   async function advance(s: SessionApi, c: Copy, to: string, given = to): Promise<void> {
     const g = s.store<Given>().get();
     if (!g) return;
     if (to !== g.at) {
-      const diff = await changed(c, g.roots, g.at, to, host.signal);
-      const was = diff.map((d) => ({ root: d.root, ...folder(d.was) })), now = diff.map((d) => ({ root: d.root, ...folder(d.now) }));
+      const { was, now } = await compared(c, g, to);
       const own = s.harness === CLAUDE_HARNESS;
       const all = (fs: typeof was, kind: "records" | "skills") => fs.flatMap((f) => from(f.root, f[kind]));
       const text = memoryChanged({

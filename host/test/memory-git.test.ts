@@ -15,7 +15,11 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
+import * as git from "@memory/git";
 import { world } from "./memory-world.ts";
+
+// настоящий git, а сколько раз ветка сравнена — счётом вызовов
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -292,6 +296,31 @@ describe("после сжатия и когда ветка ушла вперёд
     await until(() => told("changed").length === 2, "вторые правки получены");
     expect(told("changed")[1]).toMatchObject({ at: next, told: false });
     expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+  });
+
+  // чьё: дизайн «Скилы — одна система», секция «Правка скила доходит вдвое быстрее»: сравнение версий — одно на все сессии
+  it("одна правка ветки двум сессиям с разными тегами: ветка сравнена один раз, разница у каждой своя; следующая правка сравнивается заново", async () => {
+    await fleet();
+    await open(CLAUDE, ["ui"]);
+    await st!.open("base", { project: "site", memory: true, tags: ["db"], ...CLAUDE }, PULT);
+    const texts = async (cs: string) => {
+      const n = st!.proc(cs).inputs.length;
+      expect((await st!.request("message", { to: cs, text: "что нового?" }, PULT)).ok).toBe(true);
+      await until(() => st!.proc(cs).inputs.length > n, `сообщение у ${cs}`);
+      const c = st!.proc(cs).inputs[n]!.message.content as string | Array<{ text: string }>;
+      await st!.turn(cs);
+      return typeof c === "string" ? [c] : c.map((b) => b.text);
+    };
+    for (const cs of [CS, "base@laptop"]) await texts(cs);
+    vi.mocked(git.changed).mockClear();
+    for (const [n, name] of [[2, "one"], [4, "two"]] as const) {
+      push({ [`site/memory/ui-${name}.md`]: record(`ui-${name}`, ["ui"], "Экран."), [`site/memory/db-${name}.md`]: record(`db-${name}`, ["db"], "База.") });
+      changed();
+      await until(() => told("changed").length === n, "правка у обеих сессий");
+      expect(git.changed).toHaveBeenCalledTimes(n / 2);
+      const [ui, db] = [(await texts(CS))[0]!, (await texts("base@laptop"))[0]!];
+      expect([ui.includes(`ui-${name}`), ui.includes(`db-${name}`), db.includes(`ui-${name}`), db.includes(`db-${name}`)]).toEqual([true, false, false, true]);
+    }
   });
 
   // чьё: факт 18 дек. 2026 — 34 копии: коммит в ветку раздавался копиям 11 с, открытие сессии стояло в той же очереди

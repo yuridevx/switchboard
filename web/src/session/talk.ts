@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { kept } from "../lib/local.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
 export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
@@ -303,19 +304,6 @@ export function useMarkRead(callsign: string) {
 /** Черновик на каждую сессию: хранится в браузере, переживает уход со страницы. */
 const DRAFT = "sb2.draft.";
 export const draft = {
-  get(callsign: string): string {
-    try {
-      return localStorage.getItem(DRAFT + callsign) ?? "";
-    } catch {
-      return "";
-    }
-  },
-  set(callsign: string, text: string): void {
-    try {
-      if (text) localStorage.setItem(DRAFT + callsign, text);
-      else localStorage.removeItem(DRAFT + callsign);
-    } catch {
-      /* без хранилища черновик живёт до ухода со страницы */
-    }
-  },
+  get: (callsign: string): string => kept.get(DRAFT + callsign) ?? "",
+  set: (callsign: string, text: string): void => kept.set(DRAFT + callsign, text || null),
 };

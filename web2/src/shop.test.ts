@@ -1,7 +1,7 @@
 // Узкие места и ход тикета. Образец цепочки снят с доски живого проекта 22 дек. 2026: десяток сессий ждёт друг друга, а держат всех двое.
-import type { WsBoard, WsRow } from "@sb/protocol";
+import { paceOf, type WsBoard, type WsRow } from "@sb/protocol";
 import { expect, test } from "vitest";
-import { heldBy, jamsOf, paceOf, type Shop, ticketsOf } from "./shop.ts";
+import { heldBy, jamsOf, type Shop, ticketsOf } from "./shop.ts";
 
 const row = (id: string, waits: string[] = [], more: Partial<WsRow> = {}): WsRow => ({ id, board: "work", title: "дело " + id, state: "taken", holder: id + "@box", since: 1, moved: 1, ...(waits.length ? { waits } : {}), ...more });
 const board = (tickets: WsRow[], more: Partial<WsBoard> = {}): WsBoard => ({ name: "work", title: "Дела", about: "", owner: "lead", closed: {}, tickets, ...more });
@@ -24,11 +24,6 @@ test("держать может и не тикет: запрос на слиян
 test("один ждущий — не узкое место; встречные ссылки не зацикливают счёт", () => {
   expect(jams(row("a"), row("b", ["a"]))).toEqual([]);
   expect(jams(row("a"), row("b", ["a", "c"]), row("c", ["b"]), row("d", ["b"]))).toEqual([["a", ["b"], ["c", "d"]]]);
-});
-
-test("ход: движется — держатель работает, стоит — нет; ожидание важнее обоих", () => {
-  const busy = (c: string) => c === "on@box";
-  expect([row("on"), row("off"), row("on", ["x"]), row("f", [], { state: "free", holder: undefined }), row("f", ["x"], { state: "free", holder: undefined })].map((t) => paceOf(t, busy))).toEqual(["moves", "stuck", "waits", "ready", "waits"]);
 });
 
 test("за сессией числится стоящее и ждущее её работы, но не доска человека", () => {

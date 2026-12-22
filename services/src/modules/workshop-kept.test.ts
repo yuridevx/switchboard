@@ -1,11 +1,11 @@
 // Эталоны «Мастерской»: событие, строка и ожидание не теряются, когда машина, GitHub или сосед ответили не вовремя. чьё: тикет
 // pmx6r0757-w529 (заказ хозяйки уборки 22 дек.) — свойства побудки и записи в тикет, которые переживают их переделку: что из нынешнего
-// поведения держится. Чего сейчас не держится — событие на адрес при отказе машины и одно событие двум работникам — ведёт w531.
+// поведения держится.
 import { describe, expect, it } from "vitest";
 import { fail, ok, type Reply, type WsBoard } from "@sb/protocol";
 import { act, apply, as, DEF, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { outside } from "../../test/workshop.ts";
+import { carried, outside } from "../../test/workshop.ts";
 
 const HOUR = 60 * MIN;
 type Answer = Stand["state"]["answer"];
@@ -186,5 +186,57 @@ describe("мастерская: сосед ответил отказом", () =>
     wakes(s);
     const r = await hook(s, url, { key: "ask", text: "какой срок у выкладки?" });
     expect(await ticket(s, (await r.json<{ id: string }>()).id)).toMatchObject({ board: "human", state: "free" });
+  });
+});
+
+describe("мастерская: событие роли", () => {
+  const withHuman = (s: Stand, on: boolean) => void (s.state.sessions = s.state.sessions.map((r) => {
+    const { human: _, ...spec } = r.spec as typeof r.spec & { human?: string };
+    return r.callsign.startsWith("coder") ? { ...r, spec: on ? { ...spec, human: "~yuri@example.com" } : spec } : r;
+  }) as typeof s.state.sessions);
+
+  // чьё: дизайн мастерской — «Будят роль, а не сессию: просыпается один свободный работник»
+  it("событие ждало роль; две побудки двум её работникам в один миг — событие говорят ровно одному", async () => {
+    const { s } = await shop();
+    await apply(s);
+    withHuman(s, true);
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "упала ночная сборка" })).toMatchObject({ ok: true });
+    withHuman(s, false);
+    wakes(s);
+    // пока машина отвечает на побудку первого, приходит побудка второму
+    const was = s.state.answer;
+    let once = true;
+    s.state.answer = (async (f: Parameters<NonNullable<Answer>>[0]) => {
+      if (once && f.type === "role.wake") (once = false, await as(s, "coder-2@laptop", "role.knock", { text: "проверь замер" }));
+      return was ? was(f) : ok(f.id!, {});
+    }) as unknown as Answer;
+    await as(s, "coder@laptop", "role.knock", { text: "проверь выкладку" });
+    expect(wakes(s).flatMap((w) => w.lines).filter((l) => l.includes("упала ночная сборка"))).toHaveLength(1);
+  });
+
+  // чьё: дизайн мастерской — «Адрес-роль не теряет сообщения»; решение хозяйки уборки 22 дек.: событие сначала ложится, потом будит
+  it("машина отказала побудке о событии на адрес без ключа — событие ждёт и приходит роли следующей побудкой, один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const was = s.state.answer;
+    s.state.answer = ((f) => (f.id && f.type === "role.wake" ? fail(f.id, "offline", "машина не на связи") : was ? was(f) : null));
+    expect((await hook(s, url, { text: "упала ночная сборка" })).status).toBe(202);
+    s.state.answer = was;
+    wakes(s);
+    for (const text of ["раз", "два"]) await as(s, "move-owner@laptop", "role.knock", { role: "coder", text });
+    expect(sent(s, "role.wake").map((f) => f.text!).join("\n").split("упала ночная сборка").length - 1).toBe(1);
+  });
+
+  // чьё: решение хозяйки уборки 22 дек. — Worker умер между «взял» и «машина приняла»: ни потери, ни копии
+  it("строку повёз Worker, который умер: её говорит первая побудка после предела отправки, один раз; строку, которую везут сейчас, вторая побудка не несёт", async () => {
+    const { s } = await shop();
+    await apply(s);
+    wakes(s);
+    await carried(s, "coder", "упала ночная сборка", Date.now() - 10 * MIN);
+    await carried(s, "coder", "упала дневная сборка", Date.now());
+    for (const text of ["раз", "два"]) await as(s, "move-owner@laptop", "role.knock", { role: "coder", text });
+    const said = sent(s, "role.wake").map((f) => f.text!).join("\n");
+    expect([said.split("упала ночная сборка").length - 1, said.includes("упала дневная сборка")]).toEqual([1, false]);
   });
 });

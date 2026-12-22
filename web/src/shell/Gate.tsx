@@ -108,7 +108,7 @@ export function Gate({ children }: { children: ReactNode }) {
   };
 
   const start = () => {
-    const invite = isMock ? "" : inviteInHash();
+    const invite = inviteInHash();
     const first = gateOf({ mock: isMock, key: keyStore.get(), invite, ios: isIos(navigator.userAgent), standalone: standalone(), skippedInstall: getLocal("skipInstall", false) });
     if (first.screen === "install" && invite && location.pathname !== INSTALL_PATH) {
       // приложение с экрана «Домой» откроется с адреса установки: приглашение едет в самом адресе и в манифесте, который отдают службы
@@ -128,15 +128,15 @@ export function Gate({ children }: { children: ReactNode }) {
   // строка сверху: человек мог набирать текст; картины ещё не было — показывать нечего
   const shown: GateView = view.screen === "ready" && link.state === "stopped" && !(link.why === "proto" && seen) ? stopOf(link.why, kid) : view;
 
-  if (shown.screen === "ready") return seen || isMock ? <>{children}</> : <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
-  if (shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
+  if (shown.screen === "ready" && (seen || isMock)) return children;
+  if (shown.screen === "ready" || shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;
   if (shown.screen === "install") return (
     <Frame title="Добавьте Switchboard на экран «Домой»">
       <Text ta="center">На iPhone уведомления приходят только приложению с экрана «Домой». Нажмите «Поделиться» в Safari, затем «На экран „Домой“», и откройте Switchboard оттуда.</Text>
       <Button variant="default" onClick={() => {
         setLocal("skipInstall", true);
         // явный выбор человека: приглашение принимается здесь, во вкладке
-        const invite = isMock ? "" : inviteInHash();
+        const invite = inviteInHash();
         if (invite) void enter(decodeURIComponent(invite));
         else start();
       }}>Продолжить в браузере без уведомлений</Button>
