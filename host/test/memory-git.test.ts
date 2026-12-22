@@ -323,8 +323,8 @@ describe("после сжатия и когда ветка ушла вперёд
     vi.stubEnv("GIT_TRACE2_EVENT", trace);
     await fleet();
     await open(CLAUDE);
-    /** Получения ветки в копию: запуски git merge --ff-only, как их пишет сам git. Устройство: возьмёт копия ветку другой командой — сменится слово здесь. */
-    const merges = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "").split("\n").filter((l) => l.includes(`"event":"start"`) && l.includes(`"--ff-only"`)).length;
+    /** Получения ветки в копию: запуски git checkout -q, как их пишет сам git. Устройство: возьмёт копия ветку другой командой — сменится слово здесь. */
+    const merges = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "").split("\n").filter((l) => l.includes(`"event":"start"`) && l.includes(`"checkout","-q"`)).length;
     const had = merges();
     const first = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
     changed();
