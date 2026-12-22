@@ -298,6 +298,9 @@ function note(w: Work, e: Chunk<"note">) {
     // строка о повторе одна — последняя
     const last = w.v.rows.at(-1);
     if (last?.k === "sys" && last.retry) w.v.rows.pop();
+    // ответ идёт заново: напечатанное до обрыва человеку больше не показывают
+    const cut = w.typing.get("");
+    if (cut) cut.list.splice(cut.list.indexOf(cut.row), 1), w.typing.delete("");
     push(w, { k: "sys", tone: "wait", icon: "refresh-cw", text: e.text, retry: true });
   } else if (e.what === "fallback") ban(w, "wait", e.text, e.body);
   else if (e.what === "limit") ban(w, "wait", "Лимит подписки скоро кончится", e.text ? `${e.text}${e.at ? `, сброс в ${hhmm(e.at)}` : ""}` : "", "gauge");

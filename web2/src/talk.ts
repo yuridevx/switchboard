@@ -59,8 +59,11 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
         if (e.steps) reached(s, e.steps);
       }
       else if (e.t === "trouble" && e.level === "error") out.push({ t: "mark", key: `x${e.at}`, text: [e.msg, e.why].filter(Boolean).join(": "), bad: true });
-      else if (e.t === "note" && e.what !== "info") out.push({ t: "mark", key: `n${out.length}`, text: e.text });
-      else if (e.t === "queue") {
+      else if (e.t === "note" && e.what !== "info") {
+        // ответ идёт заново: напечатанное до обрыва не показывают
+        if (e.what === "retry") typing = "";
+        out.push({ t: "mark", key: `n${out.length}`, text: e.text });
+      } else if (e.t === "queue") {
         unqueue(e.id);
         if (e.status === "queued") queue.push({ t: "in", key: e.id, from: e.from ?? "", text: e.text ?? "", tag: e.tag, files: e.files, at: e.at, wait: "queued" });
       }

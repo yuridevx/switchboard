@@ -372,13 +372,26 @@ export function agyEngine(a: AgyOpts): Engine {
         parts = [];
         return [r];
       };
-      const chunk = (t: "text" | "think", text: string): Live[] => {
+      /** Вызовы модели этого процесса: номер первого шага каждого — из хука PreInvocation; шаг, чей ответ пишется сейчас, и его вызов. Оборванный вызов
+       *  agy повторяет сам: ответ идёт заново новым шагом того же вызова, хука перед ним нет (запись настоящей программы, 1.6.1). */
+      const calls: number[] = [];
+      let writing: { step: number; call: number; anew?: boolean } | undefined;
+      const chunk = (t: "text" | "think", text: string, id?: unknown): Live[] => {
         if (!text) return [];
+        const step = Number(/\d+$/.exec(String(id ?? ""))?.[0]), call = calls.findLast((n) => n <= step), live: Live[] = [];
+        if (call !== undefined && writing?.step !== step) {
+          // прежние куски ни в запись, ни на экран не идут
+          const anew = writing?.call === call && parts.length > 0;
+          if (anew) (parts = []), (last = ""), live.push({ t: "note", what: "retry", text: "вызов модели оборван, ответ идёт заново" });
+          writing = { step, call, anew };
+        }
+        // слова второго шага agy отделяет от первых переводом строки
+        if (t === "text" && writing?.anew) (text = text.trimStart()), (writing.anew = false);
         const cur = parts.at(-1);
         if (cur && cur.t === t) cur.text += text;
         else parts.push({ t, text });
         if (t === "text") (last += text), (said = true);
-        return [{ t: "delta", part: t, text }];
+        return [...live, { t: "delta", part: t, text }];
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. Вызовы без итога, взятые у
        *  прежнего Host, он уже записал: вопрос о разрешении, на который не ответили, приходит новому Host снова и называет такой вызов */
@@ -511,8 +524,8 @@ export function agyEngine(a: AgyOpts): Engine {
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
           if (u.sessionUpdate === "available_commands_update") commands = ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : []));
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
-          else if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
-          else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
+          else if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? ""), u.messageId) });
+          else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? ""), u.messageId) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
             const live: Live[] = [], records = tool(u, live);
             emit({ records, live, moved: true, ...(said ? { answered: true } : {}) });
@@ -755,6 +768,7 @@ export function agyEngine(a: AgyOpts): Engine {
           const system = (texts: string[]) => texts.flatMap((t) => pieces(t, SYSTEM_BYTES)).map((text) => ({ systemMessage: { systemMessage: text } }));
           const added = (texts: string[]) => (texts.length ? { injectSteps: system(texts) } : {});
           if (name === "PreInvocation") {
+            if (typeof event.initialNumSteps === "number") calls.push(event.initialNumSteps), calls.splice(0, calls.length - 2);
             // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
             // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
             if (Number(event.invocationNum ?? 0) > 0) {

@@ -24,6 +24,11 @@ export const CLAUDE_MODELS = [
   { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000, capabilities: effort("low", "medium", "high", "xhigh", "max") },
 ];
 const SEARCH = "ToolSearch";
+/** Ответ «обрыв …»: первый вызов кончается обрывом соединения на середине текста, повтор программы отвечает целиком. Половина стоит секунду:
+ *  Codex копит куски, и обрыв вплотную за ними унёс бы их — человек не увидел бы ничего. torn — ответы, уже оборванные раз. */
+const torn = new Set();
+const tears = (text) => text.startsWith("обрыв ") && !torn.has(text) && !!torn.add(text);
+const half = (text) => text.slice(0, Math.ceil(text.length / 2));
 const U = "anthropic-ratelimit-unified";
 const HOUR = 3_600_000;
 
@@ -112,6 +117,10 @@ function reply(res, body, account) {
   res.writeHead(200, { ...head, "content-type": "text/event-stream", "cache-control": "no-cache" });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   ev("message_start", { message: { ...message, content: [], stop_reason: null } });
+  if (a.content[0].type === "text" && tears(a.content[0].text)) {
+    ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+    return void res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: half(a.content[0].text) } })}\n\n`, () => setTimeout(() => res.destroy(), 1000));
+  }
   a.content.forEach((b, index) => {
     if (b.type === "text") {
       ev("content_block_start", { index, content_block: { type: "text", text: "" } });
@@ -186,6 +195,7 @@ function replyResponses(res, body) {
     : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
+  if (b.type === "text" && tears(b.text)) return res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", output_index: 0, delta: half(b.text) })}\n\n`, () => setTimeout(() => res.destroy(), 1000)), b;
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
   else if (item.type === "function_call") ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
   ev("response.output_item.done", { output_index: 0, item });
@@ -276,6 +286,8 @@ function replyGemini(res, body) {
   const size = Number(asked) || Math.ceil(JSON.stringify(body.request?.contents ?? []).length / 4);
   const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, totalTokenCount: size + 5, cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
   res.writeHead(200, { "content-type": "text/event-stream" });
+  if (b.type === "text" && b.text.startsWith("обрыв ")) res.write(chunk({ text: "думаю над ответом", thought: true }));
+  if (b.type === "text" && tears(b.text)) return res.write(chunk({ text: half(b.text) }), () => setTimeout(() => res.destroy(), 1000)), b;
   if (b.type === "text") res.write(chunk({ text: b.text }, true));
   else res.write(chunk({ functionCall: { name: b.name, args: b.input, id: b.id } }) + chunk({ text: "" }, true));
   res.end();

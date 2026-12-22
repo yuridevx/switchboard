@@ -60,13 +60,22 @@ const decide = async (id: string, answer: unknown) => expect((await st!.request(
 function told(h: Harness, seen: Seen[]): { order: string[][]; said: string } {
   const lines = seen.flatMap((e) => (e.at === "out" ? [e.line] : []));
   if (h === "agy") {
-    const updates = lines.map((l) => l.params?.update ?? {});
+    // слова вызова модели — его последнего шага: оборванный вызов agy повторяет новым шагом, без хука PreInvocation перед ним
+    const said: string[] = [];
+    let step = "";
+    for (const e of seen) {
+      if (e.at === "hook" && e.event.hookEventName === "PreInvocation") said.push(""), (step = "");
+      const u = e.at === "out" ? e.line.params?.update : undefined;
+      if (u?.sessionUpdate !== "agent_message_chunk") continue;
+      said.push((step === u.messageId ? said.pop()! : step ? (said.pop(), "") : (said.pop() ?? "")) + (step && step !== u.messageId ? u.content.text.trimStart() : u.content.text));
+      step = u.messageId;
+    }
     return {
       order: lines.flatMap((l) => {
         const u = l.params?.update;
         return u?.toolCallId && RESULTS[u.status] ? [[u.toolCallId, RESULTS[u.status]!]] : l.result?.stopReason ? [["ход", STOPS[l.result.stopReason]!]] : [];
       }),
-      said: updates.filter((u) => u.sessionUpdate === "agent_message_chunk").map((u) => u.content.text).join(""),
+      said: said.join(""),
     };
   }
   const items = lines.filter((l) => l.method === "item/completed").map((l) => l.params.item);
@@ -93,7 +102,7 @@ async function same(h: Harness): Promise<any> {
 }
 
 describe.each(["agy", "codex"] as const)("настоящая программа · %s", (h) => {
-  const LIMIT = RECORD ? 60_000 : undefined;
+  const LIMIT = RECORD ? 240_000 : undefined;
   it("вызов и ответ", async () => {
     await open(h, "tool");
     await ask("echo 1", "готово {итог 1}");
@@ -129,6 +138,21 @@ describe.each(["agy", "codex"] as const)("настоящая программа 
     await over();
     await until(() => !s().rec.tasks, "идущих работ нет");
     await same(h);
+  }, LIMIT);
+
+  it("вызов модели оборван посреди ответа: программа повторяет его сама", async () => {
+    await open(h, "torn");
+    const lives: any[] = [], tell = s().tell;
+    s().tell = function (this: unknown, l: any) { return lives.push(l), tell.call(this as never, l); } as typeof tell;
+    await ask("echo 1", `обрыв ответа ${h} больше нет`);
+    await over();
+    await same(h);
+    // человеку сказано, что напечатанное до обрыва не в счёт: печать после этой строки и есть ответ
+    const cut = lives.findIndex((l) => l.t === "note" && l.what === "retry");
+    expect(lives.slice(0, cut).some((l) => l.t === "delta" && l.part === "text")).toBe(true);
+    expect(lives.slice(cut).filter((l) => l.t === "delta" && l.part === "text").map((l) => l.text).join("")).toBe(records("end")[0].text);
+    // счёт — по разу на вызов: Codex повторяет прежний за оборванным, agy называет один на ход
+    expect(records("out").filter((r) => r.usage)).toHaveLength(h === "codex" ? 2 : 1);
   }, LIMIT);
 
   it("подмена Host посреди команды", async () => {
