@@ -10,6 +10,7 @@ import { blockKey, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
+import { serve } from "../index.ts";
 import { MIN } from "./obs/obs.ts";
 
 const DAY = 86_400_000;
@@ -455,6 +456,43 @@ describe("каталог моделей: провайдер молчит", () =>
     vi.advanceTimersByTime(READ_MS - 1);
     end(new Response("поздно", { status: 500 }));
     expect(await reply).toMatchObject({ ok: false, error: "catalog_failed", why: `каталог ${kind}: ${who} не ответил за 8 с` });
+  });
+
+  // чьё: находка совета prod63 (все трое) — вход собирал работы «после ответа» один раз, и Worker мог уйти раньше строки истории
+  it("запрос дожил после отказа: Worker ждёт и строку истории о его исходе", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    expect(await s.ask("keys.set", { name: "claude/a@example.com", protocol: "claude", value: "sk-ant-oat01-x" })).toMatchObject({ ok: true });
+    const order: string[] = [];
+    const works: Promise<unknown>[] = [];
+    let end = (_: Response) => {}, left: Promise<unknown> = Promise.resolve();
+    s.state.net = async (url, init) => {
+      if (!url.startsWith("https://ch.example")) return new Promise<Response>((r) => (end = r));
+      // запись держится, пока вход не кончит ждать работы или не даст понять, что ждёт её
+      let free = () => {};
+      const patience = new Promise<void>((r) => (free = r));
+      void (async () => { for (let i = 0; i < 300; i++) await new Promise((r) => setImmediate(r)); free(); })();
+      await Promise.race([left, patience]);
+      if (String(init?.body).includes("account.out")) order.push("строка истории");
+      return new Response("");
+    };
+    const asked = s.seen.net.length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const reply = serve(new Request("https://fleet.test/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("klaptop") }, body: JSON.stringify({ type: "keys.models", id: "r1", trace: "t1", name: "claude" }) }), s.env, { waitUntil: (p: Promise<unknown>) => void works.push(p), passThroughOnException() {} } as unknown as ExecutionContext, s.deps);
+    while (s.seen.net.length === asked) await new Promise((r) => setImmediate(r));
+    vi.advanceTimersByTime(READ_MS - 1);
+    expect(await (await reply).json()).toMatchObject({ ok: false, error: "catalog_failed" });
+    left = Promise.all(works).then(() => order.push("Worker свободен"));
+    end(new Response("поздно", { status: 500 }));
+    await left;
+    expect(order).toEqual(["строка истории", "Worker свободен"]);
+  });
+
+  // чьё: находка совета prod63 (Neon) — ответ начался, а тело не дошло: ошибка чтения шла мимо слов отказа
+  it("замолчал посреди ответа: отказ каталога со словами о причине", async () => {
+    const s = stand();
+    expect(await s.ask("keys.set", { name: "claude/a@example.com", protocol: "claude", value: "sk-ant-oat01-x" })).toMatchObject({ ok: true });
+    s.state.net = () => new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"data":[')), c.error(new Error("срок вышел"))) }));
+    expect(await s.ask("keys.models", { name: "claude" }, "klaptop")).toMatchObject({ ok: false, error: "catalog_failed", why: "каталог Claude: claude/a@example.com: срок вышел" });
   });
 });
 

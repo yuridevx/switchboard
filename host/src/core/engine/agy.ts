@@ -406,8 +406,9 @@ export function agyEngine(a: AgyOpts): Engine {
           if (reread) {
             if (u.sessionUpdate === "user_message_chunk") {
               const id = linked(u.content?.text);
-              // новое сообщение человека: его номер — в ссылке первым куском; место найдено — дальше всё уходит
-              if (!reread.user) {
+              // новое сообщение человека: его номер — в ссылке первым куском; место найдено — дальше всё уходит. Ссылка начинает сообщение
+              // и сразу после прежнего: ход мог кончиться без слов модели
+              if (!reread.user || id !== undefined) {
                 reread.user = true;
                 if (reread.at !== undefined && id === reread.at) (reread.found = true), (reread.kept = reread.last);
                 if (reread.at === undefined || reread.found) reread.gone++;

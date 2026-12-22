@@ -27,6 +27,8 @@ export class FakeAgy extends FakeHeld {
   prompts: Array<{ sessionId: string; prompt: Array<{ type: string; text?: string }> }> = [];
   /** ссылки-номера сообщений флота принятых ходов, по порядку prompts: адрес ресурса первого блока; блока нет — пусто */
   links: string[] = [];
+  /** ходы (места в prompts), где модель сказала слово */
+  private spoke = new Set<number>();
   /** свой разговор: выдан session/new или продолжен session/resume */
   sid = "";
   /** счёт токенов хода, который кончил следующий session/prompt */
@@ -112,7 +114,9 @@ export class FakeAgy extends FakeHeld {
         // ссылка на ресурс и текст — кусками сообщения человека, как у настоящего agy (проба 16 дек. 2026)
         if (this.links[n]) this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `Resource link: message (${this.links[n]})\n` } });
         for (const b of p0.prompt) if (b.type === "text") this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: b.text } });
-        this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ок" }, messageId: `step-${i++ * 2 + 1}` });
+        // слова модели — только у хода, где они были: прерванный или молчаливый ход оставляет сообщения человека подряд
+        if (this.spoke.has(n)) this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ок" }, messageId: `step-${i * 2 + 1}` });
+        i++;
       }
       this.reply(m.id, { sessionId: this.sid });
     } else if (m.method === "session/close") {
@@ -159,6 +163,7 @@ export class FakeAgy extends FakeHeld {
   }
 
   say(text: string): void {
+    this.spoke.add(this.prompts.length - 1);
     this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   }
 

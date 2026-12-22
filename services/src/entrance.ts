@@ -140,7 +140,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     );
   }
   const done = reply.ok;
-  exec.waitUntil(Promise.all(later).then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
+  // работа после ответа добавляет свою (запрос к провайдеру дожил после отказа — строка истории о нём): ждём, пока список растёт
+  const drained = async () => { for (let n = 0; n < later.length; ) await Promise.all(later.slice(n, (n = later.length))); };
+  exec.waitUntil(drained().then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
   return reply;
 }
 

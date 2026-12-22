@@ -50,14 +50,14 @@ for (const [w, h] of [[1280, 860], [390, 844]]) for (const theme of ["light", "d
     await page.getByRole("button", { name: "Откатить сюда" }).last().click();
     await page.waitForFunction(() => /do=rewind/.test(location.hash));
     const stepPage = page.locator('[data-step="rewind"]');
-    // ход идёт — на шаге сказано, что он прервётся; число записей одно для обоих вариантов
+    // ход идёт — на шаге сказано, что он прервётся; число ходов одно для обоих вариантов
     await stepPage.getByText("Текущий ход прервётся").waitFor();
     const cut = () => stepPage.locator("b").first().textContent();
-    await stepPage.getByText(/Из разговора уйдёт записей/).waitFor();
+    await stepPage.getByText(/Из разговора уйдёт ходов/).waitFor();
     const before = await cut();
     await page.getByText("Разговор и файлы", { exact: true }).click();
     await stepPage.getByText("src/components/Header.tsx").waitFor();
-    if ((await cut()) !== before) throw new Error(`число записей разное: ${before} и ${await cut()}`);
+    if ((await cut()) !== before) throw new Error(`число ходов разное: ${before} и ${await cut()}`);
     await shot("rewind");
     await page.getByRole("button", { name: "Откатить", exact: true }).click();
     await page.waitForFunction(() => !/do=rewind/.test(location.hash));

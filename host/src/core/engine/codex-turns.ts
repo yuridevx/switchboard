@@ -36,7 +36,7 @@ export async function cutOf(call: Call, threadId: string, at?: string): Promise<
   const turns = await turnsOf(call, threadId);
   const first = (t?: Turn) => (t?.items ?? []).find((i) => i.type === "userMessage");
   const from = at === undefined ? 0 : turns.findIndex((t) => first(t)?.clientId === at);
-  if (from < 0) throw new Refusal("not_found", `Codex режет разговор по границе хода, а сообщением ${at} ни один его ход не начат: выберите сообщение, которым ход начат`);
+  if (from < 0) throw new Refusal("not_found", `Codex режет разговор по границе хода, а сообщения ${at} среди начал его ходов нет: оно пришло посреди хода либо его нет в разговоре`);
   const text = at === undefined ? undefined : (first(turns[from])?.content ?? []).map((c) => c.text ?? "").join("");
   return { gone: turns.length - from, ...(from > 0 ? { kept: turns[from - 1]!.id } : {}), ...(text ? { text } : {}) };
 }

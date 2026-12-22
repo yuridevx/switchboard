@@ -57,7 +57,7 @@ export interface Ctx {
   platform: Platform;
   /** сеть: в тестах подменяется */
   fetch: typeof fetch;
-  /** работа после ответа */
+  /** работа после ответа; она сама может добавить следующую */
   after(work: Promise<unknown>): void;
   /** адрес, по которому пришёл запрос: для ссылок на себя */
   origin: string;
