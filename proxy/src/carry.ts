@@ -173,7 +173,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         } catch {
           return refuse("bad_json", "тело запроса — не JSON");
         }
-        asked = anth ? d.model(anth) : undefined;
+        // имя модели у всех харнесов — поле model тела с разговором
+        asked = typeof anth?.model === "string" ? anth.model : undefined;
         model = asked;
       }
       // правила — раньше места: вызов, который не уйдёт, места сессии не меняет
@@ -209,8 +210,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       for (;;) {
         const want = anth && route.model && route.model !== asked ? route.model : undefined;
         if (want && !renamed.has(want)) {
-          const copy = { ...anth! };
-          d.rename(copy, want);
+          const copy = { ...anth!, model: want };
           renamed.set(want, { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) });
         }
         const out = want ? renamed.get(want)! : null;
