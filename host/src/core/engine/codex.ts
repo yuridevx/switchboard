@@ -665,8 +665,6 @@ export function codexEngine(a: CodexOpts): Engine {
           if (t.effort !== undefined) effort = typeof t.effort === "string" ? t.effort : undefined;
           return true;
         },
-        // серверы инструментов живого треда не меняются: новые встанут с новым процессом
-        fit: async () => ({ codex: "серверы инструментов живого процесса Codex не меняются — нужен перезапуск сессии" }),
       };
       void hold.exited.then(serve({ sid: () => sid, hook: wire.hook }));
       return wire;

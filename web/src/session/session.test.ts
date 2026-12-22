@@ -6,7 +6,7 @@ import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
@@ -232,9 +232,8 @@ describe("ввод и документ", () => {
 
 describe("новая сессия", () => {
   const row = (callsign: string, cwd: string, pieces: string[], last: number): SessionRow => ({ callsign, state: "idle", by: "~a@b.c", since: 1, last, spec: { name: callsign.split("@")[0], cwd, pieces } });
-  it("имя из папки и свободный номер; путь делится на родителя и имя", () => {
+  it("имя из папки; путь делится на родителя и имя", () => {
     expect(nameOf("~/projects/My Site")).toBe("my-site");
-    expect(freeName("site", "laptop", { "site@laptop": 1, "site-2@laptop": 1 })).toBe("site-3");
     expect(splitPath("~/projects/si")).toEqual({ parent: "~/projects", leaf: "si" });
     expect(splitPath("C:\\work\\site")).toEqual({ parent: "C:\\work", leaf: "site" });
   });
