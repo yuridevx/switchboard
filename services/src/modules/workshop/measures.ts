@@ -15,8 +15,9 @@ const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) A
 
 /** Строки истории флота о проекте с именем msg: время, вид и данные строки целиком. */
 const LINES = (msg: string) => `SELECT at, kind, data FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = '${msg}' AND JSONExtractString(data, 'project') = {project:String}`;
-/** Чем принято «сделано»: путь — по началу факта строки закрытия. Факта нет или он незнаком — none: машиной не принято. */
-const WAY = `multiIf(startsWith(fact, 'запрос '), 'pr', startsWith(fact, 'тикеты из ссылок'), 'tickets', startsWith(fact, 'число в цели'), 'number', startsWith(fact, 'проверка '), 'check', startsWith(fact, 'подтвердил человек'), 'human', 'none')`;
+/** Чем принято «сделано»: путь называет строка закрытия (way). События прежних сборок его не несут — у них путь по началу факта. Нет ни
+ *  того ни другого — none: машиной не принято. */
+const WAY = `if(said <> '', said, multiIf(startsWith(fact, 'запрос '), 'pr', startsWith(fact, 'тикеты из ссылок'), 'tickets', startsWith(fact, 'число в цели'), 'number', startsWith(fact, 'проверка '), 'check', startsWith(fact, 'подтвердил человек'), 'human', 'none'))`;
 
 /** Правки за последние hours часов по слову меры: held — «держит»: закрытия проходом проверки с расписанием (событие закрытия называет
  *  проверку — check); failed — «не держит»: круги (событие round того же прохода). «Сделано» держателя через проверку без расписания —
@@ -62,7 +63,7 @@ export const MEASURES: Record<string, string> = {
   // проекта), а не словом человека, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
   "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'none')) / count(), 1)) AS value, count() AS done,
     countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'none') AS no_fact
-    FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR))`,
+    FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR))`,
   // доля дублей за последние hours часов, пойманных при постинге (пост по ключу лёг в открытый тикет), среди всех дублей — пойманных
   // и слитых позже руками, в процентах. Ни тех, ни других — «рано»
   "dup-caught": `SELECT if(caught + merged = 0, NULL, round(100 * caught / (caught + merged), 1)) AS value, caught, merged
