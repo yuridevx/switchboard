@@ -49,3 +49,15 @@ it("слово о записи целиком: «да» ставит fixed: whol
   expect(say(REC, "drop", undefined, { whole: true })).toBeNull();
   expect(say("без шапки\n", "yes", undefined, { whole: true })).toBeNull();
 });
+
+// чьё: приёмка pmx6r0757-w480 (22 дек.) — слово считало строки файла своим счётом, а не тем, которым запись разобрана: «Да» закрепляло не ту секцию
+it.each([
+  ["закрывающая строка шапки с пробелом на конце", "--- ", "## 🟡 Черновик {#draft}"],
+  ["в шапке строка вида заголовка", "---", "## 🟡 Черновик {#draft}"],
+  ["шапка с пробелом на конце и без заголовков в ней", "--- ", "tags: [ui]"],
+])("%s: «да» закрепляет названную секцию, шапка прежняя", (_, close, line) => {
+  const top = `---\nname: ports\ndescription: порты стенда\ntype: fact\n${line}\n${close}\n`;
+  expect(say(`${top}\n## 🟡 Цвет {#color}\nсиний\n`, "yes", "color")).toBe(`${top}\n## 🔒 Цвет {#color}\nсиний\n`);
+  // слово о записи целиком правит ту же шапку
+  expect(say(say(top, "yes", undefined, { whole: true })!, "drop", undefined, { whole: true })).toBe(top);
+});

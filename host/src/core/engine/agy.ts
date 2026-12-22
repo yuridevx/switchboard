@@ -4,10 +4,9 @@
 // Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
 // (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
 // Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
-// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, PostToolUse — after,
-// Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
-// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; форму сервера
+// Чего agy не несёт: настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
@@ -52,7 +51,7 @@ const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { en
 const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
-const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse"], HOOK_S = 60;
 /** Хук-команда agy: событие из stdin — в дверь событий Host, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
  *  Секрет двери команда читает из файла рядом с собой (HOOK_KEY): в её строке запуска секрета нет.
  *  ms — предел запроса в дверь вместе с телом ответа: к нему запрос снят и ответ пустой — раньше, чем agy снимет саму команду. */
@@ -134,7 +133,7 @@ const SERVERS_MS = 5_000;
 /** Сколько байт одного шага разговора agy отдаёт модели; конец молча заменяет строкой «<truncated N bytes>», сигнала об этом в ACP нет.
  *  Предел — на шаг, а не на ход (проба 22 дек. 2026, agy 1.6.1): блоки prompt он склеивает в один шаг и оставляет первые 192 000 байт, каждое
  *  сообщение человека, добавленное хуком, — свой шаг с тем же пределом, а сообщение системы — около 49 000. Берём с запасом на обёртку шага. */
-const STEP_BYTES = 190_000, SYSTEM_BYTES = 48_000;
+const STEP_BYTES = 190_000;
 /** Текст кусками не длиннее предела шага: рвётся по концу строки, а строка длиннее предела — по знаку. */
 function pieces(text: string, max: number): string[] {
   const out: string[] = [];
@@ -188,7 +187,6 @@ const ABLE: Able = {
     // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
     // команда не объявлена — просивший получает отказ (barred)
     compact: true,
-    reload: "скилы и серверы agy читает при открытии разговора: перечитать их у живого разговора нечем",
     restoreFiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем",
     mcpToggle: SERVERS, mcpReconnect: SERVERS, mcpStatus: SERVERS, mcpAuthenticate: SERVERS,
     tasks: TASKS, taskStop: TASKS, taskOutput: TASKS,
@@ -673,8 +671,6 @@ export function agyEngine(a: AgyOpts): Engine {
             const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
             return { tool, kind, input: inputOf(kind, c.args ?? {}) };
           };
-          const system = (texts: string[]) => texts.flatMap((t) => pieces(t, SYSTEM_BYTES)).map((text) => ({ systemMessage: { systemMessage: text } }));
-          const added = (texts: string[]) => (texts.length ? { injectSteps: system(texts) } : {});
           if (name === "PreInvocation") {
             if (typeof event.initialNumSteps === "number") calls.push(event.initialNumSteps), calls.splice(0, calls.length - 2);
             // у первого обращения хода к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после инструментов — больше
@@ -707,7 +703,6 @@ export function agyEngine(a: AgyOpts): Engine {
             const why = await p.before?.(c);
             return why ? { decision: "deny", reason: why } : { decision: "allow" };
           }
-          if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
           if (name === "Stop") {
             const words = await p.end?.();
             if (words) return { decision: "continue", reason: words };
@@ -745,9 +740,14 @@ export function agyEngine(a: AgyOpts): Engine {
         if (!existsSync(join(root, base))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
         // разговор — в базе; .system_generated — вывод каждого шага и задачи файлом (22 дек. 2026: до 14 тысяч файлов и 2,5 ГБ у сессии) и
-        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие
-        const own = `brain/${id}/.system_generated/`;
-        const beside = [...under(`brain/${id}`).filter((p) => !p.startsWith(own) || p === `${own}logs/transcript.jsonl`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))];
+        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие. Обходить папку ради него нельзя: на холодном диске это секунда
+        const brain = `brain/${id}`, told = `${brain}/.system_generated/logs/transcript.jsonl`;
+        const parts = existsSync(join(root, brain)) ? readdirSync(join(root, brain), { withFileTypes: true }).filter((e) => e.name !== ".system_generated") : [];
+        const beside = [
+          ...parts.flatMap((e) => (e.isDirectory() ? under(`${brain}/${e.name}`) : e.isFile() ? [`${brain}/${e.name}`] : [])),
+          ...(existsSync(join(root, told)) ? [told] : []),
+          ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`)),
+        ];
         // базу agy пишет, пока живёт: файлы .db и .db-wal по отдельности не сходятся, -shm исчезает под чтением (11 дек. 2026)
         const copy = async (to: string) => {
           const db = new DatabaseSync(join(root, base), { readOnly: true });

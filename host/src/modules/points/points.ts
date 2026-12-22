@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
@@ -84,8 +85,12 @@ export function make(): Module {
   let down = false;
   /** сессии, которые изменились и ждут снимка: с какого часа и таймер */
   const due = new Map<string, { at: number; timer?: unknown }>();
-  /** снимки, о которых не просили, идут по одному на машину: после выкладки их ждут все сессии разом */
+  /** снимки, о которых не просили, идут по одному на машину, короткие раньше: после выкладки их ждут все сессии разом. ready — чей срок пришёл
+   *  и сколько байт в её памяти */
   let line = Promise.resolve();
+  const ready = new Map<string, number>();
+  /** размеры считаются по одной сессии на оборот цикла событий: срок у всех приходит в один миг, а папка памяти бывает в десятки тысяч файлов */
+  let scales = Promise.resolve();
   /** точки одной сессии идут по очереди */
   const queue = new Map<string, Promise<unknown>>();
   /** точка прервала ход и ждёт его конца */
@@ -94,20 +99,38 @@ export function make(): Module {
   /** сессии уже нет — её строки базы убраны, и новых не заводится */
   const setMark = (s: SessionApi, fn: (m: Mark | undefined) => Mark) => void (host.session(s.callsign)?.serial === s.serial && markOf(s).update(fn));
 
+  /** Сколько байт в памяти сессии. Не посчиталось — в конец очереди: причину назовёт сам снимок. */
+  function weight(s: SessionApi): number {
+    try {
+      const { root, files } = host.memory.of(s);
+      return files.reduce((n, f) => n + (f.bytes ?? statSync(join(root, f.path)).size), 0);
+    } catch {
+      return Infinity;
+    }
+  }
+
   /** Сессия изменилась: снимок — через ms от первой несохранённой перемены; пока он ждёт очереди машины, второй срок не ставится. */
   function changed(s: SessionApi, ms = SAVE_MS): void {
     const { callsign } = s;
     if (down || due.has(callsign)) return;
-    const turn = () => void (line = line.then(() => {
-      const now = host.session(callsign);
-      return now && due.has(callsign) ? auto(now) : undefined;
-    }));
-    due.set(callsign, { at: host.clock.now(), ...(ms ? { timer: host.clock.setTimeout(turn, ms) } : {}) });
-    if (!ms) turn();
+    const mine: { at: number; timer?: unknown } = { at: host.clock.now() };
+    const turn = () => {
+      // пока до неё дошёл счёт, снимок мог пройти по просьбе: новая перемена ждёт своего срока
+      scales = scales.then(() => nextTurn()).then(() => void (due.get(callsign) === mine && ready.set(callsign, weight(s))));
+      line = line.then(() => scales).then(() => {
+        const [next] = [...ready].sort((a, b) => a[1] - b[1])[0] ?? [], now = next ? host.session(next) : undefined;
+        if (next) ready.delete(next);
+        return now ? auto(now) : undefined;
+      });
+    };
+    due.set(callsign, mine);
+    if (ms) mine.timer = host.clock.setTimeout(turn, ms);
+    else turn();
   }
   const calm = (callsign: string) => {
     host.clock.clearTimeout(due.get(callsign)?.timer);
     due.delete(callsign);
+    ready.delete(callsign);
   };
 
   /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. */
@@ -313,7 +336,7 @@ export function make(): Module {
       return { callsign: here.callsign };
     }
     // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
-    // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
+    // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт; родитель остаётся на прежнем месте.
     const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };

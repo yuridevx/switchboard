@@ -12,7 +12,7 @@ const YURI = "~yuri@example.com";
 /** Таблиц в объекте записей модуля на проект: стёртый объект таблиц не несёт. */
 const tables = async (s: Stand, module: string, project: string) => (await records(s.env, s.fleet, module, [], project).first<{ c: number }>("SELECT count(*) AS c FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\'"))!.c;
 const pushed = (s: Stand, project: string, commit: string) =>
-  s.ask("memory.pushed", { repo: "team/roles", commit, base: "c0", project, by: "design@laptop", paths: [], records: [], sites: [], fixed: [], dropped: [], broken: [], asked: [{ path: `${project}/memory/plan.md`, name: "color", title: "Цвет" }] }, "klaptop");
+  s.ask("memory.pushed", { repo: "team/roles", commit, project, by: "design@laptop", paths: [], records: [], sites: [], fixed: [], dropped: [], broken: [], asked: [{ path: `${project}/memory/plan.md`, name: "color", title: "Цвет" }] }, "klaptop");
 
 describe("проект убран из флота", () => {
   it("project.remove стирает записи модулей о проекте и его правила часов; соседний проект цел; не-админу — отказ и ничего не стёрто; повторный — «ок»", async () => {

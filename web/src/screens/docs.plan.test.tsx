@@ -312,7 +312,7 @@ describe("эталоны «Скилы из документов» — экран
     // проект без словаря тегов: кнопки нет, соседние значки на месте
     page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
     const other = await screen.findByRole("group", { name: "Документ сессии" });
-    expect(within(other).getByRole("button", { name: "Кусочки" })).toBeTruthy();
+    expect(within(other).getByRole("button", { name: "Режим" })).toBeTruthy();
     expect(within(other).queryByRole("button", { name: "Теги" })).toBeNull();
   });
 
@@ -349,7 +349,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(called(spy, sessionOpen)[0].spec).toMatchObject({ name: "fight", project: "bot", tags: ["бой"] });
     cleanup();
     page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
-    await screen.findByText("Кусочки");
+    await screen.findByText("Режим");
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию/ }).disabled).toBe(false));
     expect(screen.queryByText("Теги")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Бой" })).toBeNull();

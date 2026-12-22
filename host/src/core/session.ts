@@ -36,7 +36,7 @@ type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<strin
 /** Кто держит ввод: каждый отпускает только своё. */
 type Holder = "rewind" | "move";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
- *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
+ *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
 
 /** Событие очереди сессии. no и yes — исход тому, кто его положил: отказ таблицы словом или «обработано». */
@@ -1047,6 +1047,9 @@ export class Session {
 
   /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. */
   private available(): [string, Waiting][] {
+    // ход кончается, и смена модели уже ждёт его конца: приказ, отданный сейчас, ушёл бы вместе с прежним процессом. Берёт его тот, кто останется
+    // после смены, а с ним — и всё, что пришло после приказа
+    if (this.rec.after?.op === "move" && isBusy(this.state) && [...this.waiting.values()].some((w) => w.opts?.order)) return [];
     return [...this.waiting].filter(([id, w]) => (!this.holds.size || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && (w.opts?.priority !== "later" || this.state === "idle"));
   }
 

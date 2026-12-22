@@ -928,7 +928,7 @@ export const githubToken = request("github.token", { owner: "github", target: "s
 
 /** Репозиторий GitHub: владелец/имя. */
 export const Repo = z.string().regex(/^[A-Za-z0-9-]+\/(?!\.\.?$)[\w.-]+$/, "репозиторий вида владелец/имя");
-/** Репозитории профилей флота: их профили встают плагинами в сессии. Не задан — пустой список. Пишет админ со своего устройства. */
+/** Репозитории флота: к ним машины получают токен, из них берутся папки проектов — определения и память. Не задан — пустой список. Пишет админ со своего устройства. */
 export const reposGet = request("repos.get", { owner: "github", target: "service", reads: true, input: Empty, output: z.object({ repos: z.array(Repo) }) });
 export const reposSet = request("repos.set", { owner: "github", target: "service", admin: true, deviceOnly: true, input: z.object({ repos: z.array(Repo) }), output: Done });
 

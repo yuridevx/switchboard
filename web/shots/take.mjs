@@ -19,8 +19,8 @@ const PAGES = Number(process.env.SHOTS_PAGES) || Math.max(2, Math.min(8, Math.fl
 /** Рисовать без видеокарты и целиком: частичная перерисовка и сглаживание по-своему дают разные точки на скруглениях. */
 const STEADY = ["--disable-gpu", "--disable-partial-raster", "--disable-skia-runtime-opts", "--disable-lcd-text", "--force-color-profile=srgb", "--font-render-hinting=none"];
 
-/** Начертания, которые зовёт index.html. */
-const FACES = [...[400, 500, 600, 700].map((w) => `${w} 16px Onest`), ...[400, 600].map((w) => `${w} 16px "JetBrains Mono"`)];
+/** Шрифты страницы: их файлы — в сборке. */
+const FACES = ["Onest Variable", "JetBrains Mono Variable"].map((f) => `16px "${f}"`);
 
 /** В странице до её кода: тема, постоянные случайные числа и короткие таймеры по одному. Мок отвечает таймерами, и на занятой машине два ответа
  *  приходили то до отрисовки соседа, то после — лента вставала по-разному. Здесь следующий таймер срабатывает в порядке срока и только когда
@@ -95,25 +95,6 @@ const STILL = "*, *::before, *::after { transition: none !important; animation: 
 let free;
 const freePort = () => process.env.SHOTS_PORT ? Promise.resolve(Number(process.env.SHOTS_PORT)) : new Promise((done) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
-/** Шрифты с сайта Google — один раз на команду, у обеих сборок сравнения одни и те же. На один и тот же адрес он изредка (1 ответ из 40, 22 дек.)
- *  отдаёт другой набор файлов: края букв у них свои, и половина сравнения, снятая на нём, отличалась на каждом экране. Не пришёл шрифт —
- *  снимать нечего: системный вместо него показал бы не ту страницу. */
-const fonts = new Map();
-const font = async (route) => {
-  const url = route.request().url();
-  if (!fonts.has(url)) fonts.set(url, route.fetch().then(async (r) => {
-    if (!r.ok()) throw new Error(`ответ ${r.status()}`);
-    return { status: r.status(), headers: r.headers(), body: await r.body() };
-  }));
-  try {
-    await route.fulfill(await fonts.get(url));
-  } catch (e) {
-    lost.add(`шрифт не пришёл: ${new URL(url).host} — ${String(e.message).split("\n")[0]}`);
-    await route.abort().catch(() => {});
-  }
-};
-const lost = new Set();
-
 /** Действие начинается с тихого экрана, прокрученного к своему месту: нажатие посреди отрисовки ставило ленту то так, то этак. Правило одно на
  *  все действия списка, поэтому стоит у самих нажатий Playwright, а не в каждой строке. */
 const calm = new WeakMap();
@@ -152,22 +133,16 @@ export async function take({ dist, out, only = "" }) {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: scheme, locale: "ru-RU", timezoneId: "Europe/Moscow", reducedMotion: "reduce", ...(size === "narrow" ? { hasTouch: true, isMobile: true } : {}) });
     try {
       await ctx.addInitScript(before, { scheme, short: SHORT_MS, at: AT });
-      await ctx.route(/fonts\.(googleapis|gstatic)\.com/, font);
       const page = await ctx.newPage();
       // код страницы идёт, когда на месте шрифты и части, которые он догрузит сам: пришедшее позже первой раскладки сдвигает ленту, и встаёт она
       // каждый раз по-своему
       await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
-        try {
-          await page.waitForFunction(() => document.fonts.size > 0);
-          await page.evaluate(([faces, urls]) => Promise.all([
-            ...faces.map((f) => document.fonts.load(f, "Aя1")),
-            ...urls.map((href) => new Promise((done) => document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href, onload: done, onerror: done })))),
-          ]), [FACES, lazy]);
-          await route.continue();
-        } catch (e) {
-          // шрифт не пришёл — прогон уже кончается отказом, и он назовёт причину сам
-          if (!lost.size) throw e;
-        }
+        await page.waitForFunction(() => document.fonts.size > 0);
+        await page.evaluate(([faces, urls]) => Promise.all([
+          ...faces.map((f) => document.fonts.load(f, "Aя1")),
+          ...urls.map((href) => new Promise((done) => document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href, onload: done, onerror: done })))),
+        ]), [FACES, lazy]);
+        await route.continue();
       });
       page.setDefaultTimeout(8_000);
       const asked = new Set();
@@ -216,11 +191,10 @@ export async function take({ dist, out, only = "" }) {
   }
 
   const todo = SIZES.flatMap((s) => SCHEMES.flatMap((scheme) => SCREENS.filter(([name, , , size]) => only.split(",").some((x) => name.includes(x)) && (!size || size === s[2])).map((x) => [x, s, scheme])));
-  await Promise.all(Array.from({ length: PAGES }, async () => { for (let t; !lost.size && (t = todo.shift()); ) await shot(...t); }));
+  await Promise.all(Array.from({ length: PAGES }, async () => { for (let t; (t = todo.shift()); ) await shot(...t); }));
   const chrome = browser.version();
   await browser.close();
   await new Promise((r) => server.httpServer.close(r));
-  if (lost.size) throw new Error([...lost].join("; "));
   return { names: names.sort(), problems: problems.sort(), chrome };
 }
 

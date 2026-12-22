@@ -103,7 +103,7 @@ describe("мастерская: комментарии к сайту", () => {
 /** Сигнал машины о коммите памяти: поля по умолчанию пусты. */
 let commits = 0;
 const pushed = (s: Stand, fields: Record<string, unknown>) =>
-  s.ask("memory.pushed", { repo: "team/roles", commit: `c${++commits}`, base: "c0", project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
+  s.ask("memory.pushed", { repo: "team/roles", commit: `c${++commits}`, project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
 const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" }, ASK = { path: RECORD.path, name: "color", title: "Цвет" };
 
 describe("мастерская: события служб", () => {

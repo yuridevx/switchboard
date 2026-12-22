@@ -26,21 +26,31 @@ export type MemoryRecord = { head: Head | null; lead: Section; sections: Section
 const unquote = (s: string) => (/^(".*"|'.*')$/.test(s) ? s.slice(1, -1) : s);
 const list = (s: string) => s.replace(/^\[|\]$/g, "").split(",").map((t) => unquote(t.trim())).filter(Boolean);
 
-/** Шапка и тело файла. Шапка — строки «ключ: значение» между двумя строками «---» в начале файла. */
-export function head(text: string): { head: Head | null; body: string } {
-  const src = text.replace(/\r\n/g, "\n");
-  const end = src.startsWith("---\n") ? src.indexOf("\n---", 3) : -1;
-  if (end < 0) return { head: null, body: src };
+/** Имя секции: своё, а без него — заголовок. */
+export const keyOf = (s: Pick<Section, "name" | "title">) => s.name || s.title;
+
+/** Строки файла: head — закрывающая строка шапки (-1 — шапки нет), sections — где секция начинается (её заголовок) и где кончается. Шапка
+ *  стоит между двумя строками «---» в начале файла; заголовок второго уровня внутри ограды кода секцию не начинает. Счёт один: им
+ *  запись разбирают и по нему же её правит слово человека. */
+export function outline(text: string): { lines: string[]; head: number; sections: { from: number; to: number }[] } {
+  const lines = text.replace(/\r\n/g, "\n").split("\n"), starts: number[] = [];
+  const head = lines[0] === "---" ? lines.findIndex((l, n) => n > 0 && l.trimEnd() === "---") : -1;
+  let fence = false;
+  for (let n = head + 1; n < lines.length; n++) {
+    if (/^\s*(```|~~~)/.test(lines[n]!)) fence = !fence;
+    else if (!fence && lines[n]!.startsWith("## ")) starts.push(n);
+  }
+  return { lines, head, sections: starts.map((from, n) => ({ from, to: starts[n + 1] ?? lines.length })) };
+}
+
+/** Шапка: строки «ключ: значение». */
+function headOf(lines: string[]): Head {
   const keys = new Map<string, string>();
-  for (const line of src.slice(4, end).split("\n")) {
+  for (const line of lines) {
     const colon = line.indexOf(":");
     if (colon > 0) keys.set(line.slice(0, colon).trim(), unquote(line.slice(colon + 1).trim()));
   }
-  const rest = src.indexOf("\n", end + 1);
-  return {
-    head: { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? ""), whole: keys.get("fixed") === "whole" },
-    body: rest < 0 ? "" : src.slice(rest + 1),
-  };
+  return { name: keys.get("name") ?? "", description: keys.get("description") ?? "", type: keys.get("type") ?? "", tags: list(keys.get("tags") ?? ""), whole: keys.get("fixed") === "whole" };
 }
 
 const HEADING = /^## (?:(🟡|🔒)\s+)?(.*?)(?:\s*\{#([^\s}]+)([^}]*)\})?\s*$/u;
@@ -60,27 +70,22 @@ function section(heading: RegExpExecArray | null, lines: string[]): Section {
   return s;
 }
 
-/** Разбор файла записи. Заголовок второго уровня внутри ограды кода секцию не начинает. */
+/** Разбор файла записи. */
 export function parse(text: string): MemoryRecord {
-  const { head: h, body } = head(text);
-  const parts: { heading: RegExpExecArray | null; lines: string[] }[] = [{ heading: null, lines: [] }];
-  let fence = false;
-  for (const line of body.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const heading = fence || !line.startsWith("## ") ? null : HEADING.exec(line);
-    if (heading) parts.push({ heading, lines: [] });
-    else parts.at(-1)!.lines.push(line);
-  }
-  const [lead, ...sections] = parts.map((p) => section(p.heading, p.lines));
-  return { head: h, lead: lead!, sections };
+  const { lines, head, sections } = outline(text);
+  return {
+    head: head < 0 ? null : headOf(lines.slice(1, head)),
+    lead: section(null, lines.slice(head + 1, sections[0]?.from)),
+    sections: sections.map(({ from, to }) => section(HEADING.exec(lines[from]!), lines.slice(from + 1, to))),
+  };
 }
 
 /** Закреплённое записи: её секции 🔒; запись с fixed: whole закреплена целиком — одной частью с именем записи в заголовке. */
 export function fixed(text: string): Section[] {
   const rec = parse(text);
   if (!rec.head?.whole) return rec.sections.filter((s) => s.state === "fixed");
-  const { body } = head(text);
-  return [{ ...section(null, body.split("\n")), title: rec.head.name, state: "fixed" }];
+  const { lines, head } = outline(text);
+  return [{ ...section(null, lines.slice(head + 1)), title: rec.head.name, state: "fixed" }];
 }
 
 /** Текст секции без разметки рисунка: пояснение узла строкой «· …», подписи строками. Нигде не хранится — складывается из файла. */

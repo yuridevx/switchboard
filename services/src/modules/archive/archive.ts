@@ -120,20 +120,24 @@ function machinesOf(ctx: Ctx, machine?: string): string[] {
   return [machine];
 }
 
-/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. */
-async function find(ctx: Ctx, i: { sid?: string; talk?: string; session?: string }): Promise<{ machine: string; row: SessionRow }> {
+/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. point — запись,
+ *  у которой эта точка есть: после отката разговора память у сессии новая, и её записей с этим именем уже две. */
+async function find(ctx: Ctx, i: { sid?: string; talk?: string; session?: string; point?: string }): Promise<{ machine: string; row: SessionRow }> {
   const by = i.sid ? { sql: "WHERE sid = ?", arg: i.sid, none: `сессии ${i.sid} в архиве нет` }
     : i.talk ? { sql: "WHERE sid IN (SELECT sid FROM places WHERE talk = ?)", arg: i.talk, none: `точек разговора ${i.talk} в архиве нет` }
     : i.session ? { sql: "WHERE callsign = ?", arg: i.session, none: `сессии ${i.session} в архиве нет` } : null;
   if (!by) throw new Refusal("bad_input", "сессию архива называют sid, talk или session");
-  const [hit] = await everywhere(ctx, `SELECT * FROM sessions ${by.sql} ORDER BY last DESC LIMIT 1`, by.arg);
-  if (!hit) throw new Refusal("not_found", by.none);
-  return hit;
+  const has = i.point ? " AND sid IN (SELECT sid FROM points WHERE point = ?)" : "";
+  const [hit] = await everywhere(ctx, `SELECT * FROM sessions ${by.sql}${has} ORDER BY last DESC LIMIT 1`, by.arg, ...(i.point ? [i.point] : []));
+  if (hit) return hit;
+  // сессия есть, а точки такой у неё нет — причина в точке
+  if (i.point) await find(ctx, { ...i, point: undefined });
+  throw new Refusal("not_found", i.point ? `точки ${i.point} у сессии ${by.arg} нет` : by.none);
 }
 
 /** Строки сессий со всех машин, до которых человек достаёт, новые первыми. */
-async function everywhere(ctx: Ctx, sql: string, arg: string): Promise<{ machine: string; row: SessionRow }[]> {
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, arg)).map((row) => ({ machine, row }))));
+async function everywhere(ctx: Ctx, sql: string, ...args: string[]): Promise<{ machine: string; row: SessionRow }[]> {
+  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, ...args)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.last - a.row.last);
 }
 
