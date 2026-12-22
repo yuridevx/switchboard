@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY, openPort } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
@@ -619,11 +620,13 @@ describe("движок agy", () => {
     await until(() => agy.prompts.length === 2, "ход сжатия у agy");
     expect([agy.prompts[1]!.prompt, agy.links[1]]).toEqual([[{ type: "text", text: "/compact" }], ""]);
     agy.filled(9_000, 1_048_576);
-    log.add({ type: "CHECKPOINT", content: "# Resuming from a compaction" });
+    log.compact(SUMMARY);
     await log.at("Stop");
     agy.end("end_turn", { inputTokens: 5, outputTokens: 0 });
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
     expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "compact")).toEqual([expect.not.objectContaining({ size: expect.anything() })]);
+    // чьё: закреплено 22 дек. — отметка несёт сводку целиком, и по просьбе, и сама по себе
+    expect(st!.talk().find((r) => r.kind === "mark" && r.what === "compact")).toMatchObject({ text: SUMMARY });
     await until(() => row().state === "idle", "сессия свободна после сжатия");
     // ответ agy на ход сжатия несёт счёт токенов: отметка, запись со счётом и конец хода — все три в записях, по порядку
     expect(st!.talk().slice(-3).map((r) => (r.kind === "out" ? `out ${r.usage?.in}` : r.kind))).toEqual(["mark", "out 5", "end"]);
@@ -903,13 +906,26 @@ async function pointed(says: Says, ...more: Module[]) {
   };
   return { ...p, s, agy, door, hook };
 }
-/** Файл разговора agy, путь к которому несёт каждое событие хука: add — дописать шаги, at — событие хука с этим файлом. */
+/** Файл разговора agy, путь к которому несёт каждое событие хука: add — дописать шаги, at — событие хука с этим файлом; compact — шаг сжатия:
+ *  в файле сводка обрезана, целиком она в базе разговора, вокруг неё — прочие поля шага. */
 function transcript(hook: (event: Record<string, unknown>) => Promise<unknown>) {
   const file = join(st!.home, "transcript.jsonl");
   writeFileSync(file, "");
-  const add = (...steps: Array<{ type: string; content?: string }>) => appendFileSync(file, steps.map((x) => `${JSON.stringify(x)}\n`).join(""));
-  return { file, add, at: (hookEventName: string, more: Record<string, unknown> = {}) => hook({ hookEventName, transcriptPath: file, ...more }) };
+  let index = 0;
+  const add = (...steps: Array<{ type: string; content?: string }>) => appendFileSync(file, steps.map((x) => `${JSON.stringify({ step_index: index++, ...x })}\n`).join(""));
+  const line = (summary: string) => {
+    const dir = join(st!.home, "agy", "antigravity-cli", "conversations");
+    mkdirSync(dir, { recursive: true });
+    const db = new DatabaseSync(join(dir, `${st!.agy(CS).sid}.db`));
+    db.exec("CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY, step_type integer, step_payload blob)");
+    db.prepare("INSERT INTO steps VALUES (?, 23, ?)").run(index, Buffer.concat([Buffer.from([8, 23, 0xff]), Buffer.from(`<summary>\n${summary}\n</summary>`), Buffer.from([0x60, 0xfe])]));
+    db.close();
+    return `${JSON.stringify({ step_index: index++, type: "CHECKPOINT", content: `# Resuming from a compaction\n${summary.slice(0, 100)}<truncated>` })}\n`;
+  };
+  return { file, add, line, compact: (summary: string) => appendFileSync(file, line(summary)), at: (hookEventName: string, more: Record<string, unknown> = {}) => hook({ hookEventName, transcriptPath: file, ...more }) };
 }
+/** Сводка длиннее места, где agy режет файлы разговора (содержимое шага — до 43 тыс. знаков). */
+const SUMMARY = `${"строка сводки о сделанном\n".repeat(3_000)}конец сводки`;
 const system = (...texts: string[]) => ({ injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) });
 const writeCall = { name: "write_file", args: { Path: "/repo/notes.md", Content: "стало" } };
 
@@ -964,7 +980,7 @@ describe("движок agy: точки хода хуками agy", () => {
   // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
   // хуки живых сессий agy должны называть Node нынешнего Host. Дверь событий держит сам движок agy (дизайн «посредник — часть машины»,
   // блок «секрет»): у живых процессов agy, переживших подмену Host, в хуках прежний адрес — новый Host слушает его же
-  it("старт Host с прежним файлом хуков: дверь событий — на порту из файла, в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
+  it("старт Host с прежним файлом хуков: в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     // свободный порт: прежний Host слушал его и вышел
     const was = createServer();
@@ -974,6 +990,7 @@ describe("движок agy: точки хода хуками agy", () => {
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
     writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+    writeFileSync(join(home, "hook-door.port"), String(port));
     st = await stand({ home, modules: [] });
     const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
@@ -984,8 +1001,8 @@ describe("движок agy: точки хода хуками agy", () => {
     expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
-  // чьё: дизайн «Паритет харнесов», решение 3 — дверь событий хуков одна на Host и порт хранит сама: в файле хуков agy его держала
-  // прежняя сборка, а хуки Codex файлом не пишутся вовсе
+  // чьё: дизайн «Паритет харнесов», решение 3 — дверь событий хуков одна на Host и порт хранит сама: хуки Codex его
+  // файлом не держат
   it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     const was = createServer();
@@ -1000,26 +1017,6 @@ describe("движок agy: точки хода хуками agy", () => {
     st = await stand({ home, modules: [] });
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
     expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
-  });
-
-  // чьё: код — у прежней сборки Host порт двери событий стоял только в файле хуков agy: новая сборка без своего файла порта берёт его оттуда;
-  // файла нет или двери в нём нет — порт любой свободный (engine/door.ts, open)
-  it.each([
-    ["нет", undefined],
-    ["не разбирается", "{ не json"],
-    ["без адреса двери", JSON.stringify({ fleet: { Stop: [{ type: "command", command: "node" }] } })],
-  ])("старт Host, файла хуков %s: Host стартовал, дверь событий на свободном порту, файл хуков и скрипт хука записаны с её адресом", async (_name, body) => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    const file = join(home, "agy", "config", "hooks.json");
-    if (body !== undefined) {
-      mkdirSync(join(home, "agy", "config"), { recursive: true });
-      writeFileSync(file, body);
-    }
-    st = await stand({ home, modules: [] });
-    const door = hookDoor(home);
-    expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
-    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(true);
-    expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
   // чьё: устав — «Каждая часть останавливается штатно»: дверь событий закрыта вместе с Host
@@ -1069,12 +1066,12 @@ describe("движок agy: точки хода хуками agy", () => {
     await log.at("PreInvocation");
     log.add({ type: "USER_INPUT", content: '{"type":"CHECKPOINT"}' }, { type: "PLANNER_RESPONSE" });
     await log.at("PreInvocation", { invocationNum: 1 });
-    const step = JSON.stringify({ type: "CHECKPOINT", content: "новая сводка" });
+    const step = log.line(SUMMARY);
     appendFileSync(log.file, step.slice(0, 20));
     await log.at("PreToolUse", { toolCall: { name: "run_command", args: { CommandLine: "ls" } } });
     s.input("память заново", { attach: "memory", uuid: "memo" });
     expect(marks()).toEqual([]);
-    appendFileSync(log.file, `${step.slice(20)}\n`);
+    appendFileSync(log.file, step.slice(20));
     log.add({ type: "PLANNER_RESPONSE" });
     // вложение, вставшее в очередь, уходит этим же шагом
     expect(await log.at("PreInvocation", { invocationNum: 2 })).toEqual({ injectSteps: [{ userMessage: "память заново" }] });
@@ -1082,6 +1079,17 @@ describe("движок agy: точки хода хуками agy", () => {
     await log.at("Stop");
     expect(await hook({ hookEventName: "PreInvocation", invocationNum: 3 })).toEqual({});
     expect(marks()).toEqual(["compact"]);
+    expect(st!.talk().find((r) => r.kind === "mark")).toMatchObject({ text: SUMMARY });
+  });
+
+  it("сводки сжатия в базе разговора нет — отметка встаёт без неё, причина в журнале", async () => {
+    const { hook } = await pointed({}), log = transcript(hook);
+    await log.at("PreInvocation");
+    log.add({ type: "CHECKPOINT", content: "обрезана" });
+    await log.at("Stop");
+    await until(() => st!.talk().some((r) => r.kind === "mark"), "отметка сжатия");
+    expect("text" in st!.talk().find((r) => r.kind === "mark")!).toBe(false);
+    expect(st!.journal().filter((l) => l.msg === "agy.summary")).toHaveLength(1);
   });
 
   // чьё: слово владельца 14 дек. — ввод человека и флота между шагами, как у Claude. В agy 1.5.22 PreInvocation принимает userMessage.
