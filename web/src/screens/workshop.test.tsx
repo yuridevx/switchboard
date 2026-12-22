@@ -339,17 +339,15 @@ describe("«Мастерская»", () => {
     expect(bare.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("мер ещё не было");
   });
 
-  it("устройство: строка проекта, роли с будильниками словами, досками, тегами и отметкой новой памяти", async () => {
+  it("устройство: строка проекта, роли с будильниками словами, досками, тегами", async () => {
     open("/workshop/arena/setup");
     const role = await waitFor(() => { const el = document.querySelector('.wsetup [data-role="move-owner"]'); expect(el).toBeTruthy(); return el!; });
     expect(document.querySelector("[data-project]")!.textContent).toBe("Аренамастерскаяexample/arena-roles · 4c1e9ab · применено 10 дек. 09:00");
     expect(role.querySelector("[data-wake]")!.textContent).toBe("раз в 30 мин · события PR · вебхук · числа: Время впустую, Срочные без хозяина на доске проблем");
     expect([...role.querySelectorAll("[data-board-of]")].map((x) => x.textContent)).toEqual(["Проблемы", "Перформанс"]);
     expect([...role.querySelectorAll("[data-tag]")].map((x) => x.textContent)).toEqual(["#бот", "#движение"]);
-    expect(role.querySelector("[data-memory]")!.textContent).toBe("новая память");
     const coder = document.querySelector('.wsetup [data-role="coder"]')!;
     expect(coder.querySelector(".wwho b")!.textContent).toBe("Кодер × 2");
-    expect(coder.querySelector("[data-memory]")).toBeNull();
   });
 
   it("на вкладках «Книга» и «Устройство» полей ввода и кнопок действия нет", async () => {

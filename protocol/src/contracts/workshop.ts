@@ -63,17 +63,17 @@ export const workFits = (f: WakeWork, e: { when: WakeWork["when"]; kind?: string
   f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && (!f.asks || !!e.asks);
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
- *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти; memory — работники роли на памяти проекта вместо кусочков.
+ *  работников — машина, папка, ключ аккаунтов, модель и теги памяти.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. */
 export const RoleDef = z.strictObject({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
-  at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(),
+  at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), tags: z.array(z.string()).optional(),
 });
 export type RoleDef = z.infer<typeof RoleDef>;
-/** Документ работника name роли r в проекте project. memory — сессия на памяти проекта: кусочков она не несёт. */
+/** Документ работника name роли r в проекте project. */
 export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
-  name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.pieces && !r.memory ? { pieces: r.pieces } : {}), ...(r.tags ? { tags: r.tags } : {}), ...(r.memory ? { memory: true } : {}), title: r.title,
+  name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.tags ? { tags: r.tags } : {}), title: r.title,
 });
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
 export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });

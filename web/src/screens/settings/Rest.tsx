@@ -1,6 +1,6 @@
 // «Настройки»: GitHub, имена сессий и машин, это устройство.
-import { githubApp, githubSetup, parsePass, whoami } from "@sb/protocol";
-import { Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { githubApp, githubSetup, parsePass, peopleList, reposGet, reposSet, whoami } from "@sb/protocol";
+import { Badge, Button, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { act, isMock, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
@@ -27,6 +27,30 @@ function submitForm(form: { action: string; manifest: unknown }) {
   f.appendChild(i);
   document.body.appendChild(f);
   f.submit();
+}
+
+/** Репозитории флота: из отмеченных берутся память и определения проектов, и только к ним машины получают токен. open — репозитории, к которым
+ *  допущено приложение. */
+function Repos({ open, admin }: { open: string[]; admin: boolean }) {
+  const q = useCall(reposGet, {});
+  const people = useCall(peopleList, {});
+  if (q.error) return <Failed error={q.error} retry={q.refetch} />;
+  if (!q.data) return null;
+  const on = q.data.repos, all = [...new Set([...open, ...on])].sort();
+  if (!all.length) return <Text size="sm" className="muted">Репозиториев пока нет</Text>;
+  if (!admin) return <Group gap={6}>{on.map((r) => <Badge key={r} variant="default" className="mono">{r}</Badge>)}</Group>;
+  // список меняется целиком: берётся нынешний, а не показанный — две отметки подряд не затрут друг друга
+  const save = async (change: (now: string[]) => string[]) => { const now = await act(reposGet, {}); if (now) await act(reposSet, { repos: change(now.repos) }, "Список сохранён"); };
+  const pick = (repo: string, yes: boolean) => {
+    if (yes) return void save((now) => [...now, repo]);
+    const use = (people.data?.projects ?? []).filter((p) => p.repo === repo || p.repo?.startsWith(`${repo}/`)).map((p) => p.name);
+    confirmDanger({ title: `Убрать репозиторий ${repo}?`, confirm: "Убрать", body: use.length ? `Без памяти и определения останутся проекты: ${use.join(", ")}.` : "Проектов в нём нет.", onConfirm: () => save((now) => now.filter((x) => x !== repo)) });
+  };
+  return (
+    <Stack gap={6} role="group" aria-label="Репозитории флота">
+      {all.map((r) => <Checkbox key={r} label={<span className="mono">{r}</span>} description={open.includes(r) ? undefined : "у приложения нет доступа"} checked={on.includes(r)} onChange={(e) => pick(r, e.currentTarget.checked)} />)}
+    </Stack>
+  );
 }
 
 export function GitHub() {
@@ -58,14 +82,14 @@ export function GitHub() {
       {app.data?.installed ? (
         <div className="card">
           <Text>Приложение <a href={app.data.url} target="_blank" rel="noreferrer">{app.data.name}</a> установлено.</Text>
-          <Group gap={6}>{(app.data.repos ?? []).map((r) => <Badge key={r} variant="default" className="mono">{r}</Badge>)}{!app.data.repos?.length && <Text size="sm" className="muted">Репозиториев пока нет</Text>}</Group>
+          <Repos open={app.data.repos ?? []} admin={admin} />
           <Group>
             {app.data.url && <Button component="a" href={`${app.data.url}/installations/new`} target="_blank" rel="noreferrer" size="xs" variant="default">Доступ на GitHub</Button>}
           </Group>
           {admin && (
             <Group align="end" gap="sm">
               {orgField}
-              <Button variant="subtle" color="red" onClick={() => confirmDanger({ title: "Заменить приложение GitHub?", body: "Прежнее приложение перестанет выдавать токены: кусочки профилей не сведутся, пока новое не получит доступ к репозиториям.", confirm: "Заменить", onConfirm: () => create(true) })}>Заменить приложение</Button>
+              <Button variant="subtle" color="red" onClick={() => confirmDanger({ title: "Заменить приложение GitHub?", body: "Прежнее приложение перестанет выдавать токены: память и определения проектов не обновятся, пока новое не получит доступ к репозиториям.", confirm: "Заменить", onConfirm: () => create(true) })}>Заменить приложение</Button>
             </Group>
           )}
         </div>
@@ -76,7 +100,7 @@ export function GitHub() {
         </div>
       ) : (
         <div className="card">
-          <Text>Приложение GitHub даёт машинам токены на репозитории кусочков профилей.</Text>
+          <Text>Приложение GitHub даёт машинам токены на репозитории проектов.</Text>
           {admin ? (
             <Group align="end" gap="sm">
               {orgField}

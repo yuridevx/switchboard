@@ -1,17 +1,13 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points, toBlocks } from "../src/modules/points/points.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { checkModules } from "../src/core/kernel.ts";
 import { modules } from "../src/modules/index.ts";
 import { memoryDir, stand, type Stand } from "../stand/index.ts";
-import { signal, until } from "../stand/signal.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -172,84 +168,5 @@ describe("points", () => {
     });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "bad_point" });
     expect(st.kernel.sessions.size).toBe(0);
-  });
-});
-
-describe("profiles", () => {
-  it("кусочек из клона идёт плагином; набора нет на машине — отказ хозяина ключа pieces", async () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    const piece = join(home, "profiles", "team__kit", "base");
-    mkdirSync(join(piece, "skills", "deploy"), { recursive: true });
-    writeFileSync(join(piece, "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: выкладка\n---\nтекст");
-    writeFileSync(join(piece, "settings.json"), JSON.stringify({ env: { TEAM: "kit" }, outputStyle: "kit:short" }));
-    st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    const { q } = await st.open("site", { pieces: ["team/kit/base"] });
-    const opts = q.options as any;
-    expect(opts.plugins).toEqual([{ type: "local", path: piece }]);
-    expect(opts.env.TEAM).toBe("kit");
-    expect(opts.settings).toMatchObject({ outputStyle: "kit:short" });
-    expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: ["team/kit/nope"] } })).toMatchObject({ ok: false, error: "no_profile" });
-    // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» — правка кусочков ждёт нового процесса
-    const launches = st.sdk.of("site@laptop").length;
-    expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: [] } })).toMatchObject({ ok: true, result: { now: [], later: ["pieces"] } });
-    expect([st.sdk.of("site@laptop").length, st.kernel.sessions.get("site@laptop")!.rec.after, st.kernel.sessions.get("site@laptop")!.rec.waits]).toEqual([launches, undefined, ["pieces"]]);
-    expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: ["team/kit/base"] } })).toMatchObject({ ok: true, result: { later: ["pieces"] } });
-    const view = await st.request("profile.view", { to: "@laptop", pieces: ["team/kit/base"] });
-    expect((view.result as any).items).toContainEqual(expect.objectContaining({ kind: "skill", name: "base:deploy", piece: "team/kit/base" }));
-    const file = await st.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "skills/deploy/SKILL.md" });
-    expect((file.result as any).text).toContain("выкладка");
-    expect(await st.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "../../../store/core.json" })).toMatchObject({ ok: false, error: "not_found" });
-  });
-
-  /* Эталоны дизайна «Расход Cloudflare и список документов», шаг «Машины без минутных опросов». */
-
-  /** Машина с клоном team/kit: токен годен час от выдачи. first — первое сведение, когда связь с флотом принята; minute — такт по времени;
-   *  next — дождаться ещё одного сведения. Сведение дошло до конца, когда git сделал push. */
-  async function kit() {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    mkdirSync(join(home, "profiles", "team__kit", ".git"), { recursive: true });
-    let pushes = 0;
-    const git = async (args: string[]) => {
-      if (args.includes("push")) (pushes++, signal());
-      return { code: 0, out: "" };
-    };
-    st = await stand({ home, modules: [profiles({ git })], start: false });
-    const s = st;
-    s.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    s.services.handlers["github.token"] = () => ({ token: "t", expires: s.clock.now() + 3600_000 });
-    await s.kernel.start();
-    const next = async (kick: () => void) => {
-      const was = pushes;
-      kick();
-      await until(() => pushes > was, "сведение дошло до push");
-    };
-    await next(() => {});
-    return { s, next, minute: () => next(() => s.clock.advance(60_000)), asked: (type: string) => s.services.of(type).length };
-  }
-
-  // эталон 16 — факт: замер прода 1 дек., github.token — 10 тыс. запросов в сутки, каждый выпускает новый токен двумя походами в GitHub
-  it("16 · токен GitHub служит до своего срока: сведения подряд — запрос токена один; до срока меньше предела команды git — второй", async () => {
-    const k = await kit();
-    for (let i = 0; i < 57; i++) await k.minute();
-    expect(k.asked("github.token")).toBe(1);
-    // 58-я минута: до срока токена две минуты — предел одной команды git
-    await k.minute();
-    expect(k.asked("github.token")).toBe(2);
-  });
-
-  // эталон 17 — чьё: код; обрыв связи — факт: кадры «изменилось» за время обрыва не догоняются
-  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос списка один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
-    const k = await kit();
-    for (let i = 0; i < 60; i++) await k.minute();
-    expect(k.asked("repos.get")).toBe(1);
-    await k.next(() => k.s.link.deliver({ type: "changed", what: "repos" }));
-    expect(k.asked("repos.get")).toBe(2);
-    // кадр о чужой записи список не перечитывает
-    k.s.link.deliver({ type: "changed", what: "pref/names" });
-    await k.minute();
-    expect(k.asked("repos.get")).toBe(2);
-    await k.next(() => (k.s.link.drop(), k.s.link.open()));
-    expect(k.asked("repos.get")).toBe(3);
   });
 });

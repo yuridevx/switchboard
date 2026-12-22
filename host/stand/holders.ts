@@ -15,7 +15,7 @@ import type { Wire } from "./wire.ts";
 export { FakeAgy, FakeHeld };
 
 /** Ответ точки хода харнесу: тексты в контекст по порядку, причина запрета действия, слова возврата хода. */
-export type PointAnswer = { texts: string[]; deny?: string; back?: string };
+export type PointAnswer = { deny?: string; back?: string };
 
 /** Поддельный процесс claude: ход ведёт тест, сообщения SDK идут через держатель кадрами. */
 export class FakeProc extends FakeHeld {
@@ -153,10 +153,10 @@ export class FakeProc extends FakeHeld {
   /** Точка хода у харнеса: событие хука и что его обработчики вместе ответили — глазами модели, без формы харнеса. Сколько у события
    *  обработчиков и как движок разложил по ним ответ, тест модуля не знает. */
   async point(event: string, input: Record<string, unknown> = {}): Promise<PointAnswer> {
-    const out = (await this.hook(event, input)) as Array<{ decision?: string; reason?: string; hookSpecificOutput?: { additionalContext?: string; permissionDecision?: string; permissionDecisionReason?: string } } | undefined>;
+    const out = (await this.hook(event, input)) as Array<{ decision?: string; reason?: string; hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } } | undefined>;
     const deny = out.find((o) => o?.hookSpecificOutput?.permissionDecision === "deny")?.hookSpecificOutput?.permissionDecisionReason;
     const back = out.find((o) => o?.decision === "block")?.reason;
-    return { texts: out.flatMap((o) => o?.hookSpecificOutput?.additionalContext ?? []), ...(deny !== undefined ? { deny } : {}), ...(back !== undefined ? { back } : {}) };
+    return { ...(deny !== undefined ? { deny } : {}), ...(back !== undefined ? { back } : {}) };
   }
 
   elicit(request: Record<string, unknown>): Promise<any> {

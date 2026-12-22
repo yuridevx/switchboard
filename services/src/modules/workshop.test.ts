@@ -195,7 +195,7 @@ describe("мастерская: доски и тикет", () => {
     repo.sha = "c2";
     expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
-    // папка названа — папкой кусочка: файл читается из неё, в записи «откуда применено» — она и commit
+    // названа папка репозитория: файл читается из неё, в записи «откуда применено» — она и commit
     const net = s.state.net;
     s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);
     s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/shop" }));

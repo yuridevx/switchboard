@@ -3,9 +3,9 @@
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
-// points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
+// points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий проектов);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
-// (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
+// (идёт во флоте в коробке: память проекта — её репозиторий проектов);
 // effort — уровень усилия из каталога модели: выбор уровня по правилу договора принят, ход идёт на нём (Codex — параметр, agy — модель линии);
 // video — видео из файлов сообщения: файл дошёл до папки сессии, настоящая модель ответила по его содержимому (идёт на живом флоте:
 // двойник модели видео не смотрит).
@@ -296,7 +296,7 @@ await check(async (t) => {
     (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
   let p;
   await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта в контексте модели", async () => {
-    p = await t.session({ name: "eng-pt", project: DOCS, memory: true, tags: [DOCS_TAG] });
+    p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
     const line = await memoryLine(p, "start");
     const reply = await p.turn(script(say("{в контексте Стенд коробки}")));
     if (!reply.has(MEMORY.stand)) throw new Failed(`строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
@@ -314,28 +314,13 @@ await check(async (t) => {
     return "запись под новым тегом названа в том же ходе";
   });
 
-  await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
-    // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих
-    let listed, piece;
-    await t.wait(`на машине ${machine} сведён кусочек с памятью`, async () => {
-      listed = await t.must("profile.list", { to: "@" + machine });
-      piece = listed.pieces.find((p) => p.ok && (p.has?.memory ?? 0) > 0 && listed.repos?.some((r) => r.repo === p.repo && r.state === "ok" && r.dir));
-      return !!piece;
-    });
-    const clone = listed.repos.find((r) => r.repo === piece.repo).dir;
-    const sep = clone.includes("\\") ? "\\" : "/";
-    const file = [clone, piece.id.split("/").pop(), "memory", `engine-${tag}.md`].join(sep);
-    t.defer("файл проверки в памяти кусочка", (go) => go("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(file)}, { force: true })` }));
-    // сессия шага — на модели вне списка пишущих память: у харнесов, чья обычная модель память пишет (GPT Astra, Neon), её называет SB2_LOCK_MODEL
-    const m = await t.session({ name: "eng-lock", pieces: [piece.id], ...(process.env.SB2_LOCK_MODEL ? { key: process.env.SB2_KEY, model: process.env.SB2_LOCK_MODEL } : {}) });
-    // запрет — ожидаемый отказ: ход с одним вызовом, причина — слова записи его результата
-    const step = H.write(file, "проверка замка " + tag);
-    const refusal = await m.refusal(step);
-    if (!refusal.includes("Память только для чтения")) throw new Failed(`причины запрета нет в итоге правки: ${short(refusal, 200)}`);
-    const line = await t.wait("строка следа «отказ»", async () => (await t.must("machine.journal", { to: "@" + machine, session: m.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.op === "refused"));
-    // гарантия флота: запись закрыта — отказанный вызов файла не оставил
-    if ((await t.node(machine, `process.stdout.write(String(fs.existsSync(${JSON.stringify(file)})))`)) === "true") throw new Failed(`отказанная запись оставила файл: ${file}`);
-    return `${step.tool} · ${short(refusal, 60)} · след: ${line.record}`;
+  await partPoints("Н9 запрет перед инструментом: модуль запретил действие — вызов не исполнен, причина запрета дошла до модели, строка следа модуля", async () => {
+    // человек говорит с сессией — убрать себя она не вправе: вызов останавливает точка «перед инструментом» модуля работы
+    const refusal = await p.refusal(H.fleet("session_remove", { to: p.callsign, after_turn: true }));
+    if (!refusal.includes("Сессия не убрана")) throw new Failed(`причины запрета нет в итоге вызова: ${short(refusal, 200)}`);
+    await t.wait("строка следа модуля работы", async () => (await t.must("machine.journal", { to: "@" + machine, session: p.callsign, limit: 200 })).lines.find((l) => l.msg === "work" && l.kind === "human"));
+    if (!(await p.row())) throw new Failed("запрещённый вызов убрал сессию");
+    return short(refusal, 80);
   });
 
   /* ===== жизнь процесса ===== */
@@ -368,7 +353,7 @@ await check(async (t) => {
   const unable = (r) => (!r.ok && r.error === "not_supported" && r.why ? String(r.why) : undefined);
 
   await partActs("действие «очистить»: разговор начат заново — отметка очистки в записях, память проекта целиком приходит снова и видна модели нового разговора", async () => {
-    act = await t.session({ name: "eng-acts", project: DOCS, memory: true, tags: [DOCS_TAG] });
+    act = await t.session({ name: "eng-acts", project: DOCS, tags: [DOCS_TAG] });
     await act.turn(script(say("начали-" + tag)));
     const r = await t.call("session.rewind", { to: act.callsign });
     const no = unable(r);

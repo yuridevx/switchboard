@@ -1,11 +1,12 @@
 // Живая проверка «Память проекта: запись»: node tools/fleet/live-memory-write.mjs [флот] [устройство] [машина] [вторая машина]
-// Поток между частями. Сессия с ключом memory правит файл в своей копии памяти обычным инструментом — её компьютер делает коммит, сводит
+// Поток между частями. Сессия проекта с папкой памяти правит файл в своей копии памяти обычным инструментом — её компьютер делает коммит, сводит
 // его с веткой, проверяет и отправляет; о новом коммите он говорит службе, служба — машинам флота; сессия на другой машине получает
 // ветку и видит запись вложением «память изменилась». Автору своя запись разницей не приходит.
 // Пишет сессия на сильной модели Claude (писать память вправе только она); читает сессия Claude Code либо, когда строка называет
 // SB2_READER_KEY и SB2_READER_MODEL, — сессия другого харнеса (agy). Запись каждого прогона — новый файл папки проекта: читателю идут новые записи,
 // правка описания прежней — нет. Тем же вызовом инструмента пишущая сессия убирает файл прошлого прогона — коммит один, память проверок не растёт.
-// Определение проекта и его память — в репозитории кусочков флота, как у проверки «память проекта» (tools/fleet/live-memory-git.mjs).
+// Определение проекта и его память — в репозитории проектов флота, как у проверки «память проекта» (tools/fleet/live-memory-git.mjs).
+import { harnessOf } from "@sb/protocol";
 import { FOLDER, KIND, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed, HARNESS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
@@ -27,7 +28,7 @@ await check(async (t) => {
 
   await t.step("папка проекта стоит в записи проекта, определение применено (то и другое — запуском списка) — из него словарь тегов для судьи записи", async () => {
     const REPO = (await t.must("repos.get", {})).repos[0];
-    if (!REPO) throw new Failed("у флота нет репозитория кусочков: память проекта положить некуда");
+    if (!REPO) throw new Failed("у флота нет репозитория проектов: память проекта положить некуда");
     const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
     if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
     const { def, commit } = await t.must("workshop.get", { project: PROJECT });
@@ -36,8 +37,8 @@ await check(async (t) => {
   });
 
   await t.step("две сессии на памяти проекта: пишущая — на первой машине, читающая — на второй", async () => {
-    reader = await t.session({ name: "memory-reader", machine: t.second || t.machine, project: PROJECT, memory: true, tags: [TAG], ...READER });
-    writer = await t.session({ name: "memory-writer", project: PROJECT, memory: true, tags: [TAG], ...WRITER });
+    reader = await t.session({ name: "memory-reader", machine: t.second || t.machine, project: PROJECT, tags: [TAG], ...READER });
+    writer = await t.session({ name: "memory-writer", project: PROJECT, tags: [TAG], ...WRITER });
     await told(reader, "start");
     return `${writer.callsign} (${WRITER.model}) · ${reader.callsign}`;
   });
@@ -63,5 +64,18 @@ await check(async (t) => {
     const own = (await lines(writer)).filter((l) => l.why === "changed" && l.at === sent.commit);
     if (own.length) throw new Failed("автору своя запись пришла разницей «память изменилась»");
     return `${reader.callsign}: запись названа · автору разниц о своём коммите 0`;
+  });
+
+  // чьё: слово владельца — память пишут семейства списка мастерской; остальные читают, их запись получает отказ словом. Названный читатель
+  // (agy на Neon) сам из списка пишущих
+  if (!READER.key) await t.step("модель вне списка пишущих правит запись своей копии: отказ словом no_writer, в ветку правка не ушла", async () => {
+    const dir = String((await told(reader, "start")).dir).replaceAll("\\", "/"), row = await reader.row();
+    const put = `const fs=require('fs');fs.appendFileSync('${dir}/${FOLDER}/${PLACE}/${NAME}-${t.tag}.md','Правка читателя.')`;
+    await reader.turn(script(HARNESS[harnessOf(row.spec.key)].command(`node -e "${put}"`), say("записано")));
+    const no = await told(reader, "write", (l) => l.state === "refused" || l.state === "sent");
+    if (no.state !== "refused" || no.word !== "no_writer") throw new Failed(`запись модели ${row.spec.model}: ${no.state}${no.word ? ` (${no.word})` : ""}`);
+    const log = (await t.must("memory.project.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
+    if (log.length !== 1 || log[0].who !== writer.callsign) throw new Failed(`в журнале записи не одна правка писателя: ${JSON.stringify(log).slice(0, 300)}`);
+    return `${row.spec.model}: ${no.word}`;
   });
 });

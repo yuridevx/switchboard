@@ -1,12 +1,12 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { nameOf, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
@@ -234,7 +234,6 @@ describe("ввод и документ", () => {
 });
 
 describe("новая сессия", () => {
-  const row = (callsign: string, cwd: string, pieces: string[], last: number): SessionRow => ({ callsign, state: "idle", by: "~a@b.c", since: 1, last, spec: { name: callsign.split("@")[0], cwd, pieces } });
   it("имя из папки; путь делится на родителя и имя", () => {
     expect(nameOf("~/projects/My Site")).toBe("my-site");
     expect(splitPath("~/projects/si")).toEqual({ parent: "~/projects", leaf: "si" });
@@ -244,12 +243,9 @@ describe("новая сессия", () => {
     const m = (name: string, online: boolean, owner: string): MachineRow => ({ name, online, owner, since: 1 });
     expect(sortMachines([m("base2", false, "~me@x.y"), m("anya-pc", true, "~anya@x.y"), m("server", true, "~me@x.y")], "~me@x.y").map((x) => x.name)).toEqual(["server", "anya-pc", "base2"]);
   });
-  it("недавние места — пары «машина + папка» без повторов; кусочки — как у соседней сессии той же папки", () => {
+  it("недавние места — пары «машина + папка» без повторов", () => {
     const a = { machine: "laptop", cwd: "~/p/site" }, b = { machine: "server", cwd: "~/p/site" };
     expect(pushPlace([a, b], b)).toEqual([b, a]);
-    const sessions = { "site@laptop": row("site@laptop", "~/p/site", ["base", "web"], 5), "old@laptop": row("old@laptop", "~/p/site", ["base"], 2), "x@server": row("x@server", "~/p/site", ["ops"], 9) };
-    expect(piecesFor(sessions, "laptop", "~/p/site")).toEqual(["base", "web"]);
-    expect(piecesFor(sessions, "laptop", "~/p/other")).toEqual([]);
   });
 });
 

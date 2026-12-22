@@ -2,7 +2,6 @@
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionNow, SessionRow, SessionState } from "./session.ts";
 import { Hello, type HelloOk } from "../wire.ts";
-import { splitPiece } from "./machine.ts";
 import { Repo } from "./services.ts";
 
 export const PassRow = z.object({
@@ -74,8 +73,14 @@ export const PersonRow = z.object({
   devices: z.array(z.object({ kid: z.string(), addr: z.string(), wait: z.boolean(), online: z.boolean(), at: z.number(), seen: z.number().optional() })).optional(),
 });
 export type PersonRow = z.infer<typeof PersonRow>;
-/** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». Форма — та же, что у репозитория флота и кусочка в нём. */
-export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitPiece(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
+/** Папка репозитория по её адресу: владелец/имя/папка → владелец/имя и папка. Короткий адрес и выход из папки — null. */
+export function splitFolder(id: string): { repo: string; folder: string } | null {
+  const parts = id.split("/");
+  if (parts.length < 3 || parts.some((p) => !p || p === "." || p === "..")) return null;
+  return { repo: parts.slice(0, 2).join("/"), folder: parts.slice(2).join("/") };
+}
+/** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». */
+export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitFolder(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
 /** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет. */
 export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional() });
 export type Project = z.infer<typeof Project>;

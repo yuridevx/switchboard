@@ -8,8 +8,8 @@ export const ROLE = { title: "Кодер", duties: "Берёт тикеты ко
 export const DEF = {
   project: "site",
   roles: {
-    coder: { ...ROLE, size: 2, pieces: ["team/roles/coder"], wake: { every: "30m", pr: true, hook: "ci" } },
-    "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", pieces: ["team/roles/coder"], memory: true },
+    coder: { ...ROLE, size: 2, wake: { every: "30m", pr: true, hook: "ci" } },
+    "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", },
   },
   boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
 };

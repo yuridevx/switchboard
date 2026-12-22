@@ -71,11 +71,11 @@ describe("«Работа»", () => {
 
 describe("«Работа»: дерево", () => {
   const ME = "~yuri@example.com";
-  const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; pieces?: string[] } = {}): SessionRow => {
-    const { parent, pieces, ...rest } = r;
+  const row = (callsign: string, r: Partial<SessionRow> & { parent?: string } = {}): SessionRow => {
+    const { parent, ...rest } = r;
     // как на машине: сессию, открытую сессией, ядро записывает её дочерью
     const up = parent ?? (rest.by?.includes("~") === false ? rest.by : undefined);
-    return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0], cwd: "~/p", ...(up ? { parent: up } : {}), ...(pieces ? { pieces } : {}) }, ...rest };
+    return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0], cwd: "~/p", ...(up ? { parent: up } : {}) }, ...rest };
   };
   const machine = (name: string, online = true): MachineRow => ({ name, online, owner: ME, since: 1 });
   const picture = (rows: SessionRow[], machines: MachineRow[] = [machine("laptop"), machine("server")]): Picture => ({
@@ -145,11 +145,8 @@ describe("«Работа»: дерево", () => {
     expect(whyMine(p, p.sessions["alien@server"], ["alien@server"])).toBe("вы закрепили");
     expect(whyMine(p, p.sessions["alien@server"], [])).toBe("");
   });
-  it("группы по машинам; фильтр по кусочкам берёт сессию с любым из названных", () => {
+  it("группы по машинам", () => {
     expect(groupsByMachine(rows).map((g) => [g.project, g.name, g.rows.length])).toEqual([["@server", "server", 1], ["@laptop", "laptop", 4]].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru")));
-    const p = picture([row("web@laptop", { pieces: ["base", "web"] }), row("ops@laptop", { pieces: ["ops"] })]);
-    const f = { id: "f", name: "веб", who: "all" as const, pieces: ["web", "design"] };
-    expect(Object.values(p.sessions).filter((s) => matches(p, s, f, [])).map((s) => s.callsign)).toEqual(["web@laptop"]);
   });
   it("знак строки: «?» у ждущей ответа, точка у непрочитанной, у прочитанной — ничего", () => {
     expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1, to: "pult" + ME }, unread: [ME] }), ME)).toBe("ask");

@@ -963,21 +963,20 @@ function transcript(hook: (event: Record<string, unknown>) => Promise<unknown>) 
 }
 /** Сводка длиннее места, где agy режет файлы разговора (содержимое шага — до 43 тыс. знаков). */
 const SUMMARY = `${"строка сводки о сделанном\n".repeat(3_000)}конец сводки`;
-const system = (...texts: string[]) => ({ injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) });
 const writeCall = { name: "write_file", args: { Path: "/repo/notes.md", Content: "стало" } };
 
 describe("движок agy: точки хода хуками agy", () => {
   // чьё: факты опытов 2 дек. — хуки agy задаются файлом config/hooks.json папки данных, хук — команда, событие ей — stdin;
   // дизайн «Gemini во флоте», эталон 25 «модуль на точках ядра»
-  it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop, PreToolUse и PostToolUse; команда каждого называет скрипт и дверь событий Host", async () => {
-    const { agy, door } = await pointed({ after: [] });
+  it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop и PreToolUse; команда каждого называет скрипт и дверь событий Host", async () => {
+    const { agy, door } = await pointed({ before: undefined });
     const script = join(agy.dir, "fleet-hook.mjs");
     expect(agy.dir).toBe(join(st!.home, "agy"));
     expect(existsSync(script)).toBe(true);
     const hooks = JSON.parse(readFileSync(join(agy.dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; matcher?: string; hooks?: Array<{ command: string }> }>>;
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreInvocation", "PreToolUse", "Stop"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PreInvocation", "PreToolUse", "Stop"]);
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
-    expect(commands).toHaveLength(4);
+    expect(commands).toHaveLength(3);
     for (const c of commands) {
       expect(c).toContain(`"${script}"`);
       expect(c.endsWith(` ${door}`)).toBe(true);
@@ -1024,12 +1023,12 @@ describe("движок agy: точки хода хуками agy", () => {
     const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = `http://127.0.0.1:${port}/agy/hook`;
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
-    writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+    writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }] } }));
     writeFileSync(join(home, "hook-door.port"), String(port));
     st = await stand({ home, modules: [] });
     const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
-    expect(commands).toHaveLength(4);
+    expect(commands).toHaveLength(3);
     for (const c of commands) expect(c).toBe(`"${process.execPath}" "${script}" ${door}`);
     expect(existsSync(script)).toBe(true);
     // дверь слушает прежний адрес: до первого запуска сессии секрета у неё нет — не пускает никого
@@ -1196,25 +1195,15 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toEqual([]);
   });
 
-  // чьё: проба 22 дек. (agy 1.6.1) — от сообщения системы длиннее 49 тыс. байт модель видит только начало
-  it("текст точки длиннее сообщения системы agy — несколькими сообщениями, целиком", async () => {
-    const text = "строка оглавления\n".repeat(4_000);
-    const { hook } = await pointed({ after: [text] });
-    const steps = ((await hook({ hookEventName: "PostToolUse", toolCall: writeCall })) as ReturnType<typeof system>).injectSteps.map((x) => x.systemMessage.systemMessage);
-    expect([steps.join("") === text, steps.every((x) => Buffer.byteLength(x) < 49_000)]).toEqual([true, true]);
-  });
-
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его
   it("точки инструмента: write_file — модулю род edit с путём; запрет — deny с причиной, без запрета — allow; после инструмента — тот же вызов, тексты шагами systemMessage; run_command — род command", async () => {
     let why: string | undefined = "память пишут только сильные модели";
-    const { seen, hook } = await pointed({ before: () => why, after: ["документы изменились"] });
+    const { seen, hook } = await pointed({ before: () => why });
     const call = { tool: "write_file", kind: "edit", input: { path: "/repo/notes.md", content: "стало" } };
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "deny", reason: "память пишут только сильные модели" });
     expect(seen).toEqual([["before", call]]);
     why = undefined;
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
-    expect(await hook({ hookEventName: "PostToolUse", toolCall: writeCall })).toEqual(system("документы изменились"));
-    expect(seen.at(-1)).toEqual(["after", call]);
     await hook({ hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls -la" } } });
     expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
   });

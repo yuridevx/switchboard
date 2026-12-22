@@ -46,7 +46,7 @@ export async function repoFleet(repo: Repo, env?: Partial<Env>): Promise<Stand> 
 
 /** Сессия проекта «site» с номером: по номеру мастерская узнаёт держателя тикета. */
 export const session = (callsign: string, n: number, project = "site"): SessionRow => ({ callsign, serial: `s-00000000-0000-4000-8000-00000000000${n}`, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project }, by: "~yuri@example.com", since: 1 });
-export const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/lead"] };
+export const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Определение по умолчанию: ведущий — хозяин доски событий служб. */
 export const DEF = {
   project: "site", events: "events",

@@ -103,8 +103,8 @@ export function workshopHandlers(c: MockCtx): H {
   const def: WorkshopDef = {
     project: WORKSHOP_PROJECT,
     roles: {
-      "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"], { tags: ["бот", "движение"], memory: true, wake: { every: "30m", pr: true, hook: "game", numbers: ["idle-share", "urgent-free"] } }),
-      "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"], { tags: ["бот", "бой"], memory: true, wake: { every: "30m", pr: true, numbers: ["crowd-deaths"] } }),
+      "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"], { tags: ["бот", "движение"], wake: { every: "30m", pr: true, hook: "game", numbers: ["idle-share", "urgent-free"] } }),
+      "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"], { tags: ["бот", "бой"], wake: { every: "30m", pr: true, numbers: ["crowd-deaths"] } }),
       coder: role("Кодер", "Берёт тикеты кода с доски проблем, доводит до слияния", ["problems"], { model: "claude-fable-5-2", size: 2, tags: ["бот"], wake: { every: "15m", pr: true } }),
       build: role("Сборка", "Сборка доходит до всех окон фермы", ["perf"], { tags: ["бот", "сборка"], wake: { every: "1h", numbers: ["windows-play"] } }),
     },

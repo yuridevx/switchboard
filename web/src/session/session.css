@@ -78,10 +78,9 @@
 .docval:hover, .docval:focus-visible, .docval[aria-expanded="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
 .docval svg { flex: none; }
 .docval .word, .docval .mp-word { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-/* в ряду шириной от 600 сжимается только одно — имена кусочков */
+/* в ряду шириной от 600 сжимается только одно — имена тегов */
 .docval:has(> .w.word) { width: 30px; flex: 1 1 30px; min-width: 30px; max-width: max-content; }
 .docval > .w.word { max-width: 220px; min-width: 0; }
-.docval .n { display: none; font-variant-numeric: tabular-nums; }
 .effort rect { fill: var(--line); }
 .effort rect.on { fill: currentColor; }
 .effortmark { display: inline-flex; align-items: center; flex: none; color: var(--muted); margin-right: 6px; }
@@ -217,7 +216,6 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
   .docval:has(> .w.word) { width: auto; flex: none; max-width: none; }
   /* провайдер модели остаётся и в узком ряду: по нему видно, чья это модель */
   .docval .w, .cacheclock .w { display: none; }
-  .docval .n { display: inline; }
   .docval .mp-word { max-width: 96px; }
 }
 /* совсем узкая колонка (до 460: разговор рядом с другим экраном, телефон): ряд значков — одна строка без отступа, значения слева,

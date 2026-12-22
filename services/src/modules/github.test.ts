@@ -49,7 +49,7 @@ describe("GitHub", () => {
     s.seen.net.length = 0;
     const out = await s.ask("github.token", { repo: "yuri/site" }, "klaptop");
     expect(out).toMatchObject({ ok: false, error: "forbidden" });
-    expect(out.why).toContain("Флот → Профили");
+    expect(out.why).toContain("Настройки → GitHub");
     expect(s.seen.net).toHaveLength(0);
     await s.ask("repos.set", { repos: ["yuri/site", "yuri/other"] });
     expect(await s.ask("github.token", { repo: "yuri/base" }, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });

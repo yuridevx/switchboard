@@ -7,9 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok, TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -391,7 +389,7 @@ describe("points", () => {
   });
 });
 
-describe("machine, proxy, profiles", () => {
+describe("machine", () => {
   it("журнал машины: вид строки, сессия и время", async () => {
     st = await stand({ modules: [machine(), chat()] });
     await st.open("site");
@@ -404,88 +402,5 @@ describe("machine, proxy, profiles", () => {
     expect(about.length).toBeGreaterThan(0);
     expect(about.every((l) => l.callsign === CS || l.to === CS)).toBe(true);
     expect(((await st.request("machine.journal", { to: "@laptop", since: 8e15 })).result as any).lines).toEqual([]);
-  });
-
-  it("профили: «свести сейчас» отдаёт состояние клонов; ключа репозиториев нет — отказ; просмотр набора несёт настройки с проигравшими и файлы", async () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    for (const [name, style] of [["base", "kit:short"], ["web", "kit:long"]] as const) {
-      const piece = join(home, "profiles", "team__kit", name);
-      mkdirSync(join(piece, "skills", "deploy"), { recursive: true });
-      writeFileSync(join(piece, "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: выкладка\n---\nтекст");
-      writeFileSync(join(piece, "settings.json"), JSON.stringify({ outputStyle: style }));
-      writeFileSync(join(piece, "notes.txt"), "файл, который Claude не подключит");
-    }
-    st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    const synced = (await st.request("profile.sync", { to: "@laptop" })).result as any;
-    expect(synced.repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
-    expect(((await st.request("profile.list", { to: "@laptop" })).result as any).repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
-    const view = (await st.request("profile.view", { to: "@laptop", pieces: ["team/kit/base", "team/kit/web"] })).result as any;
-    expect(view.settings.outputStyle).toMatchObject({ value: "kit:long", from: "team/kit/web", lost: [{ value: "kit:short", from: "team/kit/base" }] });
-    expect(Object.keys(view.files)).toEqual(["team/kit/base", "team/kit/web"]);
-    expect(view.other).toContainEqual({ from: "team/kit/base", path: "notes.txt" });
-    expect(view.prompt.style).toMatchObject({ name: "kit:long" });
-  });
-
-  it("сведение принесло чужие правки кусочков — сессии этого репозитория перечитывают скилы; пустое сведение и чужой репозиторий сессию не трогают", async () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    for (const repo of ["team__kit", "team__other"]) {
-      mkdirSync(join(home, "profiles", repo, "base", ".git"), { recursive: true });
-      mkdirSync(join(home, "profiles", repo, ".git"), { recursive: true });
-      writeFileSync(join(home, "profiles", repo, "base", "CLAUDE.md"), "основа");
-    }
-    // поддельный git: голова клона kit меняется на втором сведении — как после чужого коммита
-    let head = "a", pulls = 0;
-    const git = async (args: string[], o: { cwd: string }) => {
-      if (args.includes("pull") && o.cwd.endsWith("team__kit") && ++pulls === 2) head = "b";
-      return { code: 0, out: args.includes("rev-parse") ? (o.cwd.endsWith("team__kit") ? head : "x") : "" };
-    };
-    st = await stand({ home, modules: [profiles({ git })] });
-    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit", "team/other"] });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, pieces: ["team/kit/base"] } });
-    await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir, pieces: ["team/other/base"] } });
-    // у поддельного SDK перечитывания нет: считаем вызовы сами
-    const seen: Record<string, number> = { "site@laptop": 0, "far@laptop": 0 };
-    for (const cs of Object.keys(seen)) (st.sdk.last(cs) as any).reloadPlugins = async () => (seen[cs]!++, {});
-    const reloads = (cs: string) => seen[cs]!;
-    // перечитывание зовётся в том же шаге, где сведение увидело чужие правки, — до ответа на profile.sync
-    await st.request("profile.sync", { to: "@laptop" });
-    expect([reloads("site@laptop"), reloads("far@laptop")]).toEqual([0, 0]);
-    await st.request("profile.sync", { to: "@laptop" });
-    expect([reloads("site@laptop"), reloads("far@laptop")]).toEqual([1, 0]);
-  });
-
-  // чьё: факт — 6 344 отказа за неделю (22 дек. 2026): просьба уходила и сессиям, чей харнес перечитывания не умеет
-  it("чужие правки кусочков при живых сессиях трёх харнесов — перечитать просят одну сессию Claude Code, отказов нет", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    mkdirSync(join(home, "profiles", "team__kit", "base"), { recursive: true });
-    mkdirSync(join(home, "profiles", "team__kit", ".git"));
-    writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
-    // поддельный git: чужой коммит ложится в ветку, голова клона меняется на следующем сведении
-    let head = "a", branch = "a";
-    const git = async (args: string[]) => {
-      if (args.includes("pull")) head = branch;
-      return { code: 0, out: args.includes("rev-parse") ? head : "" };
-    };
-    st = await stand({ home, modules: [model(), profiles({ git })] });
-    const KEYS = { "claude/a@example.com": ["claude", "claude-opus-4-8"], "chatgpt/c@example.com": ["chatgpt", "gpt-5.5"], "gemini/g@example.com": ["gemini", "gemini-4-neon-high"] };
-    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    st.services.handlers["keys.list"] = () => ({ keys: Object.entries(KEYS).map(([name, [protocol]]) => ({ name, protocol, at: 1, tail: "tail" })) });
-    st.services.handlers["keys.models"] = (f: any) => ({ models: Object.values(KEYS).filter(([key]) => key === f.name).map(([, id]) => ({ id, window: 200_000 })) });
-    for (const [key, id] of Object.values(KEYS)) {
-      expect(await st.request("session.open", { to: "@laptop", spec: { name: key!, cwd: st.dir, key, model: id, pieces: ["team/kit/base"] } })).toMatchObject({ ok: true });
-      await until(() => st!.kernel.sessions.get(`${key}@laptop`)?.state === "idle", `${key} поднята`);
-    }
-    expect([...st.kernel.sessions.values()].map((s) => s.harness).sort()).toEqual(["agy", "claude", "codex"]);
-    let reloads = 0;
-    (st.sdk.last("claude@laptop") as any).reloadPlugins = async () => (reloads++, {});
-    await st.request("profile.sync", { to: "@laptop" });
-    branch = "b";
-    await st.request("profile.sync", { to: "@laptop" });
-    await until(() => reloads === 1, "Claude Code перечитал");
-    expect(st.journal().filter((l) => l.msg === "reload")).toEqual([]);
   });
 });

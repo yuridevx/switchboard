@@ -1,13 +1,10 @@
 // План тестов v2, модули машины: отказы словом и ожидаемые ветки, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», graceful shutdown) и код (помечено «чьё: код»).
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -38,72 +35,6 @@ describe("план v2: машина", () => {
     const two = (await st.request("machine.journal", { to: "@laptop", limit: 2, before: one.lines.at(-1)!.t })).result as typeof one;
     expect(two.lines).toHaveLength(2);
     expect(two.lines.every((l) => l.t < one.lines.at(-1)!.t)).toBe(true);
-  });
-});
-
-describe("план v2: кусочки", () => {
-  const kit = (home: string) => join(home, "profiles", "team__kit");
-  async function withKit(extra: (clone: string) => void = () => {}, repos = ["team/kit"]) {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    mkdirSync(join(kit(home), "base", "skills", "deploy"), { recursive: true });
-    writeFileSync(join(kit(home), "base", "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: выкладка\n---\nтекст");
-    writeFileSync(join(kit(home), "base", "settings.json"), JSON.stringify({ outputStyle: "short" }));
-    extra(kit(home));
-    const git: string[] = [];
-    st = await stand({ home, modules: [profiles({ git: async (args: string[], o: { cwd: string }) => (git.push(`${o.cwd.split(/[\\/]/).pop()}: ${args.filter((a) => !a.startsWith("-c") && !a.includes("=")).join(" ")}`), { code: 0, out: "" }) })] });
-    st.services.handlers["repos.get"] = () => ({ repos: repos });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    return { home, git };
-  }
-
-  // чьё: код — сломанный манифест кусочек не прячет: отказ скажет открытие
-  it("profile.list: кусочек со сломанным манифестом виден в списке с ok: false и причиной; целый — ok со счётом содержимого", async () => {
-    await withKit((clone) => {
-      mkdirSync(join(clone, "bad", ".claude-plugin"), { recursive: true });
-      writeFileSync(join(clone, "bad", ".claude-plugin", "plugin.json"), JSON.stringify({ description: "без имени" }));
-    });
-    const r = (await st!.request("profile.list", { to: "@laptop" })).result as { pieces: Array<{ id: string; ok: boolean; why?: string; has?: Record<string, number> }>; repos: Array<{ repo: string; state: string }> };
-    expect(r.pieces.find((p) => p.id === "team/kit/base")).toMatchObject({ ok: true, has: { skill: 1, settings: 1 } });
-    expect(r.pieces.find((p) => p.id === "team/kit/bad")).toMatchObject({ ok: false, why: expect.stringContaining("name") });
-    expect(r.repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
-  });
-
-  it("profile.file: папки кусочка нет в клонах — no_profile; файл больше предела — too_large", async () => {
-    await withKit((clone) => writeFileSync(join(clone, "base", "big.md"), "x".repeat(300 * 1024)));
-    await st!.request("profile.list", { to: "@laptop" });
-    expect(await st!.request("profile.file", { to: "@laptop", piece: "team/kit/ghost", path: "CLAUDE.md" })).toMatchObject({ ok: false, error: "no_profile" });
-    expect(await st!.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "big.md" })).toMatchObject({ ok: false, error: "too_large" });
-  });
-
-  // чьё: код — договор: «session — только репозитории кусочков этой сессии»
-  it("profile.sync для сессии: git идёт только в клоне её кусочков; сессии нет — not_found", async () => {
-    const { home, git } = await withKit(() => {}, ["team/kit", "team/other"]);
-    mkdirSync(join(home, "profiles", "team__other", "base", ".git"), { recursive: true });
-    mkdirSync(join(kit(home), ".git"), { recursive: true });
-    mkdirSync(join(home, "profiles", "team__other", ".git"), { recursive: true });
-    await st!.request("profile.sync", { to: "@laptop" });
-    await st!.open("site", { pieces: ["team/kit/base"] });
-    git.length = 0;
-    const r = (await st!.request("profile.sync", { to: "@laptop", session: CS })).result as { repos: Array<{ repo: string }> };
-    expect(r.repos.map((x) => x.repo)).toEqual(["team/kit"]);
-    expect(git.length).toBeGreaterThan(0);
-    expect(git.every((g) => g.startsWith("team__kit:"))).toBe(true);
-    expect(await st!.request("profile.sync", { to: "@laptop", session: "ghost@laptop" })).toMatchObject({ ok: false, error: "not_found" });
-  });
-
-  // чьё: код — «второй скил пропал бы молча»
-  it("profile.view: два кусочка с одним именем плагина — отказ bad_profile, причина называет оба", async () => {
-    await withKit((clone) => {
-      for (const p of ["one", "two"]) {
-        mkdirSync(join(clone, p, ".claude-plugin"), { recursive: true });
-        writeFileSync(join(clone, p, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "same" }));
-      }
-    });
-    await st!.request("profile.list", { to: "@laptop" });
-    const r = await st!.request("profile.view", { to: "@laptop", pieces: ["team/kit/one", "team/kit/two"] });
-    expect(r).toMatchObject({ ok: false, error: "bad_profile" });
-    expect(String((r as any).why)).toContain("team/kit/one");
-    expect(String((r as any).why)).toContain("team/kit/two");
   });
 });
 
@@ -175,7 +106,7 @@ describe("план v2: точки", () => {
     st.link.answers["points.save"] = (f) => (asked.push("save"), { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина server не на связи" });
     st.link.answers["session.start"] = (f) => (asked.push("start"), { type: "reply", id: f.id!, ok: true, result: {} });
     st.link.answers["session.remove"] = (f) => (asked.push("remove"), { type: "reply", id: f.id!, ok: true, result: {} });
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [] });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir, model: "m", memory: true, pieces: ["team/kit/base"] } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [] });
     const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
     expect(asked).not.toContain("start");
@@ -183,204 +114,11 @@ describe("план v2: точки", () => {
     // копия: свой разговор флота, первой записью — отметка «из разговора T до N»; в прежний разговор эта машина не пишет
     const s = st.kernel.sessions.get("docs@laptop")!;
     expect(s.rec.talk).toBeDefined();
+    // точка прежней сборки несёт ключи, которых в договоре больше нет: документ поднят без них, остальное на месте
+    expect(Object.keys(s.rec.spec).filter((k) => ["model", "memory", "pieces"].includes(k))).toEqual(["model"]);
     expect(s.rec.talk).not.toBe("t-old");
     expect(st.talk().filter((x) => x.talk === "t-old")).toEqual([]);
     expect(st.talk().filter((x) => x.talk === s.rec.talk)[0]).toMatchObject({ seq: 1, kind: "mark", what: "open", way: "memory", from: "t-old", upto: 6, harness: "claude" });
-  });
-});
-
-describe("план v2: сведение кусочков", () => {
-  type Call = { args: string[]; env: Record<string, string> };
-  /** Поддельный git: записывает команды без служебных -c; ответы — по первому слову команды. */
-  const fakeGit = (answers: Record<string, { code: number; out: string } | undefined> = {}) => {
-    const calls: Call[] = [];
-    const git = async (args: string[], o: { cwd: string; env: Record<string, string> }) => {
-      const real = args.filter((a, i) => a !== "-c" && args[i - 1] !== "-c");
-      calls.push({ args: real, env: o.env });
-      return answers[real[0]!] ?? { code: real[0] === "diff" && real.includes("--cached") ? 1 : 0, out: "" };
-    };
-    return { calls, git };
-  };
-  const cloneAt = () => {
-    const clone = join(mkdtempSync(join(tmpdir(), "sb2-clone-")), "team__kit");
-    mkdirSync(join(clone, ".git"), { recursive: true });
-    return clone;
-  };
-
-  // чьё: код — токен приложения GitHub идёт в окружении git, не в аргументах
-  it("свои правки клона уходят коммитом и push; токен — в окружении git, не в аргументах", async () => {
-    const { syncRepo } = await import("../src/modules/profiles/sync.ts");
-    const { calls, git } = fakeGit();
-    const state = await syncRepo(git, "team/kit", cloneAt(), "laptop", async () => "секрет-токен", () => {});
-    expect(state.state).toBe("ok");
-    expect(calls.map((c) => c.args[0])).toEqual(["diff-index", "add", "diff", "commit", "rev-parse", "pull", "rev-parse", "push"]);
-    expect(calls.find((c) => c.args[0] === "commit")!.args.join(" ")).toContain("сведение: laptop");
-    expect(JSON.stringify(calls.map((c) => c.args))).not.toContain("секрет-токен");
-    // факт прода: на машине без имени и почты git коммит падал «Author identity unknown» — автора ставит сведение
-    for (const op of ["commit", "pull"]) expect(calls.find((c) => c.args[0] === op)!.env).toMatchObject({ GIT_AUTHOR_NAME: "laptop", GIT_COMMITTER_EMAIL: "laptop@switchboard" });
-    expect(JSON.stringify(calls.find((c) => c.args[0] === "push")!.env)).toContain(Buffer.from("x-access-token:секрет-токен").toString("base64"));
-  });
-
-  // устав: «система ловит» — остановить, отказать, записать причину
-  it("в клоне незавершённое слияние — состояние conflict со списком файлов; add и commit не идут", async () => {
-    const { syncRepo } = await import("../src/modules/profiles/sync.ts");
-    const clone = cloneAt();
-    writeFileSync(join(clone, ".git", "MERGE_HEAD"), "abc");
-    const { calls, git } = fakeGit({ diff: { code: 0, out: "skills/deploy/SKILL.md\n" } });
-    const state = await syncRepo(git, "team/kit", clone, "laptop", async () => "t", () => {});
-    expect(state).toMatchObject({ state: "conflict", files: ["skills/deploy/SKILL.md"] });
-    expect(calls.some((c) => c.args[0] === "add" || c.args[0] === "commit")).toBe(false);
-  });
-
-  it("шаг git не прошёл — состояние error с названием шага и словами git", async () => {
-    const { syncRepo } = await import("../src/modules/profiles/sync.ts");
-    const pushed = await syncRepo(fakeGit({ push: { code: 1, out: "rejected: non-fast-forward" } }).git, "team/kit", cloneAt(), "laptop", async () => "t", () => {});
-    expect(pushed).toMatchObject({ state: "error", op: "git push", error: expect.stringContaining("rejected") });
-    const noToken = await syncRepo(fakeGit().git, "team/kit", cloneAt(), "laptop", async () => { throw new Error("приложение не установлено"); }, () => {});
-    expect(noToken).toMatchObject({ state: "error", op: "github.token", error: expect.stringContaining("не установлено") });
-  });
-
-  // чьё: факт 11 дек. — вторая рабочая копия клона машины на той же ветке: её коммит двигал ветку, сведение записывало отставшее дерево
-  // поверх него (откат двух правок в репозитории профилей, от имени машины)
-  it("ветку клона сдвинул коммит из второй рабочей копии: сведение отказывает словом, отката в общем репозитории нет; своя правка без этого уходит как прежде", async () => {
-    const { syncRepo, gitWithin } = await import("../src/modules/profiles/sync.ts");
-    const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    const root = mkdtempSync(join(tmpdir(), "sb2-moved-")), origin = join(root, "kit.git"), clone = join(root, "team__kit"), second = join(root, "second");
-    g(root, "init", "--bare", origin);
-    g(root, "clone", origin, clone);
-    writeFileSync(join(clone, "check.mjs"), "старое");
-    g(clone, "add", "-A"); g(clone, "commit", "-m", "первый"); g(clone, "push", "-u", "origin", "HEAD");
-    const git = gitWithin((await import("../src/core/clock.ts")).realClock, 30_000);
-    const sync = () => syncRepo(git, "team/kit", clone, "laptop", async () => "t", () => {});
-    // своя правка в клоне — обычное сведение
-    writeFileSync(join(clone, "note.md"), "своё");
-    expect(await sync()).toMatchObject({ state: "ok" });
-    // коммит из второй рабочей копии на той же ветке: ветка сдвинута, дерево клона отстало
-    g(clone, "worktree", "add", "-f", second, g(clone, "branch", "--show-current").trim());
-    writeFileSync(join(second, "check.mjs"), "новое");
-    g(second, "commit", "-am", "правка проверки");
-    const head = g(clone, "rev-parse", "HEAD").trim();
-    expect(await sync()).toMatchObject({ state: "error", op: "git diff-index", error: expect.stringContaining("ветка клона сдвинута не сведением") });
-    expect(g(clone, "rev-parse", "HEAD").trim()).toBe(head);
-    expect(g(clone, "show", "HEAD:check.mjs")).toBe("новое");
-  });
-
-  const withRepos = async (clones: string[], git = fakeGit()) => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), "base", ".git"), { recursive: true });
-    for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: git.git })] });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    return { home, git };
-  };
-
-  // чьё: код — «служба отказала или молчит — не значит „репозиториев нет“: клоны не трогаем»; журнал называет причину один раз
-  it("список флота не прочитан — сведение пропущено, клон на месте, строка журнала одна на два такта", async () => {
-    const { home } = await withRepos(["team/kit"]);
-    st!.services.handlers["repos.get"] = () => {
-      throw { word: "offline", message: "службы молчат" };
-    };
-    expect(await st!.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "offline" });
-    expect(await st!.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "offline" });
-    expect(existsSync(join(home, "profiles", "team__kit"))).toBe(true);
-    expect(st!.journal().filter((l) => l.msg === "sync" && l.word === "offline")).toHaveLength(1);
-  });
-
-  /** Настоящий git: клон team/old с отправленным первым коммитом; work — что в клоне осталось неотправленным. Репозитория в списке флота нет. */
-  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  async function removed(work: (clone: string) => void = () => {}, list: string[] = []) {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    const origin = join(mkdtempSync(join(tmpdir(), "sb2-origin-")), "old.git");
-    const clone = join(home, "profiles", "team__old");
-    mkdirSync(join(home, "profiles"), { recursive: true });
-    sh(home, "init", "--bare", origin);
-    sh(home, "clone", origin, clone);
-    mkdirSync(join(clone, "base"));
-    writeFileSync(join(clone, "base", "CLAUDE.md"), "основа");
-    sh(clone, "add", "-A");
-    sh(clone, "commit", "-m", "первый");
-    sh(clone, "push", "-u", "origin", "HEAD");
-    work(clone);
-    st = await stand({ home, modules: [profiles()] });
-    st.services.handlers["repos.get"] = () => ({ repos: list });
-    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
-    const synced = await st.request("profile.sync", { to: "@laptop" });
-    return { clone, repos: (synced.result as { repos: Array<Record<string, unknown>> }).repos, left: () => st!.journal().filter((l) => l.msg === "sync" && l.word === "left") };
-  }
-
-  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «репозиторий убран: клон чистый — снят без токена»
-  it("репозиторий убран из списка флота, в клоне всё отправлено — клон удалён, токен не запрошен, в списке кусочков его нет", async () => {
-    const { clone, repos } = await removed();
-    expect(existsSync(clone)).toBe(false);
-    expect(st!.services.of("github.token")).toHaveLength(0);
-    expect(repos).toEqual([]);
-    expect(((await st!.request("profile.list", { to: "@laptop" })).result as { pieces: unknown[] }).pieces).toHaveLength(0);
-    expect(st!.journal().some((l) => l.msg === "sync" && String(l.why).includes("клон удалён"))).toBe(true);
-  });
-
-  // чьё: дизайн «Служебные записи флота — у своих хозяев», эталон «репозиторий убран: есть работа — клон остался и назван»
-  it("репозиторий убран, в клоне неотправленная правка — клон на диске, токен не запрошен, кусочки сессиям не подключаются, причина и файл — в состоянии клона и в журнале один раз", async () => {
-    const { clone, repos, left } = await removed((c) => writeFileSync(join(c, "base", "note.md"), "не отправлено"));
-    expect(existsSync(join(clone, "base", "note.md"))).toBe(true);
-    expect(st!.services.of("github.token")).toHaveLength(0);
-    expect(repos).toMatchObject([{ repo: "team/old", state: "error", op: "убран из списка", files: ["base/note.md"], error: expect.stringContaining("неотправленных правок 1, локальных коммитов 0") }]);
-    expect(left()).toHaveLength(1);
-    expect(String(left()[0]!.why)).toContain("base/note.md");
-    // второе сведение застаёт то же: клон на месте, второй строки журнала нет
-    await st!.request("profile.sync", { to: "@laptop" });
-    expect(existsSync(clone)).toBe(true);
-    expect(left()).toHaveLength(1);
-    const list = (await st!.request("profile.list", { to: "@laptop" })).result as { pieces: unknown[]; repos: Array<{ repo: string }> };
-    expect(list.pieces).toHaveLength(0);
-    expect(list.repos.map((r) => r.repo)).toEqual(["team/old"]);
-    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, pieces: ["team/old/base"] } })).ok).toBe(false);
-  });
-
-  it("репозиторий убран, в клоне локальный коммит — клон на диске, коммит читается git log, токен не запрошен, коммит назван в журнале", async () => {
-    const { clone, repos, left } = await removed((c) => {
-      writeFileSync(join(c, "base", "CLAUDE.md"), "основа с правкой");
-      sh(c, "commit", "-am", "локальная правка основы");
-    });
-    expect(sh(clone, "log", "--oneline", "-1")).toContain("локальная правка основы");
-    expect(st!.services.of("github.token")).toHaveLength(0);
-    expect(repos).toMatchObject([{ repo: "team/old", state: "error", op: "убран из списка", error: expect.stringContaining("неотправленных правок 0, локальных коммитов 1") }]);
-    expect(String(left()[0]!.why)).toContain("локальная правка основы");
-  });
-
-  // чьё: дизайн «Служебные записи флота — у своих хозяев» — «отказ или молчание чтения — не пустой список»
-  it("чтение списка флота отказало — клон убранного ранее не тронут: ни удаления, ни токена", async () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    mkdirSync(join(home, "profiles", "team__old", ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: fakeGit().git })] });
-    st.services.handlers["repos.get"] = () => {
-      throw { word: "forbidden", message: "нет" };
-    };
-    expect(await st.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "forbidden" });
-    expect(existsSync(join(home, "profiles", "team__old"))).toBe(true);
-    expect(st.services.of("github.token")).toHaveLength(0);
-  });
-
-  it("шаг сведения не прошёл: в profile.list клон в состоянии error с шагом, кусочки клона — ok: false с причиной", async () => {
-    await withRepos(["team/kit"], fakeGit({ push: { code: 1, out: "rejected" } }));
-    st!.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    await st!.request("profile.sync", { to: "@laptop" });
-    const r = (await st!.request("profile.list", { to: "@laptop" })).result as { pieces: Array<{ ok: boolean; why?: string }>; repos: Array<Record<string, unknown>> };
-    expect(r.repos).toMatchObject([{ repo: "team/kit", state: "error", op: "git push" }]);
-    expect(r.pieces[0]).toMatchObject({ ok: false, why: expect.any(String) });
-    expect(st!.journal().some((l) => l.msg === "sync" && l.word === "error")).toBe(true);
-  });
-
-  // чьё: код — «сессия записала файл в клон кусочка — сведение сразу»
-  it("сессия записала файл в клон своего кусочка — сведение этого клона начато сразу, без такта", async () => {
-    const { home, git } = await withRepos(["team/kit"]);
-    st!.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
-    await st!.request("profile.sync", { to: "@laptop" });
-    writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
-    const { proc } = await st!.open("site", { pieces: ["team/kit/base"] });
-    const before = git.calls.length;
-    await proc.point("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(home, "profiles", "team__kit", "base", "memory", "note.md") } });
-    await until(() => git.calls.length > before, "сведение после записи");
-    expect(git.calls.slice(before)[0]!.args[0]).toBe("diff-index");
   });
 });
 

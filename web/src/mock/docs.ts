@@ -113,7 +113,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
 
   /* ===== Рабочие сессии: с ними человек говорит на экране «Документы» ===== */
   const open = (callsign: string, name: string, title: string, seed: Ev[]) => {
-    c.sessions[callsign] = c.row(callsign, "idle", name, { title, last: c.T - 3 * HOUR, cwd: `~/projects/${name}`, pieces: ["base"], context: 0.18 });
+    c.sessions[callsign] = c.row(callsign, "idle", name, { title, last: c.T - 3 * HOUR, cwd: `~/projects/${name}`, context: 0.18 });
     c.emit(callsign, seed);
   };
   {

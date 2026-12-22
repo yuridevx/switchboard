@@ -1,7 +1,7 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
-  type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
+  type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, inTurn, type PointGit,
@@ -109,34 +109,34 @@ export function createMock(o: MockOptions = {}) {
   /** Постоянный номер новой сессии: позывной может смениться или достаться другой сессии, номер — нет. */
   let serials = 0;
   const nextSerial = (): string => `s-00000000-0000-4000-8000-${(++serials).toString(16).padStart(12, "0")}`;
-  const row = (callsign: string, state: SessionRow["state"], project: string | undefined, r: Partial<SessionRow> & { cwd?: string; model?: string; pieces?: string[]; mode?: SessionRow["spec"]["mode"]; context?: number } = {}): SessionRow => {
-    const { cwd, model, pieces, mode, context = 0.31, ...rest } = r;
+  const row = (callsign: string, state: SessionRow["state"], project: string | undefined, r: Partial<SessionRow> & { cwd?: string; model?: string; mode?: SessionRow["spec"]["mode"]; context?: number } = {}): SessionRow => {
+    const { cwd, model, mode, context = 0.31, ...rest } = r;
     shares.set(callsign, context);
     const name = callsign.slice(0, callsign.indexOf("@"));
     return {
       callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
-      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", pieces: pieces ?? ["base"], backup: true, ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
+      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", backup: true, ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
       account: "yuri@example.com", cache: filled(context, 0, windowOf({ key: CLAUDE, model: model ?? M })), ...rest,
     };
   };
   const sessions: Record<string, SessionRow> = {};
   const add = (r: SessionRow) => (sessions[r.callsign] = r);
 
-  add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", pieces: ["base", "web"], last: T - 1 * MIN, context: 0.42 }));
-  add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", pieces: ["base", "web"], last: T - 6 * MIN,
+  add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", last: T - 1 * MIN, context: 0.42 }));
+  add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", last: T - 6 * MIN,
     ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", tool: "AskUserQuestion", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
-  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, pieces: ["base", "research"], project: "research", backup: true } }));
-  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, pieces: ["base"], parent: "lead@laptop", project: "research", backup: true } }));
+  add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, project: "research", backup: true } }));
+  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, parent: "lead@laptop", project: "research", backup: true } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
-  add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"] }));
-  add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site", pieces: ["base", "web"],
+  add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site" }));
+  add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site",
     ask: ask({ kind: "question", title: "Ширины снимков", text: "На каких ширинах снимать шапку?", tool: "AskUserQuestion", options: [{ label: "390 и 1280" }, { label: "390, 768 и 1280" }] }, 4) }));
-  add(row("shots-diff@laptop", "idle", "site", { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site", pieces: ["base"] }));
-  add(row("ingest-check@server", "idle", "infra", { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest", pieces: ["base"] }));
+  add(row("shots-diff@laptop", "idle", "site", { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site" }));
+  add(row("ingest-check@server", "idle", "infra", { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest" }));
   // четыре больших вопроса разом: карточка на каждый, всё прокручивается вместе с лентой
   const longQ = (about: string, n: number) => `${about}\n\n` + Array.from({ length: n }, (_, i) => `${i + 1}. ${["Проверил текущую схему и её ограничения", "Сравнил с тем, что уже лежит в репозитории", "Посчитал, сколько файлов это затронет", "Оценил, что сломается у соседних команд", "Нашёл место, где это решение уже пробовали"][i % 5]} — пункт ${i + 1} разбора, от которого зависит ответ.`).join("\n");
-  add(row("survey@laptop", "waiting", "site", { title: "Перенос сайта на новую сборку", last: T - 5 * MIN, pieces: ["base", "web"],
+  add(row("survey@laptop", "waiting", "site", { title: "Перенос сайта на новую сборку", last: T - 5 * MIN,
     ask: ask({ kind: "question", title: "Перенос сайта", text: "Четыре решения перед переносом", tool: "AskUserQuestion", input: { questions: [
       { header: "Сборщик", question: longQ("**Какой сборщик берём?** Ниже — что я выяснил по каждому.", 32), options: [{ label: "Vite", description: "уже стоит в соседнем проекте, сборка 3 с" }, { label: "Rspack", description: "совместим с нынешним конфигом, сборка 5 с" }, { label: "Оставить webpack", description: "ничего не трогаем, сборка 48 с" }] },
       { header: "Порядок", question: longQ("**В каком порядке переносим разделы?** Зависимости между ними:", 34), options: [{ label: "Сначала каталог", description: "самый большой, но без общих стилей" }, { label: "Сначала корзина", description: "маленькая, зато задевает оплату" }, { label: "Всё одним заходом", description: "один большой дифф на 400 файлов" }] },
@@ -144,7 +144,7 @@ export function createMock(o: MockOptions = {}) {
       { header: "Откат", question: longQ("**Как откатываемся, если после переноса что-то сломалось?**", 30), options: [{ label: "Веткой", description: "старая сборка живёт в ветке до конца недели" }, { label: "Флагом", description: "обе сборки в коде, переключатель в настройках" }] },
     ] } }, 5) }));
   // «активно всё»: идёт ход с тремя субагентами и фоновой командой, и тут же ждёт разрешения
-  add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71, pieces: ["base", "ops"],
+  add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71,
     ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", tool: "Bash", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "muse-spark-1.3", result: "Сверил: 260 адресов, расхождение одно — поправил." });
@@ -152,23 +152,23 @@ export function createMock(o: MockOptions = {}) {
   if (!o.stock) cipher.spec.key = "meta-down";
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
-  add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN, pieces: ["base", "ops"],
+  add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN,
     ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", tool: "Bash", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 3) }));
-  add(row("api@server", "waiting", "infra", { title: "Предел запросов на входе", mode: "plan", last: T - 22 * MIN, pieces: ["base", "ops"],
+  add(row("api@server", "waiting", "infra", { title: "Предел запросов на входе", mode: "plan", last: T - 22 * MIN,
     ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", tool: "ExitPlanMode", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 22) }));
-  add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67, pieces: ["base", "ops"] }));
-  add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com", pieces: ["base", "ops"] }));
-  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY, pieces: ["base"] }));
-  add(row("landing@anya-pc", "busy", "site", { title: "Новый первый экран", doing: "Собирает снимки на 390 и 1440", by: ANYA, last: T - 2 * MIN, account: "anya@example.com", pieces: ["base", "web"] }));
-  add(row("design@anya-pc", "idle", "site", { title: "Палитра и сетка", by: ANYA, unread: [ME, ANYA], result: "Тёмный вариант готов: фон #0F1413, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один.", last: T - 41 * MIN, account: "anya@example.com", pieces: ["base", "web"] }));
-  add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com", pieces: ["base", "web"],
+  add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
+  add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
+  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
+  add(row("landing@anya-pc", "busy", "site", { title: "Новый первый экран", doing: "Собирает снимки на 390 и 1440", by: ANYA, last: T - 2 * MIN, account: "anya@example.com" }));
+  add(row("design@anya-pc", "idle", "site", { title: "Палитра и сетка", by: ANYA, unread: [ME, ANYA], result: "Тёмный вариант готов: фон #0F1413, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один.", last: T - 41 * MIN, account: "anya@example.com" }));
+  add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com",
     ask: ask({ kind: "form", title: "Доступ к почтовому серверу", text: "Нужны данные почтового сервера для отправки заявок.", schema: { type: "object", required: ["host", "user"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "number", title: "Порт", default: 587 }, user: { type: "string", title: "Пользователь" } } } }, 9) }));
-  add(row("crawler@base2", "busy", "research", { title: "Сбор цен конкурентов", doing: "Обходит каталог цен", last: T - 3 * HOUR, pieces: ["base", "research"] }));
-  add(row("backup@base2", "idle", "infra", { title: "Проверка резервных копий", last: T - 9 * HOUR, pieces: ["base", "ops"] }));
+  add(row("crawler@base2", "busy", "research", { title: "Сбор цен конкурентов", doing: "Обходит каталог цен", last: T - 3 * HOUR }));
+  add(row("backup@base2", "idle", "infra", { title: "Проверка резервных копий", last: T - 9 * HOUR }));
   // три сессии одного неймспейса
-  add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
-  add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN, pieces: ["base", "ops"] }));
-  add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
+  add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN }));
+  add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN }));
+  add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN }));
   // большой проект с неймспейсами в позывных: ферма и разработка Switchboard — имена по образцу живого флота
   if (o.farm) {
   const big = (c: string, st: "b" | "i" | "w", project: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@server`, st === "b" ? "busy" : st === "w" ? "waiting" : "idle", project, { title, cwd: project === "farm" ? "~/projects/poe2" : "~/switchboard", last: T - (st === "b" ? 1 : 30 + ((c.length * 37) % 400)) * MIN, ...(st === "b" ? { doing: ["гоняет прогон на акте 1", "читает журнал боя", "сводит правку в общую ветку", "ждёт конца прогона"][c.length % 4]! } : {}), ...(st === "w" ? { ask: ask({ kind: "question", title: "Выбор", text: "Какой вариант берём?", tool: "AskUserQuestion", options: [{ label: "Первый" }, { label: "Второй" }] }, 4) } : {}), ...r }));
@@ -406,12 +406,6 @@ export function createMock(o: MockOptions = {}) {
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };
   for (const s of Object.values(sessions)) if (s.callsign.endsWith("@server") && s.spec.key === CLAUDE && s.account === "yuri@example.com" && s.callsign !== "ingest@server") s.account = "ops@example.com";
-  const pieces: Piece[] = [
-    { id: "base", repo: "github.com/example/sb-base", title: "Основа", about: "Правила работы, общие скилы и хуки", has: { скилы: 6, хуки: 3, настройки: 1 }, rev: "a41f9c2", ok: true },
-    { id: "web", repo: "github.com/example/sb-web", title: "Веб", about: "Снимки экранов, проверка доступности, дизайн", has: { скилы: 4, агенты: 2, "серверы MCP": 1 }, rev: "7be2d10", ok: true },
-    { id: "ops", repo: "github.com/example/sb-ops", title: "Эксплуатация", about: "Выкладка, журналы, тревоги", has: { скилы: 5, команды: 3 }, rev: "19c0e77", ok: true },
-    { id: "research", repo: "github.com/example/sb-research", title: "Исследования", about: "Поиск, сводки источников", has: { скилы: 3, агенты: 1 }, rev: "e3f8a01", ok: false, why: "репозиторий не клонируется: нет доступа у приложения GitHub" },
-  ];
   const archive: ArchSession[] = [
     ["site", "laptop", 6, 1], ["docs", "laptop", 4, 14], ["billing", "laptop", 9, 3 * 60],
     ["deploy", "server", 12, 25], ["nightcheck", "server", 31, 7 * 60], ["migrate", "server", 3, 2 * 24 * 60],
@@ -507,7 +501,7 @@ export function createMock(o: MockOptions = {}) {
       ["запрос message принят", "info"], ["сессия site: ход начат", "info"], ["план получен: сборка 412", "info"], ["процесс claude запущен, pid 18420", "info"], ["сессия site: ход окончен за 53 с", "info"],
       ["аккаунт work@example.com: вход устарел", "warn"], ["сессия hotfix: процесс вышел с кодом 1", "error"], ["сессия hotfix: второй сбой до готовности — failed", "error"], ["точка p6 сохранена: 4 блока, 212 КБ", "info"], ["правила прокси перечитаны: 3", "info"],
       // отказ запросу — строка формы запроса, как её пишет Host
-      ["request", "warn", { type: "profile.view", from: MY_ADDR, ms: 12, ok: false, word: "no_profile", why: "base: такой папки нет" }],
+      ["request", "warn", { type: "machine.dirs", from: MY_ADDR, ms: 12, ok: false, word: "bad_dir", why: "~/p/nope: папки нет" }],
     ];
     return Array.from({ length: 40 }, (_, i) => ({ t: T - i * 83_000, part: parts[i % parts.length], level: msgs[i % msgs.length][1], msg: msgs[i % msgs.length][0], ...msgs[i % msgs.length][2], machine, trace: "t" + (0x9c41 + i * 977).toString(36) }));
   };
@@ -676,7 +670,7 @@ export function createMock(o: MockOptions = {}) {
     // документ — тот, с каким сессия сохранялась, с названными отличиями: провайдер и модель точки, если их не назвали
     const was = rowOf(src);
     const name = given.name ?? src.callsign.split("@")[0]!;
-    const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", pieces: ["base"], backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
+    const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
     const c = seat(m, doc, { number: f.number, title: title ?? was?.title });
     // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
     const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
@@ -745,7 +739,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", backup: true, ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       setTimeout(() => {
         if (!sessions[c]) return;
@@ -786,11 +780,11 @@ export function createMock(o: MockOptions = {}) {
       }
       // как Host: имя, данное человеком, — заголовок строки; снятое уходит, следующий заголовок даст разговор
       if (patch.title !== undefined || gone.includes("title")) setRow(c, { title: patch.title as string | undefined });
-      // как Host: кусочки и папка живой сессии ждут нового процесса; посреди хода — ещё модель, усилие, аккаунт и настройки.
+      // как Host: папка и проект живой сессии ждут нового процесса; посреди хода — ещё модель, усилие, аккаунт и настройки.
       // Перезапуска правка не ставит: что ждёт, стоит в строке сессии, пока не встанет новый процесс
       const keys = Object.keys(f.patch ?? {});
       const live = s.state !== "stopped" && s.state !== "failed";
-      const slow = keys.filter((k) => (live && ["pieces", "cwd"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
+      const slow = keys.filter((k) => (live && ["cwd", "project"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
       if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
       return { now: keys.filter((k) => !slow.includes(k)), later: slow };
     },
@@ -1008,7 +1002,6 @@ export function createMock(o: MockOptions = {}) {
           }),
       };
     },
-    "profile.file": () => ({ text: "---\nname: deliver\ndescription: Доводит принятое до конца\n---\n\n# Порядок\n\n1. Код с тестами\n2. Выпуск и живой прогон\n3. Второй проход" }),
     "shell.info": (f) => ({ os: machines[mach(f)].os, shells: ["bash", "node"], home: "/home/yuri" }),
     "shell.run": (f) => (mach(f), { run: "r" + newId().slice(0, 5), state: "done", code: 0, out: "ok", started: now() - 800, ended: now() }),
     "machine.dirs": (f) => {
@@ -1086,7 +1079,7 @@ export function createMock(o: MockOptions = {}) {
   };
 
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
-  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
+  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

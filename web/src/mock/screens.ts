@@ -2,13 +2,13 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
+  compileRules, type RuleHits, type AlertPrefs, type PersonRow, type Prices, type Project, type ProxyRule, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Model[] }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
+  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Model[] }>; moves: LogRow[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
@@ -31,7 +31,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   ];
   /** что дано проекту: все ресурсы или пулы поимённо; у «Бота» записи нет — его сессии ресурса не получают */
   const routes: ProjectRoute[] = [{ project: "site", pools: ["основной"] }, { project: "infra", pools: ["основной", "ночной"] }, { project: "research", pools: ["опыты"] }, { project: "sb", all: true }];
-  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
+  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
   /* ===== Данные в формах договора ===== */
@@ -45,21 +45,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   for (const k of keys) if (k.protocol === CLAUDE && resourceLabel(k.name) !== "bot") k.tier = ["night", "sales", "dev", "docs"].includes(resourceLabel(k.name)) ? "5x" : "10x";
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
   for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
-  const repos: Record<string, RepoClone[]> = {
-    laptop: [
-      { repo: "example/sb-base", state: "ok", dir: "~/.switchboard2/home/host/data/profiles/example--sb-base", at: T - 40_000 },
-      { repo: "example/sb-web", state: "ok", at: T - 40_000 },
-      { repo: "example/sb-ops", state: "conflict", op: "merge", files: ["skills/deploy/SKILL.md"], at: T - 2 * HOUR },
-      { repo: "example/sb-research", state: "error", op: "clone", error: "нет доступа у приложения GitHub", at: T - 3 * HOUR },
-    ],
-  };
   /** правила замены — запись службы rewrite, список целиком */
   let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },
       { name: "Имена клиентов", on: true, scopes: ["user", "assistant", "tool_result"], kind: "regex", unit: "match", action: "replace", pattern: "ООО «[^»]+»", replacement: "ООО «Клиент»" },
       { name: "Номера карт", on: false, scopes: ["user", "tool_result"], kind: "regex", unit: "line", action: "delete", pattern: "\\b\\d{4} \\d{4} \\d{4} \\d{4}\\b", models: ["glm-*"] },
   ];
-  /** записи служб-хозяев: репозитории кусочков — у GitHub, цены — у расхода, оповещения — у наблюдения */
+  /** записи служб-хозяев: репозитории флота — у GitHub, цены — у расхода, оповещения — у наблюдения */
   let fleetRepos = ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"];
   let prices: Prices = { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } };
   let alerts: AlertPrefs = { min: 50 };
@@ -199,50 +191,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       // аккаунт удалён: его сессии переходят на другой аккаунт машины того же вида
       for (const s of Object.values(sessions)) if (s.account === f.name) c.setRow(s.callsign, { account: accounts[machineOf(s.callsign) ?? ""]?.find((a) => a.ok && a.name !== f.name && (a.kind ?? CLAUDE) === s.spec.key)?.name });
       return {};
-    },
-
-    /* профили */
-    "profile.list": (f) => {
-      const m = c.mach(f);
-      return { pieces, repos: repos[m] ?? repos.laptop!.map((r) => ({ ...r, state: "ok" as const, op: undefined, error: undefined, files: undefined })) };
-    },
-    "profile.sync": (f) => {
-      const m = c.mach(f);
-      const list = (repos[m] ?? (repos[m] = repos.laptop!.map((r) => ({ ...r, state: "ok" as const })))).map((r) => (r.state === "conflict" ? r : r.state === "error" ? r : { ...r, state: "ok" as const, at: now() }));
-      repos[m] = list;
-      return { repos: list };
-    },
-    "profile.view": (f) => {
-      c.mach(f);
-      const picked = (f.pieces as string[]).filter((p) => pieces.find((x) => x.id === p)?.ok);
-      const of = (p: string) => [
-        { kind: "skill", name: p === "web" ? "shots" : p === "ops" ? "deploy" : "design", piece: p, path: `skills/${p === "web" ? "shots" : p === "ops" ? "deploy" : "design"}/SKILL.md`, about: p === "web" ? "Снимки экранов настоящего кода" : p === "ops" ? "Выкладка по шагам" : "Дизайн в персоне архитектора" },
-        { kind: "skill", name: p === "web" ? "a11y" : p === "ops" ? "logs" : "deliver", piece: p, path: `skills/${p === "web" ? "a11y" : p === "ops" ? "logs" : "deliver"}/SKILL.md`, about: p === "web" ? "Проверка доступности" : p === "ops" ? "Разбор журналов" : "Довести принятое до конца" },
-        ...(p === "base" ? [
-          { kind: "instructions", name: "CLAUDE.md", piece: p, path: "CLAUDE.md", about: "Устав: как работаем, проверка, устройство" },
-          { kind: "rule", name: "russian", piece: p, path: "rules/russian.md", about: "Общение по-русски, идентификаторы по-английски" },
-          { kind: "hook", name: "PreToolUse", piece: p, about: "Bash → node hooks/gate.mjs" },
-          { kind: "agent", name: "architect", piece: p, path: "agents/architect.md", about: "Слепой архитектор" },
-          { kind: "memory", name: "memory", piece: p, path: "memory/MEMORY.md", about: "файлов 12" },
-        ] : []),
-        ...(p === "web" ? [{ kind: "mcp", name: "playwright", piece: p, about: "npx @playwright/mcp" }, { kind: "agent", name: "critic", piece: p, path: "agents/critic.md", about: "Критик прототипа" }, { kind: "command", name: "shots", piece: p, path: "commands/shots.md", about: "Снять экраны" }] : []),
-        ...(p === "ops" ? [{ kind: "command", name: "deploy", piece: p, path: "commands/deploy.md", about: "Выложить сборку" }] : []),
-      ];
-      const settings: Record<string, { value: unknown; from: string; lost: Array<{ value: unknown; from: string }> }> = picked.length ? {
-        "permissions.defaultMode": { value: "bypassPermissions", from: picked[0]!, lost: [] },
-        ...(picked.includes("web") ? { "env.BROWSER": { value: "chrome", from: "web", lost: picked.includes("ops") ? [{ value: "none", from: "ops" }] : [] } } : {}),
-        ...(picked.includes("ops") ? { "includeCoAuthoredBy": { value: false, from: "ops", lost: picked.includes("base") ? [{ value: true, from: "base" }] : [] } } : {}),
-      } : {};
-      return {
-        items: [...picked.flatMap(of), ...Object.entries(settings).map(([name, w]) => ({ kind: "setting", name, piece: w.from, about: JSON.stringify(w.value) }))],
-        prompt: picked.includes("base") ? { agent: { name: "architect", from: "base", path: "agents/architect.md" }, style: { name: "plain", from: "base", found: !picked.includes("web"), path: "output-styles/plain.md" }, append: "Память этой сессии: ~/.switchboard2/home/host/data/profiles/example--sb-base/memory — читай MEMORY.md в начале работы." } : {},
-        tree: picked.map((id) => ({ id, set: id === "web", ...(id === "web" ? { children: [{ id: "web-shots", set: false }, { id: "web-a11y", set: false }] } : {}) })),
-        settings,
-        files: Object.fromEntries(picked.map((p) => [p, [{ path: "CLAUDE.md", size: 4812 }, { path: "skills/design/SKILL.md", size: 3120 }, { path: "notes/todo.txt", size: 240 }, { path: "settings.json", size: 512 }]])),
-        other: picked.map((p) => ({ from: p, path: "notes/todo.txt" })),
-        // мера индекса памяти — готовой от машины: пределы Claude страница не знает
-        memory: picked.includes("base") ? [{ piece: "base", path: "memory/MEMORY.md", lines: 66, bytes: 12_100, maxLines: 200, maxBytes: 25_000, over: false }] : [],
-      };
     },
 
     /* точки и архив */
