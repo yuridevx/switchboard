@@ -528,6 +528,9 @@ describe("движок agy", () => {
     const was = agy.sid, second = ins[1]!.id!;
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
     expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
+    // страница спрашивает показ всегда с файлами: их харнес не возвращает — причина в ответе, а не отказ; откат с файлами отказывает, разговор цел
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два", nofiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint", why: expect.stringContaining("снимков файлов agy не ведёт: вернуть файлы к сообщению нечем") });
     expect([agy.of("session/fork"), st!.holders.spawns.length]).toEqual([[], 1]);
     expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");

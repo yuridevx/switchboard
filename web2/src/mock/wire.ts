@@ -113,7 +113,7 @@ export function mockWire(): Transport {
   /* ===== Запросы ===== */
   type In = Record<string, any>;
   const refuse = (error: string): never => { throw { error }; };
-  const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, pace: Math.max(0, 1 - (left * HOUR * 1.0) / W) });
+  const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, ...(name === "seven_day_overage_included" || name === "five_hour" ? {} : { pace: Math.max(0, 1 - (left * HOUR) / W) }) });
   const accounts: Account[] = [
     { name: "claude/anya@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
     { name: "claude/night@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
