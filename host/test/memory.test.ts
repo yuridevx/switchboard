@@ -64,7 +64,7 @@ describe("память флота: один старт, запись по мод
   it("словарь проекта не ответил замку: запись сильной модели закрыта, причина — «список пишущих не получен», файл прежний", async () => {
     const { memory } = await fleet();
     st!.services.handlers["work.dictionary"] = () => { throw new Error("работа проекта молчит"); };
-    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
     const { proc } = await st!.open("site", { key: "claude", model: OPUS, pieces: [GAME], project: "site" });
     const fresh = join(memory, "new-note.md");
     expect(await denied(proc, write(fresh))).toContain("список пишущих память не получен");

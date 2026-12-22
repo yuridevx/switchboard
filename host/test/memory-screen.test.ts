@@ -110,10 +110,10 @@ async function machine(): Promise<Stand> {
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
+  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
   h["memory.pushed"] = () => ({ sites: [] });
   await st.kernel.start();
   stands.push(st);

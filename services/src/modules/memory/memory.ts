@@ -7,7 +7,7 @@
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
 import { FLEET, home, queueMax } from "@memory/core";
 import {
-  CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, MACHINE_RULES, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
+  CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
 import { type Bound, changed, type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
@@ -15,9 +15,8 @@ import { relay } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { worked } from "../factory/contract.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
-import { event, raise } from "../work/contract.ts";
+import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
 /** Адрес автора у событий памяти и у запросов машине. */
@@ -29,7 +28,7 @@ const KEEP = 7 * DAY;
 const QUEUE_DAYS = 7;
 /** Вид правила часов: срок очереди на слово человека, по одному на проект. */
 const QUEUE = "memory.queue";
-/** Ключи событий памяти у проекта-мастерской: тикет на доске событий. */
+/** Ключи событий памяти: тикет на доске событий. */
 const FIXED = "memory/fixed", QUEUE_SUBJECT = "memory/queue";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, sha))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
@@ -55,9 +54,8 @@ const screen = <I extends { project: string }, O>(def: RequestDef<I, O>, to: Req
 
 const short = (commit: string) => commit.slice(0, 8);
 
-// срок очереди на слово: ждущих секций больше предела и старшая ждёт дольше суток — событие тому, кто очередь разберёт. Это пост правила
-// fixed (у мастерской — доска событий); принять некому — сессия, которая последней предложила ждущую секцию. Открытый тикет получает
-// заметку, второго нет. Реестр и журнал — у машины: служба их не хранит.
+// срок очереди на слово: ждущих секций больше предела и старшая ждёт дольше суток — событие тому, кто очередь разберёт. Это доска
+// событий мастерской; принять некому — сессия, которая последней предложила ждущую секцию. Открытый тикет получает строку, второго нет. Реестр и журнал — у машины: служба их не хранит.
 on(QUEUE, async (env, fleet, input, w) => {
   const { project } = input as { project: string };
   const trace = newId("t"), fields = { module: NAME, fleet, project };
@@ -77,15 +75,15 @@ on(QUEUE, async (env, fleet, input, w) => {
       ...waits.map((p, n) => `${n + 1}. ${p.title} (запись ${p.doc}${p.name ? `, секция ${p.name}` : ""}, ждёт ${age(p)})`),
     ].join("\n");
     try {
-      const { id, note } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: QUEUE_SUBJECT, by: FROM, trace, text: `${title}\n${text}` });
+      const { id, note } = await serviceEvent(env, w, fleet, { project, key: QUEUE_SUBJECT, by: FROM, trace, text: `${title}\n${text}` });
       return w.log.info("очередь на слово выше предела: событие проекту", { ...fields, waits: waits.length, max, ticket: id, note });
     } catch (e) {
       if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
     }
     const lead = waits.findLast((p) => p.src?.session)?.src?.session;
     if (!lead) return w.log.info("очередь на слово выше предела, тикета нет: принять событие некому, и ждущие секции предложила не сессия", { ...fields, waits: waits.length, max });
-    const { id, note } = await raise(env, w, fleet, { project, to: lead, for: "1d", title, text, subject: QUEUE_SUBJECT, key: QUEUE, once: true, by: FROM, trace });
-    w.log.info("очередь на слово выше предела: тикет последнему автору", { ...fields, waits: waits.length, max, ticket: id, note, lead });
+    const { id, note } = await raise(env, w, fleet, { project, to: lead, title, text, subject: QUEUE_SUBJECT, by: FROM, trace });
+    w.log.info("очередь на слово выше предела: сообщение последнему автору", { ...fields, waits: waits.length, max, ticket: id, note, lead });
   } catch (e) {
     // машины на связи нет, машина отказала или исполнителю негде встать — отказ словом в журнал: завтра срок придёт снова
     if (!(e instanceof Refusal)) throw e;
@@ -128,12 +126,12 @@ export const memory: Module = {
       if (!first) return { sites };
       // машины получают ветку, экран перечитывает реестр
       await changed(ctx, NAME, changedWhat("memory", i.repo));
-      // «запись положена» и «сайт тронут» — события работы автора: правила-проверки проекта дают их своим проверяющим
+      // «запись положена» и «сайт тронут» — события работы автора: они будят роли, которые назвали их в будильниках
       for (const r of i.records)
-        await worked(env, w, fleet, { project, when: "doc", author: i.by, key: r.name, kind: r.kind, asks: i.asked.some((m) => m.path === r.path), text: `Запись памяти ${r.name}: файл ${r.path} репозитория ${i.repo}, коммит ${short(i.commit)}.`, trace });
-      for (const s of sites) if (s.url) await worked(env, w, fleet, { project, when: "site", author: i.by, key: s.name, text: `Сайт ${s.name}: ${s.url} (коммит ${short(i.commit)})`, trace });
-      // закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, и названное нарушенным — событие проекту: кто
-      // сводит и к какому сроку — у правила fixed (у мастерской — доска событий). Запись, закреплённая целиком, — такой же предмет,
+        await worked(env, w, fleet, { project, when: "doc", author: i.by, kind: r.kind, asks: i.asked.some((m) => m.path === r.path), text: `Запись памяти ${r.name}: файл ${r.path} репозитория ${i.repo}, коммит ${short(i.commit)}.`, trace });
+      for (const s of sites) if (s.url) await worked(env, w, fleet, { project, when: "site", author: i.by, text: `Сайт ${s.name}: ${s.url} (коммит ${short(i.commit)})`, trace });
+      // закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, и названное нарушенным — событие проекту: тикет
+      // на доске событий. Запись, закреплённая целиком, — такой же предмет,
       // имени секции у неё нет. Принять некому — события нет
       const fix = [...i.fixed.map((m) => ({ m, tail: m.held ? "" : " — написать проверку" })), ...i.broken.map((m) => ({ m, tail: ` — ${PART_WORD.bad}${m.broken.length ? `: ${m.broken.join("; ")}` : ""}` }))];
       if (fix.length) {
@@ -146,7 +144,7 @@ export const memory: Module = {
           ready: "жизнь сведена к каждой закреплённой секции: у секции без проверки проверка написана, нарушенная снова держится",
         };
         try {
-          const { id } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: i.by, trace, people, text: fix.map(({ m, tail }, n) => `${n + 1}. ${m.title}${tail} (файл ${m.path}${m.name ? `, секция ${m.name}` : ", запись целиком"})`).join("\n") });
+          const { id } = await serviceEvent(env, w, fleet, { project, key: FIXED, by: FROM, trace, people, text: fix.map(({ m, tail }, n) => `${n + 1}. ${m.title}${tail} (файл ${m.path}${m.name ? `, секция ${m.name}` : ", запись целиком"})`).join("\n") });
           ctx.log.info("память: закреплённое ушло проекту событием", { project, ticket: id, fixed: i.fixed.length, broken: i.broken.length });
         } catch (e) {
           if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;

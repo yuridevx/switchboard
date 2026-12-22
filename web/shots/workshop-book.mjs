@@ -29,7 +29,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
     page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${tag}: console: ${m.text().slice(0, 200)}`));
     try {
-      await page.goto(`${base}#/factory/arena`);
+      await page.goto(`${base}#/workshop/arena`);
       const tab = page.getByRole("tab", { name: "Книга", exact: true });
       await tab.waitFor();
       if (size === "wide") { await tab.click(); gestures.mouse++; } else { await tab.tap(); gestures.touch++; }

@@ -95,10 +95,10 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
     { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" },
   ] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], system: "factory", repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [], system: "factory" }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [] }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
+  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
   h["doc.session"] = () => ({ prompt: [{ doc: "charter", part: "p", title: "Не автор", place: "", at: 1, text: "Срез проверяет не автор" }], skills: [], index: [{ text: "- charter — Устав", doc: "charter", rev: 1, by: PULT }], unknown: [] });
   await st.kernel.start();
   return st;
@@ -427,8 +427,6 @@ describe("ключ, проект и копия", () => {
     expect(content[0]!.text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
     expect(content[0]!.text).toContain("site/memory/ports.md");
     expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ repo: REPO, roots: ["fleet", "site"] });
-    // у фабрики адрес не спрашивали
-    expect(st!.services.of("factory.get")).toHaveLength(0);
   });
 
   it("ключ без проекта и у проекта без папки в записи проекта — отказ словами: при открытии и при правке", async () => {

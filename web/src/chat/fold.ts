@@ -93,8 +93,6 @@ const strip = (model: string) => model.replace(/\[.*$/, "");
 /** Служба и машина пишут адресом с точки или собаки; остальное — сессия. */
 const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "service" : "session");
 const isHuman = (from?: string) => { const k = kindOf(from); return k === "person" || k === "device"; };
-/** У тикета в шапке — номер, шаг и правило входа, которым он заведён; у вопроса — его номер. */
-const refOf = (tag?: Rec<"in">["tag"]) => tag?.ask ?? (tag?.ticket ? [tag.ticket, tag.on].filter(Boolean).join(" · ") : undefined);
 
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
@@ -102,7 +100,7 @@ function message(w: Work, m: { id?: string; from?: string; text: string; at?: nu
   // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
   const at = !state && w.at !== undefined ? { seq: w.at } : {};
   if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
-  const ref = refOf(m.tag);
+  const ref = m.tag?.ask;
   return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ref ? { ref } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
 }
 

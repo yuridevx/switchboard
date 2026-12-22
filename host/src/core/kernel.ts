@@ -318,7 +318,7 @@ export class Kernel {
   // ───────────────────────── опции запуска ─────────────────────────
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
-    // свой таймер Claude Code в сессиях флота выключен: расписание живёт в определении проекта (правила входа «Фабрики»), а не в разговоре
+    // свой таймер Claude Code в сессиях флота выключен: расписание живёт в определении проекта и в стуках мастерской, а не в разговоре
     return { ...process.env, ...extra, DISABLE_UPDATES: "1", CLAUDE_CODE_HARBOR_KITE: "0", CLAUDE_CODE_DISABLE_CRON: "1" };
   }
 
@@ -444,7 +444,7 @@ export class Kernel {
       ...(has("turn") ? { turn: () => texts("turn", (p) => p.turn!()) } : {}),
       ...(has("before") ? { before: (call) => word("before", (p) => p.before!(call)) } : {}),
       ...(has("after") ? { after: (call) => texts("after", (p) => p.after!(call)) } : {}),
-      ...(has("end") ? { end: (e) => word("end", (p) => p.end!(e)) } : {}),
+      ...(has("end") ? { end: () => word("end", (p) => p.end!()) } : {}),
       limits,
     };
   }
