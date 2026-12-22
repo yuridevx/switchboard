@@ -198,23 +198,13 @@ describe("точки сессии: её записи архив находит �
   /** Ответ мока: он отвечает по часам теста — их двигает ожидание. */
   const got = async <R,>(p: Promise<R>): Promise<R> => { let r: { v: R } | undefined; void p.then((v) => (r = { v })); await waitFor(() => expect(r).toBeDefined()); return r!.v; };
 
-  // чьё: тикет pmx6r0757-w516 — страница брала запись архива по позывному и удаляла точки сессии, которая носила его раньше
-  it("позывной раньше носила другая сессия: её точек во вкладке нет, а «не сохранять точки» их не трогает", async () => {
+  // чьё: тикет pmx6r0757-w516 — страница брала запись архива по позывному и показывала точки сессии, которая носила его раньше
+  it("позывной раньше носила другая сессия: её точек во вкладке нет", async () => {
     const was = (await got(apiModule.api.call(pointsList, { machine: "laptop" }))).sessions.find((a) => a.callsign === "site@laptop")!;
     await got(apiModule.api.call(sessionRemove, { to: "site@laptop" }));
-    await got(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-opus-5-5", backup: true } }));
+    await got(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-opus-5-5" } }));
     expect(session("site@laptop").serial).not.toBe(was.serial);
     page(<><Steps /><Inspector s={session("site@laptop")} tab="points" /></>);
     await screen.findByText("Точек пока нет");
-    cleanup();
-
-    page(<><Steps /><Inspector s={session("site@laptop")} tab="doc" /></>);
-    const calls = vi.spyOn(apiModule.api, "call");
-    fireEvent.click(await screen.findByLabelText("Сохранять точки в архив"));
-    fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "site" } });
-    fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
-    await waitFor(() => expect(calls.mock.calls.filter(([d]) => d.name === "points.delete").map(([, input]) => input)).toEqual([{ serial: session("site@laptop").serial }]));
-    await waitFor(() => expect(screen.queryByLabelText(/Введите имя сессии/)).toBeNull());
-    expect((await got(apiModule.api.call(pointsList, { sid: was.sid }))).sessions[0].points).toBe(was.points);
   });
 });

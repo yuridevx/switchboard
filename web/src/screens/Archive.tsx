@@ -1,6 +1,6 @@
 // «Архив»: каталог разговоров флота с поиском по словам; разговор — той же лентой, что у живой сессии, с точками архива на их местах в ленте
 // и линией точек по дням; поднять, копия, перенос, откат, вызовы модели, удаление. Разговор без точек (сессия без архива) только читается.
-import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type PointGit, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
+import { isRecord, peopleList, pointsDelete, pointsList, pointsStats, sessionHistory, talkFind, type ArchPoint, type FeedEvent, type OutputOf, type OutRecord, type TalkHit, type TalkRecord, type Usage } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Select, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -21,9 +21,6 @@ import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
 import { fireCount } from "./fleet/Machines.tsx";
 
-/** Живые сессии, которые точек в архив не сохраняют. */
-export const bareOf = (live: Array<{ callsign: string; spec: { backup?: boolean } }>): string[] => live.filter((s) => !s.spec.backup).map((s) => s.callsign).sort();
-
 /** Ветки линии точек: точка с base, которая не стоит сразу за своей основой, — начало ветки; ответ — глубина отступа и основа. */
 export function branches(points: Array<{ point: string; base?: string }>): Record<string, { depth: number; from?: string }> {
   const out: Record<string, { depth: number; from?: string }> = {};
@@ -33,12 +30,6 @@ export function branches(points: Array<{ point: string; base?: string }>): Recor
     out[p.point] = { depth: (out[p.base]?.depth ?? 0) + 1, from: p.base };
   });
   return out;
-}
-
-/** Git точки словами: ветка и короткий номер коммита. */
-function gitWord(git: string): string {
-  const { branch, commit } = JSON.parse(git) as PointGit;
-  return `${branch && branch !== "HEAD" ? `${branch} ` : ""}${commit.slice(0, 7)}`;
 }
 
 /** Запрос и фильтр архива живут, пока открыта страница: уход в другой раздел их не стирает. */
@@ -241,7 +232,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         </div>
         {isOpen && (
           <div style={{ padding: "2px 8px 10px 32px", fontSize: 12.5 }}>
-            <div className="muted">{[p.bytes && bytesWord(p.bytes), p.git && gitWord(p.git), p.until ? `хранится до ${day(p.until)}` : p.point === last && "последняя, хранится без срока"].filter(Boolean).join(" · ")}</div>
+            <div className="muted">{[p.bytes && bytesWord(p.bytes), p.until ? `хранится до ${day(p.until)}` : p.point === last && "последняя, хранится без срока"].filter(Boolean).join(" · ")}</div>
             <Group gap={4} mt={6}>
               {row && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "rollback", point: p.point })}>Откатить сюда…</Button>}
               {!row && !live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "raise", point: p.point })}>Поднять отсюда…</Button>}
@@ -330,12 +321,10 @@ export function Archive() {
   // каталог — разговоры из истории флота: живых, остановленных и удалённых сессий
   const list = useCall(talkFind, { ...(term ? { q: term } : {}), ...(ui.project ? { project: ui.project } : {}) });
   const rows = list.data?.talks ?? [];
-  const [bare, setBare] = useState(false);
   const [byMachine, setByMachine] = useState(false);
   // сводка — от службы: всё, что лежит в архиве точек
   const stats = useCall(pointsStats, {});
   const st = stats.data ? statsLines(stats.data) : null;
-  const noBackup = bareOf(Object.values(sessions));
   // «пожар»: машины без связи, чьи сессии ждут на точках архива
   const burning = Object.values(machines).map((m) => ({ m, n: fireCount(m, Object.values(sessions)) })).filter((x) => x.n > 0);
   const wide = useWide();
@@ -359,9 +348,7 @@ export function Archive() {
             <div className="sub" style={{ padding: "8px 14px 2px" }}>
               В архиве {st.total}
               {st.machines.length > 1 && <> · <button type="button" className="linklike" style={{ fontWeight: 400 }} aria-expanded={byMachine} onClick={() => setByMachine(!byMachine)}>по машинам</button></>}
-              {noBackup.length > 0 && <> · <button type="button" className="linklike" style={{ fontWeight: 400 }} aria-expanded={bare} onClick={() => setBare(!bare)}>без архива: {noBackup.length}</button></>}
               {byMachine && <div style={{ paddingTop: 6 }}>{st.machines.map((m) => <div key={m.machine}>{m.line}</div>)}</div>}
-              {bare && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 6 }}>{noBackup.map((c) => <Badge key={c} variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${c}`)}>{c}</Badge>)}</div>}
             </div>
           )}
           {list.error ? <Failed error={list.error} retry={list.refetch} /> : !rows.length && !list.isLoading ? <div className="hole" style={{ height: "50%" }}>{term ? `Ничего не нашлось по «${term}»` : "Разговоров в истории нет"}</div> : null}

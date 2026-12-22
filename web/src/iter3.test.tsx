@@ -76,11 +76,11 @@ describe("новая сессия", () => {
 });
 
 describe("точки в инспекторе", () => {
-  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами и когда повтор", () => {
+  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами", () => {
     expect(pointsHead([], {}).word).toBe("Точек пока нет");
-    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило", archiveRetryAt: T + 600_000 });
+    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило" });
     expect(h.word).toMatch(/^2 точки · последняя .* · 2,0 МБ$/);
-    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило · повтор в \d\d:\d\d$/);
+    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило$/);
     expect(pointsHead([{ at: T }], {}).error).toBeUndefined();
   });
 });
@@ -93,7 +93,7 @@ describe("подъём из архива", () => {
   });
   it("перенос живой сессии идёт с move и без точки: прежняя машина снимает свежую", () => {
     const s = { sid: "s1", machine: "laptop", callsign: "site@laptop", points: 3, last: T, cwd: "~/p" };
-    expect(raiseInput("move", s, { machine: "server", name: "site", cwd: "~/p", files: "point", point: "p2" })).toEqual({ to: "@server", spec: {}, source: { session: "site@laptop", move: true, files: "point" } });
+    expect(raiseInput("move", s, { machine: "server", name: "site", cwd: "~/p", point: "p2" })).toEqual({ to: "@server", spec: {}, source: { session: "site@laptop", move: true } });
   });
 });
 

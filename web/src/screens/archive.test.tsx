@@ -186,27 +186,6 @@ describe("архив: разговор и точки", () => {
     expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
   });
 
-  // чьё: факт — git точки машина кладёт сводкой JSON (host/src/modules/points/points.ts), и на экране стояло её начало: «git {"state»
-  it("у раскрытой точки — ветка и короткий номер коммита; у точки без git о нём ни слова", async () => {
-    const real = mock.transport.call.bind(mock.transport);
-    vi.spyOn(mock.transport, "call").mockImplementation(async (f: any) => {
-      const r: any = await real(f);
-      // у первой точки папка была не под git
-      if (f.type === "points.list" && r.ok) delete r.result.points?.at(-1).git;
-      return r;
-    });
-    page(`/archive/${BILLING}`);
-    const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
-    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
-    // строки — новые первыми
-    const words = rows().map((_, i) => {
-      fireEvent.click(rows()[i]);
-      return rows()[i].nextElementSibling!.querySelector(".muted")!.textContent;
-    });
-    expect(words[0]).toMatch(/ · main [0-9a-f]{7} · /);
-    expect(words.at(-1)).not.toMatch(/main|git|state/);
-  });
-
   // чьё: факт — архив флота отдаёт точки новыми первыми (points.list, 22 дек.), страница считала последней самую старую: удаление получало отказ changed
   it("последняя точка — новейшая: она без срока и стоит первой строкой; удаление называет архиву её", async () => {
     await answer(apiModule.api.call(sessionRemove, { to: "billing@laptop" }));

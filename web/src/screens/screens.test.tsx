@@ -34,7 +34,7 @@ import { applyFrame, emptyPicture, useFleet, type Picture } from "../store/fleet
 import { cutByPoints, modelCalls } from "./Archive.tsx";
 import { fireInput, fireList, fireRun } from "./archive/Fire.tsx";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
-import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
+import { raiseInput, stepsOf } from "./archive/Raise.tsx";
 import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
 import { type Keeper, rollState } from "../lib/roll.ts";
@@ -567,26 +567,17 @@ describe("архив", () => {
     expect(recent.sessions.length).toBeLessThan(all.length);
     expect(all.find((x) => x.callsign === "site@laptop")).toMatchObject({ live: true, owner: "~yuri@example.com", talk: "talk-site@laptop" });
   });
-  it("проверка папки словами: клон, ветка точки, правки, чужие сессии, другой репозиторий — отказ", () => {
-    const c = (folder: any, o = {}) => ({ folder, dir: "~/p", files: 0, branch: "sb/point", sessions: [] as string[], ...o });
-    expect(checkWord(c("empty"), "point")).toEqual({ word: "~/p: папки нет — будет клон репозитория на ветке sb/point.", bad: false });
-    expect(checkWord(c("same"), "point").word).toMatch(/встанет ветка точки sb\/point/);
-    expect(checkWord(c("same"), "keep").word).toMatch(/Файлы папки не трогаются/);
-    expect(checkWord(c("dirty", { files: 3 }), "point").word).toMatch(/несохранённые правки \(3 файла\)/);
-    expect(checkWord(c("shared", { sessions: ["docs@laptop"] }), "point").word).toMatch(/работают docs@laptop/);
-    expect(checkWord(c("other"), "point").bad).toBe(true);
-  });
   it("ввод подъёма по виду: перенос — без точки и с move; копия — с именем; откат — на своей машине", () => {
     // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма: источник и точка в source, отличия новой сессии в spec
-    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site", files: "point" as const, point: "p3" };
+    const f = { machine: "server", name: "site-copy", cwd: "~/projects/site", point: "p3" };
     const source = { session: "site@laptop" };
-    expect(raiseInput("move", s, f)).toEqual({ to: "@server", spec: {}, source: { ...source, move: true, files: "point" } });
+    expect(raiseInput("move", s, f)).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
     // аккаунта в подъёме нет: провайдер и модель — из документа точки, аккаунт выбирает машина
-    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source: { ...source, point: "p3", files: "point" } });
-    expect(raiseInput("rollback", s, { ...f, files: "keep" })).toEqual({ to: "@laptop", spec: {}, source: { ...source, point: "p3", files: "keep" } });
-    expect(raiseInput("raise", s, { ...f, name: "site", point: undefined })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true, files: "point" } });
+    expect(raiseInput("copy", s, { ...f, cwd: "~/else" })).toEqual({ to: "@server", spec: { name: "site-copy", cwd: "~/else" }, source: { ...source, point: "p3" } });
+    expect(raiseInput("rollback", s, f)).toEqual({ to: "@laptop", spec: {}, source: { ...source, point: "p3" } });
+    expect(raiseInput("raise", s, { ...f, name: "site", point: undefined })).toEqual({ to: "@server", spec: {}, source: { ...source, move: true } });
     // архив знает разговор флота сессии — её называют им, а не позывным
-    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true, point: "p3", files: "point" });
+    expect(raiseInput("raise", { ...s, talk: "t-1" }, { ...f, name: "site" }).source).toEqual({ talk: "t-1", move: true, point: "p3" });
     // в spec — только то, чем новая сессия отличается от источника: та же модель не называется, другая — с провайдером
     const doc = { ...s, key: "claude", model: "claude-fable-5-2" };
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-fable-5-2" }).spec).toEqual({ name: "site-copy" });
@@ -595,16 +586,13 @@ describe("архив", () => {
     expect(stepsOf("rollback", s, "laptop", false).length).toBe(2);
     expect(stepsOf("move", s, "server", true).length).toBe(3);
   });
-  it("подъём: проба только проверяет; откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
+  it("подъём: откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
     const m = quiet(), api = ask(m);
     // сессию архива называют разговором флота: его находит каталог разговоров, точки и их места отдаёт архив
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const { sessions: [arch], points } = await api.call(pointsList, { talk });
     const source = { talk: arch.talk! }, p2 = points!.find((p) => p.point === "p2")!;
     expect(p2).toMatchObject({ talk: source.talk, seq: expect.any(Number) });
-    const dry = await api.call(sessionOpen, { to: "@server", spec: {}, source, dry: true });
-    expect(dry).toEqual({ check: { folder: "same", dir: "~/projects/site", files: 0, branch: "sb/point", sessions: [] } });
-    expect(m.state.sessions["site@server"]).toBeUndefined();
     await expect(api.call(sessionOpen, { to: "@laptop", spec: {}, source: { ...source, point: "p2" } })).rejects.toMatchObject({ word: "running" });
     await api.call(sessionStop, { to: "site@laptop" });
     const before = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;

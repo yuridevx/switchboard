@@ -590,10 +590,10 @@ describe("мок флота отвечает договору ресурсов",
     expect(new Set(models.filter((m) => channelOf(m.id, GEMINI) === "3p").map((m) => m.line?.name ?? m.id)).size).toBe(1);
     // канал Gemini у yuri.g стоит «первым»: новая сессия канала идёт к нему; выключили — к следующему
     const opened = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-new", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[opened.callsign!].account).toBe(G);
+    expect(mock.state.sessions[opened.callsign].account).toBe(G);
     await waitFor(() => apiModule.api.call(keysSet, { name: G, protocol: GEMINI, channels: { gemini: { mode: "off" } } }));
     const next = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-next", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[next.callsign!].account).toBe(LAB_G);
+    expect(mock.state.sessions[next.callsign].account).toBe(LAB_G);
     const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
     expect(accounts.find((a) => a.name === LAB_G)!.limits.map((l) => l.name).sort()).toEqual(["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]);
     expect(accounts.find((a) => a.name === BAD_G)).toMatchObject({ kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] });

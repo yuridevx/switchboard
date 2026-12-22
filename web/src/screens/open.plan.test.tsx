@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Эталоны страницы шага «открыть разговор» дизайна «Gemini во флоте: один разговор, любые харнесы»: подъём, перенос, копия и откат к точке —
-// один вход session.open с source; проверка папки — он же с dry; у копии свой разговор, и начинается он отметкой открытия.
+// один вход session.open с source; у копии свой разговор, и начинается он отметкой открытия.
 import { message, pointsList, sessionHistory, sessionOpen, type ArchSession, type Frame } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
@@ -69,7 +69,7 @@ describe("окно подъёма — один вход", () => {
     expect(useFleet.getState().sessions["billing@laptop"]).toBeUndefined();
     const spy = vi.spyOn(mock.transport, "call");
     expect(await raise("raise", s, "Поднять", "p3")).toBe("billing@laptop");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: "talk-billing@laptop", move: true, point: "p3", files: "point" } }]);
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: "talk-billing@laptop", move: true, point: "p3" } }]);
     expect(sessionOpen.input.safeParse(sent(spy, "session.open")[0]).success).toBe(true);
     expect(mock.state.sessions["billing@laptop"]).toBeTruthy();
   });
@@ -80,7 +80,7 @@ describe("окно подъёма — один вход", () => {
     const spy = vi.spyOn(mock.transport, "call");
     // машина по умолчанию — та, где уже идут сессии проекта
     expect(await raise("move", s, "Перенести")).toBe("site@anya-pc");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@anya-pc", spec: {}, source: { talk: TALK, move: true, files: "point" } }]);
+    expect(sent(spy, "session.open")).toEqual([{ to: "@anya-pc", spec: {}, source: { talk: TALK, move: true } }]);
     expect(mock.state.sessions["site@laptop"]).toBeUndefined();
     const there = await waitFor(() => apiModule.api.call(sessionHistory, { to: "site@anya-pc" }));
     expect(there.talk).toBe(TALK);
@@ -92,7 +92,7 @@ describe("окно подъёма — один вход", () => {
     const s = await archived("site@laptop");
     const spy = vi.spyOn(mock.transport, "call");
     expect(await raise("copy", s, "Сделать копию", "p2")).toBe("site-copy@laptop");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: TALK, point: "p2", files: "point" } }]);
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: TALK, point: "p2" } }]);
     expect(mock.state.sessions["site@laptop"]).toBeTruthy();
     expect(mock.state.sessions["site-copy@laptop"].spec).toMatchObject({ cwd: s.cwd, key: s.key, model: s.model });
   });
@@ -103,26 +103,12 @@ describe("окно подъёма — один вход", () => {
     expect(await raise("rollback", s, "Откатить", "p2")).toBe("site@laptop");
     const order = spy.mock.calls.map(([f]) => f.type).filter((t) => t === "session.stop" || t === "session.open");
     expect(order).toEqual(["session.stop", "session.open"]);
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: TALK, point: "p2", files: "point" } }]);
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: TALK, point: "p2" } }]);
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — откат не убирает записи: отметка «открыт до записи N» в том же разговоре
     const talk = await waitFor(() => apiModule.api.call(sessionHistory, { to: "site@laptop" }));
     expect(talk.records.at(-1)).toMatchObject({ kind: "mark", what: "open", upto: expect.any(Number), talk: TALK });
   });
 
-  it("5 · «Файлы не трогать» уходит в source; прежних полей входа в запросе нет", async () => {
-    const s = await archived("site@laptop");
-    const spy = vi.spyOn(mock.transport, "call");
-    let got = "";
-    page(<Raise kind="copy" s={s} point="p2" onDone={(c) => (got = c)} onClose={() => {}} />);
-    fireEvent.click(screen.getByRole("radio", { name: "Файлы не трогать" }));
-    fireEvent.click(screen.getByRole("button", { name: "Сделать копию" }));
-    await waitFor(() => expect(got).toBe("site-copy@laptop"));
-    const [frame] = sent(spy, "session.open");
-    expect(frame.source).toEqual({ talk: TALK, point: "p2", files: "keep" });
-    expect(Object.keys(frame).sort()).toEqual(["source", "spec", "to"]);
-    // запросов прежнего входа страница не шлёт
-    expect(spy.mock.calls.map(([f]) => f.type).filter((t) => t === "points.raise" || t === "points.get" || t === "machine.conversations")).toEqual([]);
-  });
 });
 
 // чьё: находка разбора страницы 22 дек. — машина для скриптов сессий не держит, а окна подъёма её предлагали
@@ -146,33 +132,6 @@ describe("на какую машину поднимать", () => {
   });
 });
 
-describe("проверка папки", () => {
-  it("6 · «Проверить папку» — тот же вход с dry: сессия не открывается, в окне слова проверки; другой репозиторий запирает кнопку", async () => {
-    // чьё: слово пользователя 2 дек. — проверка папки (dry: true → check) — как было; слова — чьё: код
-    const s = await archived("billing@laptop");
-    const spy = vi.spyOn(mock.transport, "call");
-    page(<Raise kind="raise" s={s} onDone={() => {}} onClose={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Проверить папку" }));
-    // в папке сессии архива на этой машине работают другие
-    expect(await screen.findByText("~/projects/billing: в папке работают lead@laptop, wing@laptop — её файлы останутся как есть.")).toBeTruthy();
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: "talk-billing@laptop", move: true, files: "point" }, dry: true }]);
-    // папки нет — будет клон
-    fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/empty" } });
-    fireEvent.click(screen.getByRole("button", { name: "Проверить папку" }));
-    expect(await screen.findByText("~/projects/empty: папки нет — будет клон репозитория на ветке sb/point.")).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Поднять" }).disabled).toBe(false);
-    // другой репозиторий — поднять нельзя
-    fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/other" } });
-    fireEvent.click(screen.getByRole("button", { name: "Проверить папку" }));
-    expect(await screen.findByText("~/projects/other: другой репозиторий — сюда поднять нельзя, выберите другую папку.")).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Поднять" }).disabled).toBe(true);
-    expect(sent(spy, "session.open").at(-1)).toEqual({ to: "@laptop", spec: { cwd: "~/projects/other" }, source: { talk: "talk-billing@laptop", move: true, files: "point" }, dry: true });
-    // три проверки — ни одной открытой сессии
-    expect(sent(spy, "session.open").every((f) => f.dry === true)).toBe(true);
-    expect(mock.state.sessions["billing@laptop"]).toBeUndefined();
-  });
-});
-
 describe("разговор копии", () => {
   it("7 · у копии свой разговор: первая запись — отметка открытия с исходным разговором, в ленте она первой строкой своего разговора, выше — прошлое источника", async () => {
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — копия: новая сессия со своим разговором, который начинается отметкой «из разговора T»
@@ -180,7 +139,7 @@ describe("разговор копии", () => {
     const spy = vi.spyOn(mock.transport, "call");
     // копия живой сессии без точки — своей памятью машины
     const copy = await raise("copy", s, "Сделать копию");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: "talk-site@laptop", files: "point" } }]);
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: "talk-site@laptop" } }]);
     await waitFor(() => apiModule.api.call(message, { to: copy, text: "Продолжай с подвала" }));
     // история нового разговора отстаёт от событий машины: первое чтение пусто — ждём, пока она догонит
     const talk = await waitFor(async () => { const r = await apiModule.api.call(sessionHistory, { to: copy }); expect(r.records.length).toBe(2); return r; });

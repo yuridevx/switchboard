@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
-// архив (сессии без архива, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
+// архив (ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
 import { accountList, buildsKeeper, CLAUDE, createApi, keeperState, lineKind, machineJournal, partRestart, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -15,7 +15,7 @@ import { pageDown, pageUp } from "../test-page.ts";
 import { columns } from "../lib/accounts.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
-import { bareOf, branches } from "./Archive.tsx";
+import { branches } from "./Archive.tsx";
 import { fireCount, installCommand } from "./fleet/Machines.tsx";
 import { firstPick, itemMatches, memoryWord, mergeTask } from "./fleet/Profiles.tsx";
 import { bulkPlan, Releases } from "./fleet/Releases.tsx";
@@ -32,7 +32,7 @@ const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
 const ask = (m: Mock) => createApi(m.transport);
 const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
-const row = (callsign: string, backup?: boolean) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...(backup ? { backup } : {}) }, by: "~a@b.c", since: 0 }) as SessionRow;
+const row = (callsign: string) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p" }, by: "~a@b.c", since: 0 }) as SessionRow;
 
 describe("выпуски: пачкой и по машинам", () => {
   const machines = [{ name: "laptop", build: 411, online: true }, { name: "server", build: 412, online: true }, { name: "base2", build: 410, online: false }];
@@ -88,9 +88,9 @@ describe("машины", () => {
     expect(r).toMatchObject({ file: "keeper-windows-amd64.exe", build: expect.any(Number) });
     expect(r.url).toContain("/keeper-windows-amd64.exe");
   });
-  it("«пожар»: у машины без связи считаются сессии, сохранявшие точки; у машины на связи — ноль", () => {
-    const sessions = [row("a@base2", true), row("b@base2"), row("c@laptop", true)];
-    expect(fireCount({ name: "base2", online: false }, sessions)).toBe(1);
+  it("«пожар»: у машины без связи считаются все её сессии; у машины на связи — ноль", () => {
+    const sessions = [row("a@base2"), row("b@base2"), row("c@laptop")];
+    expect(fireCount({ name: "base2", online: false }, sessions)).toBe(2);
     expect(fireCount({ name: "laptop", online: true }, sessions)).toBe(0);
   });
   it("строка журнала машины словами: запрос — имя, от кого, время, отказ с причиной; остальное — событие и сессия", () => {
@@ -179,9 +179,6 @@ describe("аккаунты", () => {
 });
 
 describe("архив", () => {
-  it("сводка: какие живые сессии точек не сохраняют", () => {
-    expect(bareOf([row("z@l"), row("a@l", true), row("b@l")])).toEqual(["b@l", "z@l"]);
-  });
   it("ветки линии точек: точка с основой не из предыдущей — ветка с отступом; продолжение ветки держит отступ", () => {
     const t = branches([{ point: "p1" }, { point: "p2", base: "p1" }, { point: "p3", base: "p2" }, { point: "p4", base: "p1" }, { point: "p5", base: "p4" }]);
     expect(t.p2).toEqual({ depth: 0 });
