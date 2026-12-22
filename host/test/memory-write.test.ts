@@ -119,7 +119,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(since(was)).toEqual([{ author: `${a.cs} <${a.cs}>`, words: `${a.cs}: stand` }]);
     // службе — сигнал о коммите с исходом проверки
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
-    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), base: was, project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
+    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
     // B на другой машине получает ветку по кадру службы: запись — разницей по её тегу
     await until(() => b.told("changed", { at: tip() }).length === 1, "B получила правки");
     expect(b.told("changed")[0]).toMatchObject({ from: was, told: true });

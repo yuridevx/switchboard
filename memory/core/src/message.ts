@@ -1,7 +1,7 @@
 // Текст сообщения памяти: память целиком (начало разговора, после сжатия) и «память изменилась» (новый шаг).
 // Слова — вариант 4 евала дизайна «память проекта — папка в git»: каждая строка «как пользоваться» закрывает промах, найденный на сессиях.
 // Кто читает, пишет ли, его теги и путь папки приходят параметрами: сессий, моделей и флота ядро не знает.
-import { fixed, head, sectionText, words, type Head, type Section } from "./record.ts";
+import { fixed, keyOf, parse, sectionText, words, type Head, type Section } from "./record.ts";
 
 /** Файл памяти: путь от папки памяти и текст. */
 export type Entry = { path: string; text: string };
@@ -35,7 +35,7 @@ type Listed = { path: string; text: string; head: Head };
 /** Записи с шапкой, которые идут читателю с этими тегами, по порядку путей. Теги не названы — все; запись без тегов идёт каждому. */
 function listed(records: Entry[], tags: string[] | undefined): Listed[] {
   return records
-    .map((r) => ({ ...r, head: head(r.text).head }))
+    .map((r) => ({ ...r, head: parse(r.text).head }))
     .filter((r): r is Listed => !!r.head && (!tags || !r.head.tags.length || r.head.tags.some((t) => tags.includes(t))))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
@@ -104,7 +104,7 @@ export function memoryMessage(m: Memory): string {
 /** Скил: имя и когда его брать — из шапки его SKILL.md. */
 export type Skill = Entry & { name: string; about: string };
 /** Скилы по порядку путей: файл без шапки — не скил. */
-export const skillsOf = (files: Entry[]): Skill[] => files.flatMap((f) => { const h = head(f.text).head; return h ? [{ ...f, name: h.name, about: h.description }] : []; }).sort((a, b) => (a.path < b.path ? -1 : 1));
+export const skillsOf = (files: Entry[]): Skill[] => files.flatMap((f) => { const h = parse(f.text).head; return h ? [{ ...f, name: h.name, about: h.description }] : []; }).sort((a, b) => (a.path < b.path ? -1 : 1));
 const skillLine = (k: Skill) => `${k.name} — ${k.about} (файл ${k.path})`;
 
 /** Сообщение «память изменилась»: что стало другим между двумя состояниями папки для читателя с этими тегами — новое закреплённое,
@@ -114,7 +114,7 @@ const skillLine = (k: Skill) => `${k.name} — ${k.about} (файл ${k.path})`;
  *  writes — у читателя сменилось право писать память: какое оно теперь. skills — файлы скилов «было» и «стало»:
  *  новый, изменённый и убранный скил идут строкой. "" — сообщать нечего. */
 export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; writes?: boolean; skills?: { was: Entry[]; now: Entry[] } }): string {
-  const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
+  const key = (p: { path: string; s: Section }) => `${p.path}#${keyOf(p.s)}`;
   const now = listed(c.now, c.tags), mine = listed(c.was, c.tags);
   const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
   const had = new Map(listed(c.was, undefined).map((r) => [r.path, line(r)])), has = new Set(now.map((r) => r.path));

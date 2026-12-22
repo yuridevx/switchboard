@@ -40,7 +40,7 @@ async function fleet(files: Record<string, string | Uint8Array>): Promise<{ s: S
 let commits = 0;
 /** Сигнал машины о коммите, который тронул папку сайта проекта: ответ — что служба сказала об этом сайте. */
 const pushed = async (s: Stand, name: string, project: string, as: [string, string] = ["klaptop", "a@laptop"]) =>
-  ((await s.ask("memory.pushed", { repo: "team/roles", commit: `site${commits++}`, base: "c0", project, by: as[1], paths: [], records: [], sites: [{ name }], fixed: [], dropped: [], asked: [], broken: [] }, as[0])).result as { sites: { url?: string; why?: string }[] }).sites[0]!;
+  ((await s.ask("memory.pushed", { repo: "team/roles", commit: `site${commits++}`, project, by: as[1], paths: [], records: [], sites: [{ name }], fixed: [], dropped: [], asked: [], broken: [] }, as[0])).result as { sites: { url?: string; why?: string }[] }).sites[0]!;
 /** Адрес сайта: сайту записей проекта его даёт запрос, сайту из папки sites/<имя> — сигнал о коммите в неё. */
 const address = async (s: Stand, fields: { name: string; project?: string }) => (fields.project ? (await pushed(s, fields.name, fields.project)).url! : ((await s.ask("site.get", fields)).result as { url: string }).url);
 const get = (s: Stand, url: string, path: string, headers?: Record<string, string>) => s.http(new URL(path, url).href, headers ? { headers } : undefined);

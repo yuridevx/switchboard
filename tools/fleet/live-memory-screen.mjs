@@ -52,7 +52,7 @@ await check(async (t) => {
     await t.must("session.stop", { to: writer.callsign });
     const got = await t.wait(`секция ${part} в реестре памяти`, inBook);
     if (got.state !== "ask") throw new Failed(`секция ${part} в реестре — ${got.state}, а не ждёт слова`);
-    return `${writer.callsign} · коммит ${String(sent.commit).slice(0, 7)}${got.instead ? ` · заменит ${got.instead}` : ""}`;
+    return `${writer.callsign} · коммит ${String(sent.commit).slice(0, 7)}`;
   });
 
   await t.step("экран «Документы» открывает запись из git страницей: секция на странице ждёт слова", async () => {

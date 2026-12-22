@@ -14,7 +14,7 @@ type H = Record<string, (f: any) => unknown>;
 /** Секция со знаком: ask — ждёт слова (🟡), fixed — закреплена (🔒). pic — рисунок секции, lines — её короткие строки. */
 type Section = { name: string; title: string; /** work — рабочая: знака нет, в реестр частью не идёт */ state: "ask" | "fixed" | "work"; held?: MemoryPart["held"]; pic?: string; lines: string[]; by: string; at: number; words?: string; commit: string };
 type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** закреплена целиком: кто и когда */ whole?: { by: string; at: number }; work: string; sections: Section[]; commits: string[]; at: number };
-type Repo = { commit: string; records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
+type Repo = { records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -40,14 +40,14 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
     if (!p.repo) throw new Refusal("no_memory_dir", `у проекта ${p.name} нет папки памяти в git: адрес ставит project_set`);
     // память читает и пишет машина флота из своего клона: с Host и на связи
     if (down || !Object.values(c.machines).some((m) => m.online && m.kind !== "scripts")) throw new Refusal("offline", "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
-    return (repos[p.id] ??= { commit: sha(), records: [], log: [] });
+    return (repos[p.id] ??= { records: [], log: [] });
   };
   const partId = (r: Record_, s: Section) => `${r.name}#${s.name}`;
   const logged = (g: Repo, r: Record_, e: { at: number; who: string; what: LogWhat; text: string; section?: Section; words?: string; commit: string }) =>
     void g.log.push({ id: `${e.commit}:${r.name}${e.section ? `#${e.section.name}` : ""}:${e.what}`, at: e.at, doc: r.name, ...(e.section ? { part: partId(r, e.section) } : {}), who: e.who, what: e.what, text: e.text, ...(e.words ? { words: e.words } : {}), ...(e.who.includes("@") ? { session: e.who } : {}), ...(r.shared ? { shared: true } : {}) });
   /** Запись в ветку — коммит: кто, что положил и какие секции со знаком в ней стоят. */
   const put = (g: Repo, by: string, at: number, why: string, r: Omit<Record_, "commits" | "at" | "sections"> & { sections: Array<Omit<Section, "by" | "at" | "commit"> & { by?: string; at?: number }> }) => {
-    const commit = (g.commit = sha()), rec: Record_ = { ...r, commits: [commit], at, sections: r.sections.map((s) => ({ ...s, by: s.by ?? by, at: s.at ?? at, commit })) };
+    const commit = sha(), rec: Record_ = { ...r, commits: [commit], at, sections: r.sections.map((s) => ({ ...s, by: s.by ?? by, at: s.at ?? at, commit })) };
     g.records.push(rec);
     logged(g, rec, { at, who: by, what: "drew", text: why, commit });
     for (const s of rec.sections) logged(g, rec, { at: s.at, who: s.by, what: s.state === "ask" ? "offer" : "yes", text: s.title, section: s, commit, ...(s.words ? { words: s.words } : {}) });
@@ -57,7 +57,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
   {
     const sb = c.projects.find((p) => p.id === "sb");
     if (sb?.repo) {
-      const g = (repos.sb = { commit: sha(), records: [], log: [] }), T = c.T, who = "design@server";
+      const g = (repos.sb = { records: [], log: [] }), T = c.T, who = "design@server";
       put(g, who, T - 3 * DAY, "дизайн памяти проекта", {
         name: "d-memory", place: "", kind: "design", about: "Текст проекта — папка в git: записи, скилы и сайты", tags: ["проект"],
         work: "Память читает и пишет машина из своего клона; служба своих копий текста не держит.\n\nПодробности переноса — в записи [Перенос проекта](page/move-plan).",
@@ -151,7 +151,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.project.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          commit: g.commit, docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
+          docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },
@@ -160,7 +160,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         const one = f.record !== undefined || place !== undefined || f.shared !== undefined;
         const log = g.log.filter((e) => (!one || !!e.shared === !!f.shared) && (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, g.records.find((r) => r.name === e.doc && !!r.shared === !!e.shared)?.place ?? "")));
         const others = f.shared ? [] : more.log.filter((e) => (f.record !== undefined ? e.doc === f.record : place === undefined || under(place, more.docs.find((d) => d.id === e.doc)?.place ?? "")));
-        return { log: [...log, ...others].reverse().sort((a, b) => b.at - a.at), commit: g.commit };
+        return { log: [...log, ...others].reverse().sort((a, b) => b.at - a.at) };
       },
       "memory.project.grep": (f) => {
         const g = repo(f.project), more = rest(f.project);
@@ -182,7 +182,6 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         const shelf = new Set(more.docs.filter((d) => d.place === "" || d.tags?.some((t) => tags.includes(t))).map((d) => d.id));
         fixed.push(...more.parts.filter((p) => p.state !== "ask" && !p.whole && shelf.has(p.doc)).map((p) => `### ${p.title} (запись ${p.doc})${p.text !== p.title ? `\n${p.text}` : ""}`));
         return {
-          commit: g.commit,
           text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Закреплено\n\n${fixed.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).concat(more.docs.map((d) => `- [${d.title}](page/${d.id}) — ${d.about ?? ""}`)).join("\n")}`].join("\n\n"),
         };
       },
@@ -191,7 +190,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         const onShelf = (x: { record: string; shared?: boolean }) => !x.shared && more.docs.some((d) => d.id === x.record);
         const far = all.filter(onShelf), says = all.filter((x) => !onShelf(x));
         if (far.length) more.say(far.map((x) => ({ ...(x.section === undefined ? { doc: x.record } : { part: x.section }), word: x.word })));
-        if (!says.length) return { commit: (g.commit = sha()) };
+        if (!says.length) return { commit: sha() };
         // сначала сверка всех слов, потом запись: один вызов — один коммит или ни одного
         const todo = says.map((one) => {
           const r = find(g, one.record, one.shared);
@@ -205,7 +204,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
           if (!told.length) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
           return { r, told, word: one.word, whole: false };
         });
-        const commit = (g.commit = sha()), at = c.now(), who = c.ME;
+        const commit = sha(), at = c.now(), who = c.ME;
         for (const { r, told, word, whole } of todo) {
           if (whole) {
             logged(g, r, { at, who, what: word === "yes" ? "yes" : "drop", text: r.name, commit, words: `целиком — ${word === "yes" ? "да" : "снять"}: запись ${r.name}` });

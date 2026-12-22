@@ -16,7 +16,6 @@ const sec = (sign: "🔒" | "🟡" | "", name: string, title: string, lines: str
 const P1 = "Удар не прерывается уворотом", P2 = "Уворот даёт окно в полсекунды";
 const at = (path: string, text: string): Entry => ({ path, text });
 const PLAN = "memory/fight/plan.md";
-const WORD = { who: "владелец", words: "да, закрепляй" };
 /** Изменённые пути между двумя состояниями — как их назвал бы git; extra — пути, которых в состоянии нет. */
 const put = (was: Entry[], now: Entry[], o: Partial<Write> = {}): Verdict => {
   const removed = was.filter((e) => !now.some((n) => n.path === e.path)).map((e) => e.path);
@@ -123,7 +122,7 @@ describe("отказы проверки записи", () => {
     const was = [at(PLAN, file(old))];
     const offer = ok(put(was, [at(PLAN, file(old + sec("🟡", "p2", "Удар и уворот", [P2], { props: "instead=p1" })))]));
     expect([names(offer.asked), names(offer.fixed), names(offer.dropped)]).toEqual([["p2"], [], []]);
-    const yes = ok(put([at(PLAN, file(old + sec("🟡", "p2", "Удар и уворот", [P2], { props: "instead=p1" })))], [at(PLAN, file(sec("🔒", "p2", "Удар и уворот", [P2], { props: "instead=p1 held=code" })))], { word: WORD }));
+    const yes = ok(put([at(PLAN, file(old + sec("🟡", "p2", "Удар и уворот", [P2], { props: "instead=p1" })))], [at(PLAN, file(sec("🔒", "p2", "Удар и уворот", [P2], { props: "instead=p1 held=code" })))], { word: true }));
     expect([yes.fixed, names(yes.dropped)]).toEqual([[{ path: PLAN, name: "p2", title: "Удар и уворот", held: "code" }], ["p1"]]);
     expect(refused(put(was, [at(PLAN, file(old + sec("🟡", "p2", "Удар и уворот", [P2], { props: "instead=нет-такой" })))]))).toBe("bad_record");
   });
@@ -132,7 +131,7 @@ describe("отказы проверки записи", () => {
     const was = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1]) + sec("🔒", "p2", "Уворот", [P2]) + sec("🟡", "a1", "Блок", ["Блок гасит половину урона"]) + sec("🟡", "a2", "Рывок", ["Рывок без урона"])))];
     const now = [at(PLAN, file(sec("🔒", "p1", "Удар", ["Удар прерывается только блоком"]) + sec("🔒", "p3", "Откат", ["Откат уворота — секунда"]) + sec("🔒", "a1", "Блок", ["Блок гасит половину урона"]) + sec("🟡", "a2", "Рывок", ["Рывок без урона"])))];
     expect(refused(put(was, now))).toBe("fixed_missing");
-    const v = ok(put(was, now, { word: WORD }));
+    const v = ok(put(was, now, { word: true }));
     expect([names(v.fixed).sort(), names(v.dropped), names(v.asked)]).toEqual([["a1", "p1", "p3"], ["p2"], []]);
   });
 
@@ -142,19 +141,19 @@ describe("отказы проверки записи", () => {
     expect(refused(v)).toBe("no_word");
     expect(!v.ok && v.refusal.why).toContain("«Удар»");
     expect(refused(put([], now))).toBe("no_word");
-    expect(ok(put(was, now, { word: WORD })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар" }]);
+    expect(ok(put(was, now, { word: true })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар" }]);
   });
 
   test("«снять»: по слову человека с секции снят знак — она в снятых, запись принята; следующая запись без этой секции проходит без слова (docs «„снять“ убирает закреплённую часть»)", () => {
     const was = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1])))], free = [at(PLAN, file(sec("", "p1", "Удар", [P1])))];
-    expect(names(ok(put(was, free, { word: WORD })).dropped)).toEqual(["p1"]);
+    expect(names(ok(put(was, free, { word: true })).dropped)).toEqual(["p1"]);
     expect(refused(put(free, [at(PLAN, file("Секции нет."))]))).toBe("принято");
   });
 
   test("«чем держится» закреплённой секции — часть закреплённого: смена held без слова — fixed_changed, по слову — закреплена с новым (чьё: находка теста памяти 12 дек.)", () => {
     const was = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1], { props: "held=process" })))], now = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1], { props: "held=code" })))];
     expect(refused(put(was, now))).toBe("fixed_changed");
-    expect(ok(put(was, now, { word: WORD })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар", held: "code" }]);
+    expect(ok(put(was, now, { word: true })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар", held: "code" }]);
   });
 
   test("запись, закреплённая целиком: изменён текст или снята пометка — whole; описание — тоже (оно — строка индекса у всех сессий), теги свободны; по слову — закреплена заново; новая запись с пометкой без слова — no_word (docs «целиком: изменённая страница — отказ whole»)", () => {
@@ -165,8 +164,8 @@ describe("отказы проверки записи", () => {
     expect(refused(put(was, []))).toBe("whole");
     expect(refused(put(was, [at("memory/rule.md", rule("Отвечай коротко.", { description: "Как отвечать человеку" }))]))).toBe("whole");
     expect(refused(put(was, [at("memory/rule.md", rule("Отвечай  коротко.", { tags: "чат" }))]))).toBe("принято");
-    expect(ok(put(was, [at("memory/rule.md", rule("Отвечай длинно."))], { word: WORD })).fixed).toEqual([{ path: "memory/rule.md", name: "", title: "Правило ответа" }]);
-    expect(names(ok(put(was, [], { word: WORD })).dropped)).toEqual([""]);
+    expect(ok(put(was, [at("memory/rule.md", rule("Отвечай длинно."))], { word: true })).fixed).toEqual([{ path: "memory/rule.md", name: "", title: "Правило ответа" }]);
+    expect(names(ok(put(was, [], { word: true })).dropped)).toEqual([""]);
     expect(refused(put([], was))).toBe("no_word");
   });
 
@@ -204,7 +203,7 @@ describe("исход принятой записи", () => {
     expect(ok(put([], was)).asked).toEqual([{ path: PLAN, name: "a1", title: "Блок" }]);
     expect(names(ok(put(was, [at(PLAN, body("Блок гасит треть урона"))])).asked)).toEqual(["a1"]);
     expect(ok(put(was, [at(PLAN, body("Блок гасит половину урона", "Сверено заново."))])).asked).toEqual([]);
-    expect(ok(put(was, [at(PLAN, file(sec("🔒", "a1", "Блок", ["Блок гасит половину урона"])))], { word: WORD })).asked).toEqual([]);
+    expect(ok(put(was, [at(PLAN, file(sec("🔒", "a1", "Блок", ["Блок гасит половину урона"])))], { word: true })).asked).toEqual([]);
     expect(ok(put(was, [at(PLAN, file("Секции нет."))])).asked).toEqual([]);
   });
 });
@@ -297,7 +296,7 @@ describe("замечания к записи", () => {
     expect(long(put(first, [at(PLAN, file(sec("🟡", "p1", "Удар", [LONG]) + "Заметка."))]))).toEqual(["p1"]);
     expect(long(put([], [at(PLAN, file(sec("🟡", "p1", "Удар", [`${"д".repeat(80)}\n${"д".repeat(80)}`])))]))).toEqual(["p1"]);
     expect(long(put([], [at(PLAN, file(sec("🟡", "p1", "Удар", [EDGE, `- ${"д".repeat(80)}\n- ${"д".repeat(80)}`])))]))).toEqual([]);
-    expect(long(put([], [at(PLAN, file(sec("🔒", "p1", "Удар", [LONG])))], { word: WORD }))).toEqual([]);
+    expect(long(put([], [at(PLAN, file(sec("🔒", "p1", "Удар", [LONG])))], { word: true }))).toEqual([]);
   });
 
   test("рисунок секции под карточку телефона: секция ждёт слова, рисунок шире 360 — «ширина», выше 480 — «высота», рисунка нет — «рисунок», все с секцией; 360 × 480 — замечаний нет; рабочая секция и закреплённая этой записью — нет (docs «эталон 33 · рисунок секции под карточку телефона»)", () => {
@@ -309,7 +308,7 @@ describe("замечания к записи", () => {
     const wide = ok(v).notes.find((n) => n.sign === "ширина")!.text;
     for (const part of ["viewBox шириной 730", "ужмётся в 2,0 раза", "viewBox шириной не больше 360"]) expect(wide).toContain(part);
     expect(size(put([], [at(PLAN, file(sec("🟡", "d1", "Кувырок", ["Окно времени"], { pic: pic(360, 480) }) + sec("", "free", "Схема", [], { pic: pic(730, 900) }) + sec("", "text", "Текст", ["без рисунка"], { pic: "" })))]))).toEqual([]);
-    expect(size(put([], [at(PLAN, file(sec("🔒", "r1", "Бой", ["Бой идёт в реальном времени"], { pic: pic(730, 900) }) + sec("🔒", "r2", "Паузы", ["Пауз в бою нет"], { pic: "" })))], { word: WORD }))).toEqual([]);
+    expect(size(put([], [at(PLAN, file(sec("🔒", "r1", "Бой", ["Бой идёт в реальном времени"], { pic: pic(730, 900) }) + sec("🔒", "r2", "Паузы", ["Пауз в бою нет"], { pic: "" })))], { word: true }))).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { fixed, head, index, memoryChanged, memoryMessage, parse, sectionText, words, type Entry } from "./index.ts";
+import { fixed, index, memoryChanged, memoryMessage, parse, sectionText, words, type Entry } from "./index.ts";
 
 const FIGURE = `<svg viewBox="0 0 360 200" role="img">
   <g data-tip="Очередь одна; сборка > 3 в сутки ждёт &quot;завтра&quot;.">
@@ -54,9 +54,9 @@ const FOLDER: Entry[] = [
 const SKILLS: Entry[] = [{ path: "skills/test-report/SKILL.md", text: "---\nname: test-report\ndescription: Отчёт о прогоне тестов\n---\n\n1. Первая строка.\n" }];
 
 test("шапка: name, description, type и tags читаются из шапки файла; файл без шапки — head: null", () => {
-  expect(head(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"], whole: false });
-  expect(head(CHARTER).body.startsWith("\n# Устав")).toBe(true);
-  expect(head("Файл без шапки.")).toEqual({ head: null, body: "Файл без шапки." });
+  expect(parse(CHARTER).head).toEqual({ name: "Устав проекта", description: "Цель проекта: границы и кто что решает", type: "charter", tags: ["процесс", "код"], whole: false });
+  expect(parse(CHARTER).lead.body.startsWith("# Устав")).toBe(true);
+  expect(parse("Файл без шапки.")).toMatchObject({ head: null, lead: { body: "Файл без шапки." }, sections: [] });
 });
 
 test("три вида секций: 🔒 — закреплена, 🟡 — ждёт слова, без знака — рабочая; заголовок в ограде кода секцию не начинает", () => {
@@ -74,7 +74,7 @@ test("свойства секции: held и instead читаются из ск�
 
 test("fixed: whole — запись закреплена целиком, одной частью с именем записи", () => {
   const whole = "---\nname: Правило ответа\ndescription: Как отвечать\ntype: rules\ntags: [код]\nfixed: whole\n---\n\nОтвечай коротко.\n\n## Где\n\nВ чате.\n";
-  expect(head(whole).head!.whole).toBe(true);
+  expect(parse(whole).head!.whole).toBe(true);
   expect(fixed(whole).map((s) => [s.title, s.state, sectionText(s)])).toEqual([["Правило ответа", "fixed", "Отвечай коротко.\n\n## Где\n\nВ чате."]]);
   expect(fixed(CHARTER).map((s) => s.name)).toEqual(["deploy-queue"]);
 });

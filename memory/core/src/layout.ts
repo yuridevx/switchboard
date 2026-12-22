@@ -24,6 +24,14 @@ export function layout(path: string): Place {
   return { kind: "other" };
 }
 
+/** Путь файла папки root от корня репозитория; root "" — папка и есть корень. */
+export const inRoot = (root: string, path: string): string => (root ? `${root}/${path}` : path);
+/** Обратно: в какой из папок roots лежит путь репозитория и какой он от её корня; ни в одной — null. */
+export function placed(roots: string[], full: string): { root: string; path: string } | null {
+  const root = roots.find((r) => !r || full.startsWith(`${r}/`));
+  return root === undefined ? null : { root, path: root ? full.slice(root.length + 1) : full };
+}
+
 /** Общая папка флота: подпапка репозитория рядом с папками проектов, её получает каждая сессия. */
 export const FLEET = "fleet";
 
