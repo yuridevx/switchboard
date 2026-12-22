@@ -167,9 +167,11 @@ describe("состав строки списка", () => {
     const { rerender } = render(wrap(<SessionLine s={s} onPick={() => {}} />));
     expect(screen.getByText("site@laptop")).toBeTruthy();
     expect(screen.getByText(/правит Header\.tsx/)).toBeTruthy();
+    expect(document.querySelector(".ago")!.textContent).toBe("2 мин");
     rerender(wrap(<SessionLine s={s} onPick={() => {}} parts={{ call: false, doing: false, when: false }} />));
     expect(screen.queryByText("site@laptop")).toBeNull();
     expect(screen.queryByText(/правит Header\.tsx/)).toBeNull();
+    expect(document.querySelector(".ago")).toBeNull();
     expect(screen.getByText("Шапка сайта")).toBeTruthy();
   });
 });

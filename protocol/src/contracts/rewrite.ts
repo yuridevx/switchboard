@@ -1,5 +1,5 @@
 // Правила переписывания запросов к модели: форма одна — так правило хранит служба rewrite, так его читает прокси машины и проверяет rules.test.
-import { z } from "../define.ts";
+import { Done, Empty, request, z } from "../define.ts";
 
 /** Где лежит текст запроса к модели: system — промпт, user, assistant, tool_result — ответ инструмента. */
 export const RuleScope = z.enum(["system", "user", "assistant", "tool_result"]);
@@ -20,3 +20,14 @@ export const ProxyRule = z.object({
   replacement: z.string().optional(),
 });
 export type ProxyRule = z.infer<typeof ProxyRule>;
+
+/** Правила флота списком, в порядке применения; запись заменяет список целиком. Пишет админ со своего устройства. */
+export const rewriteGet = request("rewrite.get", { owner: "rewrite", target: "service", reads: true, input: Empty, output: z.object({ rules: z.array(ProxyRule) }) });
+export const rewriteSet = request("rewrite.set", { owner: "rewrite", target: "service", admin: true, deviceOnly: true, input: z.object({ rules: z.array(ProxyRule) }), output: Done });
+/** Проверка правил на тексте движком правил — тем же, каким посредник машины правит запросы к модели: страница движок не повторяет.
+ *  Без rules — правила флота как есть. flaws — ошибки правил по имени (негодная регулярка); hits — сколько раз сработало каждое. */
+export const rulesTest = request("rules.test", {
+  owner: "rewrite", target: "service",
+  input: z.object({ text: z.string(), scope: RuleScope.optional(), model: z.string().optional(), rules: z.array(ProxyRule.partial().extend({ name: z.string() })).optional() }),
+  output: z.object({ after: z.string(), hits: z.record(z.string(), z.number()), flaws: z.record(z.string(), z.string()) }),
+});

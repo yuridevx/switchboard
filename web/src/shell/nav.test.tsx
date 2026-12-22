@@ -54,7 +54,7 @@ describe("эталоны левого меню", () => {
     shell("/more");
     const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
     expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
-    expect(bar[3].getAttribute("href")).toBe("/fleet");
+    expect([3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/fleet", "/more"]);
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
     expect(more).toContain("Мастерская");
     expect(more).not.toContain("Флот");
