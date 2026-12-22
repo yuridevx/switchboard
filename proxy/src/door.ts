@@ -3,7 +3,7 @@
 // Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, openPort, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
 import type { Carry } from "./carry.ts";
 import { enter } from "./dialect.ts";
 import { StartError, type Secrets } from "./secret.ts";
@@ -110,11 +110,11 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
     s.on("close", () => sockets.delete(s));
   });
   return {
-    /** Порт свой и тот же после перезапуска: процессы сессий, пережившие его, идут на прежний адрес. Занят — посредник не стартует. */
+    /** Порт свой и тот же после перезапуска: процессы сессий, пережившие его, идут на прежний адрес. Занят — посредник не стартует.
+     *  Первый старт (порт 0) берёт порт правилом договора — не из временных портов ОС: такой при подмене сборки заняла бы любая программа. */
     listen: (port) =>
-      new Promise<number>((done, failed) => {
-        server.once("error", (e) => failed(new StartError(`порт двери ${port} на 127.0.0.1 не открыть: ${(e as NodeJS.ErrnoException).code === "EADDRINUSE" ? "занят другим процессом" : e.message}`)));
-        server.listen(port, "127.0.0.1", () => done((server.address() as { port: number }).port));
+      openPort(server, port).catch((e: NodeJS.ErrnoException) => {
+        throw new StartError(`порт двери ${port} на 127.0.0.1 не открыть: ${e.code === "EADDRINUSE" ? "занят другим процессом" : e.message}`);
       }),
     /** Новое не принимается, начатые вызовы дорабатывают до предела; что не успело — обрывается: программа модели повторит. */
     async stop(ms) {
