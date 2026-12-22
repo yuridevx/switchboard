@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
-const seat = (name: string, lamp: Room["sessions"][number]["lamp"]) => ({ lamp, s: { callsign: `${name}@box`, state: "idle", since: 1, spec: { name, cwd: "~", title: name } } as SessionRow });
+const seat = (name: string, lamp: Room["sessions"][number]["lamp"]) => ({ lamp, s: { callsign: `${name}@box`, state: lamp === "busy" ? "busy" : "idle", since: 1, spec: { name, cwd: "~", title: name } } as SessionRow });
 const ticket = (title: string, holder: string, more: Partial<WsRow> = {}): WsRow => ({ id: title, board: "work", title, state: "taken", holder: `${holder}@box`, since: 1, moved: 1, ...more });
 const show = async (id: string, sessions: Room["sessions"], tickets: WsRow[] = []) => {
   wire.state.on["board.get"] = () => ({ boards: [{ name: "work", title: "Дела", about: "", owner: "lead", closed: {}, tickets }] });
