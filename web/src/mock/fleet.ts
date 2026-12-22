@@ -438,8 +438,8 @@ export function createMock(o: MockOptions = {}) {
     { kid: "km4bs2", addr: "@base2", person: ME, wait: false, at: T - 30 * DAY, seen: T - 3 * HOUR },
   ];
   const devices: DeviceRow[] = [
-    { id: "d1", kind: "webpush", person: ME, label: "Телефон, Chrome", at: T - 38 * DAY, kid: "k4c5d6" },
-    { id: "d2", kind: "telegram", person: ME, label: "Telegram: Switchboard", at: T - 20 * DAY },
+    { id: "d1", kind: "webpush", label: "Телефон, Chrome", at: T - 38 * DAY, kid: "k4c5d6" },
+    { id: "d2", kind: "telegram", label: "Telegram: Switchboard", at: T - 20 * DAY },
   ];
   const YEAR = 365 * DAY;
   const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR, ...(name.startsWith("night@") ? {} : { proxy: PROXY }) });

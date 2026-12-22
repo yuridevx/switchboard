@@ -243,7 +243,7 @@ describe("уведомления", () => {
     await expect(api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" })).resolves.toMatchObject({ id: expect.any(String) });
   });
   it("подписки этого устройства — те, что записаны его пропуском", () => {
-    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, person: "~a@b.c", at: 0, ...(kid ? { kid } : {}) });
+    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, at: 0, ...(kid ? { kid } : {}) });
     expect(myPushDevices([d("1", "webpush", "k1"), d("2", "webpush", "k2"), d("3", "telegram", "k1")], "k1").map((x) => x.id)).toEqual(["1"]);
     expect(myPushDevices([d("1", "webpush")], "")).toEqual([]);
   });
