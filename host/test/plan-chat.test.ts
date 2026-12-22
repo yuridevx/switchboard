@@ -32,14 +32,14 @@ const busy = async (cs: string) => {
 };
 
 describe("план v2: сообщения", () => {
-  // чьё: код — родитель ждёт итог хода дочери сам, отдельно писать ему не надо
-  it("родитель даёт задачу дочери: во вводе — тег вида task; сосед — вида message; приписки о родителе нет", async () => {
+  // чьё: договор поручения — задачей сообщение сессии называет только поручение
+  it("сообщение родителя и сообщение соседа — одним видом message; приписки о родителе нет", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("lead");
     await st.open("kid", {}, "lead@laptop");
     await st.request("message", { to: "kid@laptop", text: "собери отчёт" }, "lead@laptop");
     const got = String((await until(() => st!.proc("kid@laptop").inputs.at(-1), "ввод дочери")).message.content);
-    expect(got).toBe('<fleet from="lead@laptop" kind="task">\nсобери отчёт\n</fleet>');
+    expect(got).toBe('<fleet from="lead@laptop" kind="message">\nсобери отчёт\n</fleet>');
     await st.request("message", { to: "kid@laptop", text: "я сосед" }, "docs@server");
     expect(String((await until(() => st!.proc("kid@laptop").inputs.at(1), "ввод от соседа")).message.content)).toBe('<fleet from="docs@server" kind="message">\nя сосед\n</fleet>');
   });
@@ -141,18 +141,6 @@ describe("план v2: вопросы и разрешения", () => {
     const answers = { "Какую ветку?": "main", "Удалить базу?": "нет" };
     expect((await say({ answers })).ok).toBe(true);
     expect(await asked).toEqual({ behavior: "allow", updatedInput: { ...input, answers } });
-  });
-
-  // чьё: тот же тикет — ответ дочери даёт и сессия-родитель: форму ответа на несколько вопросов ей называет сам вопрос
-  it("два вопроса дочери: родителю во ввод — оба вопроса и форма ответа на каждый; одно слово — отказ", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("lead");
-    const { proc } = await st.open("kid", {}, "lead@laptop");
-    void proc.ask("AskUserQuestion", { questions: [{ question: "Ветка?", options: [{ label: "main" }] }, { question: "Тег?" }] }, "q-3");
-    const got = String((await until(() => st!.proc("lead@laptop").inputs.at(-1), "вопрос родителю")).message.content);
-    expect(got).toBe('<fleet from="kid@laptop" kind="question" ask="q-3">\nВопросов 2, ответь на каждый: answer — {answers: {"текст вопроса": "ответ"}}\nВетка?\n· main\nТег?\n</fleet>');
-    expect(await st.request("answer", { to: "kid@laptop", ask: "q-3", answer: "main" }, "lead@laptop")).toMatchObject({ ok: false, error: "bad_input" });
-    expect((await st.request("answer", { to: "kid@laptop", ask: "q-3", answer: { answers: { "Ветка?": "main", "Тег?": "v2" } } }, "lead@laptop")).ok).toBe(true);
   });
 
   // чьё: тот же тикет — кнопка обязана быть ответом: подписи зова принимаются все до одной, у формы и входа на сервер кнопок нет

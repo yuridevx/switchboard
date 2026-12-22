@@ -39,13 +39,6 @@ export function coreModule(k: Kernel): CoreModule {
   const text = (v: unknown) => {
     if (typeof v !== "string" || !v) throw new Refusal("bad_spec", "значение — непустая строка");
   };
-  /** Весть родителю: разговор его дочери очистил или откатил кто-то другой — его представление о ней больше неверно. Кто просил, знает только обработчик отката. */
-  const rewound = (s: Session, by: string, words: string) => {
-    const parent = s.rec.spec.parent;
-    if (!parent || parent === by) return;
-    quiet(k.call(notice, { to: parent, kind: "news", text: words }, { from: s.callsign }).catch((e: unknown) => k.log.warn("news", { callsign: s.callsign, to: parent, why: (e as Error).message })));
-  };
-
   /** Проект сессии — номер из списка проектов флота: у одного понятия одно имя. Список хранит флот; машина спрашивает его при каждой проверке и у себя не держит.
    *  Проекта нет — отказ называет «номер — имя»; флот не ответил — отказ словом: открытия «без проверки» нет. */
   async function project(v: unknown): Promise<void> {
@@ -176,7 +169,7 @@ export function coreModule(k: Kernel): CoreModule {
     // другой выбор вместо ждавшей смены: прежняя модель — она и снимает её
     if (!moving && (patch.key !== undefined || patch.model !== undefined)) s.unmove();
     const before = s.memo();
-    // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
+    // снятые ключи уходят из документа.
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
     // последним своим ходом прежняя модель пишет суть того, что новая дословно не получит; смена — после него. Просят её один раз: ход прерван,
     // кончился сбоем или лимитом — смена идёт без сути. Процесса нет — просить некого
@@ -292,7 +285,6 @@ export function coreModule(k: Kernel): CoreModule {
         if (!upto || (!kept && (s.place(upto) ?? 1) === 1)) {
           // разговор начинается заново действием движка — событие сброса придёт от харнеса
           await step("clear", s.act("clear", []));
-          rewound(s, ctx.from, "Разговор очищен: начат заново.");
           return out;
         }
         try {
@@ -303,7 +295,6 @@ export function coreModule(k: Kernel): CoreModule {
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto, ctx.from, words);
-        rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло ходов — ${gone}${changed ? ", файлы возвращены" : ""}.`);
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
         return out;
       };
@@ -326,10 +317,10 @@ export function coreModule(k: Kernel): CoreModule {
   self.requests = {
     async "session.open"({ spec, prompt, mkdir, number, source, dry }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean }, ctx) {
       if (dry && !source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
-      // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
+      // сессия, открытая сессией, — её дочь. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
-      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и кусочки всё равно ставятся по документу открывшей
+      // parent: null — без родителя: ключа в документе нет; проект и кусочки всё равно ставятся по документу открывшей
       const { parent: named, ...rest } = spec;
       const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
@@ -351,7 +342,7 @@ export function coreModule(k: Kernel): CoreModule {
       if ("check" in opened) return { check: opened.check };
       const s = session(opened.callsign);
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
-      // первая задача идёт тем же путём, что любое сообщение: от родителя — видом task, от человека — без тега; она видна в ленте
+      // первая задача идёт тем же путём, что любое сообщение: от сессии — тегом, от человека — без тега; она видна в ленте
       if (prompt) await k.call(message, { to: s.callsign, text: prompt }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => fell("задача не доставлена", e));
       return { callsign: s.callsign, ...(failed ? { failed } : {}) };
     },

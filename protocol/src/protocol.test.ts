@@ -405,11 +405,11 @@ describe("инструменты: одна таблица для страниц�
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // побудка работника роли (wake) — от службы «Мастерская»: дизайн мастерской, слово владельца 10 дек.
-  it("вид входящего: шесть видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
-    expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "wake"]);
+  it("вид входящего: пять видов; служебный запрос notice — не инструмент и только машине; message вида не принимает", () => {
+    expect(Kind.options).toEqual(["task", "message", "result", "news", "wake"]);
     expect(notice.tool).toBeUndefined();
     expect(notice.machineOnly).toBe(true);
-    expect(notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success).toBe(false);
+    expect(notice.input.safeParse({ to: "a@b", kind: "question", text: "x" }).success).toBe(false);
     expect(contract.request("message")!.input.parse({ to: "a@b", text: "x", kind: "result" })).toEqual({ to: "a@b", text: "x" });
     // картина для модели — короткая строка; полная — по full
     expect(fleetList.input.parse({ full: true })).toEqual({ full: true });

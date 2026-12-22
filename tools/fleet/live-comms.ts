@@ -71,11 +71,11 @@ await check(async (t: any) => {
   // ───────── с моделью ─────────
 
   let parent: any, child: any;
-  await t.step("родитель даёт задачу дочери — она приходит видом task, и дочь доводит ход", async () => {
+  await t.step("родитель пишет дочери — сообщение приходит, и дочь доводит ход", async () => {
     parent = await t.session({ name: "cm-lead" });
     child = await t.session({ name: "cm-kid", cwd: parent.cwd, parent: parent.callsign });
     await parent.turn(give(child.callsign, script(say("принято"))));
-    const tasks = await more(child, parent.callsign, "task", 0);
+    const tasks = await more(child, parent.callsign, "message", 0);
     await child.after("принято");
     return `задач у дочери ${tasks.length}, ход доведён`;
   });
@@ -111,7 +111,7 @@ await check(async (t: any) => {
     const told = JSON.parse(text) as { talk: string; records: TalkRecord[] };
     const places = (rs: TalkRecord[]) => rs.map((r) => `${r.seq}:${r.kind}`).join(" ");
     if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Failed(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
-    if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "task")) throw new Failed(`задачи от ${parent.callsign} в прочитанном нет`);
+    if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "message")) throw new Failed(`задачи от ${parent.callsign} в прочитанном нет`);
     if (text.includes('"signature"')) throw new Failed("в ответе модели осталась подпись размышления");
     // строка о вызове инструмента message — в data строки истории флота
     const line = await t.wait("строка журнала о вызове message родителем", async () =>
@@ -119,22 +119,10 @@ await check(async (t: any) => {
     return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
-  await stepTalk("дочь с фоновой командой отвечает дважды — оба итога у родителя", async () => {
-    const before = (await incoming(parent, child.callsign, "result")).length;
-    // фоновая команда стоит на воротах: первый итог дочери приходит, пока она идёт; второй — после того, как проверка её отпустит
-    const g = t.gate(t.machine, child.cwd);
-    await parent.turn(give(child.callsign, script(tool("Bash", { command: g.command("fon-gotov"), run_in_background: true }), say("запустила"), say("фон кончился", "придёт уведомление о конце фоновой команды"))));
-    // первый итог пришёл при закрытых воротах; сколько итогов дочь дала до них — её дело: второй ждём сверх уже пришедших
-    const first = await more(parent, child.callsign, "result", before);
-    await g.open();
-    const got = await more(parent, child.callsign, "result", before + first.length);
-    return [...first, ...got].map((x) => short(x, 40)).join(" ‖ ");
-  });
-
   // NO_SWAP=1 — без подмены Host: на флоте с чужими сессиями подмену делает сама выкладка сборки
   // Ф21 сьюта движка «подключение к живому процессу»: харнес — SB2_HARNESS и ключ пробных сессий
   if (!process.env.NO_SWAP) await stepSwap("подмена Host посреди хода дочери — процесс новый, сессии на месте, ход доведён, задача не пришла дважды, записи дочери без дыр и повторов", async () => {
-    const tasks = (await incoming(child, parent.callsign, "task")).length;
+    const tasks = (await incoming(child, parent.callsign, "message")).length;
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
     const given = await parent.turn(give(child.callsign, script(TOOLS.command(g.command()), say("подмена пережита"))));
@@ -159,7 +147,7 @@ await check(async (t: any) => {
     await child.after(g.id);
     // барьер: сообщение дочери тем же входом, что и задача; задача, пришедшая дважды, встала бы в очередь до него
     await child.turn(script(say("барьер")));
-    const now = (await incoming(child, parent.callsign, "task")).length;
+    const now = (await incoming(child, parent.callsign, "message")).length;
     if (!sent || now !== tasks + sent) throw new Failed(`задач у дочери ${tasks} → ${now}, родитель отдал её ${sent} раз: каждая отданная приходит один раз`);
     // записи разговора дочери продолжились со следующего места: места подряд, ни одна запись с номером не встала дважды
     const all = (await child.records()) as Array<TalkRecord & { id?: string }>;

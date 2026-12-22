@@ -1,5 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
@@ -40,13 +40,10 @@ function answersOf(id: string, qs: Q[], given: unknown): Record<string, string> 
   return answers;
 }
 
-/** Вопрос дочери во вводе сессии-родителя: текст и варианты; номер вопроса и отправитель — в теге. */
-const asText = (qs: Q[]): string =>
-  [...(qs.length > 1 ? [`Вопросов ${qs.length}, ответь на каждый: answer — {answers: {"текст вопроса": "ответ"}}`] : []), ...qs.flatMap((q) => [`${q.question ?? ""}${q.multiSelect ? " (можно несколько — через запятую)" : ""}`, ...(q.options ?? []).map((o) => `· ${o.label}${o.description ? ` — ${o.description}` : ""}`)])].join("\n");
 const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
 
 /** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро */
-type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void; /** весть родителю сессии */ news(s: SessionApi, text: string): void };
+type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void };
 
 export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed) {
   const open = new Map<string, Map<string, Pending>>();
@@ -60,17 +57,10 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     return (await within(h.call(fleetList, { machine: h.machine }), READ_MS, "нет ответа", h.clock)).machines.find((m) => m.name === h.machine)?.owner;
   }
 
-  /** Позвать того, кто решает. Вопрос с вариантами — тому, кто дал задачу: человеку — службой, сессии-родителю — во ввод видом question.
-   *  Разрешение, план и форму решает только человек: давший задачу, а если её дала сессия или служба — владелец машины.
-   *  Родитель при этом узнаёт вестью, что дочь ждёт человека. Звать ли человека на самом деле, решает служба. */
+  /** Позвать того, кто решает, — человека: давшего задачу, а если её дала сессия или служба — владельца машины. Звать ли его на самом деле,
+   *  решает служба. */
   async function call(s: SessionApi, ask: Ask, qs?: Q[]): Promise<void> {
     const who = asker(s);
-    const parent = s.spec.parent;
-    if (who && kindOf(who) === "session" && ask.kind === "question") {
-      await host().call(notice, { to: who, kind: "question", text: asText(qs ?? []), ask: ask.id }, { from: s.callsign });
-      return;
-    }
-    if (parent) feed.news(s, `Ждёт ответа человека: ${KIND_WORDS[ask.kind]} — ${(ask.title ?? ask.text).slice(0, 120)}.`);
     const human = who && isHuman(who) ? personOf(who)! : await owner();
     if (!human) return void host().log.warn("ask_call", { callsign: s.callsign, why: "вопрос не дошёл никому: владелец машины не найден" });
     if (!(who && isHuman(who))) {
@@ -124,7 +114,10 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     });
   }
 
-  function question(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
+  function question(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): PermissionResult | Promise<PermissionResult> {
+    // задачу дала сессия: за неё человек не отвечает, а сама она вопроса с вариантами не увидит
+    const who = asker(s);
+    if (who && kindOf(who) === "session") return { behavior: "deny", message: `спроси ${who} сам: верни поручение со словами вопроса, а поручения нет — message` };
     const qs = (input.questions ?? []) as Q[];
     const first = qs[0] ?? {};
     const ask: Ask = {

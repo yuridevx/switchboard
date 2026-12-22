@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, isHuman, latestModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -25,12 +25,8 @@ const MODEL_COMMAND = /^\/model(?:\s+([\s\S]*))?$/;
 /** Сколько подходящих моделей называет отказ. */
 const MODELS_SHOWN = 12;
 
-/** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
- *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
- *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
-/** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
-const OPENS = new Set<Kind>(["task", "result", "news"]);
+/** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.; asker — кто дал задачу. */
+type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Идущая работа: живые куски о ней, сложенные в один. */
 type Running = Extract<Live, { t: "task" }>;
 
@@ -88,16 +84,14 @@ export function make(): Module {
   const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
-  /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
+  /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
-    const attrs = o.ask ? { ask: o.ask } : {};
     if (kind === "task") merge(s, { asker: from });
-    if (s.spec.parent && OPENS.has(kind)) merge(s, { opens: [...(part(s).opens ?? []), uuid] });
-    return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
+    return deliver(s, from, text, envelope(from, kind, o.body ?? text), uuid, o.priority ?? "next", { tag: { kind }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
   /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них и файлы с местом
@@ -116,48 +110,9 @@ export function make(): Module {
     return { queued: waits, uuid };
   }
 
-  /** Ход взял сообщение: если оно из тех, что открывают задачу родителя, — задача открыта. */
-  function took(s: SessionApi, uuid: string): void {
-    const { opens = [] } = part(s);
-    if (opens.includes(uuid)) merge(s, { opens: opens.filter((x) => x !== uuid), open: true });
-  }
-
-  /** Конец хода при открытой задаче: ответ уходит родителю видом result. Фоновой работы не осталось — задача сдана; осталась — открыта дальше,
-   *  и итог следующего хода уйдёт родителю, кто бы этот ход ни начал. Родитель остановлен — тот же отказ, что у любого сообщения, и строка журнала. */
-  function report(s: SessionApi, text: string): void {
-    const parent = s.spec.parent;
-    if (!parent || !part(s).open) return;
-    // счёт идущих работ — у ядра, в записи сессии: у нового Host после подмены он тот же
-    const waits = s.info.tasks;
-    if (!waits) merge(s, { open: false });
-    if (!text) return;
-    send(s, parent, text, waits > 0);
-  }
-
-  /** Итог — родителю. Host останавливается — итог остаётся в хранилище сессии: штатная остановка сохраняет своё, следующий Host дошлёт. */
-  function send(s: SessionApi, parent: string, text: string, open: boolean): void {
-    const keep = (why: string) => {
-      merge(s, { owed: text });
-      host.log.info("report_kept", { callsign: s.callsign, to: parent, chars: text.length, why });
-    };
-    if (host.signal.aborted) return keep("Host останавливается: итог хода уйдёт родителю после запуска");
-    host.log.info("report", { callsign: s.callsign, to: parent, chars: text.length, open });
-    void host.call(notice, { to: parent, kind: "result", text }, { from: s.callsign }).catch((e: unknown) => {
-      if ((e as Refusal).word === "shutting_down") return keep("Host начал останавливаться, пока итог был в пути: уйдёт после запуска");
-      host.log.warn("report", { callsign: s.callsign, to: parent, word: (e as Refusal).word ?? "offline", why: `итог хода не дошёл родителю: ${(e as Error).message}` });
-    });
-  }
-
-  /** Весть родителю о своей дочери: событие, по которому ему решать. Не дошла — строка журнала. */
-  function news(s: SessionApi, text: string): void {
-    const parent = s.spec.parent;
-    if (!parent) return;
-    void host.call(notice, { to: parent, kind: "news", text }, { from: s.callsign }).catch((e: unknown) => host.log.warn("news", { callsign: s.callsign, to: parent, why: (e as Error).message }));
-  }
-
   /** Кто дал задачу: последний писавший, иначе открывший. */
   const asker = (s: SessionApi) => part(s).asker ?? s.info.by;
-  const ask = questions(() => host, asker, { viewers: (cs) => [...(viewers.get(cs) ?? [])], answered: (s, m) => s.mark({ what: "answer", ...m }), news });
+  const ask = questions(() => host, asker, { viewers: (cs) => [...(viewers.get(cs) ?? [])], answered: (s, m) => s.mark({ what: "answer", ...m }) });
   const session = (to: string) => host.session(to)!;
 
   function flush(cs: string) {
@@ -185,10 +140,9 @@ export function make(): Module {
     const { people = [], unread = [], ended: whole = "" } = part(s);
     const result = whole.slice(0, RESULT_MAX);
     if (part(s).ended !== undefined) merge(s, { ended: undefined });
-    // ход без ответа модели (сжатие, очистка, команда) и просьба о сути перед сменой модели: непрочитанного нет, человека не зовём,
-    // родителю итога нет — работу сессия не заканчивала
+    // ход без ответа модели (сжатие, очистка, команда) и просьба о сути перед сменой модели: непрочитанного нет, человека не зовём —
+    // работу сессия не заканчивала
     if (!s.info.answered) return;
-    report(s, whole);
     // непрерывный режим: ход кончился отдыхом, а не делом — человека зовёт сама сессия или конец её срока
     const goes = s.spec.persist !== undefined;
     merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), ...(result ? { result } : {}) });
@@ -238,7 +192,6 @@ export function make(): Module {
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
-    took(s, id);
   }
 
   /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
@@ -292,8 +245,8 @@ export function make(): Module {
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
-        // от сессии или службы — тегом: вид ставит эта машина — отправитель родитель сессии, значит задача; у инструмента поля вида нет
-        if (!isHuman(from)) return accept(s, from, s.spec.parent === from ? "task" : "message", text, { priority, body, files });
+        // от сессии или службы — тегом: вид ставит эта машина, у инструмента поля вида нет
+        if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files });
         const person = personOf(from)!;
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
@@ -305,9 +258,9 @@ export function make(): Module {
         return r;
       },
 
-      /** Итог хода дочери, её вопрос и весть: шлёт машина отправителя — вид называет она, а не модель. */
-      notice({ to, kind, text, ask: id }: { to: string; kind: "result" | "question" | "news"; text: string; ask?: string }, ctx: Ctx) {
-        return accept(session(to), ctx.from, kind, text, { ask: id });
+      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. */
+      notice({ to, kind, text }: { to: string; kind: "task" | "result" | "news"; text: string }, ctx: Ctx) {
+        return accept(session(to), ctx.from, kind, text);
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */
@@ -414,31 +367,18 @@ export function make(): Module {
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.reset(s.callsign);
-        // сессия поднялась на новом Host: итог, который прежний Host не успел отдать, уходит родителю
-        const owed = was === "starting" && (state === "idle" || state === "busy") ? part(s).owed : undefined;
-        if (owed && s.spec.parent) {
-          merge(s, { owed: undefined });
-          send(s, s.spec.parent, owed, !!part(s).open);
-        }
         if (state !== "busy" && state !== "waiting") {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
         // процесса нет — идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
-        if (state === "stopped" || state === "failed") {
-          voiced.delete(s.callsign);
-          if (part(s).opens?.length || part(s).open) merge(s, { opens: [], open: false });
-        }
+        if (state === "stopped" || state === "failed") voiced.delete(s.callsign);
         if (state === "stopped" || state === "failed" || (state === "starting" && s.info.launch !== "attach")) {
           running.delete(s.callsign);
           // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
           if (part(s).ended !== undefined) merge(s, { ended: undefined });
         }
         if (state === "idle" && (was === "busy" || was === "waiting")) turnEnd(s);
-        if (state === "failed") {
-          // о сбое дочери её родителю говорит Host; людей зовёт служба
-          news(s, `Остановилась со сбоем: ${s.info.error ?? "причина в журнале машины"}. Запустить заново — session_start.`);
-        }
       },
       removed(cs) {
         viewers.delete(cs);
