@@ -902,9 +902,10 @@ export class Kernel {
     const cwd = this.folder(spec.cwd);
     const mem = o.memory;
     const copy = mem?.copy ? mem.id : undefined;
-    // один разговор харнеса — одна сессия: занятый продолжается только копией
+    // один разговор харнеса и один постоянный номер — одна сессия: занятый продолжается только копией. Номер бывает занят, когда сессия
+    // вернулась на машину, где прежняя её запись осталась неубранной
     const talk = mem && !copy ? mem.id : undefined;
-    const holder = talk ? [...this.sessions.values()].find((x) => x.rec.sessionId === talk) : undefined;
+    const holder = talk ? [...this.sessions.values()].find((x) => x.rec.sessionId === talk || x.rec.serial === o.talk?.serial) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${talk} ведёт ${holder.callsign}`);
     // разговор занят на всё время открытия, как позывной: второе открытие той же памяти, пришедшее посреди проверок, получает отказ
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);

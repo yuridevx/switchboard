@@ -218,6 +218,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
         ctx.log.warn("raise_release", { callsign: origin, word: r.word, why: `прежняя машина не отпустила — поднимаю последнюю точку архива копией со своим разговором: ${r.why ?? r.message}` });
       }
     }
+    const numbered = () => host.sessions().find((s) => s.serial === talk?.serial);
+    // запись с этим номером могла остаться здесь с прошлого раза: она не от этого переноса, и убирать её не ему
+    const old = numbered();
     try {
       // тот же разговор харнеса продолжается здесь, только когда его больше никто не ведёт: прежняя машина отпустила или он и был на этой машине.
       // Иначе здесь встаёт копия: прежняя машина может вернуться со своей сессией
@@ -226,7 +229,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       // не поднялась — прежняя машина запускает сессию снова. Та, что открылась здесь, но чей процесс не встал, уходит раньше: разговор и номер
       // у них одни. Её больше нет, поэтому наружу — обычный отказ открытия, а не «открыта, но в сбое»
       if (!released) throw e;
-      const half = host.sessions().find((s) => s.serial === talk?.serial);
+      const half = old ? undefined : numbered();
       if (half) await host.call(sessionRemove, { to: half.callsign }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: half.callsign, why: (x as Error).message }));
       await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: origin, why: (x as Error).message }));
       throw half ? new Refusal("open_failed", (e as Refusal).why) : e;
