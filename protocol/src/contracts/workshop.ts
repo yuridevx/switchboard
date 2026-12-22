@@ -2,12 +2,12 @@
 // в папке проекта репозитория ролей. Тикет — запись службы из двух частей: людям — заголовок, суть, условие готовности и хронология;
 // машинам — свободный текст и ссылки. Исполнителя, очереди, срока, сна и вердикта у тикета нет.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
-import { CALL_MS } from "../frame.ts";
+import { CALL_MS, kindOf } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
-import { SessionNow, SessionState, Spec } from "./session.ts";
+import { atWork, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./models.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
@@ -124,6 +124,9 @@ export const WorkshopDef = z.strictObject({
   persist: z.string().min(1).optional(),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
+/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
+ *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
+export const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
 
 /** Имена работников роли: первый зовётся именем роли, второй и следующие — имя-2, имя-3 (до size; нет — один). */
 export const roleWorkers = (role: string, size = 1): string[] => [role, ...Array.from({ length: size - 1 }, (_, i) => `${role}-${i + 2}`)];
@@ -158,31 +161,6 @@ export type WsLine = z.infer<typeof WsLine>;
 /** Срок тикета: час и что будет сделано, когда он придёт. */
 export const WsTerm = z.object({ at: z.number(), or: z.string() });
 export type WsTerm = z.infer<typeof WsTerm>;
-/** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
- *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие.
- *  waits — чего открытый тикет ждёт: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она отвечает «рано»; считается
- *  при чтении, ничего не ждёт — поля нет. term — срок тикета: до часа at (мс) он ждёт, в час случится or.
- *  root — у ждущего тикет: номер того, на ком держится цепочка; behind — сколько тикетов ждут этого, прямо и по цепочке, каждый один раз; ноль —
- *  поля нет; stands — с какого часа (мс) стоит тот, кто цепочку держит.
- *  asker — у поручения: позывной сессии, которая дала тикет держателю и сама его примет; passes — сколько было передач. Обычный тикет — полей нет.
- *  round — круг тикета в чтении досок: сколько раз его проверка ответила «нет» после «рано» (правка не удержала число); кругов не было — поля нет. */
-export const WsRow = z.object({
-  id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
-  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
-  asker: z.string().optional(), passes: z.number().optional(),
-});
-export type WsRow = z.infer<typeof WsRow>;
-/** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
- *  «в работе» (work); иначе — «можно брать» (ready). */
-export type WsPile = "ready" | "work" | "wait";
-export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t.waits?.length || t.term ? "wait" : t.state === "taken" ? "work" : "ready");
-/** Как идёт открытый тикет: стопка «в работе» делится на «движется» (moves) — держатель сейчас работает — и «стоит» (stuck).
- *  Работает ли держатель, говорит тот, у кого строка его сессии: идёт ход или фоновая работа. */
-export type WsPace = Exclude<WsPile, "work"> | "moves" | "stuck";
-export function paceOf(t: Pick<WsRow, "state" | "waits" | "term" | "holder">, works: (holder: string) => boolean): WsPace {
-  const pile = pileOf(t);
-  return pile !== "work" ? pile : works(t.holder!) ? "moves" : "stuck";
-}
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({
@@ -190,15 +168,41 @@ export const WsPieces = z.object({
   ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
 });
 export type WsPieces = z.infer<typeof WsPieces>;
-/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки.
- *  pieces — счёт его кусков: есть у тикета со ссылками на тикеты. */
-export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()), pieces: WsPieces.optional() });
+/** Дорога дела: left — сколько незакрытых тикетов идёт подряд по самой длинной цепочке ожиданий от его кусков, и через чужие дела; pace — за сколько мс
+ *  на доске дела тикет проходил от «взял» до «сделано», медиана суток; за сутки не сделано ничего — поля нет. on — номер тикета цепочки, который ждёт того,
+ *  что от темпа не зависит: слова человека, события, проверки или своего срока — дню конца взяться неоткуда. */
+export const WsRoad = z.object({ left: z.number(), pace: z.number().optional(), on: z.string().optional() });
+export type WsRoad = z.infer<typeof WsRoad>;
+/** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
+ *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие.
+ *  waits — чего открытый тикет ждёт: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она отвечает «рано»; считается
+ *  при чтении, ничего не ждёт — поля нет. term — срок тикета: до часа at (мс) он ждёт, в час случится or.
+ *  root — у ждущего тикет: номер того, на ком держится цепочка; behind — сколько тикетов ждут этого, прямо и по цепочке, каждый один раз; ноль —
+ *  поля нет; stands — с какого часа (мс) стоит тот, кто цепочку держит.
+ *  asker — у поручения: позывной сессии, которая дала тикет держателю и сама его примет; passes — сколько было передач. Обычный тикет — полей нет.
+ *  pieces — счёт кусков: есть у тикета со ссылками на тикеты; road — у дела: у тикета с двумя кусками и больше, который сам не кусок другого дела.
+ *  round — круг тикета в чтении досок: сколько раз его проверка ответила «нет» после «рано» (правка не удержала число); кругов не было — поля нет. */
+export const WsRow = z.object({
+  id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
+  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
+  asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
+});
+export type WsRow = z.infer<typeof WsRow>;
+/** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
+ *  «в работе» (work); иначе — «можно брать» (ready). */
+export type WsPile = "ready" | "work" | "wait";
+export const pileOf = (t: Pick<WsRow, "state" | "waits" | "term">): WsPile => (t.waits?.length || t.term ? "wait" : t.state === "taken" ? "work" : "ready");
+/** С какого часа тикет стоит, если стоит и сейчас. Доска прочитана раньше, а row, строка сессии держателя, живая: он взялся за дело — тикет уже не
+ *  стоит. Держатель ждёт ответа или лимита либо его в картине нет — верно то, что сказала служба. */
+export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">): number | undefined => (row && atWork(row) ? undefined : t.stands);
+/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
+export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()) });
 export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
 export type WsBoard = z.infer<typeof WsBoard>;
-/** Ждёт ли тикет человека: он на доске человека, и это не поручение — поручение на любой доске остаётся делом держателя. */
-export const forHuman = (board: Pick<WsBoard, "owner">, t: Pick<WsRow, "asker">): boolean => board.owner === HUMAN && !t.asker;
+/** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
+export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | null }): boolean => board.owner === HUMAN && (!t.holder || kindOf(t.holder) === "person");
 
 /** Действие с тикетом: post — завести, add — дописать, edit — переписать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть,
  *  urgent — срочность. */

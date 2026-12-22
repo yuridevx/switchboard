@@ -174,7 +174,7 @@ export const works = (s: Pick<SessionRow, "state" | "background">): boolean => i
 export const atWork = (s: Pick<SessionRow, "state" | "background" | "ask" | "wait">): boolean => !s.ask && !s.wait && works(s);
 /** Компьютеру под сессией спать нельзя: она работает либо ждёт того, что без машины не наступит, — сброса лимита или часа непрерывного режима. */
 export const awake = (s: Pick<SessionRow, "state" | "background" | "wait" | "spec">, now: number): boolean =>
-  s.state !== "stopped" && s.state !== "failed" && (works(s) || !!s.wait || (s.spec.persist ?? 0) > now);
+  isUp(s.state) && (works(s) || !!s.wait || (s.spec.persist ?? 0) > now);
 /** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
 const LATER_WORD: Record<string, string> = {
   build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",

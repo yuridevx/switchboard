@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -12,8 +12,6 @@ import type { After } from "./store.ts";
 const REWIND_MS = 30_000;
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
 const humanText = (text?: string) => (text && !text.startsWith("<") ? text : undefined);
-
-const midTurn = (s: Session) => s.state === "starting" || s.state === "busy" || s.state === "waiting";
 
 /** Отказ харнеса словом доходит как есть; прочая его ошибка — sdk_error с позывным и методом. */
 async function harness<T>(callsign: string, method: string, asked: Promise<T>): Promise<T> {
@@ -210,7 +208,7 @@ export function coreModule(k: Kernel): CoreModule {
       // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
       // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
       if (!moving && alive && !prior && e instanceof Refusal && e.word === "too_long") {
-        if (midTurn(s)) return wait();
+        if (inTurn(s.state)) return wait();
         await s.act("compact", ["now"]).catch((no: unknown) => { throw new Refusal("too_long", `${e.why}; сжать разговор не вышло — ${(no as Refusal).why ?? (no as Error).message}`); });
         if (!(await s.began())) throw new Refusal("too_long", `${e.why}; сжатие разговора не началось`);
         ctx.log.info("update_squeeze", { callsign: to, keys, why: `${e.why}: сначала сжатие, правка — после него` });
@@ -379,7 +377,7 @@ export function coreModule(k: Kernel): CoreModule {
     async "session.remove"({ to, after_turn: afterTurn }: { to: string; after_turn?: boolean }, ctx) {
       const s = session(to);
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
-      if (afterTurn && midTurn(s)) {
+      if (afterTurn && inTurn(s.state)) {
         s.later({ op: "remove", by: ctx.from });
         return { after_turn: true };
       }

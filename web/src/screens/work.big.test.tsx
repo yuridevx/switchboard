@@ -56,7 +56,20 @@ describe("«Работа»: большой проект", () => {
     expect([fold("Держат").querySelector(".n")!.textContent, fold("Свободны").querySelector(".n")!.textContent]).toEqual(["2", "66"]);
   });
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
-  it("держит тикет, который ждёт только срока, — под «Держат тикет и ждут», строка называет час и тикет", async () => {
+  it("держит тикет, который ничего не ждёт и службой стоящим не назван, — под «Держат тикет», а не среди свободных: строка называет его", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map(({ stands, ...t }: any) => (t.holder === "stock-own-return@server" ? t : { ...t, ...(stands ? { stands } : {}) })) })) } : r;
+    }) as never);
+    setLocal("work.closed", ["+stock/~waits"] as never);
+    work();
+    await ready();
+    expect(project().querySelector(".pcount")!.textContent).toContain("встали 1");
+    expect(fold("Держат").querySelector(".n")!.textContent).toBe("3");
+    expect(row("own-return")!.querySelector(".sub")!.textContent).toBe("держит: Возврат висит без места двое суток · own-return@server");
+  });
+  it("держит тикет, который ждёт только срока, — под «Держат тикет», строка называет час и тикет", async () => {
     const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date().setHours(23, 59, 0, 0), or: "снять замер суток" };
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
       const r: any = await call(def, input, o);
@@ -68,9 +81,14 @@ describe("«Работа»: большой проект", () => {
     expect(fold("Держат").querySelector(".n")!.textContent).toBe("2");
     expect([...project().querySelectorAll(".sub")].filter((x) => x.textContent.startsWith("ждёт до 23:59: "))).toHaveLength(2);
   });
-  it("проект с репозиторием, но без мастерской — без досок и без отказа чтения", async () => {
-    const qc = work();
+  // чьё: просьба хозяйки страницы 22 дек. — доска есть у каждого проекта, а чтений не больше, чем проектов в списке
+  it("доски читаются по разу у проектов, чьи сессии в списке, — и без своего определения; без тикетов — ни вопросов, ни отказа чтения", async () => {
+    const spy = vi.spyOn(apiModule.api, "call"), qc = work();
     await ready();
+    const asked = spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, i]) => (i as { project: string }).project);
+    expect(asked.sort()).toEqual([...new Set(Object.values(useFleet.getState().sessions).flatMap((s) => s.spec.project ?? []))].sort());
+    expect(asked).toContain("site");
+    expect(document.querySelector('[data-drop-group="site"]')!.querySelector(".pask")).toBeNull();
     expect(failedReads(qc, [])).toEqual([]);
   });
   it("у занятой и вставшей первым стоит дело, позывной — за ним; у свободной без дела — только позывной", async () => {

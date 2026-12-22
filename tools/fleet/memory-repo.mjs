@@ -1,5 +1,4 @@
-// Репозиторий памяти проекта и адрес сайта глазами живых проверок: коммит в основную ветку с машины и запрос к адресу сайта.
-import http from "node:http";
+// Репозиторий памяти проекта глазами живых проверок: коммит в основную ветку с машины.
 
 /** Коммит в основную ветку репозитория repo с машины проверки: files — путь → текст (base64 — байты), null — убрать. Ветку двигают и
  *  соседние проверки: отказ отправки — заново с её головы, не больше трёх раз. Ответ — номер коммита. */
@@ -19,14 +18,3 @@ export const commit = async (t, repo, files, why) => t.node(t.machine, `
     try { git("push", "-q", "origin", "HEAD:main"); break; } catch (e) { if (n === 3) throw e; }
   }
   process.stdout.write(git("rev-parse", "HEAD").trim());`);
-
-/** Запрос к адресу сайта. В коробке своих поддоменов нет: запрос идёт на адрес флота с именем сайта в заголовке Host — так же, как его
- *  приносит на флот маршрут поддомена. */
-export const open = (t, url, path, headers = {}) => {
-  if (!t.lacks("sites")) return t.fetch(new URL(path, url), { headers }).then(async (r) => ({ status: r.status, etag: r.headers.get("etag"), body: Buffer.from(await r.arrayBuffer()) }));
-  const base = new URL(t.base);
-  return new Promise((done, fail) => http.get({ host: base.hostname, port: base.port, path, headers: { ...headers, host: new URL(url).host } }, (res) => {
-    const chunks = [];
-    res.on("data", (c) => chunks.push(c)).on("end", () => done({ status: res.statusCode, etag: res.headers.etag ?? null, body: Buffer.concat(chunks) })).on("error", fail);
-  }).on("error", fail));
-};

@@ -174,7 +174,7 @@ async function post(c: Call): Promise<Answer> {
   }
   ctx.after(said(sh));
   ctx.after(history(sh, { msg: "ticket", kind: "post", who: me.addr, text: title, data: { ticket: id, board, state, by: me.addr, ...(taking ? { holder: taking.serial, to: taking.callsign } : {}), ...hot(f) } }));
-  ctx.after(asked(sh, { n, ...f, ...(given ? { asker: me.addr } : {}) }, term));
+  ctx.after(asked(sh, { n, ...f, holder: taking?.serial }, term));
   return { id, state, board, ...(like.length ? { similar: like } : {}), ...notes };
 }
 
@@ -321,8 +321,8 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
     // ушло из рук не своим действием: иначе прежняя держательница доделывает снятое. О закрытом скажет сама правка
     if (what === "give" && !mine) ctx.after(toHolder(sh, was.holder, "ticket", { text: `— ${id} «${was.title}» больше не у тебя: ${lines.at(-1)!.text}` }));
   }
-  // стал вопросом человеку — перенесён с доски роли или больше не поручение: зовут людей из call
-  if (!forHuman({ owner: ownerOf(sh, was.board) ?? "" }, { asker: errand?.asker })) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, asker: is.state === "free" ? undefined : errand?.asker }, term));
+  // стал вопросом человеку — перенесён с доски роли или сессия его отдала: зовут людей из call
+  if (is.state !== "closed" && !forHuman({ owner: ownerOf(sh, was.board) ?? "" }, was)) ctx.after(asked(sh, { ...was, board: is.board, by: me.addr, holder: is.holder }, term));
   if (turn.fellow) ctx.after(toHolder(sh, turn.fellow, "ticket"));
   return { id, state: is.state, board: is.board, ...noted(what === "edit" ? i : { line: i.line }) };
 }
