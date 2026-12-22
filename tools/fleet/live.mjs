@@ -128,8 +128,12 @@ const lane = (name) => LIST.filter((c) => c[5] === name);
 const load = watchLoad();
 const inTurn = async (checks) => { for (const c of checks) await check(c); };
 await inTurn(lane(ALONE));
-const crowd = (name) => Promise.all(lane(name).map(check));
-await Promise.all([crowd(QUIET).then(() => crowd(HEAVY)), inTurn(lane(NOISY))]);
+/** Строки дорожки разом, но не больше width: взявший строку кончил — берёт следующую. */
+const crowd = (name, width = Infinity) => { const rest = lane(name); return Promise.all(Array.from({ length: Math.min(width, rest.length) }, async () => { for (let c; (c = rest.shift());) await check(c); })); };
+// в коробке и флот, и модель живут на этом же компьютере: тяжёлых разом — не больше, чем у него ядер (22 дек. на Windows одиннадцать тяжёлых
+// дали 17 запусков за 10 секунд, и память сессии готовилась 11 с вместо 0,6). На живом флоте они ждут модели, а не процессор
+const HEAVY_WIDTH = local() ? os.availableParallelism() : Infinity;
+await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY))]);
 
 const tight = load();
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length + absent.length - failed - unproven.length} из ${LIST.length + absent.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
