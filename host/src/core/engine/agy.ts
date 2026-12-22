@@ -90,6 +90,8 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 
 /** Сколько движок ждёт ответа agy на запрос об очистке и перечитывании разговора: молчащий agy иначе держал бы ввод сессии без предела. */
 const RPC_MS = 60_000;
+/** Команда agy «сожми разговор». */
+const COMPACT = "/compact";
 /** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
 const MESSAGE = "fleet://message/";
 /** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
@@ -406,6 +408,9 @@ export function agyEngine(a: AgyOpts): Engine {
           if (reread) {
             if (u.sessionUpdate === "user_message_chunk") {
               const id = linked(u.content?.text);
+              // приказ сжать agy отдаёт сообщением человека без ссылки (проба 22 дек. 2026, agy 1.6.1): это не ход и слов модели не ждёт.
+              // Место сразу за ним — по ответу до сжатия: память останется несжатой, ничего не теряя
+              if (!reread.user && u.content?.text === COMPACT) return;
               // новое сообщение человека: его номер — в ссылке первым куском; место найдено — дальше всё уходит. Ссылка начинает сообщение
               // и сразу после прежнего: ход мог кончиться без слов модели
               if (!reread.user || id !== undefined) {
@@ -521,7 +526,7 @@ export function agyEngine(a: AgyOpts): Engine {
       function compact(m: Input): void {
         if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом — разговор не сжат" }] });
         busy = true;
-        const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []));
+        const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []));
         emit({ ...keep, taken: [m.id], state: "busy" });
       }
 
@@ -608,8 +613,8 @@ export function agyEngine(a: AgyOpts): Engine {
               reread = undefined;
             }
             if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
-            // память режется по номеру шага, а у хода без слов модели agy номера не называет ни в одном событии: место по прежнему ответу
-            // молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
+            // копия кончается ходом, чей шаг назван, — ходом целиком; а у хода без слов модели agy шага не называет ни в одном событии: место по
+            // прежнему ответу молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
             if (r.silent) throw new Unable("ход перед этим сообщением кончился без слов модели, а agy режет память только по её ответу: этот ход ушёл бы тоже — откатите к сообщению, которым он начат");
             return { gone: r.gone, ...(r.kept ? { kept: r.kept } : {}), ...(r.text ? { text: r.text } : {}) } satisfies Cut;
           }
