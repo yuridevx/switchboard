@@ -144,6 +144,27 @@ describe("архив: каталог разговоров", () => {
     expect(asked("session.history").at(-1)).toEqual({ talk: BILLING, before: 3, limit: 80 });
     expect(screen.queryByRole("button", { name: "Раньше" })).toBeNull();
   });
+
+  // чьё: код — отказ дочитки её останавливает: лента не просит ту же страницу снова и снова
+  it("дочитка до найденной записи не удалась — запрос не повторяется сам; «Раньше» просит страницу снова", async () => {
+    let refuse = true;
+    sent = (name, input) => {
+      if (name !== "session.history") return input;
+      if (refuse && input.before !== undefined) throw new Error("история не ответила");
+      return { ...input, limit: 3 };
+    };
+    page("/archive");
+    await waitFor(() => expect(catalog().getByText("billing@laptop")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Поиск по архиву"), { target: { value: "ромашка" } });
+    await waitFor(() => expect(catalog().getByText("billing@laptop").closest(".row")!.querySelector("mark")).toBeTruthy());
+    fireEvent.click(catalog().getByText("billing@laptop"));
+    await waitFor(() => expect(failedReads(reads, []).join()).toContain("история не ответила"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Раньше" }).hasAttribute("data-loading")).toBe(false));
+    expect(asked("session.history")).toHaveLength(2);
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
+    await waitFor(() => expect(document.querySelector("[data-hit]")?.textContent).toContain("Проверь счёт для ООО «Ромашка»"));
+  });
 });
 
 describe("архив: разговор и точки", () => {
