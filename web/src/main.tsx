@@ -17,7 +17,7 @@ import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { api, isMock } from "./api.ts";
+import { isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { given } from "./given.ts";
 import { lazyScreen } from "./lib/chunk.tsx";
@@ -85,9 +85,6 @@ onOpenFromPush((hashPath) => void router.navigate(hashPath));
 const report = reporter(toFleet);
 window.addEventListener("error", (e) => report(eventText(e), e.error?.stack));
 window.addEventListener("unhandledrejection", (e) => report(String(e.reason?.message ?? e.reason), e.reason?.stack));
-
-// тестовая выкладка: комментарии к элементам страницы (Ctrl+C), пачкой — в журнал флота
-if (import.meta.env.VITE_COMMENTS && !isMock) void import("./lib/comments.ts").then((m) => m.startComments((def, input) => api.call(def, input)));
 
 /** Экран согласия внешнего клиента живёт по пути /consent, а не в маршрутах после #. */
 const isConsent = location.pathname.replace(/\/+$/, "") === "/consent";

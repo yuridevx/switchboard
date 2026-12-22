@@ -44,7 +44,6 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // шов со службой пушей браузера: она приняла пуш настоящей подписке; показ уведомления — пушем от самого браузера
   ["уведомления", "live-alert.mjs", [fleet, device], {}, "флот", QUIET, ["push"]],
   ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка руками", QUIET],
-  ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка руками", QUIET],
   // длинные проверки идут частями (SB2_PART): у каждой части свои сессии, части идут разом
   ["откат разговора", "live-rewind.ts", [fleet, device, machine], {}, "коробка руками", QUIET],
   ["разговор на странице: ходы", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
