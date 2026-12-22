@@ -132,7 +132,9 @@ export class Session {
   private work(ids: string[]): void {
     const had = this.tasks.length > 0;
     this.rec.tasks = ids.length ? ids : undefined;
-    if (had !== ids.length > 0) this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+    if (had === ids.length > 0) return;
+    this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+    this.sync();
   }
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
@@ -302,6 +304,7 @@ export class Session {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}),
+      ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       ...this.k.rowsOf(this),
     };

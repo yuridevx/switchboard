@@ -239,7 +239,7 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
 .mark-t[data-pace=moves] { background: var(--busy); }
 .mark-t[data-pace=stuck] { background: var(--ask); }
 .mark-t[data-pace=ready] { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
-.mark-t[data-pace=waits] { background: var(--rest); opacity: .75; }
+.mark-t[data-pace=wait] { background: var(--rest); opacity: .75; }
 .marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .marks button { position: relative; z-index: 1; width: 13px; height: 13px; }
 .marks button:hover, .marks button[aria-current] { outline: 1.5px solid var(--ink); outline-offset: 1.5px; opacity: 1; }

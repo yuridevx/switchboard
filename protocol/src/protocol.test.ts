@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
 import { LogEntry } from "./contracts/docs.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
@@ -555,5 +555,14 @@ describe("ключи флота: у кого есть каталог модел�
   it("провайдер модели — не аккаунт и не пароль базы", () => {
     // чьё: тикет «книга метрик» — пароль базы хранится ключом флота, а моделей у него нет: страница и Host каталог у него не спрашивают
     expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai", "meta"]);
+  });
+});
+
+// чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.); деление «в работе» — решение code-trim 22 дек.
+describe("ход тикета", () => {
+  it("«в работе» движется, пока держатель работает, иначе стоит; ожидание важнее; свободный можно брать", () => {
+    const works = (c: string) => c === "on@box";
+    const t = (holder?: string, waits?: string[]) => ({ state: holder ? ("taken" as const) : ("free" as const), ...(holder ? { holder } : {}), ...(waits ? { waits } : {}) });
+    expect([t("on@box"), t("off@box"), t("on@box", ["x"]), t(), t(undefined, ["x"])].map((x) => paceOf(x, works))).toEqual(["moves", "stuck", "wait", "ready", "wait"]);
   });
 });

@@ -161,6 +161,13 @@ export type WsRow = z.infer<typeof WsRow>;
  *  «в работе» (work); иначе — «можно брать» (ready). */
 export type WsPile = "ready" | "work" | "wait";
 export const pileOf = (t: Pick<WsRow, "state" | "waits">): WsPile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
+/** Как идёт открытый тикет: стопка «в работе» делится на «движется» (moves) — держатель сейчас работает — и «стоит» (stuck).
+ *  Работает ли держатель, говорит тот, у кого строка его сессии: идёт ход или фоновая работа. */
+export type WsPace = Exclude<WsPile, "work"> | "moves" | "stuck";
+export function paceOf(t: Pick<WsRow, "state" | "waits" | "holder">, works: (holder: string) => boolean): WsPace {
+  const pile = pileOf(t);
+  return pile !== "work" ? pile : works(t.holder!) ? "moves" : "stuck";
+}
 /** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
  *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
 export const WsPieces = z.object({
