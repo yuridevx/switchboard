@@ -9,10 +9,10 @@
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
 import { filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
@@ -43,6 +43,8 @@ function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unkno
   if (kind === "search" && typeof a.query === "string") return { query: a.query };
   return a;
 }
+/** Базу разговора копирует один шаг: страниц в ней меньше. */
+const ALL_PAGES = 2 ** 31 - 1;
 /** Чем кончился ход — по причине остановки ACP. */
 const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { end_turn: "done", cancelled: "interrupted", refusal: "refused" };
 /** Отказ вызова модели agy называет текстом ответа и кончает ход как обычный: 401, 403 и 429 — всегда end_turn и «⚠ … (code N)» (опыт 2 дек. 2026,
@@ -739,12 +741,27 @@ export function agyEngine(a: AgyOpts): Engine {
     // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
     memory: {
       files(id) {
-        const root = join(a.dir, "antigravity-cli");
-        if (!existsSync(join(conversations, `${id}.db`))) return { root, files: [] };
+        const root = join(a.dir, "antigravity-cli"), base = `conversations/${id}.db`;
+        if (!existsSync(join(root, base))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
-        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort().map((path) => ({ path })) };
+        // разговор — в базе; .system_generated — вывод каждого шага и задачи файлом (22 дек. 2026: до 14 тысяч файлов и 2,5 ГБ у сессии) и
+        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие
+        const own = `brain/${id}/.system_generated/`;
+        const beside = [...under(`brain/${id}`).filter((p) => !p.startsWith(own) || p === `${own}logs/transcript.jsonl`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))];
+        // базу agy пишет, пока живёт: файлы .db и .db-wal по отдельности не сходятся, -shm исчезает под чтением (11 дек. 2026)
+        const copy = async (to: string) => {
+          const db = new DatabaseSync(join(root, base), { readOnly: true });
+          // одним шагом: снимок частями начинается заново на каждой чужой записи
+          await backup(db, to, { rate: ALL_PAGES }).finally(() => db.close());
+        };
+        return { root, files: [{ path: base, copy }, ...beside.sort().map((path) => ({ path }))] };
       },
-      place: (id, _cwd, files) => ({ id, root: join(a.dir, "antigravity-cli"), files }),
+      place(id, _cwd, files) {
+        const root = join(a.dir, "antigravity-cli");
+        // журнал прежней базы к положенной не относится: SQLite дописал бы его поверх
+        for (const tail of ["-wal", "-shm"]) rmSync(join(root, `conversations/${id}.db${tail}`), { force: true });
+        return { id, root, files };
+      },
       async drop(id) {
         const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
         // субагент agy — отдельный разговор: родитель держит по файлу с его номером

@@ -1,7 +1,7 @@
 // Сьют фич движка сессии: node tools/fleet/live-engine.mjs <флот> <устройство> <машина>
 // Один набор проверок против нейтрального договора — записей разговора и запросов флота: тело одно, харнес — параметр (SB2_HARNESS,
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
-// Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
+// Фича — шаг; номер фичи (Ф2, Ф11) — из дизайна «Gemini во флоте: один разговор, любые харнесы».
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
 // points — память проекта на ходу и точки хода модулей (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
@@ -536,7 +536,7 @@ await check(async (t) => {
     await b.idle();
     await t.must("session.stop", { to: b.callsign });
     await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
-    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point, files: "keep" } });
+    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });
     if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
     await b.idle();
     const [first, second, after] = await recalls(b, kept, late, cut);
@@ -566,7 +566,7 @@ await check(async (t) => {
 
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
-    const a = await t.session({ name: "eng-mem", backup: true });
+    const a = await t.session({ name: "eng-mem" });
     await a.turn(script(H.command("echo " + word), say("запомнил")));
     const last = (await a.records()).at(-1);
     const saved = await t.must("points.save", { to: a.callsign, label: "сьют движка" });

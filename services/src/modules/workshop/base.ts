@@ -2,10 +2,11 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { CALL_MS, errFields, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, Serial, type SessionRow, within, WORKSHOP, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Env, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
+import type { Errand } from "./errands.ts";
 
 export const NAME = "workshop";
 /** Сколько знаков чужой строки идёт в сводку. */
@@ -34,6 +35,9 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS facts (n INTEGER NOT NULL, link TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (n, link))",
   // срок тикета: до часа at он ждёт, в час случится text (or). Новый срок заменяет прежний; сменились держатель, состояние или доска — срока нет
   "CREATE TABLE IF NOT EXISTS terms (n INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL)",
+  // поручение: asker — номер поручившей сессии; passes — сколько было передач; told — держателю сказано, что ход кончается без решения. Тикет ушёл
+  // на доску или закрыт — строки нет, он обычный
+  "CREATE TABLE IF NOT EXISTS errands (n INTEGER PRIMARY KEY, asker TEXT NOT NULL, passes INTEGER NOT NULL, told INTEGER NOT NULL)",
   // что уже сказано побудкой: who — роль (новое на её досках) или позывной работника (строки его тикетов); line и ticket — номер последней
   // строки хронологии и последнего тикета, вошедших в сводку
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
@@ -144,36 +148,21 @@ export function taken(project: string, sessions: SessionRow[], callsign: string)
 export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME);
 export const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** Картина флота для досок проекта — и сверка держателей с ней: сессии держателя в картине нет (убрана) или она упала (failed) — её тикеты
- *  снова свободны, в хронологии строка службы «держатель ушёл». Остановленная сессия и человек тикеты держат; переименованную и перенесённую
- *  находит постоянный номер. Из двух одновременных сверок проходит одна: правка идёт по метке тикета. */
-export async function crew(p: Place): Promise<SessionRow[]> {
-  const sessions = await sessionsOf(p.w, p.fleet);
-  const gone = (await p.d.all<Omit<Gone, "text">>("SELECT n, board, state, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
-    if (!Serial.safeParse(t.holder).success) return [];
-    const row = bySerial(sessions, t.holder);
-    return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
-  });
-  await release(p, gone);
-  return sessions;
-}
-
-/** Держатель ушёл: его тикеты снова свободны, в каждом строка службы text. */
-export type Gone = Pick<Stored, "n" | "board" | "state" | "holder" | "rev" | "urgent"> & { text: string };
-export async function release(p: Place, gone: Gone[]): Promise<void> {
-  for (const t of gone) await edit(p, t, { kind: "gone", by: WORKSHOP, set: { state: "free", holder: null }, lines: [{ text: t.text, sys: LINE.service }], data: { was: t.holder } });
-}
-
-/** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу. */
-export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4 } as const;
+/** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу; передача поручения. */
+export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4, passed: 5 } as const;
 export type Line = { text: string; sys: number; by?: string };
 /** Правка тикета: что меняется, строки хронологии, записи той же пачкой (also — с условием «правка прошла») и условие на другой тикет
- *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так. kind, text, data — её строка в истории флота; text не назван — слова её строк. */
-export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
+ *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так.
+ *  errand — запись поручения, null — тикет стал обычным; ушёл из рук на доску или закрыт — записи нет и так. kind, text, data — её строка в истории флота; text не назван — слова её строк. */
+export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; errand?: Errand | null; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
 /** Записи срока тикета n, если правка прошла: новый — заменяет прежний, null — снять. */
 const termed = (n: number, term: WsTerm | null, [passed, ...mark]: Op): Op => (term
   ? [`INSERT INTO terms (n, at, text) SELECT ?, ?, ? WHERE ${passed} ON CONFLICT (n) DO UPDATE SET at = excluded.at, text = excluded.text`, n, term.at, term.or, ...mark]
   : [`DELETE FROM terms WHERE n = ? AND ${passed}`, n, ...mark]);
+/** Запись поручения тикета n, если правка прошла. */
+const errandOp = (n: number, e: Errand | null, [passed, ...mark]: Op): Op => (e
+  ? [`INSERT INTO errands (n, asker, passes, told) SELECT ?, ?, ?, ? WHERE ${passed} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker, passes = excluded.passes, told = excluded.told`, n, e.asker, e.passes, e.told ? 1 : 0, ...mark]
+  : [`DELETE FROM errands WHERE n = ? AND ${passed}`, n, ...mark]);
 /** Записать правку прочитанного тикета — одна пачка, всё или ничего: проходит, только если тикет не менялся с чтения, — из двух
  *  одновременных проходит одна. Прошла — страницам «изменилось», в историю флота строка. Ответ — прошла ли. */
 export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "holder" | "rev" | "urgent">, e: Edit): Promise<boolean> {
@@ -183,6 +172,7 @@ export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "
     [`UPDATE tickets SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...Object.values(set), t.n, t.rev, ...guard.slice(1)],
     ...(e.also?.(passed) ?? []),
     ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? [termed(t.n, e.term ?? null, passed)] : []),
+    ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(t.n, e.errand ?? null, passed)] : []),
     ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, t.n, now, l.by ?? e.by, l.text, l.sys, ...passed.slice(1)]),
   ]);
   if (!done!.length) return false;
@@ -214,22 +204,34 @@ export const history = (p: Place, l: { msg: string; kind: string; who: string; t
 /** Строка о взятии тикета — условием запроса: по ней сводка отличает строки нынешней свободы тикета от прежних. */
 export const tookLine = (sys: string) => `${sys} IN (${LINE.took}, ${LINE.tookWhy})`;
 
+/** Свободный тикет доски человека, о котором спросила сессия: со сроком — вопрос (дело идёт по рекомендации, человек может возразить до часа),
+ *  без срока — проверка, которую он сам попросил показать. Тикет человека и службы — его дело, взятый — дело держателя: не вопрос.
+ *  Держатель взятого ушёл — тикет, который завела сессия, читается проверкой намеренно: дело не доделано, ссылающиеся его и ждут. */
+export const asking = (def: WorkshopDef, t: Pick<Stored, "board" | "state" | "by">, term: boolean): "question" | "check" | null =>
+  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" || kindOf(t.by) !== "session" ? null : term ? "question" : "check";
+/** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
+ *  и проверки, которую человек просил показать. */
+export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {
+  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "by" | "links"> & { term: number }>("SELECT t.n, t.board, t.state, t.by, t.links, x.n IS NOT NULL AS term FROM tickets t LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
+  return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, !!t.term) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
+}
+
 /** Ожидания тикета: открытые ссылки и срок. */
 export type Waits = { waits: string[]; term?: WsTerm };
-/** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она
+/** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
  *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
  *  одно доске, панели, такту и «сделано». */
 export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits>> {
   if (!held.length) return new Map();
   const ns = JSON.stringify(held.map((t) => t.n)), mine = "WHERE n IN (SELECT value FROM json_each(?))";
-  const [facts, open, terms, answers] = await d.batch([
-    [`SELECT n, link FROM facts ${mine}`, ns], ["SELECT n FROM tickets WHERE state <> 'closed'"], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
+  const [facts, terms, answers] = await d.batch([
+    [`SELECT n, link FROM facts ${mine}`, ns], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
   ]);
   const lastOf = new Map((answers as { n: number; name: string; word: string; text: string }[]).map((a) => [`${a.n} ${a.name}`, a]));
   const termOf = new Map((terms as { n: number; at: number; text: string }[]).map((x) => [x.n, { at: x.at, or: x.text }]));
   const decided = new Set((facts as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ring)
-  const alive = new Set((open as { n: number }[]).map((t) => idOf(project, t.n)));
+  const alive = held.some((t) => t.links !== "[]") ? await holding(d, project, def) : new Map<string, string[]>();
   return new Map(held.map((t) => {
     const term = termOf.get(t.n), waits = (JSON.parse(t.links) as string[]).flatMap((l) => {
       const { kind, name } = linkOf(l), a = kind === "check" ? lastOf.get(`${t.n} ${name}`) : undefined;

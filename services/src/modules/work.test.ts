@@ -150,6 +150,8 @@ describe("словарь проекта — из определения маст
     expect(await text()).toBe("Наш круг: {till}");
     expect(await put("none.md")).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringMatching(/^persist: в team\/roles нет файла .*none\.md$/) });
     expect(await text()).toBe("Наш круг: {till}");
+    repo.files[FILE.replace("workshop.json", "empty.md")] = "\n";
+    expect(await put("empty.md")).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("пуст") });
     expect(await put()).toMatchObject({ ok: true });
     expect(await text()).toBeUndefined();
   });
