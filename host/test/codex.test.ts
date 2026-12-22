@@ -493,6 +493,16 @@ describe("движок Codex", () => {
       await turn("copy", "ещё");
       expect(recalls("copy")).toEqual(["раз", "два", "своё", "ещё"]);
     });
+
+  // чьё: факт дев-флота 22 дек. — gpt-6.2-sol → gpt-5.6-luna, и через 100 с строка сессии говорила «ждёт нового процесса: model, key»
+  it("смена модели на другую с другим окном: Codex берёт её следующим ходом, нового процесса сессия не ждёт", async () => {
+    await fleet();
+    const LUNA = "gpt-6-luna";
+    st!.services.handlers["keys.models"] = () => ({ models: [{ id: GPT, window: 258_400 }, { id: LUNA, window: 372_000 }] });
+    await st!.open("site", CHATGPT);
+    expect(await st!.request("session.update", { to: CS, patch: { model: LUNA } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
+    await say("раз", 1);
+    expect([st!.codex(CS).turns.at(-1)!.model, row().later]).toEqual([LUNA, undefined]);
   });
 
   // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом
