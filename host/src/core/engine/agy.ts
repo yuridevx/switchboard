@@ -783,15 +783,16 @@ export function agyEngine(a: AgyOpts): Engine {
         const root = join(a.dir, "antigravity-cli");
         if (!existsSync(join(conversations, `${id}.db`))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
-        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
+        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort().map((path) => ({ path })) };
       },
-      place: () => join(a.dir, "antigravity-cli"),
+      place: (id, _cwd, files) => ({ id, root: join(a.dir, "antigravity-cli"), files }),
       async drop(id) {
         const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
         // субагент agy — отдельный разговор: родитель держит по файлу с его номером
         for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
         for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
         await rm(join(root, "brain", id), { recursive: true, force: true });
+        return [];
       },
     },
     ask: () => undefined,

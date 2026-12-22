@@ -4,17 +4,18 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "no
 import { rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
+import type { MemoryFile } from "../contract.ts";
 
 /** Папка памяти рабочей папки: так её называет Claude Code. */
 const projectDir = (cwd: string) => join(claudeDir(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 
 /** Файлы памяти разговора: корень и пути от него — сам разговор и всё рядом с ним (разговоры субагентов). Разговора на диске ещё нет — файлов нет. */
-export function memoryFiles(id: string, cwd: string): { root: string; files: string[] } {
+export function memoryFiles(id: string, cwd: string): { root: string; files: MemoryFile[] } {
   const root = projectDir(cwd);
   if (!existsSync(join(root, `${id}.jsonl`))) return { root, files: [] };
   const side = join(root, id);
   const names = existsSync(side) ? readdirSync(side, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : [];
-  return { root, files: [`${id}.jsonl`, ...names.sort()] };
+  return { root, files: [`${id}.jsonl`, ...names.sort()].map((path) => ({ path })) };
 }
 
 /** Разговор в одной папке памяти: его файл и всё рядом с ним. */
