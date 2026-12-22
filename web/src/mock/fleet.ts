@@ -1022,7 +1022,7 @@ export function createMock(o: MockOptions = {}) {
     "machine.dirs": (f) => {
       mach(f);
       const path = f.path ?? "~/projects";
-      return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"], git: path !== "~/projects" };
+      return { path, dirs: path === "~/projects" ? ["site", "billing", "docs", "infra", "prices", "sandbox"] : ["src", "test", "scripts", "docs"], recent: ["~/projects/site", "~/projects/billing", "~/projects/docs", "~/projects/infra"] };
     },
     "builds.list": () => builds,
     "builds.deploy": (f) => {

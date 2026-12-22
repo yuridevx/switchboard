@@ -185,16 +185,6 @@ const ABLE: Able = {
   },
 };
 
-/** Порт двери событий из файла хуков agy: там его держала прежняя сборка Host — своего файла порта у её двери не было. Файла или двери
- *  в нём нет — ничего. */
-export function hookPort(dir: string): number | undefined {
-  try {
-    return Number(new URL(String(JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet.Stop[0].command).split(" ").at(-1)!).port) || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
  *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели. */
 type Reread = { silent?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
