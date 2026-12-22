@@ -84,7 +84,7 @@ describe("вид разговора: сводки нет", () => {
     const one = transcript([asked(1, "первая"), asked(2, `${"я".repeat(5000)} КОНЕЦ`)], 2000);
     expect(one.text.length).toBeLessThanOrEqual(2000);
     expect(inner(one.text).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
-    expect(transcript([])).toEqual({ text: "", records: 0, of: 0 });
+    expect(transcript([])).toEqual({ text: "", records: 0, of: 0, gist: false, untold: 0 });
     expect(transcript([rec(1, { kind: "mark", what: "clear" })]).text).toBe("");
   });
 });
@@ -111,12 +111,30 @@ describe("вид разговора: сводка и последний ход",
     expect(inner(transcript([...long, ...gist(7, "СУТЬ"), ...turn(10, "Подвал", "Готов"), ...turn(13, "Шапка", "Готова")]).text, VIEW_BRIEF).slice(3)).toEqual([`[${PULT}] Подвал`, "[ты] Готов", `[${PULT}] Шапка`, "[ты] Готова"]);
   });
 
+  // чьё: договор — суть пишет прежняя модель, а последний ход и так идёт дословно
+  it("просить ли суть: до последнего хода есть непересказанное — да; разговор в один ход, сразу после сжатия или уже с сутью — незачем", () => {
+    const pressed = rec(7, { kind: "mark", what: "compact", text: "сводка сжатия" });
+    const untold = (records: TalkRecord[]) => { const v = transcript(records); return [v.untold, v.gist]; };
+    expect(untold(long)).toEqual([2, false]);
+    expect(untold(long.slice(0, 3))).toEqual([0, false]);
+    expect(untold([...long, pressed])).toEqual([0, false]);
+    expect(untold([...long, pressed, ...turn(8, "Дальше", "Да"), ...turn(11, "Ещё", "Да")])).toEqual([2, false]);
+    expect(untold([...long, ...gist(7, "СУТЬ")])).toEqual([0, true]);
+    expect(untold([...long, ...gist(7, "ПОЛОВИНА", "error")])).toEqual([2, false]);
+  });
+
   // чьё: договор, эталон 5а — «ход gist кончился лимитом: вид с прежней сводки либо с начала»
   it("ход о сути прерван или кончился сбоем — его половина за суть не идёт: прежняя сводка либо весь разговор; просьбы о сути в нём нет", () => {
     for (const stop of ["error", "interrupted", "refused"]) {
       expect(inner(transcript([...long, ...gist(7, "ПОЛОВИНА", stop)]).text)).toEqual([`[${PULT}] СТАРОЕ поручение`, "[ты] СТАРЫЙ ответ", `[${PULT}] Почини меню`, "[ты] Меню готово"]);
       expect(transcript([...long, rec(7, { kind: "mark", what: "compact", text: "сводка сжатия" }), ...gist(8, "ПОЛОВИНА", stop)]).text).toContain("\nсводка сжатия\n");
     }
+  });
+
+  it("просьба о сути, на которую ход не начался: ходы у новой модели за неё не считаются", () => {
+    const v = transcript([...long, rec(7, { kind: "in", from: "@laptop", tag: { kind: GIST }, text: "напиши суть" }), rec(8, { kind: "mark", what: "open", way: "history", harness: "agy", was: "claude" }), ...turn(9, "Подвал", "Готов")]);
+    expect(inner(v.text).slice(-3)).toEqual(["[ты] Меню готово", `[${PULT}] Подвал`, "[ты] Готов"]);
+    expect(v.text).not.toContain("напиши суть");
   });
 
   // чьё: код — у работника роли ходы начинает побудка службы, а сообщение приходит и посреди хода
