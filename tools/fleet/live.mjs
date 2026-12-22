@@ -7,7 +7,7 @@
 // Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
 // Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта, список зовёт «не проверена» (verdict, steps.mjs): прогон она
-// не красит, её название — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
+// не красит, её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -58,7 +58,7 @@ const table = [];
 let failed = 0, okAll = 0, badAll = 0;
 const fell = []; // метки красных проверок: по ним собираются следы
 const reds = []; // шаги красных проверок: счёт по словам причины — в итог
-const unproven = []; // названия непроверенных проверок
+const unproven = []; // непроверенные проверки: «название — причина»
 const MARK = { [PASSED]: "✓", [UNPROVEN]: "○", [RED]: "✗" };
 /** Проверка от запуска до своего блока в журнале: блок печатается целиком, когда она кончилась. */
 async function check([title, file, args, env, , laneOf]) {
@@ -91,7 +91,7 @@ async function check([title, file, args, env, , laneOf]) {
   okAll += ok;
   badAll += bad;
   if (end === RED) (failed++, fell.push(tag), reds.push(...steps.filter((s) => !s.ok)));
-  if (end === UNPROVEN) unproven.push(title);
+  if (end === UNPROVEN) unproven.push(`${title} — ${sealed(steps.find((s) => !s.ok).cause)}`);
   table.push(`| ${MARK[end]} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
 }
 // проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
@@ -123,9 +123,9 @@ await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed - unproven.length} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
 const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
-const missed = unproven.length ? `не проверено ${unproven.length}: ${unproven.join(", ")}` : "";
+const missed = unproven.length ? `не проверено ${unproven.length}: ${unproven.join("; ")}` : "";
 console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, why].filter(Boolean).join(" · ")}`);
-if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=годных аккаунтов нет::${missed}`);
+if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живой список::${missed}`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
