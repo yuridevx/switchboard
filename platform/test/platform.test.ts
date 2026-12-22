@@ -167,34 +167,17 @@ describe("кто пришёл и что может", () => {
     expect(await reach(oleg)).toEqual(["oleg-mac"]);
   });
 
-  // чьё: слово владельца 10 дек. («у проектов переключатель они фабрики или мастерские»)
-  it("какая система ведёт проект — значение записи проекта: не названо — фабрика; project.set меняет только названное, картина людей и службы читают одно", async () => {
-    const fleet = newFleet(), yuri = await boot(fleet);
-    const systems = async () => ((await ask(fleet, yuri, { type: "people.list" })).result as { projects: Array<{ id: string; name: string; system: string }> }).projects.map((p) => [p.id, p.name, p.system]);
-    expect(await ask(fleet, yuri, { type: "project.set", project: "site", system: "workshop" })).toMatchObject({ ok: false, error: "not_found" });
-    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт", members: [YURI] })).ok).toBe(true);
-    expect(await systems()).toEqual([["site", "Сайт", "factory"]]);
-    expect((await ask(fleet, yuri, { type: "project.set", project: "site", system: "workshop" })).ok).toBe(true);
-    expect(await systems()).toEqual([["site", "Сайт", "workshop"]]);
-    expect(await api.projects(fleet)).toEqual([{ id: "site", name: "Сайт", members: [YURI], system: "workshop" }]);
-    // имя и участники меняются без слова о системе — она остаётся
-    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт 2" })).ok).toBe(true);
-    expect(await systems()).toEqual([["site", "Сайт 2", "workshop"]]);
-    expect((await ask(fleet, yuri, { type: "project.set", project: "site", system: "factory" })).ok).toBe(true);
-    expect(await api.projects(fleet)).toEqual([{ id: "site", name: "Сайт 2", members: [YURI], system: "factory" }]);
-  });
-
-  // чьё: слово владельца 10 дек. (папка проекта — свойство проекта, а не системы, которая его ведёт)
+  // чьё: слово владельца 10 дек. (папка проекта — свойство проекта)
   it("папка проекта в git — поле записи проекта: project.set {repo} пишет, картина людей и службы отдают; не названа — поля нет; негодная форма — bad_input", async () => {
     const fleet = newFleet(), yuri = await boot(fleet);
     const list = async () => ((await ask(fleet, yuri, { type: "people.list" })).result as { projects: unknown[] }).projects;
     expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт", members: [YURI] })).ok).toBe(true);
-    expect((await ask(fleet, yuri, { type: "project.set", project: "shop", name: "Лавка", system: "workshop" })).ok).toBe(true);
-    // без папки: поля нет, система читается как раньше
-    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [], system: "workshop" }, { id: "site", name: "Сайт", members: [YURI], system: "factory" }]);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "shop", name: "Лавка" })).ok).toBe(true);
+    // без папки: поля нет
+    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [] }, { id: "site", name: "Сайт", members: [YURI] }]);
     expect((await ask(fleet, yuri, { type: "project.set", project: "site", repo: "team/roles/site" })).ok).toBe(true);
-    const site = { id: "site", name: "Сайт", members: [YURI], system: "factory", repo: "team/roles/site" };
-    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [], system: "workshop" }, site]);
+    const site = { id: "site", name: "Сайт", members: [YURI], repo: "team/roles/site" };
+    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [] }, site]);
     expect((await api.projects(fleet)).find((p) => p.id === "site")).toEqual(site);
     // негодная форма — отказ словом, прежняя папка на месте
     for (const repo of ["roles", "team/roles/../x", "team//site", ""]) expect(await ask(fleet, yuri, { type: "project.set", project: "site", repo })).toMatchObject({ ok: false, error: "bad_input" });
@@ -205,18 +188,15 @@ describe("кто пришёл и что может", () => {
     // проект убран — папка с ним: новый проект с тем же номером её не наследует
     expect((await ask(fleet, yuri, { type: "project.remove", project: "site" })).ok).toBe(true);
     expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт" })).ok).toBe(true);
-    expect((await api.projects(fleet)).find((p) => p.id === "site")).toEqual({ id: "site", name: "Сайт", members: [], system: "factory" });
+    expect((await api.projects(fleet)).find((p) => p.id === "site")).toEqual({ id: "site", name: "Сайт", members: [] });
   });
 
   it("подключение зрителя к чужой машине — forbidden; к своей — принято", async () => {
     const t = await trio();
     const no = await watcher(t.fleet, "oleg-mac", t.anya);
     expect((await no.closed).reason).toBe("forbidden");
-    const h = await host(t.fleet, "laptop", t.laptop);
     const yes = await watcher(t.fleet, "laptop", t.anya);
-    yes.send({ type: "session.watch", id: "w1", to: "site@laptop" });
-    expect(await yes.next((f) => f.type === "reply")).toMatchObject({ id: "w1", ok: true, result: { got: "session.watch", from: "pult" + ANYA } });
-    h.ws.close();
+    expect(await yes.sync()).toBe("pong");
   });
 
   it("машина говорит за свою сессию, за чужую — отказ", async () => {
@@ -291,8 +271,7 @@ describe("кто пришёл и что может", () => {
     h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
     const p = await page(t.fleet, t.anya), w = await watcher(t.fleet, "laptop", t.anya);
     await p.next((f) => f.type === "roster");
-    w.send({ type: "session.watch", id: "w", to: "site@laptop" });
-    await w.next((f) => f.type === "reply");
+    await w.sync();
     const kid = t.anya.split(":")[1]!;
     // чужой пропуск отзывает только админ
     expect(await ask(t.fleet, t.oleg, { type: "revoke", kid })).toMatchObject({ ok: false, error: "forbidden" });
@@ -471,23 +450,15 @@ describe("доставка", () => {
     expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["part.restart", ".keeper@anya-2", "@anya-pc"], ["part.restart", ".keeper@anya-pc", "@laptop2"]]);
   });
 
-  it("лента идёт зрителям по адресам; зритель ушёл — Host узнаёт", async () => {
+  it("лента идёт зрителям по адресам, запросов с их соединения нет; зритель ушёл — Host узнаёт", async () => {
     const t = await trio();
     const asked: Frame[] = [];
     const h = await host(t.fleet, "laptop", t.laptop, (f) => (asked.push(f), { result: { seq: 118 } }));
     const wa = await watcher(t.fleet, "laptop", t.anya), wy = await watcher(t.fleet, "laptop", t.yuri);
-    wa.send({ type: "session.watch", id: "w1", to: "site@laptop", trace: "tw" });
-    const r = await wa.next((f) => f.type === "reply");
-    expect(r).toMatchObject({ id: "w1", ok: true, result: { seq: 118 }, trace: "tw" });
-    expect((r.spans as Array<{ part: string }>).map((s) => s.part)).toEqual(["host", "platform"]);
-    expect(asked[0]).toMatchObject({ type: "session.watch", to: "site@laptop", from: "pult" + ANYA });
-    wy.send({ type: "session.read", id: "w2", to: "site@laptop" });
-    await wy.next((f) => f.type === "reply");
-    // этим соединением идут только запросы зрителя сессиям этой машины
-    wa.send({ type: "session.stop", id: "w3", to: "site@laptop" });
-    expect(await wa.next((f) => f.type === "reply")).toMatchObject({ id: "w3", ok: false, error: "unknown_request" });
-    wa.send({ type: "session.watch", id: "w4", to: "docs@server" });
-    expect(await wa.next((f) => f.type === "reply")).toMatchObject({ id: "w4", ok: false, error: "unknown_request" });
+    // подписка идёт входом служб; своим соединением зритель только слушает — запрос с него до Host не доходит
+    wa.send({ type: "session.watch", id: "w1", to: "site@laptop" });
+    expect([await wa.sync(), await wy.sync(), await h.sync()]).toEqual(["pong", "pong", "pong"]);
+    expect(asked).toEqual([]);
     h.send({ type: "session.events", to: ["pult" + ANYA], callsign: "site@laptop", seq: 119, events: [{ type: "assistant" }] });
     expect(await wa.next((f) => f.type === "session.events")).toMatchObject({ callsign: "site@laptop", seq: 119 });
     h.send({ type: "session.events", to: ["pult" + YURI], callsign: "site@laptop", seq: 120, events: [] });

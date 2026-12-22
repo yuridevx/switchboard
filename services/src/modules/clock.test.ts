@@ -5,7 +5,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Env, Outside, Tick } from "../env.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
-import { drop, ensure, list, next, on, set, ticks } from "./clock/clock.ts";
+import { drop, ensure, list, on, set, ticks } from "./clock/clock.ts";
 
 /** Что сработало: по флоту — имена правил в порядке вызова. */
 const rang = new Map<string, string[]>();
@@ -84,14 +84,6 @@ describe("часы флота", () => {
     await drop(s.env, s.fleet, { prefix: "r" });
     expect(await timers(s)).toEqual([]);
     expect(await alarmOf(s)).toBeNull();
-  });
-
-  it("расписание в часовом поясе: «по понедельникам в 09:00» по Киеву; негодная строка — отказ словом", () => {
-    // четверг 19 ноября 2026, 12:00 UTC → понедельник 23 ноября, 09:00 Киева = 07:00 UTC
-    expect(next({ cron: "0 9 * * 1", tz: "Europe/Kyiv" }, Date.UTC(2026, 10, 19, 12, 0))).toBe(Date.UTC(2026, 10, 23, 7, 0));
-    // без пояса — UTC
-    expect(next({ cron: "0 9 * * 1" }, Date.UTC(2026, 10, 19, 12, 0))).toBe(Date.UTC(2026, 10, 23, 9, 0));
-    expect(() => next({ cron: "каждый день" }, Date.now())).toThrowError(/расписание/);
   });
 
   /* Эталоны дизайна «Расход Cloudflare и список документов», шаги «Срок не ждёт работу» и «Расход на виду». */

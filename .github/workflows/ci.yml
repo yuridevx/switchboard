@@ -65,9 +65,13 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: matrix.part != 'keeper' && runner.os == 'Linux' && steps.deps.outputs.cache-hit != 'true'
+      # установленное — то, что называет package-lock: пакет, потерянный кэшем, код молча взял бы другой версии
+      - run: npm ls --all > /dev/null
+        if: matrix.part != 'keeper' && runner.os == 'Linux'
       # Windows: только зависимости своей части — распаковка большого кэша там дольше установки; пакеты памяти берут Host и службы
       - run: npm ci ${{ matrix.part == 'memory' && '--workspace memory/core --workspace memory/git' || format('--workspace {0} --workspace protocol --workspace memory/core --workspace memory/git', matrix.part) }} --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'
@@ -86,13 +90,15 @@ jobs:
           node tools/test/run.mjs keeper
         if: matrix.part == 'keeper' && runner.os == 'Linux'
 
-  # macOS (Apple Silicon): машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
+  # macOS: машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона.
+  # Образ — Intel: у него своя очередь. 22 дек. его дали за 8 секунд, а Apple Silicon (latest, 15, 26) не давали и за 15 минут, раз за разом.
+  # Проверяем службу, группы процессов и подмену файла — они у обоих одни; файл для Apple Silicon собирает выкладка
   # Идёт только у запроса, который тронул то, что она проверяет (работа «изменённое»): раннера ждут до 20 минут
   keeper-macos:
     name: keeper · macos
     needs: changes
     if: needs.changes.outputs.keeper-macos == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
@@ -117,9 +123,9 @@ jobs:
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     runs-on: ubuntu-latest
-    # предел 7 минут: машины коробки получают программы планом — по 338 МБ на машину. Работа целиком на трёх долях с тёплым кэшем
-    # программ: 193–203 / 276–278 / 256–269 с (два прогона 10 дек.); на двух долях было до 304 / 273 с, с пустым кэшем — до 325 / 319 с
-    timeout-minutes: 7
+    # предел — самая долгая зелёная доля (278 с), предел одной проверки (LIMIT_MS в live.mjs, 4 минуты) и минута на медленный раннер:
+    # проверка, застрявшая последней, успевает назвать красный шаг раньше, чем раннер снимет работу
+    timeout-minutes: 10
     # история флота — настоящий ClickHouse: его поднимает раннер службой работы, коробка получает адрес и контейнеров не запускает
     services:
       clickhouse:
@@ -143,7 +149,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
       # проверка «установка службы машины» ставит службу пользователя: ей нужен systemd пользователя раннера
@@ -192,6 +199,7 @@ jobs:
             dist/box/*/*.log
             dist/box/*/m*/journal
             dist/box/*/m*/host/data/claude/projects
+            dist/box/*/m*/host/data/claude/file-history
           retention-days: 3
           if-no-files-found: ignore
 
@@ -205,7 +213,8 @@ jobs:
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     runs-on: windows-latest
-    timeout-minutes: 8
+    # то же правило, что у Linux: самая долгая зелёная доля — 354 с
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -231,7 +240,8 @@ jobs:
           path: |
             node_modules
             */node_modules
-          key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
+            */*/node_modules
+          key: modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: steps.deps.outputs.cache-hit != 'true'
       # браузер проверок на Windows — свой chrome-headless-shell из Playwright (см. launchBrowser)
@@ -274,6 +284,7 @@ jobs:
             dist/box/*/*.log
             dist/box/*/m*/journal
             dist/box/*/m*/host/data/claude/projects
+            dist/box/*/m*/host/data/claude/file-history
           retention-days: 3
           if-no-files-found: ignore
 

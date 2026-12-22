@@ -23,7 +23,7 @@ import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
-import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
+import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf, shift } from "../lib/work.ts";
 import { applyRules } from "../mock/screens.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { backUrl, consentOf } from "../shell/Consent.tsx";
@@ -37,7 +37,7 @@ import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
 import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
-import { rollState } from "./fleet/Releases.tsx";
+import { type Keeper, rollState } from "../lib/roll.ts";
 import { ledgerMatches, mergeLedger } from "./Observe.tsx";
 import { Alerts } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
@@ -269,7 +269,7 @@ describe("уведомления", () => {
     expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
     expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
     expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
-    w.setReply({ ok: false, error: "already_answered" });
+    w.setReply({ ok: false, error: "already_answered", why: "на вопрос уже ответили" });
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
     expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: на вопрос уже ответили");
   });
@@ -357,13 +357,13 @@ describe("вход", () => {
 
 describe("«Работа»", () => {
   const mine = BUILTIN[0]!, all = BUILTIN[1]!;
-  it("проект сессии — из её документа, иначе от того, кто дал ей задачу", async () => {
+  // чьё: факт — проект сессии для флота тот, что в её документе: по нему ей дают аккаунт (services/src/project.ts); тикет pmx6r0757-w525
+  it("сессия без проекта в документе стоит в «Без проекта», а не в проекте родителя или того, кто её открыл", async () => {
     const p = await snap();
-    expect(projectOf(p, p.sessions["site@laptop"]!)).toBe("site");
-    const child: SessionRow = { ...p.sessions["wing@laptop"]!, spec: { ...p.sessions["wing@laptop"]!.spec, project: undefined } };
-    expect(projectOf({ ...p, sessions: { ...p.sessions, "wing@laptop": child } }, child)).toBe("research");
-    const orphan: SessionRow = { ...child, callsign: "x@laptop", by: "~other@example.com", spec: { ...child.spec, parent: undefined } };
-    expect(projectOf(p, orphan)).toBe("");
+    const child: SessionRow = { ...p.sessions["wing@laptop"]!, spec: { ...p.sessions["wing@laptop"]!.spec, project: undefined, parent: "site@laptop" }, by: "site@laptop" };
+    expect(p.sessions["site@laptop"]!.spec.project).toBe("site");
+    expect(groupsOf([p.sessions["site@laptop"]!, child], [], { site: "Сайт" }).map((g) => [g.name, g.rows.map((s) => s.callsign)])).toEqual([["Сайт", ["site@laptop"]], ["Без проекта", ["wing@laptop"]]]);
+    expect(matches(p, child, { id: "f", name: "", who: "all", projects: ["site"] }, [])).toBe(false);
   });
   it("«Мои» — свои и закреплённые чужие; свой фильтр — по состоянию, проекту и машине", async () => {
     const p = await snap();
@@ -377,12 +377,12 @@ describe("«Работа»", () => {
   it("группы по проектам — в порядке человека, «Без проекта» последней; закреплённые выше", async () => {
     const p = await snap();
     const rows = rowsOf(p, all, ["migrate@server"], []);
-    // у проектов «Бот» и Switchboard — по рабочей сессии фабрики: с ней человек говорит на экране «Правда»
+    // у проектов «Бот» и Switchboard — по рабочей сессии: с ней человек говорит на экране «Правда»
     const names = { site: "Сайт", infra: "Инфра", research: "Исследования", bot: "Бот", sb: "Switchboard" };
-    expect(groupsOf(p, rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
-    expect(groupsOf(p, rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
+    expect(groupsOf(rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
+    expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"]!, callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"]!.spec, project: undefined } } } };
-    expect(groupsOf(loose, rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
+    expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
   it("перестановка: перед строкой, в конец, на шаг", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);
@@ -505,13 +505,30 @@ describe("профили", () => {
 });
 
 describe("выпуски и машины", () => {
-  const keeper = (state: "running" | "updating" | "failed", build: number, why?: string) => ({ build: 412, os: "linux", host: { build, state, ...(why ? { why } : {}) } });
+  /** Ответ службы машины: части host и proxy — сборки build, свой файл — от 409-й. more — что у частей иначе. */
+  type Part = NonNullable<Keeper["parts"]>[number];
+  const keeper = (build: number, more: Partial<Record<Part["name"], Partial<Part>>> = {}) => ({
+    build: 409, os: "linux", host: { build, state: "running" as const },
+    parts: ([["keeper", 409], ["host", build], ["proxy", build]] as const).map(([name, b]): Part => ({ name, state: "ready", build: b, print: name[0]! + b, since: 0, ...more[name] })),
+  });
+  /** Файлы сборки: части host и proxy собраны в ней, Keeper — в 409-й. */
+  const built = (host: number, proxy = host) => ([["host.tgz", host], ["proxy.tgz", proxy], ["keeper-linux-amd64", 409]] as const).map(([name, b]) => ({ name, sha256: "a".repeat(64), size: 1, print: name[0]! + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) }));
   it("ход раскатки: без связи, ждёт план, обновляется, на сборке, сбой с причиной", () => {
     expect(rollState({ online: false, build: 410 }, 412)).toMatchObject({ lamp: "off", done: false });
-    expect(rollState({ online: true, build: 411 }, 412)).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
-    expect(rollState({ online: true, build: 411 }, 412, keeper("updating", 411))).toMatchObject({ lamp: "busy", word: "обновляется: Keeper ставит 412" });
-    expect(rollState({ online: true, build: 412 }, 412, keeper("running", 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
-    expect(rollState({ online: true, build: 411 }, 412, keeper("failed", 411, "Host дважды не запустился"))).toMatchObject({ lamp: "failed", done: false, word: expect.stringContaining("Host дважды не запустился") });
+    const at = (build: number) => ({ online: true, build });
+    expect(rollState(at(411), 412, keeper(411), built(412))).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
+    expect(rollState(at(411), 412, keeper(411, { host: { state: "installing" } }), built(412))).toMatchObject({ lamp: "busy", word: "обновляется: Keeper ставит 412" });
+    expect(rollState(at(412), 412, keeper(412), built(412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
+    expect(rollState(at(411), 412, keeper(411, { host: { state: "failed", why: "дважды не запустился" } }), built(412))).toEqual({ lamp: "failed", word: "сбой: Host — дважды не запустился · стоит сборка 411", done: false });
+    // служба ещё не спрошена, служба не ответила
+    expect([rollState(at(412), 412, undefined, built(412)).word, rollState(at(412), 412, null, built(412)).word]).toEqual(["…", "служба машины не отвечает"]);
+  });
+  // чьё: тикет w524 — выпуск без правок Host страница навсегда показывала неисполненным, а сбой посредника не показывала
+  it("ход раскатки: сборка без правок Host называет прежний его файл — машина на сборке; посредник прежний — ждёт, упал — сбой", () => {
+    const m = { online: true, build: 411 };
+    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412" } }), built(411, 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
+    expect(rollState(m, 412, keeper(411), built(411, 412))).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
+    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412", state: "failed", why: "порт занят" } }), built(411, 412))).toEqual({ lamp: "failed", word: "сбой: посредник — порт занят · стоит сборка 412", done: false });
   });
   it("ход раскатки, машина для скриптов: Host нет — сверяется отпечаток её Keeper с файлом Keeper сборки", () => {
     // ответ Keeper машины без Host: host.build 0 и «stopped», у строки картины сборки нет

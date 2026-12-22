@@ -1,5 +1,5 @@
 // «Флот → Профили»: кусочки на машине, репозитории и их клоны, сведение, просмотр набора по вкладкам.
-import { profileFile, profileList, profileSync, profileView, reposGet, reposSet, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
+import { isReady, profileFile, profileList, profileSync, profileView, reposGet, reposSet, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Checkbox, Chip, Group, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -285,7 +285,7 @@ export function Profiles() {
   /** Свести клоны везде и перечитать инструменты у живых сессий: новые скилы и агенты доходят без перезапуска. */
   const reread = async () => {
     await sync(online);
-    const live = Object.values(sessions).filter((s) => (s.state === "idle" || s.state === "busy" || s.state === "waiting") && machines[s.callsign.slice(s.callsign.indexOf("@") + 1)]?.online);
+    const live = Object.values(sessions).filter((s) => isReady(s.state) && machines[s.callsign.slice(s.callsign.indexOf("@") + 1)]?.online);
     const done = await Promise.allSettled(live.map((s) => api.call(sessionCall, { to: s.callsign, method: "reload" })));
     const ok = done.filter((r) => r.status === "fulfilled").length;
     notifications.show({ message: `Перечитано сессий: ${ok} из ${live.length}`, color: ok === live.length ? "teal" : "orange" });

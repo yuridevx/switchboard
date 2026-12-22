@@ -1,7 +1,7 @@
 // Эталоны «страница узнаёт об изменении», шаг служб: хозяин записей после успешной записи говорит «изменилось» страницам — один кадр
 // с адресом службы-отправителя и без подробностей; чтение и отказ кадра не дают. Источник: дизайн «Страница узнаёт об изменении»
 // (page-feed), блок «кто говорит», принят советом (тикет pmx6r0757-140). Хозяева со своими заготовками флота проверены в своих файлах:
-// archive, reach, github, strategy, sites, factory, docs, keys-ladder.
+// archive, reach, github, strategy, sites, docs, keys-ladder.
 import { describe, expect, it } from "vitest";
 import { stand } from "../../test/stand.ts";
 
