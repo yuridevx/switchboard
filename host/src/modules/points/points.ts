@@ -69,7 +69,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
   /** Память харнеса блоками: файлы называет движок. */
   function memory(s: SessionApi, blocks: Blocks): PointFile[] {
     const { root, files } = host.memory.of(s);
-    return files.map((p) => toBlocks(p, readFileSync(join(root, p)), blocks));
+    return files.map((f) => toBlocks(f.path, readFileSync(join(root, f.path)).subarray(0, f.bytes), blocks));
   }
 
   /** Снять точку сессии: назвать блоки, загрузить недостающие по ссылкам, записать точку. С прошлой точки ничего не изменилось — новая не пишется. */
@@ -134,10 +134,11 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
         mark(s, undefined);
         return r;
       } catch (e) {
+        // файла разговора ещё нет — не сбой: первый ход не прошёл
+        if (e instanceof Refusal && e.word === "no_file") throw e;
         const why = (e as Error).message;
         host.log.warn("point", { callsign: s.callsign, word: e instanceof Refusal ? e.word : "module_failed", why });
-        // файла разговора ещё нет — не сбой: первый ход не прошёл
-        if (!(e instanceof Refusal && e.word === "no_file")) mark(s, why);
+        mark(s, why);
         throw e;
       }
     });
@@ -169,7 +170,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
   function auto(s: SessionApi): void {
-    if (down || !s.spec.backup || !own(s) || !host.memory.of(s).files.length) return;
+    if (down || !s.spec.backup || !own(s)) return;
     void save(s).catch(() => {});
   }
 
@@ -257,7 +258,11 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const files = await download(got.files);
     if (mode === "point" && git && (check.folder === "empty" || check.folder === "same")) await bring(dir, git, check.folder, files.get(BUNDLE));
     mkdirSync(dir, { recursive: true });
-    if (!foreign) writeFiles(host.memory.place(sid, realDir(dir), given.key ?? got.session.spec?.key), files, [BUNDLE]);
+    if (!foreign) {
+      files.delete(BUNDLE);
+      const memory = host.memory.place(sid, realDir(dir), files, given.key ?? got.session.spec?.key);
+      writeFiles(memory.root, memory.files);
+    }
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки

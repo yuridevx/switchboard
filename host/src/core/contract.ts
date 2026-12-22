@@ -196,6 +196,9 @@ export type OpenOpts = {
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
 export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
 
+/** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое. */
+export type MemoryFile = { path: string; bytes?: number };
+
 /** Host глазами модуля. */
 export interface HostApi {
   readonly machine: string;
@@ -229,10 +232,10 @@ export interface HostApi {
   cli(args: string[], o?: { env?: Record<string, string>; input?: string }): Promise<{ code: number | null; out: string }>;
   /** модуль этого Host по имени: договор между модулями — его publicApi */
   module<T = unknown>(name: string): T | undefined;
-  /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии (корень и пути от него; разговора ещё нет — пусто);
-   *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка; key — провайдер документа сессии,
-   *  которая откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
+  /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
+   *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
+   *  откроется на этой памяти: по нему ядро находит движок */
+  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): { root: string; files: Map<string, Buffer> }; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

@@ -137,6 +137,30 @@ describe("память разговора ушедшей сессии", () => {
     expect(JSON.parse(readFileSync(join(home, "asked.json"), "utf8"))).toEqual([["--force", sessionId], home]);
   });
 
+  // чьё: факт, опыт 22 дек. на Codex 0.179.0: копия из архива приносит с собой куски исходного разговора, у которого своей сессии здесь нет
+  it("эталон «копия codex» · с копией уходит и разговор, на котором она стоит; ведёт его живая сессия — он на месте", async () => {
+    let bin = CODEX_BIN;
+    const st = keep(await stand({ modules: modules(), codex: () => bin }));
+    const day = join(st.home, "codex", "sessions", "2026", "12", "22"), alone = "11111111-2222-4333-8444-555555555555";
+    const piece = (id: string, under?: string) => {
+      const file = put(join(day, `rollout-1-${id}.jsonl`));
+      writeFileSync(file, JSON.stringify({ type: "session_meta", payload: { id, ...(under ? { history_base: { thread_id: under, end_byte_offset: 1 } } : {}) } }) + "\n");
+      return file;
+    };
+    const open = async (name: string) => (await st.open(name, { key: "chatgpt", model: "gpt-6-luna" })).s.rec.sessionId;
+    const [site, two, near] = [await open("site"), await open("two"), await open("near")];
+    const files = [piece(site, alone), piece(alone), piece(two, near), piece(near)];
+    bin = process.execPath;
+    writeFileSync(join(st.home, "codex", "delete.js"), `const fs = require("fs"), day = ${JSON.stringify(day)}; for (const f of fs.readdirSync(day)) if (f.includes(process.argv[3])) fs.rmSync(day + "/" + f)`);
+    for (const to of [CS, "two@laptop"]) expect(await st.request("session.remove", { to }, PULT)).toMatchObject({ ok: true });
+    await wiped(st, alone);
+    await wiped(st, two);
+    expect(files.map(existsSync)).toEqual([false, false, false, true]);
+    expect(await st.request("session.remove", { to: "near@laptop" }, PULT)).toMatchObject({ ok: true });
+    await wiped(st, near);
+    expect(files.filter(existsSync)).toEqual([]);
+  });
+
   it("эталон «прерванное удаление» · желаемое «убрать» записано, Host исчез — старт снимает процесс, убирает строки, а потом и файлы разговора", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
