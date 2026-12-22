@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать; кусочки подхватываются от соседней сессии той же папки.
-import { CLAUDE, effortCarry, effortPick, harnessOf, keysList, machineDirs, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CLAUDE, effortCarry, effortPick, harnessOf, keysList, machineDirs, type Mode, modeCarry, modeOn, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -83,7 +83,7 @@ export function NewForm() {
   const [tags, setTags] = useState<string[]>([]);
   const [chosen, setChosen] = useState<Offer | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
-  const [mode, setMode] = useState("all");
+  const [mode, setMode] = useState<Mode>("all");
   const [fast, setFast] = useState(false);
   const [thinking, setThinking] = useState(true);
   const [style, setStyle] = useState("");
@@ -131,7 +131,7 @@ export function NewForm() {
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ ...(number || !name ? { number: true } : {}),
     });
     setBusy(false);
@@ -193,7 +193,7 @@ export function NewForm() {
         {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : from("effortLevel", "как у модели")} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
           value={level ?? null}
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
-        <Select label="Режим" data={MODES.map(([value, label]) => ({ value, label }))} value={mode} onChange={(v) => v && setMode(v)} allowDeselect={false} />
+        <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && setMode(v)} allowDeselect={false} />
         <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} />
         {own && <TextInput label="Стиль ответа" placeholder={from("outputStyle", "обычный")} value={style} onChange={(e) => setStyle(e.currentTarget.value)} />}
       </SimpleGrid>

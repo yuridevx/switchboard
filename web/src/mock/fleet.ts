@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type PointGit,
+  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, type PointGit,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -577,6 +577,8 @@ export function createMock(o: MockOptions = {}) {
 
   /** Модель другого харнеса, как у Host: ждёт тишины — конца хода, ответа, фоновых работ; прежняя модель пишет суть последним ходом, и новая встаёт. */
   const briefs = new Set<string>();
+  /** остальное из той же правки, что сменила модель: встаёт вместе с ней */
+  const along = new Map<string, Partial<SessionRow["spec"]>>();
   const turnover = (c: string) => {
     const s = sessions[c];
     if (!s?.next || s.state !== "idle" || running.get(c)?.size || briefs.has(c)) return;
@@ -597,7 +599,7 @@ export function createMock(o: MockOptions = {}) {
     // смену сняли, пока писалась суть, — остаётся прежняя модель
     if (!to) return setRow(c, { state: s.state === "busy" ? "idle" : s.state });
     const { effort: _effort, ...spec } = s.spec, of = visible(talk(c)).length;
-    setRow(c, { state: s.state === "busy" ? "idle" : s.state, next: undefined, later: undefined, answers: undefined, spec: { ...spec, ...to }, account: pickAccount(machineOf(c) ?? "", to), cache: filled(0.09, 0, windowOf({ ...spec, ...to })) });
+    setRow(c, { state: s.state === "busy" ? "idle" : s.state, next: undefined, later: undefined, answers: undefined, spec: { ...spec, ...along.get(c), ...to }, account: pickAccount(machineOf(c) ?? "", to), cache: filled(0.09, 0, windowOf({ ...spec, ...to })) });
     emit(c, [{ kind: "mark", what: "open", way: "history", was: harnessOf(s.spec.key), harness: harnessOf(to.key), by: MY_ADDR, ...(whole ? { carried: { records: Math.min(of, 40), of } } : {}), at: now() }]);
   };
 
@@ -621,6 +623,8 @@ export function createMock(o: MockOptions = {}) {
     if (v === undefined) throw new Refusal("not_found", why);
     return v;
   };
+  /** Как Host: режима, которого у программы провайдера нет, документ не держит. */
+  const hasMode = (key?: string, mode: Mode = "all") => { const can = modeOn(key, mode); if (can !== true) throw new Refusal("not_supported", can); };
   const sess = (f: Frame) => {
     const c = String(f.to);
     const s = need(sessions[c], `сессии ${c} нет`);
@@ -772,6 +776,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
+      hasMode(f.spec.key, f.spec.mode);
       sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       setTimeout(() => {
@@ -787,6 +792,7 @@ export function createMock(o: MockOptions = {}) {
     "session.update": (f) => {
       const { c, s } = sess(f);
       const patch = { ...f.patch };
+      hasMode(patch.key ?? s.spec.key, patch.mode ?? s.spec.mode);
       // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
@@ -798,6 +804,7 @@ export function createMock(o: MockOptions = {}) {
         }
         if (harnessOf(key) !== harnessOf(s.spec.key)) {
           const live = isUp(s.state), next = { key, model };
+          along.set(c, patch.mode ? { mode: patch.mode } : {});
           if (live) (setRow(c, { next }), turnover(c));
           else change(c, next, true);
           return { now: live ? [] : ["key", "model"], later: live ? ["key", "model"] : [] };
