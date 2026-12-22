@@ -1,14 +1,18 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
-// Host получает группу ОС Keeper: SB_CGROUP в его окружении — папка группы процесса Keeper из /proc/self/cgroup.
+// Host получает группу ОС службы: SB_CGROUP в его окружении — папка группы процесса Keeper из /proc/self/cgroup, у Keeper в подгруппе main — над ней.
 func TestHostGetsKeeperGroup(t *testing.T) {
 	b, _ := os.ReadFile("/proc/self/cgroup")
 	rel, found := "", false
@@ -26,7 +30,7 @@ func TestHostGetsKeeperGroup(t *testing.T) {
 	tn.group = "" // не названа — своя
 	k := s.startWith(tn)
 	s.until("Host сборки 1 работает", running(k, 1))
-	if got, want := hostEnv(s.home)["SB_CGROUP"], filepath.Join("/sys/fs/cgroup", rel); got != want {
+	if got, want := hostEnv(s.home)["SB_CGROUP"], filepath.Join("/sys/fs/cgroup", strings.TrimSuffix(rel, "/main")); got != want {
 		t.Fatalf("SB_CGROUP у Host %q, группа процесса Keeper %q", got, want)
 	}
 }
@@ -50,8 +54,94 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	if s.n("group_kept", "group", "live.2") != 1 || s.n("group_kept") != 1 {
 		t.Fatalf("строк group_kept %d, о live.2 — %d", s.n("group_kept"), s.n("group_kept", "group", "live.2"))
 	}
+	if s.n("group_bare") != 1 || !s.line("group_bare", "не в подгруппе main") {
+		t.Fatalf("строк group_bare %d: %v", s.n("group_bare"), s.lines)
+	}
 	if got := hostEnv(s.home)["SB_CGROUP"]; got != group {
 		t.Fatalf("SB_CGROUP у Host %q, группа Keeper %q", got, group)
+	}
+}
+
+// Места со счётом: у группы Host считается память и есть доля ядер, скрипт машины рождается в общей группе скриптов. Keeper сменился в той же
+// подгруппе main — Host и его процесс те же, строк group_bare нет. У службы ОС места — в своём юните: это проверяет живой шаг «служба
+// сменилась при живой сессии» (tools/fleet/live-install.mjs).
+// чьё: договор «Машины и места», раздел 3, эталон 13.
+func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
+	group := subGroup(t, "counted")
+	s := newStand(t)
+	for _, c := range []string{"+memory", "+cpu"} {
+		// счёт раздают сверху вниз: группа стенда получает его от группы, в которой идут тесты, — её корень обязан быть пуст
+		if err := errors.Join(groupWrite(keeperGroup(), "cgroup.subtree_control", c), groupWrite(filepath.Dir(group), "cgroup.subtree_control", c)); err != nil {
+			if os.Getenv("CI") == "" {
+				t.Skipf("контроллеры группе тестов не даны: %v — запуск из подгруппы main, как в ci.yml", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	main := filepath.Join(group, "main")
+	os.Mkdir(main, 0o755)
+	fd, err := os.Open(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fd.Close()
+	inMain := func(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{}; bornIn(cmd.SysProcAttr, fd) }
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.run(inMain)
+	h, _ := heldOf(s.home, "host")
+	of := func(pid int64) string {
+		b, _ := os.ReadFile("/proc/" + strconv.FormatInt(pid, 10) + "/cgroup")
+		_, rel, _ := strings.Cut(strings.TrimSpace(string(b)), "0::")
+		return filepath.Join("/sys/fs/cgroup", rel)
+	}
+	scripts := filepath.Join(group, "p", "scripts")
+	host := of(h.Pid)
+	if filepath.Dir(host) != filepath.Join(group, "p") {
+		t.Fatalf("Host в группе %s", host)
+	}
+	for _, f := range []string{"memory.peak", "cpu.weight"} {
+		if b, err := os.ReadFile(filepath.Join(host, f)); err != nil || strings.TrimSpace(string(b)) == "0" {
+			t.Fatalf("%s у группы Host: %q, %v", f, b, err)
+		}
+	}
+	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "cat /proc/self/cgroup", "wait": 600}))
+	if _, rel, _ := strings.Cut(strings.TrimSpace(fmt.Sprint(r["out"])), "0::"); filepath.Join("/sys/fs/cgroup", rel) != scripts {
+		t.Fatalf("скрипт машины в группе %v", r["out"])
+	}
+	k.cmd.Process.Kill()
+	<-k.exited
+	s.run(inMain)
+	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) {
+		t.Fatalf("после смены Keeper: Host был pid %d, стал %d", h.Pid, now.Pid)
+	}
+	if text := journalText(s.home); strings.Contains(text, `"group_bare"`) {
+		t.Fatalf("в журнале есть group_bare: %s", text)
+	}
+}
+
+// Служба ОС: места — в юните рядом с ней. Его группы нет — юнит заводится один раз, с одним sleep в подгруппе main; группа есть — берётся она.
+// Не завёлся — причина словами systemd.
+func TestServicePlacesUnit(t *testing.T) {
+	slice, bin := t.TempDir(), t.TempDir()
+	own, places, log := filepath.Join(slice, "switchboard2-keeper-home.service"), filepath.Join(slice, "switchboard2-places-home.service"), filepath.Join(bin, "log")
+	run := func(tail string) {
+		os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\n"+tail+"\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run("echo 'Unknown assignment: DelegateSubgroup=main' >&2; exit 1")
+	if _, err := placesOf(own); err == nil || !strings.Contains(err.Error(), "Unknown assignment") {
+		t.Fatalf("юнит не завёлся: %v", err)
+	}
+	os.Remove(log)
+	run("mkdir " + places)
+	for range 2 {
+		if got, err := placesOf(own); err != nil || got != places {
+			t.Fatalf("места: %q, %v", got, err)
+		}
+	}
+	b, _ := os.ReadFile(log)
+	if want := "--user --quiet --collect --slice-inherit --unit=switchboard2-places-home.service --service-type=exec -p Delegate=yes -p DelegateSubgroup=main -p KillMode=process sleep infinity\n"; string(b) != want {
+		t.Fatalf("заводили:\n%s\nждали:\n%s", b, want)
 	}
 }
 

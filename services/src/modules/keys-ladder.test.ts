@@ -1,7 +1,7 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply } from "@sb/protocol";
+import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, keysFresh, keysList, type Reply } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
 import { appliedShop, board, ticket } from "../../test/workshop.ts";
 
@@ -79,11 +79,11 @@ describe("лестница аккаунтов — служба ключей", ()
 
   // чьё: факт — прод, 5 дек.: Anthropic отказывает аккаунту с кончившейся подпиской 403 «OAuth authentication is currently not allowed for this organization.»;
   // совет «замените токен» для него неверен (тикет «причина словами провайдера», дизайн «Ресурсы и план»)
-  it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в account.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
+  it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в keys.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
     const WORDS = "OAuth authentication is currently not allowed for this organization.";
     const { s } = await appliedShop();
     await accounts(s, [A]);
-    const listed = async () => (good(await s.ask("account.list", {})) as { accounts: Array<{ name: string; ok: boolean; why?: string }> }).accounts.find((a) => a.name === A)!;
+    const listed = async () => (good(await s.ask("keys.list", {})) as unknown as { keys: Array<{ name: string; ok: boolean; why?: string }> }).keys.find((a) => a.name === A)!;
     expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site", why: WORDS } })), A)).toMatchObject({ ok: false, why: WORDS });
     expect(await listed()).toMatchObject({ ok: false, why: WORDS });
     const open = await board(s);
@@ -117,7 +117,7 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(back).toMatchObject({ ok: true, tail: "aaaa", seenAt: T + HOUR });
     expect([back.why, back.refusedAt]).toEqual([undefined, undefined]);
     expect(told()).toBe(base + 1);
-    expect(good(await s.ask("account.list", {})) as unknown as { accounts: Array<{ name: string; ok: boolean }> }).toMatchObject({ accounts: expect.arrayContaining([{ name: A, ok: true }].map((a) => expect.objectContaining(a))) });
+    expect(good(await s.ask("keys.list", {})) as unknown as { keys: Array<{ name: string; ok: boolean }> }).toMatchObject({ keys: expect.arrayContaining([{ name: A, ok: true }].map((a) => expect.objectContaining(a))) });
     // снова выбыл; запись того же значения ключа снимает выбытие
     expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", why: WORDS } })), A).ok).toBe(false);
     expect(await s.ask("keys.set", { name: A, protocol: "claude", value: `sk-ant-oat01-${A}-aaaa` })).toMatchObject({ ok: true });
@@ -214,9 +214,9 @@ describe("запас Fable после сброса недели посреди �
       return reserve();
     };
     const reserve = async () => {
-      const r = await s.ask("account.list", {});
+      const r = await s.ask("keys.list", {});
       expect(r).toMatchObject({ ok: true });
-      return (r.result as { accounts: Array<{ limits: Array<{ name: string; reserve?: number }> }> }).accounts[0]!.limits.find((l) => l.name === "seven_day")!.reserve;
+      return (r.result as { keys: Array<{ limits: Array<{ name: string; reserve?: number }> }> }).keys[0]!.limits.find((l) => l.name === "seven_day")!.reserve;
     };
     // сброса ещё не было: 49 часов из 168 — ровная трата обычной недели
     expect(await said(0.3, T - HOUR)).toBeCloseTo((0.5 * 49) / 168);
@@ -271,13 +271,14 @@ describe("окна аккаунта и кадр страницам", () => {
   });
 });
 
-// чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: account.list и «обновить лимиты» — запросы службы ключей
+// чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: список аккаунтов и «обновить лимиты» — запросы службы ключей
 describe("аккаунты флота для страницы — служба ключей", () => {
   type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number; over?: true }> };
   const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
-    const r = await s.ask("account.list", fields);
+    if (fields.fresh) good(await s.ask("keys.fresh", {}));
+    const r = await s.ask("keys.list", {});
     expect(r).toMatchObject({ ok: true });
-    return (r.result as { accounts: Row[] }).accounts;
+    return (r.result as { keys: Row[] }).keys;
   };
 
   it("порядок — порядок траты новой сессии: тот же, что chooseAccount берёт первым над лестницей; у недели срок и темп; машинного поля full нет", async () => {
@@ -358,8 +359,8 @@ describe("аккаунты флота для страницы — служба �
     expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "bbb2" });
   });
 
-  // чьё: факт прода 7 дек. 09:10 UTC — account.list: codex-weekly used 0 при заголовке провайдера 100 % и ответах 200 на кредитах; слово тикета:
-  // «account.list показывает неделю 100 %, а аккаунт в лестнице остаётся открыт; отказ 429 по-прежнему закрывает»
+  // чьё: факт прода 7 дек. 09:10 UTC — список аккаунтов: codex-weekly used 0 при заголовке провайдера 100 % и ответах 200 на кредитах; слово тикета:
+  // «список аккаунтов показывает неделю 100 %, а аккаунт в лестнице остаётся открыт; отказ 429 по-прежнему закрывает»
   it("ChatGPT: неделя 100 % с пометкой over — число на экране настоящее, аккаунт в лестнице открыт; отказ 429 (без over) закрывает; ответ после отказа открывает снова; слово fresh запись over не снимает", async () => {
     clock();
     const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -401,7 +402,7 @@ describe("аккаунты флота для страницы — служба �
   });
 
   // чьё: замечания совета 7 дек. к выкладке прода — «выключенный всё равно идёт на обмен у OpenAI»; «DELETE FROM refused без tail при гонке
-  // со сменой ключа снимет свежую отметку»; «account.list объявлен reads: true, а с fresh меняет записи»
+  // со сменой ключа снимет свежую отметку»; «список аккаунтов объявлен reads: true, а с fresh меняет записи» — записи меняет свой запрос, keys.fresh
   it("fresh: true — выключенный выбывший ChatGPT на обмен не идёт; отметка другой версии входа обменом не снимается; запрос не объявлен «только читает»", async () => {
     clock();
     const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -425,6 +426,6 @@ describe("аккаунты флота для страницы — служба �
     };
     expect((await list(s, { fresh: true })).find((a) => a.name === G)!.ok).toBe(false);
     expect(of(await ladder(s), G)).toMatchObject({ ok: false, tail: "ccc3" });
-    expect((accountList as { reads?: boolean }).reads).toBeFalsy();
+    expect([keysList.reads, (keysFresh as { reads?: boolean }).reads]).toEqual([true, undefined]);
   });
 });

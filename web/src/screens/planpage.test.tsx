@@ -3,7 +3,7 @@
 // полосы ресурса блоками окон тем же индикатором, заливка во времени окна и недобор до черты темпа службы, наведение и нажатие на блок,
 // оплата Claude (оплачено до, кенсел, платёж с суммой из счёта — шаг «10x» плана), день продления у ChatGPT и Gemini, загрузка счёта любого вида.
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { barsOf, CHATGPT, CLAUDE, GEMINI, keysList, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type Account, type PlanAccount } from "@sb/protocol";
+import { barsOf, CHATGPT, CLAUDE, GEMINI, keysList, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type KeyRow, type Limit, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -218,10 +218,10 @@ describe("экран «План»: полосы и окна", () => {
   });
 
   /** Ресурс work с неделей, которая началась 2,5 дня назад и кончится через 4,5: потрачено used. */
-  const fixed = (used: number, more: Partial<Account["limits"][number]> = {}) => {
+  const fixed = (used: number, more: Partial<Limit> = {}) => {
     const NOW = Date.now(), from = NOW - 60 * HOUR, to = from + 7 * DAY;
     remap({
-      "account.list": (r: { accounts: Account[] }) => ({ accounts: r.accounts.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used, resets: to, due: to, pace: 0.9, ...more }, { name: FABLE, used: 0.1, resets: to }] })) }),
+      "keys.list": (r: { keys: KeyRow[] }) => ({ ...r, keys: r.keys.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used, resets: to, due: to, pace: 0.9, ...more }, { name: FABLE, used: 0.1, resets: to }] })) }),
       "strategy.get": (r: { accounts: PlanAccount[] }) => ({ accounts: r.accounts.map((p) => (p.account !== E("work") ? p : { account: p.account, kind: p.kind, lanes: [{ name: FABLE, windows: [{ from, to }] }, { name: WEEK, windows: [{ from: from - 7 * DAY, to: from }, { from, to }, { from: to, to: to + 7 * DAY }] }] })) }),
     });
     return { from, to, NOW };
@@ -427,7 +427,7 @@ describe("экран «План»: оплата", () => {
   });
 
   it("13 · нажатие на знак шага — пояснение с кнопкой «Оплатил и отменил»: уходит strategy.set с часом нажатия и тарифом шага; у имени — новое число", async () => {
-    // источник: дизайн plan-cancel — «Оплатил и отменил»: флот записывает час платежа, срок считает служба
+    // источник: дизайн «Кенсел: шесть недель лимита за месяц» — «Оплатил и отменил»: флот записывает час платежа, срок считает служба
     page();
     await drawn();
     const span = spanOf("week", 0);
@@ -462,7 +462,7 @@ describe("экран «План»: оплата", () => {
   });
 
   it("14 · «нужен срок» — поле «платёж был» и кнопка на тариф: 5x и 10x; пустое поле кнопки не открывает; записанный час уходит в strategy.set с тарифом кнопки, у ресурса появляются срок и знак шага", async () => {
-    // источник: дизайн plan-cancel — первый раз человек вводит, когда был последний платёж
+    // источник: дизайн «Кенсел: шесть недель лимита за месяц» — первый раз человек вводит, когда был последний платёж
     page();
     await drawn();
     fireEvent.click(paidWord(E("lab"))!);

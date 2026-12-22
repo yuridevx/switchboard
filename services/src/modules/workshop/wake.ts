@@ -8,12 +8,12 @@
 // Сводку работник получает новым ходом: занятому её строки копит очередь ввода его машины, ход не прерывается. Будят одного свободного
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
-// новое на досках, ждущее событие либо свободный работник держит тикет, который ничего не ждёт.
-import { CALL_MS, checkLink, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
+// новое на досках или ждущее событие.
+import { CALL_MS, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { bySerial, cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine, waiting } from "./base.ts";
+import { bySerial, cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -53,14 +53,14 @@ export async function exact(sh: Shop, r: Pick<RoleDef, "key" | "model">): Promis
 /** Кого будят: нет row — сессии сейчас нет. У работника роли (role) машина откроет его или поднимет по документу роли r; taken — его
  *  позывной занят чужой сессией: работника нет и открыть его нельзя. Сессию проекта вне ролей открыл не проект, остановил и убрал
  *  человек — побудка её не открывает и не поднимает. */
-type Worker = { callsign: string; role?: string; r?: RoleDef; row?: SessionRow; taken?: string };
+export type Worker = { callsign: string; role?: string; r?: RoleDef; row?: SessionRow; taken?: string };
 export const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionRow[]): Worker[] =>
   roleSessions(role, r).map((callsign) => {
     const row = sessions.find((s) => s.callsign === callsign), why = taken(project, sessions, callsign);
     return { callsign, role, r, ...(row && ours(project, row) ? { row } : {}), ...(why ? { taken: why } : {}) };
   });
 /** Сессия проекта, которую будят по имени, — работник своей роли либо сессия вне ролей; чужая сессия и сессия без проекта — undefined. */
-function workerOf(sh: Shop, row: SessionRow | undefined): Worker | undefined {
+export function workerOf(sh: Shop, row: SessionRow | undefined): Worker | undefined {
   if (!row || !ours(sh.project, row)) return undefined;
   const role = roleOf(sh.def.roles, row.callsign);
   return { callsign: row.callsign, row, ...(role ? { role, r: sh.def.roles[role]! } : {}) };
@@ -82,6 +82,19 @@ async function byLoad(sh: Shop, role: string): Promise<Worker[]> {
 /** Кого будить событием роли: свободного; все заняты — первого живого без человека: побудка дождётся конца его хода; все живые с
  *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
+
+/** Кто из этих работников возьмётся сейчас: свободный, иначе менее занятый живой; с кем работает человек, тех не берут. */
+const able = (team: Worker[]): Worker | undefined => {
+  const ready = team.filter((x) => alive(x) && x.row!.state !== "stopping" && !withHuman(x));
+  return ready.find(free) ?? ready[0];
+};
+/** Кому из роли отдать поручение, кроме but; сессию под поручение не открывают — держать его под именем роли некому. */
+export const handsIn = async (sh: Shop, role: string, but: string | null): Promise<SessionRow | undefined> => able((await byLoad(sh, role)).filter((x) => x.row?.serial !== but))?.row;
+/** Кто из роли услышит прямо сейчас, кроме but; живых нет вовсе — тот, кого откроет побудка. Все живые с человеком или остановлены — никто. */
+export async function readyOf(sh: Shop, role: string, but: (x: Worker) => boolean): Promise<Worker | undefined> {
+  const team = (await byLoad(sh, role)).filter((x) => !but(x));
+  return able(team) ?? (team.some(alive) ? undefined : team.find((x) => !stopped(x) && !x.taken));
+}
 
 /* ===== Ящик ===== */
 
@@ -112,10 +125,10 @@ export const boxesFor = (roles: string[]): Op => [`DELETE FROM pending WHERE key
 /* ===== Сводка ===== */
 
 /** Новое для работника: waits — строки ящиков, held — сколько среди них событий; own — строки его тикетов; board — новое на досках,
- *  fresh — сколько там новых тикетов; heard — до какой строки хронологии ему уже сказано. Взятое: done — машина приняла, undo — отказала. */
-type News = { waits: string[]; held: number; own: string[]; board: string[]; fresh: number; heard: number; done: Op[]; undo: Op[] };
+ *  fresh — сколько там новых тикетов. Взятое: done — машина приняла, undo — отказала. */
+type News = { waits: string[]; held: number; own: string[]; board: string[]; fresh: number; done: Op[]; undo: Op[] };
 /** Что нового с прошлой побудки работника: строки его ящика и тикетов, которые он держит, а с boards — ящик его роли и её доски. Своё
- *  ему не пересказывается. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
+ *  ему не пересказывается. Строки поручения — после последней передачи: с нею оно пришло своим вводом. Строки свободного тикета — с его последнего взятия: прежние писались, пока его держали; из повторов — последний.
  *  Без досок отметка о тикетах стоит на месте: новые он услышит побудкой с досками. take — взять: иначе только посмотреть. */
 async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promise<News> {
   const who = me.callsign, serial = me.row?.serial ?? "", now = Date.now(), sent = `${now}-${newId()}`;
@@ -128,7 +141,8 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
     take
       ? ["UPDATE pending SET role = role || ' ' || ?1 WHERE role IN (SELECT value FROM json_each(?2)) RETURNING rowid AS at, key, text", sent, boxes]
       : ["SELECT rowid AS at, key, text FROM pending WHERE role IN (SELECT value FROM json_each(?))", boxes],
-    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1 ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
+    [`${text} WHERE t.state = 'taken' AND t.holder = ?2 AND l.rowid > ${line} AND l.by <> ?1
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = ${LINE.passed}), 0) ORDER BY l.rowid LIMIT ${NEWS_MAX + 1}`, who, serial],
     [`SELECT n, board, title, by, urgent FROM tickets t WHERE ${free} AND n > ${ticket} AND by <> ?1 ORDER BY urgent DESC, n LIMIT ${NEWS_MAX + 1}`, who, on],
     [`${text} WHERE ${free} AND t.n <= ${ticket} AND l.rowid > ${line} AND l.by <> ?1
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND ${tookLine("x.sys")}), 0)
@@ -141,7 +155,7 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   const told = (word: string, rows: unknown) => more((rows as { n: number; by: string; text: string; title: string }[]).map((l) => `— ${word} ${idOf(sh.project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`));
   const at = was![0] ?? { line: 0, ticket: 0 }, mark = top?.[0];
   return {
-    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), fresh: made!.length, heard: at.line as number,
+    waits: waits.map((x) => x.text), held: waits.filter((x) => x.key.startsWith(EVENT)).length, own: told("твой", own), fresh: made!.length,
     board: [
       ...more((made as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${sh.def.boards[t.board]?.title ?? t.board}»: ${idOf(sh.project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
       ...told("свободный", lines),
@@ -152,30 +166,10 @@ async function news(sh: Shop, me: Worker, boards: boolean, take: boolean): Promi
   };
 }
 
-/** Предел ожидания тикета: ждёт ссылку и не менялся дольше — такт называет его держателю. Сутки: запрос на слияние и событие проекта
- *  приходят за часы; дольше — ожидание пора проверить. */
-const WAIT_MS = 24 * 3_600_000;
-/** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
-async function stalled({ d, project, def }: Shop, serial: string): Promise<Aside> {
-  const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
-    "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
-  const waits = await waiting(d, project, def, held), now = Date.now();
-  // ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю
-  // тикет, чья проверка по расписанию отвечает «рано», ждёт её, сколько бы ни шло: её спрашивает система, срок ожидания к нему не применяется
-  const asked = (t: { n: number }) => waits.get(t.n)!.some((l) => l.startsWith(checkLink("")));
-  const idle = held.filter((t) => !waits.get(t.n)!.length), long = held.filter((t) => waits.get(t.n)!.length && !asked(t) && now - t.moved > WAIT_MS);
-  // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
-  const tell = (t: (typeof held)[number]) => waits.get(t.n)!.length
-    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.get(t.n)!.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
-    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`;
-  return { marks: [...idle, ...long].map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: [...idle, ...long].map(tell) };
-}
-
 /* ===== Побудка ===== */
 
-/** Строки мимо ящика и отметки, которые лягут, когда побудка с ними уйдёт. heard — что было сказано работнику, когда их собрали: с тех пор
- *  соседняя побудка сказала ещё — строки устарели и не идут. */
-type Aside = { lines: string[]; marks: Op[]; heard?: number };
+/** Строки мимо ящика и отметки, которые лягут, когда побудка с ними уйдёт. */
+type Aside = { lines: string[]; marks: Op[] };
 const NONE: Aside = { lines: [], marks: [] };
 /** Кого выбрали, ушла ли ему побудка и причина отказа машины. Не ушла и без причины — сказать нечего либо записи ждут следующей побудки. */
 type Woken = { to: string; sent?: true; failed?: string };
@@ -185,8 +179,7 @@ type Woken = { to: string; sent?: true; failed?: string };
 async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside = NONE): Promise<Woken> {
   const to = me.callsign, at = { module: NAME, fleet: sh.fleet, project: sh.project, role: me.role, callsign: to };
   if ((me.role && stopped(me)) || (await paused(sh.d))) return { to };
-  const n = await news(sh, me, boards, true), o = aside.heard === undefined || aside.heard === n.heard ? aside : NONE;
-  const lines = [...o.lines, ...n.waits, ...n.own, ...n.board], text = lines.join("\n");
+  const n = await news(sh, me, boards, true), lines = [...aside.lines, ...n.waits, ...n.own, ...n.board], text = lines.join("\n");
   if (!lines.length) return { to };
   // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель. Точного имени нет —
   // побудка уходит без документа: живой работник будится как есть, причина — в журнале
@@ -194,14 +187,14 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
   if (x && "why" in x) sh.w.log.warn("побудка без документа роли: точного имени её модели нет", { ...at, why: x.why });
   const spec = x && "model" in x ? { spec: openSpec(name, sh.project, { ...me.r!, model: x.model }) } : {};
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name, ...spec, text });
-  await sh.d.batch(r.ok ? [...n.done, ...o.marks] : n.undo);
+  await sh.d.batch(r.ok ? [...n.done, ...aside.marks] : n.undo);
   if (!r.ok) sh.w.log.warn("сессия не разбужена", { ...at, why: r.why });
   await history(sh, { msg: "wake", kind: r.ok ? source : "failed", who: to, text: r.ok ? text : r.why, data: { ...(me.role ? { role: me.role } : {}), worker: to, source, lines: lines.length, ...(r.ok && (r.result as { queued?: boolean } | undefined)?.queued ? { queued: true } : {}) } });
   return r.ok ? { to, sent: true } : { to, failed: r.why };
 }
 /** Названному по имени — держателю тикета, просившей разбудить: занятому — только его ящик и строки его тикетов: новое на досках остаётся
  *  свободному работнику роли. Сессии нет — её откроет машина, и ждавшее роль придёт ей. */
-const poke = (sh: Shop, me: Worker, source: string): Promise<Woken> => wake(sh, me, source, free(me) || !me.row);
+export const poke = (sh: Shop, me: Worker, source: string, aside = NONE): Promise<Woken> => wake(sh, me, source, free(me) || !me.row, aside);
 /** Событие роли: text — строка, которой нет в тикете, — ложится в её ящик, и будят одного работника: свободного, из свободных — держащего
  *  меньше тикетов. Живые все с человеком — ящик ждёт их слова «дальше сама». */
 export async function rouse(sh: Shop, role: string, source: string, text?: string): Promise<Woken> {
@@ -220,7 +213,7 @@ export async function toHolder(sh: Shop, holder: string | null | undefined, sour
   if (!(o.pr && me.r && !me.r.wake?.pr)) await poke(sh, me, source);
   return true;
 }
-/** Такт роли, без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут. Новое на досках роли — по
+/** Такт роли, без модели: он только о новом — о стоящем говорит проход мастерской (stand.ts). Новое на досках роли — по
  *  работнику на новый свободный тикет, от менее занятого: очередного будят, пока новых тикетов в его списке больше, чем уже разбужено
  *  ради досок; каждому — весь список. Кого доски не разбудили, отметку о тикетах не двигает: кусок остался свободным — услышит следующим
  *  тактом. Ждущее событие будит и без нового на досках; число вне цели само такт не будит. Сказать нечего — такт тихий: ни запроса
@@ -232,9 +225,8 @@ export async function tick(sh: Shop, role: string, heldOnly = false): Promise<vo
   for (const me of (await byLoad(sh, role)).filter(free)) {
     const all = await news(sh, me, true, false), boards = !told || all.fresh > told || all.held > 0;
     if (heldOnly && !all.held) continue;
-    const idle = me.row?.serial ? await stalled(sh, me.row.serial) : NONE;
-    if (!idle.lines.length && !all.held && !(boards && all.board.length)) continue;
-    if ((await wake(sh, me, "tick", boards, { ...idle, heard: all.heard })).sent && boards && all.board.length) told++;
+    if (!all.held && !(boards && all.board.length)) continue;
+    if ((await wake(sh, me, "tick", boards)).sent && boards && all.board.length) told++;
   }
 }
 /** Пауза снята: накопленное сказано. Такт каждой роли раздаёт новое на досках и ждавшие события свободным работникам; потом каждой
@@ -247,9 +239,8 @@ export async function resumed(sh: Shop): Promise<void> {
   }
 }
 
-/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей.
- *  mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
-export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
+/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
+export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
 /** Стук дошёл: названному, держателю названного тикета из этой роли либо роли. Роли или сессии больше нет — отказ словом. Машина отказала —
  *  тоже отказ, и стук не ждёт: просивший знает, что его не услышали. */
 export async function knocked(sh: Shop, k: Knock): Promise<string> {

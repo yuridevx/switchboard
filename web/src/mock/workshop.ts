@@ -67,7 +67,7 @@ export function workshopHandlers(c: MockCtx): H {
     }),
     t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
       by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
-      lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"],
+      lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "example/arena#618"],
     }),
     t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
       by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
@@ -113,12 +113,13 @@ export function workshopHandlers(c: MockCtx): H {
       perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
       human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: HUMAN },
     },
+    persist: "persist.md",
     numbers: {
       "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },
       "door-stuck": { title: "Остановки у двери арены за сутки", owner: "move-owner", from: "game", query: "numbers/door-stuck.sql", goal: "= 0", every: "30m" },
       "idle-share": { title: "Время впустую", owner: "move-owner", from: "game", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m", main: true },
-      "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "2m" }, goal: "≥ 95 %", every: "1h", board: "perf" },
+      "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "90s" }, goal: "≥ 95 %", every: "1h", board: "perf" },
       "urgent-free": { title: "Срочные без хозяина на доске проблем", owner: "move-owner", from: "fleet", query: "numbers/urgent-free.sql", goal: "= 0", every: "15m" },
       "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
       "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
@@ -127,7 +128,7 @@ export function workshopHandlers(c: MockCtx): H {
       "fix-kept": { title: "Правок, которые держат, за сутки: счёт", owner: "crowd-owner", measure: "fix-kept", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
       "fix-failed": { title: "Правок, которые не держат, за сутки", owner: "crowd-owner", measure: "fix-failed", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
     },
-    checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "2m", every: "10m" } },
+    checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "90s", every: "10m" } },
     connections: {
       game: { kind: "clickhouse", url: "https://game.ch.example:8443", user: "falcon_r", key: "arena-game" },
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
@@ -143,7 +144,7 @@ export function workshopHandlers(c: MockCtx): H {
   };
   const WHY = "база не ответила за 30 с";
   /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
-  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "example/arena#618"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
   /** как у служб: круг — сколько раз проверка тикета ответила «нет» после «рано» */
   const rounds: Record<string, number> = { [`${WORKSHOP_PROJECT}-w60`]: 2 };
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });

@@ -56,7 +56,6 @@ const ABLE: Able = {
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
-  modes: { all: true, ask: true, plan: true, edits: true, auto: true },
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.

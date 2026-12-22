@@ -53,16 +53,13 @@ export const MEASURES: Record<string, string> = {
     FROM (SELECT groupArrayIf(at, kind = 'take') AS takes, groupArrayIf(at, kind IN ('post', 'give', 'gone')) AS frees, argMax(board, at) AS last_board FROM (${EVENTS}) GROUP BY ticket)
     ARRAY JOIN takes AS took WHERE last_board = {board:String}
   ) WHERE known AND took > now() - INTERVAL {hours:UInt32} HOUR`,
-  // взятое на доске board без новой строки дольше minutes минут и без открытых ожиданий: сколько таких тикетов и какие. Взятый тикет,
-  // который ждёт запроса, меры или срока, не стоит — он не в счёт
-  "stale-taken": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'taken' AND last_waits = 0 AND last_board = {board:String} AND moved < now() - INTERVAL {minutes:UInt32} MINUTE`,
   // открытые тикеты доски board, которые чего-то ждут — запроса, меры, срока или другого тикета, взяты они или нет: стопка «ждёт»: сколько их
   // и какие. Никто не ждёт — 0
   waiting: `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state <> 'closed' AND last_waits > 0 AND last_board = {board:String}`,
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
-  // проекта), а не словом человека, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
-  "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'none')) / count(), 1)) AS value, count() AS done,
-    countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'none') AS no_fact
+  // проекта), а не словом человека или поручившей, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
+  "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'asker', 'none')) / count(), 1)) AS value, count() AS done,
+    countIf(way = 'pr') AS by_pr, countIf(way = 'tickets') AS by_tickets, countIf(way = 'number') AS by_number, countIf(way = 'check') AS by_check, countIf(way = 'human') AS by_human, countIf(way = 'asker') AS by_asker, countIf(way = 'none') AS no_fact
     FROM (SELECT ${WAY} AS way FROM (SELECT JSONExtractString(data, 'fact') AS fact, JSONExtractString(data, 'way') AS said FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND at > now() - INTERVAL {hours:UInt32} HOUR))`,
   // доля дублей за последние hours часов, пойманных при постинге (пост по ключу лёг в открытый тикет), среди всех дублей — пойманных
   // и слитых позже руками, в процентах. Ни тех, ни других — «рано»
@@ -90,10 +87,4 @@ export const MEASURES: Record<string, string> = {
     WHERE startsWith(key, 'number:') AND closed_at > now() - INTERVAL {hours:UInt32} HOUR`,
   // сколько раз за последние hours часов тикеты отдали на доску. Не отдавали — 0
   given: `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'give' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
-  // сколько часов ждёт самый старый тикет доски board из стопки «можно брать» — свободный без открытых ожиданий: от того, как он стал
-  // свободен (заведён, отдан, держатель ушёл), до этой минуты; рядом — его номер. Тикет, который чего-то ждёт, взять нельзя — он не в счёт.
-  // Таких нет — 0
-  "free-age": `SELECT if(count() = 0, 0, round(max(age) / 3600, 1)) AS value, argMax(ticket, age) AS ticket, count() AS free
-    FROM (SELECT ticket, dateDiff('second', maxIf(at, kind IN ('post', 'give', 'gone')), now()) AS age FROM (${EVENTS}) GROUP BY ticket
-      HAVING argMax(state, at) = 'free' AND ${LAST_WAITS} = 0 AND argMax(board, at) = {board:String} AND countIf(kind IN ('post', 'give', 'gone')) > 0)`,
 };

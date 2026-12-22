@@ -3,7 +3,7 @@ import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
 import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
 import { LogEntry } from "./contracts/memory.ts";
-import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -245,14 +245,14 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт флота — запрос службы ключей, без выбора машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
-    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет
-    const account = { name: "a@b.c", kind: "claude", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
-    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, full: true, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
-    expect(accountList).toMatchObject({ owner: "keys", target: "service" });
-    expect(accountList.input.parse({ to: "@laptop", fresh: true })).toEqual({ fresh: true });
-    // у окна лимита запаса недели больше нет
-    expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
+    // аккаунт флота — строка списка ключей: рядом с режимами каналов — годен ли он и его окна из ответов провайдера, у недели — срок и темп траты;
+    // срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет; у окна лимита запаса недели (hold) больше нет
+    const account = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
+    expect(keysList.output.parse({ keys: [{ ...account, due: 2, pace: 0.5, full: true, limits: [{ ...account.limits[0], hold: 0.1 }] }] })).toEqual({ keys: [account] });
+    // «лимиты сброшены» — свой запрос: чтение списка ничего не пишет
+    expect(keysList).toMatchObject({ owner: "keys", target: "service", reads: true });
+    expect(keysFresh).toMatchObject({ owner: "keys", target: "service" });
+    expect((keysFresh as { reads?: boolean }).reads).toBeUndefined();
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } } };
     // признака «в плане», ручного порядка и прежнего маршрута проекта в договоре нет
     expect(keysList.output.parse({ keys: [{ ...key, use: "first", strategy: true }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"], strategy: true, pools: ["main"] }] }))
@@ -262,9 +262,9 @@ describe("инструменты: одна таблица для страниц�
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "last" } } }).success).toBe(false);
     // час «все сюда» ставит служба: страница его не называет
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: 5 } } }).success).toBe(false);
-    // ответ с токеном несёт токен, а не настройки аккаунта
-    expect(keysValue.output.parse({ value: "v", protocol: "claude", channels: { fable: { mode: "off" } } })).toEqual({ value: "v", protocol: "claude" });
-    expect(contract.tools().map((d) => d.name)).toEqual(expect.arrayContaining(["keys.models", "log.query", "account.list"]));
+    // ответ с токеном несёт токен, а не вид и настройки аккаунта
+    expect(keysValue.output.parse({ value: "v", protocol: "claude", channels: { fable: { mode: "off" } } })).toEqual({ value: "v" });
+    expect(contract.tools().map((d) => d.name)).toEqual(expect.arrayContaining(["keys.models", "log.query", "keys.list", "keys.fresh"]));
     expect(contract.request("log.write")!.machineOnly).toBe(true);
   });
   // эталон «/model opus 4.8» и «/model opus — подходят несколько»: одно правило «слова → модели» для страницы и машины
@@ -410,6 +410,8 @@ describe("инструменты: одна таблица для страниц�
     expect(notice.tool).toBeUndefined();
     expect(notice.machineOnly).toBe(true);
     expect(notice.input.safeParse({ to: "a@b", kind: "question", text: "x" }).success).toBe(false);
+    // задачу даёт только поручение: без номера тикета вида task нет
+    expect([notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success, notice.input.safeParse({ to: "a@b", kind: "task", text: "x", ticket: "site-w1" }).success]).toEqual([false, true]);
     expect(contract.request("message")!.input.parse({ to: "a@b", text: "x", kind: "result" })).toEqual({ to: "a@b", text: "x" });
     // картина для модели — короткая строка; полная — по full
     expect(fleetList.input.parse({ full: true })).toEqual({ full: true });
@@ -588,7 +590,7 @@ describe("копия разговора", () => {
   });
 });
 
-import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
+import { asks, atWork, inTurn, isReady, isUp, SessionState, takesMessages, works } from "./index.ts";
 describe("вопросы к состоянию сессии", () => {
   // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
   it("идёт ход, процесс готов, стоит, примет сообщение — по каждому состоянию", () => {
@@ -597,6 +599,12 @@ describe("вопросы к состоянию сессии", () => {
     expect(of(isReady)).toEqual(["idle", "busy", "waiting"]);
     expect(of(isUp)).toEqual(["starting", "idle", "busy", "waiting", "stopping"]);
     expect(of(takesMessages)).toEqual(["starting", "idle", "busy", "waiting"]);
+  });
+  // чьё: стык дизайнов 22 дек. — «работает ли сессия» решает одна функция
+  it("работает — ход или фоновая работа; в деле — ещё и не ждёт ни ответа, ни сброса лимита", () => {
+    const ask = { ask: "q1", kind: "question" as const, text: "Какую ветку?", at: 1 };
+    const rows = [{ state: "idle" }, { state: "idle", background: true }, { state: "busy" }, { state: "waiting", ask }, { state: "busy", wait: 5 }] as Parameters<typeof atWork>[0][];
+    expect(rows.map((r) => [works(r), atWork(r)])).toEqual([[false, false], [true, true], [true, true], [true, false], [true, false]]);
   });
   it("вопрос ждёт того, кому адресован: человеку или его устройству; родителю, другому человеку и без адресата — нет", () => {
     const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });

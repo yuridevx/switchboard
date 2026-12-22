@@ -1,5 +1,5 @@
 // Мок флота: провод договора в памяти страницы. Форма — как у живого флота (полторы сотни сессий, занятых десяток), содержание вымышлено.
-import { type Account, type Ask, type Frame, inTurn, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type Ask, type Frame, inTurn, type InRecord, type KeyRow, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
 import { type Beat, HOUSES, type House, MODELS, STORE, TALKS } from "./data.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.now();
@@ -56,7 +56,7 @@ export function mockWire(): Transport {
   const boards = (project: string): WsBoard[] => (HOUSES.find((h) => h.id === project)?.boards ?? []).map((b) => ({ name: b.name, title: b.title, about: "", owner: b.owner, closed: b.owner === "human" ? { done: 9 } : { done: 40 + b.tickets.length * 7, dropped: 5, dup: 4, false: 2 }, tickets: [...tickets.values()].filter((t) => t.board === b.name && t.id.startsWith(project) && t.state !== "closed").map(({ gist: _g, ready: _r, lines: _l, machine: _m, links: _k, by: _b, ...row }) => row).sort((a, b2) => Number(!!b2.urgent) - Number(!!a.urgent) || a.since - b2.since) }));
   for (const h of HOUSES) for (const b of h.boards ?? []) for (const t of b.tickets) {
     const id = `${h.id}-w${wsNo++}`, since = T0 - t.age * HOUR, holder = t.holder && `${t.holder}@${h.machine}`;
-    tickets.set(id, { id, board: b.name, title: t.title, state: holder ? "taken" : "free", ...(holder ? { holder } : {}), ...(t.urgent ? { urgent: true } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.round ? { round: t.round } : {}), since, moved: since, by: `${h.seats[0]!.name}@${h.machine}`, gist: t.gist ?? t.title, ready: t.ready ?? "число вернулось в цель", machine: "", links: t.waits ?? [],
+    tickets.set(id, { id, board: b.name, title: t.title, state: holder ? "taken" : "free", ...(holder ? { holder } : {}), ...(t.urgent ? { urgent: true } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.term ? { term: { at: Date.now() + t.term.in * 3_600_000, or: t.term.or } } : {}), ...(t.round ? { round: t.round } : {}), since, moved: since, by: `${h.seats[0]!.name}@${h.machine}`, gist: t.gist ?? t.title, ready: t.ready ?? "число вернулось в цель", machine: "", links: t.waits ?? [],
       lines: [{ at: since, by: `${h.seats[0]!.name}@${h.machine}`, text: t.gist ? "Завела по находке ночного прогона." : "Завела." }, ...(holder ? [{ at: since + HOUR, by: holder, text: "взял", sys: true }] : []), ...(t.round ? [{ at: since + 5 * HOUR, by: ".workshop", text: `круг ${t.round} не держит: 0,95 → 0,90`, sys: true }] : [])] });
   }
   // ссылки на тикеты названы в содержании заголовком: номер им даёт мок
@@ -115,16 +115,16 @@ export function mockWire(): Transport {
   type In = Record<string, any>;
   const refuse = (error: string): never => { throw { error }; };
   const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, ...(name === "seven_day_overage_included" || name === "five_hour" ? {} : { pace: Math.max(0, 1 - (left * HOUR) / W) }) });
-  const accounts: Account[] = [
-    { name: "claude/anya@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
-    { name: "claude/night@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
-    { name: "claude/reserve@example.com", kind: "claude", ok: true, limits: [limit("seven_day", 0.12, 51), limit("seven_day_overage_included", 0.05, 51)] },
-    { name: "claude/old@example.com", kind: "claude", ok: false, why: "вход умер: токен отозван", limits: [limit("seven_day", 0.94, 12)] },
-    { name: "chatgpt/you@example.com", kind: "chatgpt", ok: true, limits: [limit("codex-weekly", 0.58, 50)] },
-    { name: "gemini/you@example.com", kind: "gemini", ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
+  const keys: KeyRow[] = [
+    { name: "claude/anya@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 41, ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
+    { name: "claude/night@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 38, ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
+    { name: "claude/reserve@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 22, ok: true, limits: [limit("seven_day", 0.12, 51), limit("seven_day_overage_included", 0.05, 51)] },
+    { name: "claude/old@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 0, ok: false, why: "вход умер: токен отозван", limits: [limit("seven_day", 0.94, 12)] },
+    { name: "chatgpt/you@example.com", protocol: "chatgpt", at: T0, tail: "abcd", sessions: 12, ok: true, limits: [limit("codex-weekly", 0.58, 50)] },
+    { name: "gemini/you@example.com", protocol: "gemini", at: T0, tail: "abcd", sessions: 19, ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
   ];
   const on: Record<string, (f: In) => unknown> = {
-    "people.list": () => ({ people: [{ person: ME, admin: true, projects: projects.map((p) => p.id), at: T0 }], projects }),
+    "people.list": () => ({ people: [{ person: ME, admin: true, machines: [], projects: projects.map((p) => p.id), at: T0 }], projects }),
     "session.history": (f) => {
       // разговор называют позывным или своим номером: по номеру копия читает прошлое у источника
       const c = f.talk ? (f.talk as string).slice(2) : f.to;
@@ -205,8 +205,7 @@ export function mockWire(): Transport {
         roles: Object.fromEntries(Object.entries(h.roles ?? {}).map(([k, r]) => [k, { boards: [], at: "@" + h.machine, cwd: h.cwd, ...r }])) } };
     },
     "book.get": (f) => ({ now: Date.now(), connections: [], numbers: HOUSES.find((h) => h.id === f.project)?.numbers ?? [] }),
-    "account.list": () => ({ accounts }),
-    "keys.list": () => ({ keys: accounts.map((a, i) => ({ name: a.name, protocol: a.kind, at: T0, tail: "abcd", sessions: [41, 38, 22, 0, 12, 19][i] })), routes: [], pools: [] }),
+    "keys.list": () => ({ keys, routes: [], pools: [] }),
     "keys.models": (f) => ({ models: (MODELS[f.name] ?? []) as Model[] }),
     "strategy.get": () => ({ accounts: [{ account: "claude/anya@example.com", kind: "claude", lanes: [], steps: [{ at: T0 + 26 * HOUR, tier: "5x" }] }, { account: "claude/night@example.com", kind: "claude", lanes: [], steps: [{ at: T0 + 60 * HOUR, tier: "10x" }] }] }),
   };

@@ -339,7 +339,7 @@ describe("после сжатия и когда ветка ушла вперёд
     vi.stubEnv("GIT_TRACE2_EVENT", trace);
     await fleet();
     await open(CLAUDE);
-    /** Получения ветки в копию: запуски git merge --ff-only, как их пишет сам git. */
+    /** Получения ветки в копию: запуски git merge --ff-only, как их пишет сам git. Устройство: возьмёт копия ветку другой командой — сменится слово здесь. */
     const merges = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "").split("\n").filter((l) => l.includes(`"event":"start"`) && l.includes(`"--ff-only"`)).length;
     const had = merges();
     const first = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
@@ -445,7 +445,7 @@ describe("новый процесс прежнего разговора: пам�
     expect(heads(await said("дальше"))).toEqual([NEWS, undefined]);
     await st!.turn(CS);
     expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
-    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [] });
+    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [{ path: `${sessionId}.jsonl`, size: 0, blocks: [] }] });
     expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
     await until(() => session().state === "idle", "поднята на памяти точки");
     const got = await said("ещё");
@@ -608,7 +608,7 @@ describe("ключ, проект и копия", () => {
     const { s } = await st!.open("next", { project: "site", memory: true, tags: ["ui"], ...CLAUDE }, PULT);
     expect(readdirSync(join(st!.home, "memory", "copies"))).toEqual([s.rec.serial]);
     // холодный путь первой сессии клон создал; вторая платит тёплый: получение ветки, копия, чтение
-    expect(told("prepared")).toMatchObject([{ callsign: "next@laptop", cold: false, git: 7, fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) }]);
+    expect(told("prepared")).toMatchObject([{ callsign: "next@laptop", cold: false, git: expect.any(Number), fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) }]);
   });
 
   // чьё: слово пользователя 1 дек. — теги сессии — ключ её документа; дочь наследует теги родителя

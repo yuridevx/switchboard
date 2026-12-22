@@ -330,10 +330,10 @@ describe("chat: строка и лента", () => {
 });
 
 describe("points", () => {
-  it("с прошлой точки ничего не изменилось — новая не пишется; сбой точки виден в строке и уходит с удачной; проба папки подъёма ничего не открывает", async () => {
+  it("с прошлой точки ничего не изменилось — новая не пишется; сбой точки виден в строке и уходит с удачной", async () => {
     const store = await server();
     st = await stand({ modules: [points()] });
-    const { s } = await st.open("site", { backup: true });
+    const { s } = await st.open("site");
     const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${s.rec.sessionId}.jsonl`);
@@ -358,17 +358,6 @@ describe("points", () => {
     st.services.handlers["points.put"] = good;
     expect((await st.request("points.save", { to: CS })).result).toMatchObject({ point: expect.stringMatching(/^p/) });
     expect((st.link.rows(CS).at(-1)!.row as any).archiveError).toBeUndefined();
-
-    // проверка без запуска: ответ — что будет с папкой; сессия не запущена, память харнеса не положена
-    // чьё: код — проверка папки без запуска у открытия из точки (points.ts, dry)
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "sid-old.jsonl", size: 5, blocks: [{ hash: "0".repeat(64), url: `${store.url}/b` }] }] });
-    const started = st.sdk.queries.length;
-    const check = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server", point: "p1" }, dry: true });
-    expect(check.result).toEqual({ check: { folder: "nogit", dir: expect.any(String), files: 0, branch: null, sessions: [] } });
-    expect(st.kernel.sessions.has("docs-copy@laptop")).toBe(false);
-    expect(st.sdk.queries.length).toBe(started);
-    expect(store.seen.filter((x) => x.method === "GET")).toEqual([]);
-    expect(existsSync(join(memoryDir(st.dir), "sid-old.jsonl"))).toBe(false);
   });
 
   it("перенос: прежняя машина снимает точку и останавливает сессию; не поднялась здесь — запускает снова; блока нет — missing", async () => {

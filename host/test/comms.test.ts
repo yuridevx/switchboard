@@ -103,6 +103,56 @@ describe("проект сессии", () => {
   });
 });
 
+describe("дочь открывают сразу с поручением", () => {
+  const PROJECTS = { people: [], projects: [{ id: "site", name: "Сайт", members: [] }, { id: "docs", name: "Документы", members: [] }] };
+  const opened = async (post: () => unknown = () => ({ id: "site-w7", state: "taken", board: "code" })) => {
+    st = await stand({ modules: [chat()] });
+    st.services.handlers["people.list"] = () => PROJECTS;
+    st.services.handlers["board.do"] = post;
+    await st.open("boss", { project: "site" });
+  };
+  const open = (spec: Record<string, unknown>, from = BOSS, prompt = "Проверь трафик\nи логи") => st!.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st!.dir, ...spec }, prompt }, from);
+
+  // чьё: договор поручения, раздел «Дочь»
+  it("дочь в проекте открывшей: задача — тикет сразу у неё, номер в ответе; сообщением она не приходит", async () => {
+    await opened();
+    expect(await open({})).toMatchObject({ ok: true, result: { callsign: KID, ticket: "site-w7" } });
+    expect(st!.services.of("board.do")).toMatchObject([{ do: "post", project: "site", to: KID, asker: BOSS, title: "Проверь трафик", ready: "ответ на задачу", machine: "Проверь трафик\nи логи" }]);
+    await st!.settle(KID);
+    expect(got(st!, KID)).toEqual([]);
+  });
+
+  it("у документа дочери есть имя — оно и заголовок поручения", async () => {
+    await opened();
+    expect((await open({ title: "Трафик за сутки" })).ok).toBe(true);
+    expect(st!.services.of("board.do")).toMatchObject([{ title: "Трафик за сутки" }]);
+  });
+
+  it.each([
+    ["без родителя", { parent: null }, BOSS],
+    ["в чужой проект", { project: "docs" }, BOSS],
+    ["вне проектов", { project: null }, BOSS],
+    ["открыл человек", { project: "site" }, PULT],
+  ] as const)("%s — задача приходит сообщением, поручения и номера в ответе нет", async (_what, spec, from) => {
+    await opened();
+    const { project, ...rest } = spec as { project?: string | null; parent?: null };
+    if (project === null) await st!.request("session.update", { to: BOSS, patch: { project: null } }, PULT);
+    const r = await open({ ...rest, ...(project ? { project } : {}) }, from);
+    expect(r).toMatchObject({ ok: true, result: { callsign: KID } });
+    expect(r.result).not.toHaveProperty("ticket");
+    await until(() => got(st!, KID).length === 1, "задача у сессии");
+    expect(got(st!, KID)[0]).toBe(from === PULT ? "Проверь трафик\nи логи" : `<fleet from="${BOSS}" kind="message">\nПроверь трафик\nи логи\n</fleet>`);
+    expect(st!.services.of("board.do")).toEqual([]);
+  });
+
+  it("службы поручение не приняли — дочь открыта, ответ называет причину", async () => {
+    await opened(() => { throw { word: "not_given", why: "kid@laptop поручение не получила: сессия остановлена" }; });
+    const r = await open({});
+    expect(r).toMatchObject({ ok: true, result: { callsign: KID, failed: expect.stringMatching(/задача не доставлена: .*не получила/) } });
+    expect(r.result).not.toHaveProperty("ticket");
+  });
+});
+
 describe("разрешение сессии, открытой сессией", () => {
   // чьё: устав — вопросы человеку наружу; факт описи — такой вопрос не уходил никому
   it("дочь в режиме «спрашивать» просит разрешение — вопрос у владельца машины", async () => {

@@ -1,12 +1,14 @@
-// Работа сессии: побудка работника роли и уход сессии, у которой за плечами ничего не осталось.
+// Работа сессии: побудка работника роли, поручения в её руках и уход сессии, у которой за плечами ничего не осталось.
 // Побудка — от службы «Мастерская»: сессии с таким именем нет — открыть по документу роли; ввод — тегом вида wake, новым ходом. Побудка,
 // которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
 // Сессия вне ролей мастерской себя не убирает, пока за ней числятся взятые дела досок, живые дочерние сессии (на любой машине) или сайты,
 // чьи комментарии идут ей: отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию со стороны можно
 // всегда. Сам модуль за неё ничего не сдаёт. Сессия с человеком (отметка human) себя не убирает вовсе, пока он её не отпустил.
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали остаток — отказ, сессия остаётся.
+// Поручение — тикет, который дала другая сессия: пока о нём нет решения, ход возвращается со словами мастерской. Что считать решением и
+// который это конец хода подряд, знает она; здесь — вопрос на конце хода и весть, что сессия остановлена, убрана или упала.
 import { randomUUID } from "node:crypto";
-import { fleetList, fleetTool, machineOf, panelGet, type PanelRow, Refusal, type SessionBrief, sessionUpdate, siteList, type Spec, within, WORKSHOP } from "@sb/protocol";
+import { boardTurn, fleetList, fleetTool, machineOf, panelGet, type PanelRow, Refusal, type SessionBrief, sessionUpdate, siteList, type Spec, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -21,16 +23,11 @@ const LEFT_MS = (POINT_S - 5) * 1000;
 export function make(): Module {
   let host: HostApi;
 
-  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет или определение мастерской не применено — досок нет. */
+  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет — досок нет. */
   async function onPanel(s: SessionApi): Promise<PanelRow | undefined> {
     const project = s.spec.project;
     if (!project) return undefined;
-    try {
-      return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
-    } catch (e) {
-      if ((e as Refusal).word === "no_workshop") return undefined;
-      throw e;
-    }
+    return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
   }
 
   /** Позывные живых дочерних сессий: свои называет ядро, остальные — картина флота. Своих из картины не берём: дочь, убранная этим же ходом,
@@ -72,6 +69,21 @@ export function make(): Module {
     if (!rest.length) return undefined;
     host.log.info("work", { callsign, kind: "owes", why: rest.join("; ") });
     return `Сессия не убрана — за тобой: ${rest.join("; ")}. Сдай названное и вызови session_remove ещё раз.`;
+  }
+
+  /** Вопрос мастерской о поручениях сессии: ход кончается либо она ушла (gone). Не ответила — строка журнала: ход не держится, а стоящее
+   *  поручение она назовёт сама. */
+  async function errands(s: SessionApi, gone?: string): Promise<string | undefined> {
+    const { callsign, serial } = s, project = s.spec.project;
+    if (!project) return undefined;
+    try {
+      const { words } = await within(host.call(boardTurn, { project, serial, ...(gone ? { gone } : {}) }), LEFT_MS, `службы не ответили за ${LEFT_MS / 1000} с`, host.clock);
+      if (words) host.log.info("work", { callsign, kind: "errand", why: words });
+      return words;
+    } catch (e) {
+      host.log.warn("work", { callsign, kind: "errand_unsure", word: (e as Refusal).word ?? "module_failed", why: `о поручениях сессии не спрошено${gone ? ` — ${gone}` : ""}: ${(e as Error).message}` });
+      return undefined;
+    }
   }
 
   return {
@@ -122,6 +134,12 @@ export function make(): Module {
         return { callsign: s.callsign, queued };
       },
     },
+    on: {
+      state(s) {
+        const gone = s.info.stopped;
+        if (gone) void errands(s, gone);
+      },
+    },
     compose(s) {
       const points: ModulePoints = {
         async before(call) {
@@ -130,12 +148,15 @@ export function make(): Module {
         // сессия попросила убрать себя после хода: остаток сверяется ещё раз перед самым удалением — дочь, сайт, дело доски или человек,
         // появившиеся за ход, держат её так же, как при самой просьбе. Держат — отложенное удаление снято, ход возвращается с причиной
         async end() {
-          if (!s.info.leaving) return;
-          const why = await kept(s);
-          // пока службы отвечали, удаление после хода поставил человек или родитель: оно их, и оно исполнится — говорить «не убрана» не о чем
-          if (!why || !s.info.leaving) return;
-          s.stay();
-          return why;
+          if (s.info.leaving) {
+            const why = await kept(s);
+            // пока службы отвечали, удаление после хода поставил человек или родитель: оно их, и оно исполнится — говорить «не убрана» не о чем
+            if (!why || !s.info.leaving) return;
+            s.stay();
+            return why;
+          }
+          // во вводе есть не взятое ходом: следующий ход начнётся сам, а о поручении, которого сессия ещё не читала, не спрашивают
+          if (!s.queue().length) return errands(s);
         },
         limits: { before: POINT_S, end: POINT_S },
       };

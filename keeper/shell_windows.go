@@ -14,7 +14,7 @@ type proc struct {
 	exit func() (int, string)
 }
 
-func startProc(argv []string, dir string, env []string, stdin, out *os.File) (*proc, error) {
+func startProc(argv []string, dir string, env []string, stdin, out *os.File, _ string) (*proc, error) {
 	tree, err := hold.NewTree("", "", false)
 	if err != nil {
 		return nil, err

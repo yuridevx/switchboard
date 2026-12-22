@@ -74,7 +74,7 @@ describe("ключи флота", () => {
     const list = (await s.ask("keys.list", {}, "kanya1")).result as { keys: Record<string, unknown>[] };
     expect(list.keys).toMatchObject([{ name: "orca", protocol: "anthropic", tail: "9876", base: "https://orca.example" }]);
     expect(JSON.stringify(list)).not.toContain("sk-secret");
-    expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ result: { value: "sk-secret-9876", protocol: "anthropic" } });
+    expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ result: { value: "sk-secret-9876" } });
     expect(await s.ask("keys.value", { name: "нет" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
     expect(await s.ask("keys.remove", { name: "orca" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true });

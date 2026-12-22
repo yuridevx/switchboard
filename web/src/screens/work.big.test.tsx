@@ -16,6 +16,7 @@ vi.hoisted(() => {
 // лента открытой сессии здесь не проверяется, а рисуется дольше списка
 vi.mock("../session/Conversation.tsx", () => ({ Conversation: () => null }));
 
+import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -53,6 +54,19 @@ describe("«Работа»: большой проект", () => {
     expect(rows()).toHaveLength(20);
     expect(rows().slice(0, 4)).toEqual(["lead", "duty", "own-return", "own-dock"]);
     expect([fold("Держат").querySelector(".n")!.textContent, fold("Свободны").querySelector(".n")!.textContent]).toEqual(["2", "66"]);
+  });
+  // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
+  it("держит тикет, который ждёт только срока, — под «Держат тикет и ждут», строка называет час и тикет", async () => {
+    const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date().setHours(23, 59, 0, 0), or: "снять замер суток" };
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map(({ waits, ...t }: any) => (waits ? { ...t, term } : t)) })) } : r;
+    }) as never);
+    setLocal("work.closed", ["+stock/~waits"] as never);
+    work();
+    await ready();
+    expect(fold("Держат").querySelector(".n")!.textContent).toBe("2");
+    expect([...project().querySelectorAll(".sub")].filter((x) => x.textContent.startsWith("ждёт до 23:59: "))).toHaveLength(2);
   });
   it("проект с репозиторием, но без мастерской — без досок и без отказа чтения", async () => {
     const qc = work();

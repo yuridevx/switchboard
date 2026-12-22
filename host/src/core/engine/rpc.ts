@@ -18,6 +18,8 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
 }) {
   /** шаги — очередью: ядро читает их по порядку */
   const queue: Step[] = [];
+  /** кому сказать, что ядро разобрало всё отданное */
+  const caught: Array<() => void> = [];
   let wake = () => {}, nudge = () => {};
   let over = false, closing = false;
   /** кусок вывода, который сейчас разбирается; 0 — шаг не из куска */
@@ -134,12 +136,17 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     async *steps(): AsyncGenerator<Step> {
       for (;;) {
         while (queue.length) yield queue.shift()!;
+        for (const done of caught.splice(0)) done();
         if (over) return;
         await new Promise<void>((r) => (wake = r));
       }
     },
-    /** Отказ открытия — строкой журнала: иначе от него виден только выход процесса. */
-    ready: (opened: Promise<boolean>): Promise<boolean> => opened.catch((e) => {
+    /** Готов — когда ядро разобрало шаги, отданные до этого: среди них номер разговора, и модули узнают о готовности уже с ним. Отказ
+     *  открытия — строкой журнала: иначе от него виден только выход процесса. */
+    ready: (opened: Promise<boolean>): Promise<boolean> => opened.then(async (ok) => {
+      if (!over) await new Promise<void>((done) => (caught.push(done), wake()));
+      return ok;
+    }, (e) => {
       emit({ lines: [{ level: "warn", msg: `${who}.open_failed`, why: (e as Error)?.message ?? String(e) }] });
       throw e;
     }),

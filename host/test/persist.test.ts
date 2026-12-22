@@ -8,6 +8,7 @@ import { Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -71,7 +72,13 @@ const HARNESS: Record<string, Harness> = {
       st!.codex(CS).end();
       await over(n);
     },
-    anew: async () => (await s().act("compact", []), marked("compact")).then(() => {}),
+    async anew() {
+      const n = ends();
+      await s().act("compact", []);
+      await marked("compact");
+      // сжатие Codex ведёт своим ходом: «свободна» бывает и до его начала
+      await over(n);
+    },
   },
 };
 const claude = HARNESS["Claude Code"]!;
@@ -270,6 +277,21 @@ describe("непрерывный режим", () => {
     await quiet(claude, 2 * HOUR);
   });
 
+  // чьё: приёмка w558 (code-triage, 22 дек.) — выкладка подменяет Keeper, и каждая стоила бы отдыхающим лишнего хода
+  it("4 · команда до Keeper не дошла — сессию не будит: строка журнала, и её спросят снова", async () => {
+    await going();
+    st!.services.handlers["shell.run"] = () => { throw new Refusal("offline", "Keeper машины laptop ушёл со связи"); };
+    await rest("3h", "а", MERGED);
+    await claude.answer("жду");
+    await st!.clock.due(5 * MIN);
+    await until(() => journal("check").length === 1, "строка журнала");
+    expect(claude.inputs()).toHaveLength(1);
+    keeper({ code: 0 });
+    await st!.clock.due(5 * MIN);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» выполнено");
+  });
+
   it("5 · число проекта перешло цель — один ввод по кадру книги; кадр без перехода и кадр чужого проекта — тихо; числа нет — отказ словом", async () => {
     let out = false;
     const book = () => ({ now: now(), connections: [], numbers: [{ name: "errors", title: "Ошибок в час", owner: "dev", goal: "≤ 0", every: "5m", value: out ? 3 : 0, at: now(), ...(out ? { out } : {}) }] });
@@ -303,6 +325,42 @@ describe("непрерывный режим", () => {
     st!.link.open();
     await taken(claude, 3);
     expect(claude.inputs()[2]).toContain("число «Ошибок в час» вернулось в цель: 0 при цели ≤ 0");
+  });
+
+  // чьё: слово владельца 22 дек. — «сделать промпты конфигурируемы в настройке»
+  it("12 · текст режима: свой у проекта — в контексте первого хода он, подстановки раскрыты; сменили — новый со следующим сжатием; служба молчит — текст флота", async () => {
+    let persist: string | undefined = "Наш круг. Срок: {till}. Сводка: {sheet}.";
+    await fleet();
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st!.services.handlers["work.dictionary"] = () => {
+      if (persist === undefined) throw new Refusal("offline", "службы нет");
+      return { kinds: [], places: [], tags: [], asks: [], writers: [], persist };
+    };
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, ...claude.spec, project: "site", persist: now() + 8 * HOUR }, prompt: "удаляй дубликаты" }, PULT)).ok).toBe(true);
+    await taken(claude, 1);
+    // текст стоит уже в первом ходе, перед словами человека
+    expect(claude.inputs()[0]).toMatch(/Наш круг\. Срок: 30 октября[^{}]*, осталось 8 ч\. Сводка: [^{}]*\.md\..*удаляй дубликаты/);
+    expect(claude.inputs()[0]).not.toContain("# Непрерывный режим");
+    await claude.answer("готово");
+    persist = "Новый круг.";
+    await claude.anew();
+    // текст спрашивают у служб: вложение встаёт в очередь или уходит процессу после отметки
+    await until(() => [...claude.inputs(), ...st!.kernel.disk.inputs(s().rec.serial).map((x) => JSON.stringify(x))].some((x) => x.includes("Новый круг.")), "новый текст пришёл");
+    await claude.settle();
+    await say(claude, "дальше");
+    expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
+    await claude.answer("готово");
+    // продолженному разговору текст уже дан: новый процесс служб о нём не спрашивает
+    const asked = () => st!.services.of("work.dictionary").length, n = asked();
+    await st!.request("session.stop", { to: CS }, PULT);
+    await st!.request("session.start", { to: CS }, PULT);
+    await until(() => s().state === "idle", "сессия снова готова");
+    expect(asked()).toBe(n);
+    persist = undefined;
+    expect((await st!.request("session.update", { to: CS, patch: { persist: now() + 9 * HOUR } }, PULT)).ok).toBe(true);
+    await say(claude, "ещё");
+    expect(claude.inputs().at(-1)).toContain("# Непрерывный режим");
+    expect(journal("text")).toMatchObject([{ level: "warn" }]);
   });
 
   // чьё: слово владельца — «остановили — стоит до вашего слова»
@@ -426,7 +484,7 @@ describe("непрерывный режим", () => {
 
   it("отдых называет сама сессия и только в режиме; прошедший час срока — отказ; режим сняли — следующему ходу об этом сказано, будильника нет", async () => {
     await going();
-    expect(await st!.request("session.rest", { to: CS, in: "10m", text: "а" }, PULT)).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await st!.request("session.rest", { to: CS, in: "10m", text: "а" }, PULT)).toMatchObject({ ok: false, error: "not_self" });
     expect(await rest("13h", "а")).toMatchObject({ ok: false, error: "bad_input" });
     expect(await st!.request("session.update", { to: CS, patch: { persist: now() - 1 } }, PULT)).toMatchObject({ ok: false, error: "bad_spec" });
     await claude.answer("сделано");
@@ -470,4 +528,27 @@ describe("смена харнеса у отдыхающей сессии", () =>
     const got = JSON.stringify(st!.agy(CS).prompts[0]!.prompt);
     expect([got.includes("Проверить: мерка"), got.includes('kind=\\"persist\\"')]).toEqual([true, true]);
   });
+});
+
+// чьё: договор «Поручение», эталон 17 (22 дек.): в непрерывном режиме сначала решение о поручении, потом отдых
+it("поручение в руках и названный отдых: ход возвращён со словами о поручении, отдыха ещё нет; решила — отдых встаёт как назван", async () => {
+  await fleet({ modules: [chat(), model(), work(), persist()] });
+  let words: string | undefined = "Поручение site-w7 без решения.";
+  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  st!.services.handlers["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
+  st!.services.handlers["board.turn"] = () => (words ? { words } : {});
+  await st!.open("site", { ...claude.spec, project: "site", persist: now() + 8 * HOUR }, PULT);
+  await until(() => s().state === "idle", "сессия готова");
+  await say(claude, "удаляй дубликаты");
+  const proc = st!.proc(CS);
+  proc.send({ type: "assistant", uuid: "t0", message: { id: "mt0", role: "assistant", content: [{ type: "text", text: "беру" }] }, user_message_uuids: proc.inputs.map((i) => i.uuid) });
+  await proc.settle();
+  await rest("10m", "слит ли запрос");
+  const end = async () => (await st!.proc(CS).point("Stop", { stop_hook_active: false })).back;
+  expect(await end()).toBe(words);
+  expect([s().state, row().rest, journal("rest")]).toEqual(["busy", undefined, []]);
+  words = undefined;
+  expect(await end()).toBeUndefined();
+  await claude.answer("вернула поручение");
+  expect(row().rest).toEqual({ until: now() + 10 * MIN, text: "слит ли запрос" });
 });

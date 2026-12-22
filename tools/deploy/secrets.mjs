@@ -5,27 +5,26 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dev, readEnv } from "../dev.mjs";
+import { dev, fleetSecretFile, readEnv } from "../dev.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = dev;
 const read = (f) => readEnv(path.join(dir, f));
 const cf = read("v2-cloudflare.env");
-// SB2_ENV=prod — прод: настройки v2-prod.env, пользователь ClickHouse прода, wrangler --env prod
+// Ключ VAPID и SB2_CH_* — из файла секретов флота (v2-fleet.secret). SB2_ENV=prod — прод: v2-prod.secret, пользователь ClickHouse прода, wrangler --env prod
 const prod = process.env.SB2_ENV === "prod";
-const envFile = prod ? "v2-prod.env" : "v2-fleet.env";
-let fleet = read(envFile);
+let fleet = readEnv(fleetSecretFile);
 
 if (!fleet.SB2_VAPID_PRIVATE) {
   // секрет службы прочесть нельзя: есть ли у неё ключ, отсюда не узнать, а новый ключ делает негодными все подписки устройств
   if (process.env.SB2_VAPID_NEW !== "1") {
-    console.error(`ключ VAPID не задан в файле ${envFile} — перевыпуск сломает подписки; SB2_VAPID_NEW=1 чтобы выпустить`);
+    console.error(`ключ VAPID не задан в файле ${fleetSecretFile} — перевыпуск сломает подписки; SB2_VAPID_NEW=1 чтобы выпустить`);
     process.exit(1);
   }
   const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
   const jwk = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
-  fs.appendFileSync(path.join(dir, envFile), "SB2_VAPID_PRIVATE=" + jwk + "\n");
-  fleet = read(envFile);
+  fs.appendFileSync(fleetSecretFile, "SB2_VAPID_PRIVATE=" + jwk + "\n", { mode: 0o600 });
+  fleet = readEnv(fleetSecretFile);
 }
 
 const secrets = {

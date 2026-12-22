@@ -29,9 +29,9 @@ export function installCommand(os: MachineOs, base: string, inviteText: string, 
     : `${get}chmod +x ${file} && echo '${inviteText}' | ./${file} install --base ${base}`;
 }
 
-/** «Пожар»: сколько сессий машины без связи можно поднять на другой — тех, что сохраняли точки в архив. */
+/** «Пожар»: сколько сессий машины без связи поднимается на другой. */
 export function fireCount(m: Pick<MachineRow, "name" | "online">, sessions: SessionRow[]): number {
-  return m.online ? 0 : sessions.filter((s) => machineOfCall(s.callsign) === m.name && s.spec.backup).length;
+  return m.online ? 0 : sessions.filter((s) => machineOfCall(s.callsign) === m.name).length;
 }
 
 

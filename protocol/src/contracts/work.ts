@@ -28,10 +28,12 @@ export type PlaceDef = z.infer<typeof PlaceDef>;
 export const TagDef = z.strictObject({ name: z.string().min(1), title: z.string().optional(), about: z.string().optional(), index: z.boolean().optional() });
 export type TagDef = z.infer<typeof TagDef>;
 
-/** Словарь документов проекта. Определение мастерской не применено — словарь пуст. */
+/** Словарь документов проекта — из определения мастерской; у встроенного он пуст. */
 export const Dictionary = z.object({ kinds: z.array(KindDef), places: z.array(PlaceDef), tags: z.array(TagDef), asks: z.array(z.string()),
-  /** кто пишет память проекта — строки-семейства из определения мастерской; определение не применено — список флота */
-  writers: z.array(z.string()).default(MEMORY_WRITERS) });
+  /** кто пишет память проекта — строки-семейства из определения мастерской; не названы — список флота */
+  writers: z.array(z.string()).default(MEMORY_WRITERS),
+  /** текст непрерывного режима проекта; своего нет — поля нет: действует текст флота */
+  persist: z.string().optional() });
 export type Dictionary = z.infer<typeof Dictionary>;
 
 /** Словарь документов проекта для машины и страницы — из применённого определения мастерской.

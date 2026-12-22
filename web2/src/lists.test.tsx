@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
-const seat = (name: string, lamp: Room["sessions"][number]["lamp"]) => ({ lamp, s: { callsign: `${name}@box`, state: "idle", since: 1, spec: { name, cwd: "~", title: name } } as SessionRow });
+const seat = (name: string, lamp: Room["sessions"][number]["lamp"]) => ({ lamp, s: { callsign: `${name}@box`, state: lamp === "busy" ? "busy" : "idle", since: 1, spec: { name, cwd: "~", title: name } } as SessionRow });
 const ticket = (title: string, holder: string, more: Partial<WsRow> = {}): WsRow => ({ id: title, board: "work", title, state: "taken", holder: `${holder}@box`, since: 1, moved: 1, ...more });
 const show = async (id: string, sessions: Room["sessions"], tickets: WsRow[] = []) => {
   wire.state.on["board.get"] = () => ({ boards: [{ name: "work", title: "Дела", about: "", owner: "lead", closed: {}, tickets }] });
@@ -30,6 +30,11 @@ test("стоит — тикет взят, ничего не ждёт, а дер�
   expect(rows()).toEqual(["idle", "busy"]);
   expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toContain("ждёт: запрос 1");
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
+});
+
+test("тикет ждёт только срока — сессия среди ждущих: до какого часа и что будет сделано", async () => {
+  await show("term", [seat("busy", "busy"), seat("waits", "idle")], [ticket("замер", "waits", { term: { at: new Date(2026, 11, 22, 14, 30).getTime(), or: "снять замер суток" } })]);
+  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
 });
 
 test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {

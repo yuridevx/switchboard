@@ -159,7 +159,6 @@ const ABLE: Able = {
     commands: "у Codex списка команд нет: его команды — запросы протокола",
     status: "сводки состояния Codex в app-server не отдаёт: расход и окно — действием «занятость контекста»",
   },
-  modes: { all: true, ask: true, ...Object.fromEntries((["plan", "edits", "auto"] as const).map((m) => [m, "у Codex в app-server два режима — «разрешено всё» и «спрашивать»: плана, правок без вопроса и «авто» он не отдаёт"])) as Record<"plan" | "edits" | "auto", string> },
   tunes: { mode: true, effort: true, fast: "у Codex нет настройки fast", style: "у Codex нет настройки style", thinking: "у Codex нет настройки thinking: глубину рассуждения задаёт effort" },
 };
 /** Режим разрешений словами Codex. «Разрешено всё» — без вопросов о действиях, но с формами серверов инструментов: never глушит и их. Иначе
@@ -300,11 +299,12 @@ export function codexEngine(a: CodexOpts): Engine {
         stopping.add(id);
         await conn.call("thread/backgroundTerminals/terminate", { threadId: sid, processId: found.processId }, limit).catch((e) => { stopping.delete(id); throw e; });
       };
-      /** Команда начата: работа флота. */
+      /** Команда начата: работа флота. Ввод посреди хода отпускает команду, которая ещё не началась, и ход может кончиться раньше её начала
+       *  (проба 22 дек. 2026, 0.179.0-2): её никто не ждёт — она в фоне сразу. */
       const began = (it: Item): Live[] => {
         if (it.type !== "commandExecution" || typeof it.id !== "string" || running.has(it.id)) return [];
-        running.set(it.id, { text: "", total: 0, cut: false, bg: false, answer: answers });
-        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: false, at: o.now() }];
+        running.set(it.id, { text: "", total: 0, cut: false, bg: !busy, answer: answers });
+        return [{ t: "task", id: it.id, call: it.id, title: String(it.command ?? ""), bg: !busy, at: o.now() }];
       };
       /** Ход пошёл дальше — словом модели, другим инструментом, командой нового ответа или своим концом: команды прежних, которые ещё идут, —
        *  в фоне. Команду, конца которой модель ждёт опросом, Codex клиенту не называет (проба 22 дек. 2026): она остаётся командой хода. */
@@ -386,8 +386,8 @@ export function codexEngine(a: CodexOpts): Engine {
           else if (method === "item/started") {
             const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
             if (step) return conn.emit({ ...step, moved: true, keep: keep() });
-            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят
-            const live = [...behind(it.type === "commandExecution" ? answers : Infinity), ...began(it)], records = tool(it, false);
+            // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят; ввод посреди хода — слово не модели
+            const live = [...(it.type === "userMessage" ? [] : behind(it.type === "commandExecution" ? answers : Infinity)), ...began(it)], records = tool(it, false);
             if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
           } else if (method === "item/commandExecution/outputDelta") {
             const run = running.get(String(p.itemId)), delta = String(p.delta ?? "");
