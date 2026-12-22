@@ -1,8 +1,6 @@
 // Договор платформы для служб: вход привязки (WorkerEntrypoint "Platform"). Службы знают платформу, платформа служб не знает.
 import type { Frame, MachineRow, Project, Reply, SessionRow, Who } from "@sb/protocol";
 
-export const ENTRYPOINT = "Platform";
-
 /** Слушатель рассылки: Host машины, её Keeper или открытая страница флота. */
 export type Audience = "host" | "keeper" | "page";
 
@@ -32,7 +30,7 @@ export interface PlatformApi {
   machines(fleet: string): Promise<MachineRow[]>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */
   sessions(fleet: string): Promise<SessionRow[]>;
-  /** Проекты флота: имя, участники, какая система ведёт проект — фабрика или мастерская — и папка проекта в git, если названа. */
+  /** Проекты флота: имя, участники и папка проекта в git, если названа. */
   projects(fleet: string): Promise<Project[]>;
   /** Админы флота: получатели оповещений о сбоях. */
   admins(fleet: string): Promise<string[]>;

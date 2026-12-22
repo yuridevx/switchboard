@@ -3,8 +3,8 @@
 // секций из реестра частей — сессия видела не ту версию, которую просила (проект HardPhone, документ line-module, версия 13).
 import { describe, expect, it } from "vitest";
 import type { Reply, SessionRow } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 
 const CS = "design@laptop";
@@ -19,7 +19,7 @@ const md = async (s: Stand, rev?: number) => ((await s.ask("doc.get", { project:
 
 describe("документы: прежняя версия", () => {
   it("секция переписана и секция убрана: версия 1 читается своими словами секций и своим рабочим текстом, нынешняя — нынешними", async () => {
-    const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] });
+    const { s } = await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] });
     s.state.sessions = [session(CS, "site")];
     expect(await put(s, page([el("p1", "Уворот", "Уворот не прерывает удар"), el("p2", "Неуязвимость", "Неуязвимость — 0.3 с")], "Замер первый."))).toMatchObject({ ok: true });
     expect(await put(s, page([el("p1", "Уворот", "Уворот прерывает удар в начале")], "Замер второй."))).toMatchObject({ ok: true });

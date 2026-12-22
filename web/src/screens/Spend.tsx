@@ -39,7 +39,7 @@ export function Spend() {
     }
     return out;
   });
-  const series = !split ? [{ name: "k0", label: "Расход", color: LAYERS[0]! }] : [...shown.map((k, i) => ({ name: "k" + i, label: word(k), color: LAYERS[i]! })), ...(rest.length ? [{ name: "rest", label: "остальное", color: LAYERS.at(-1)! }] : [])];
+  const series = !split ? [{ name: "k0", label: "Расход", color: LAYERS[0] }] : [...shown.map((k, i) => ({ name: "k" + i, label: word(k), color: LAYERS[i] })), ...(rest.length ? [{ name: "rest", label: "остальное", color: LAYERS.at(-1)! }] : [])];
   return (
     <div className="scroll">
       <div className="page">
@@ -60,7 +60,7 @@ export function Spend() {
               <div><Text size="xl" fw={700}>{num(total.calls)}</Text><Text size="sm" className="muted">вызовов модели</Text></div>
               <div><Text size="xl" fw={700}>{kilo(total.out)}</Text><Text size="sm" className="muted">токенов ответа</Text></div>
             </Group>
-            <SegmentedControl size="xs" w={wide ? "fit-content" : "100%"} value={by} onChange={(v) => setBy(v as never)} data={BY.map(([value, label]) => ({ value, label }))} aria-label="Разрез" />
+            <SegmentedControl size="xs" w={wide ? "fit-content" : "100%"} value={by} onChange={(v) => setBy(v)} data={BY.map(([value, label]) => ({ value, label }))} aria-label="Разрез" />
             <div className="card">
               <BarChart h={wide ? 240 : 180} data={data} dataKey="day" type="stacked" series={series} tickLine="none" gridAxis="y" withTooltip withLegend={split} valueFormatter={money} yAxisLabel={wide ? "$ в день" : undefined} />
             </div>

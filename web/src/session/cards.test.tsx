@@ -23,6 +23,15 @@ const tool = (t: Partial<Tool>): Tool => ({ id: "t1", steps: [], ...t });
 const view = (tools: Tool[], tasks: Task[] = []): View => ({
   rows: [], tools: Object.fromEntries(tools.map((t) => [t.id, t])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), hint: "", compacting: false, thinking: null, open: false,
 });
+// чьё: приёмка удаления фабрики 22 дек. — прежние входящие вида ticket остались в истории
+it("прежнее входящее вида ticket: карточка обычного сообщения от службы с его текстом", () => {
+  const v = fold(seated([{ kind: "in", id: "old-1", from: ".factory", text: "Место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } } as never], "site@laptop"));
+  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true }}><Rows rows={v.rows} view={v} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
+  const card = screen.getByRole("group", { name: "Сообщение от .factory" });
+  expect(card.textContent).toContain("Место кончается");
+  expect(card.querySelector("a")).toBeNull();
+});
+
 /** Лента из одного ответа с вызовами инструментов. */
 function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Record<string, string> } = {}) {
   const rows: Row[] = [{ k: "reply", key: "r", parts: tools.map((t) => ({ k: "tool" as const, id: t.id })) }];

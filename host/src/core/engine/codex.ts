@@ -231,7 +231,7 @@ export function codexEngine(a: CodexOpts): Engine {
       const open = new Set<number>();
       // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
       // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
-      void hold.exited.then(() => { if (busy && interrupted) finish("interrupted"); if (subs.size) emit({ live: [...subs.keys()].map((id) => ({ t: "task", id, end: "gone" }) as Live) }), subs.clear(); dropAsks(); over = true; wake(); free(); known(); });
+      void hold.exited.then(() => { if (busy && interrupted) finish("interrupted"); if (subs.size) emit({ live: [...subs.keys()].map((id) => ({ t: "task", id, end: "gone" })) }), subs.clear(); dropAsks(); over = true; wake(); free(); known(); });
 
       /** свой тред Codex; у нового его называет thread/start */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -739,8 +739,7 @@ export function codexEngine(a: CodexOpts): Engine {
             return added(texts);
           }
           if (name === "Stop") {
-            const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : last;
-            const words = await p.end?.({ again: !!event.stop_hook_active, ...(text ? { last: text } : {}), pending: running.size > 0 });
+            const words = await p.end?.();
             return words ? { decision: "block", reason: words } : {};
           }
           return {};

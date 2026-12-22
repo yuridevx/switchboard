@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, type FeedEvent, type FileNote, isRecord, type Kind, kindOf, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, type FeedEvent, type FileNote, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { TASK_END } from "./words.ts";
@@ -20,7 +20,7 @@ type Input = Record<string, any>;
 export type Part = { k: "text"; text: string; live?: boolean } | { k: "think"; text: string; live?: boolean } | { k: "tool"; id: string };
 export type Row =
   | { k: "me"; key: string; uuid?: string; /** номер записи разговора: у сообщения, которое сессия получила */ seq?: number; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
-  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина */ kind?: Kind; /** номер вопроса или номер, шаг и правило входа тикета */ ref?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled" }
+  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина; у прежних записей бывает и снятый */ kind?: string; /** номер вопроса */ ref?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled" }
   | { k: "reply"; key: string; parts: Part[]; /** номер записи ответа */ seq?: number; /** ответ кончает ход: копия разговора «вместе с ним» — до записи upto; без upto — весь разговор */ end?: { upto?: number } }
   | { k: "cmd"; key: string; name: string; args: string; out?: string }
   | { k: "sys"; key: string; icon: string; text: string; tone?: "wait" | "swap"; retry?: boolean }
@@ -80,7 +80,7 @@ const NO_STATS = "контекст сжат";
 
 /** Ключ строки — от её записи: страница раньше и дочитанная история не сдвигают раскрытое; у строки живого куска — свой счётчик. */
 const push = (w: Work, r: Draft, list: Row[] = w.v.rows): Row => {
-  const row = { key: w.at !== undefined ? `${w.at}:${w.sub++}` : `l${++w.n}`, ...r } as Row;
+  const row = { key: w.at !== undefined ? `${w.at}:${w.sub++}` : `l${++w.n}`, ...r };
   list.push(row);
   return row;
 };
@@ -92,9 +92,6 @@ const taskIcon = (agent?: boolean) => (agent ? "bot" : "terminal");
 const strip = (model: string) => model.replace(/\[.*$/, "");
 /** Служба и машина пишут адресом с точки или собаки; остальное — сессия. */
 const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "service" : "session");
-const isHuman = (from?: string) => { const k = kindOf(from); return k === "person" || k === "device"; };
-/** У тикета в шапке — номер, шаг и правило входа, которым он заведён; у вопроса — его номер. */
-const refOf = (tag?: Rec<"in">["tag"]) => tag?.ask ?? (tag?.ticket ? [tag.ticket, tag.on].filter(Boolean).join(" · ") : undefined);
 
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
@@ -102,7 +99,7 @@ function message(w: Work, m: { id?: string; from?: string; text: string; at?: nu
   // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
   const at = !state && w.at !== undefined ? { seq: w.at } : {};
   if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
-  const ref = refOf(m.tag);
+  const ref = m.tag?.ask;
   return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ref ? { ref } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
 }
 
@@ -282,7 +279,7 @@ function task(w: Work, e: Chunk<"task">) {
   if (t.tool && !t.bg) return;
   const about = t.desc || e.text;
   const line: Draft = { k: "line", tone: words[1], icon: taskIcon(t.agent), text: words[0], ...(about ? { dim: ` · ${about}` } : {}) };
-  if (at >= 0) v.rows[at] = { key: v.rows[at]!.key, ...line } as Row;
+  if (at >= 0) v.rows[at] = { key: v.rows[at].key, ...line } as Row;
   else push(w, line);
 }
 
@@ -375,7 +372,7 @@ export function behind(past: readonly { talk: string; events: readonly Event[] }
   const views = past.map((p) => ({ talk: p.talk, v: fold(p.events) }));
   const rows = views.flatMap(({ talk, v }) => v.rows.map((row): Row => {
     const { uuid: _uuid, seq: _seq, end: _end, ...rest } = row as Row & { uuid?: string; seq?: number; end?: unknown };
-    return { ...rest, key: `${talk}:${row.key}` } as Row;
+    return { ...rest, key: `${talk}:${row.key}` };
   }));
   return { ...own, rows: [...rows, ...own.rows], tools: Object.assign({}, ...views.map((x) => x.v.tools), own.tools) };
 }

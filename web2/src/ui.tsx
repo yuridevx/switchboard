@@ -14,7 +14,7 @@ export const LampDot = ({ lamp }: { lamp: Lamp }) => <i className="lamp" data-la
 export function modelWord(model?: string): string {
   if (!model) return "";
   const words = modelFamily(model.split("/").at(-1)!).split("-").filter((w, i, all) => all.length === 1 || !["claude", "gpt", "gemini"].includes(w));
-  return [...words.map((w) => w[0]!.toUpperCase() + w.slice(1)), modelVersion(model).join(".")].filter(Boolean).join(" ");
+  return [...words.map((w) => w[0].toUpperCase() + w.slice(1)), modelVersion(model).join(".")].filter(Boolean).join(" ");
 }
 
 /** Время идёт раз в полминуты — одним таймером на страницу. */
@@ -70,7 +70,7 @@ function Call({ callsign }: { callsign: string }) {
   const s = useFleet().sessions[callsign], r = useRoute();
   return s ? <a href={href({ at: "session", id: callsign, in: r.in })} title={titleOf(s)}>{callsign}</a> : <>{callsign}</>;
 }
-const CALL = /([a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_-]*)(?![.\w])/g;
+const CALL = /([a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_-]*)(?![\w-]|\.\w)/g;
 const linked = (kids: ReactNode): ReactNode => Children.map(kids, (k) => (typeof k === "string" ? k.split(CALL).map((x, i) => (i % 2 ? <Call key={i} callsign={x} /> : x)) : k));
 
 function Pre({ children }: { children?: ReactNode }) {

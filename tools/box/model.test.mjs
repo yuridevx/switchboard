@@ -9,7 +9,7 @@ import { tool, say, turn } from "../fleet/turn.mjs";
 test("тело запроса, разорванное посреди буквы, читается целым: модель исполняет сценарий хода", async () => {
   const server = await serve(0);
   const { port } = server.address();
-  const body = Buffer.from(JSON.stringify({ model: "box-1", max_tokens: 10, tools: [{ name: "mcp__fleet__ticket_set" }], messages: [{ role: "user", content: turn(tool("mcp__fleet__ticket_set", { ticket: "t-1", verdict: "done" }), say("сдан")) }] }));
+  const body = Buffer.from(JSON.stringify({ model: "box-1", max_tokens: 10, tools: [{ name: "mcp__fleet__board_do" }], messages: [{ role: "user", content: turn(tool("mcp__fleet__board_do", { do: "take", ticket: "t-w1" }), say("взят")) }] }));
   // стык кусков — посреди двухбайтовой буквы «ш» из «пиши»
   const at = body.indexOf(Buffer.from("ш")) + 1;
   try {
@@ -24,7 +24,7 @@ test("тело запроса, разорванное посреди буквы,
       // второй кусок — после того, как первый ушёл: сервер получает тело двумя событиями data
       req.write(body.subarray(0, at), () => req.end(body.subarray(at)));
     });
-    assert.deepEqual(reply.content.map((b) => [b.type, b.name, b.input]), [["tool_use", "mcp__fleet__ticket_set", { ticket: "t-1", verdict: "done" }]]);
+    assert.deepEqual(reply.content.map((b) => [b.type, b.name, b.input]), [["tool_use", "mcp__fleet__board_do", { do: "take", ticket: "t-w1" }]]);
   } finally {
     server.close();
   }

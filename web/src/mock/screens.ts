@@ -287,22 +287,31 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (f.stop || f.move) c.setRow(cs, { state: "stopped", doing: undefined });
       return { point: "p" + (a?.points ?? 1), ...place };
     },
-    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
+    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка, с serial — все записи сессии с этим номером; точки — новые первыми. Без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
     "points.list": (f) => {
       const seen = (a: ArchSession) => ({ ...a, live: c.liveOf(a), ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
       const fresh = [...archive].sort((a, b) => b.last - a.last);
+      /** точки записи, новые первыми: последняя — без срока */
+      const line = (a: ArchSession) => c.archPoints(a).map((p, i, all) => ({ ...p, ...(i < all.length - 1 ? { until: p.at + 30 * DAY } : {}) })).reverse();
+      if (f.serial) {
+        const own = fresh.filter((a) => a.serial === f.serial);
+        return { sessions: own.map(seen), points: own.flatMap(line).sort((a, b) => b.at - a.at), cut: false };
+      }
       if (f.sid || f.talk) {
         const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));
         // у разговора сессии без архива точек нет: по talk это пустой ответ
         if (!s) return { sessions: [], points: [], cut: false };
-        const pts = c.archPoints(s);
-        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), cut: false };
+        return { sessions: [seen(s)], points: line(s), cut: false };
       }
       const limit = Math.min(f.limit ?? 50, 200);
       const found = fresh.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
       return { sessions: found.slice(0, limit).map(seen), cut: found.length > limit };
     },
     "points.delete": (f) => {
+      if (f.serial) {
+        for (let i = archive.length; i--; ) if (archive[i]!.serial === f.serial) archive.splice(i, 1);
+        return {};
+      }
       const i = archive.findIndex((a) => a.sid === f.sid);
       if (i < 0) throw new Refusal("not_found", "такой сессии в архиве нет");
       if (f.expect && f.expect !== `p${archive[i]!.points}`) throw new Refusal("changed", "в архиве уже есть более новая точка");

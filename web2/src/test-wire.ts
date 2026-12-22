@@ -1,5 +1,5 @@
 // Провод теста: ответы флота и машины задаёт сам тест, кадры приходят, когда он их пошлёт. Времени здесь нет — ждать нечего, кроме ответа.
-import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type Reply, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
 
 export const C = "site@box", ME = "~you@example.com", MY = "pult" + ME;
 type Answer = (f: Frame & Record<string, any>) => unknown;
@@ -11,11 +11,11 @@ export const rec = (seq: number, r: Record<string, unknown>): TalkRecord => ({ t
 export function testWire() {
   const seats = new Set<Seat>(), calls: Array<Frame & Record<string, any>> = [];
   /** что лежит в истории флота и что — у машины: на флоте это разные места, и история отстаёт */
-  const state = { history: [] as TalkRecord[], machine: [] as TalkRecord[], gap: false, on: {} as Record<string, Answer> };
+  const state = { history: [] as TalkRecord[], machine: [] as TalkRecord[], /** чужие разговоры истории: источники копий */ talks: {} as Record<string, TalkRecord[]>, gap: false, on: {} as Record<string, Answer> };
   const base: Record<string, Answer> = {
     "session.history": (f) => {
-      const all = state.history.filter((r) => f.before === undefined || r.seq < f.before), records = all.slice(-f.limit);
-      return { talk: "t", records, cut: records.length < all.length };
+      const all = (state.talks[f.talk] ?? state.history).filter((r) => f.before === undefined || r.seq < f.before), records = all.slice(-f.limit);
+      return { talk: f.talk ?? "t", records, cut: records.length < all.length };
     },
     "session.watch": (f) => ({ seq: state.machine.at(-1)?.seq ?? 0, ...(state.gap ? { gap: true } : { events: state.machine.filter((r) => r.seq > f.after) }) }),
     "keys.models": () => ({ models: [] }),
@@ -24,9 +24,9 @@ export function testWire() {
     async call(f) {
       calls.push(f);
       try {
-        return { type: "reply", id: f.id!, ok: true, result: await (state.on[f.type] ?? base[f.type] ?? (() => ({})))(f) } as Reply;
+        return { type: "reply", id: f.id!, ok: true, result: await (state.on[f.type] ?? base[f.type] ?? (() => ({})))(f) };
       } catch (e) {
-        return { type: "reply", id: f.id!, ok: false, ...(e as { error: string }) } as Reply;
+        return { type: "reply", id: f.id!, ok: false, ...(e as { error: string }) };
       }
     },
     open(role, o) {

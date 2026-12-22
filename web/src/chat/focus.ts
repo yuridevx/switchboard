@@ -47,7 +47,7 @@ function foldTurn(turn: Row[], tools: Record<string, Tool>, out: Item[]) {
     const rest = parts.filter((p) => !open.includes(p));
     if (rest.length) hidden.push({ ...r, parts: rest });
   });
-  if (hidden.length) out.push({ k: "steps", key: `steps-${hidden[0]!.key}`, title: title(hidden, tools), rows: hidden });
+  if (hidden.length) out.push({ k: "steps", key: `steps-${hidden[0].key}`, title: title(hidden, tools), rows: hidden });
   out.push(...shown, ...(final ? [final] : []), ...ends);
 }
 

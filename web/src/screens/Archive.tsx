@@ -28,7 +28,7 @@ export function branches(points: Array<{ point: string; base?: string }>): Recor
   const out: Record<string, { depth: number; from?: string }> = {};
   points.forEach((p, i) => {
     const prev = points[i - 1]?.point;
-    if (!p.base || p.base === prev) return void (out[p.point] = { depth: prev && out[prev] ? out[prev]!.depth : 0 });
+    if (!p.base || p.base === prev) return void (out[p.point] = { depth: prev && out[prev] ? out[prev].depth : 0 });
     out[p.point] = { depth: (out[p.base]?.depth ?? 0) + 1, from: p.base };
   });
   return out;
@@ -110,9 +110,9 @@ export function cutByPoints<R extends { key: string }>(rows: R[], points: Array<
   let cur: R[] = [], k = 0, first: number | undefined;
   /** точки с местом раньше before встают за уже набранными строками */
   const put = (before: number) => {
-    for (; k < places.length && places[k]! < before; k++) {
-      if (first === undefined || places[k]! < first) continue;
-      out.push({ rows: cur, point: at.get(places[k]!) });
+    for (; k < places.length && places[k] < before; k++) {
+      if (first === undefined || places[k] < first) continue;
+      out.push({ rows: cur, point: at.get(places[k]) });
       cur = [];
     }
   };
@@ -214,17 +214,19 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, history.reached ? events.length : 0);
-  const list = points.data?.points ?? [];
-  const last = list.at(-1)?.point;
+  // точки — новые первыми, как их отдаёт архив; line — по времени: её читают ветки и лента
+  const list = points.data?.points ?? [], last = list[0]?.point;
+  const line = useMemo(() => [...(points.data?.points ?? [])].reverse(), [points.data]);
   const selected = point ?? last;
   const pointOf = (id?: string) => list.find((p) => p.point === id);
   // в ленте стоят точки этого разговора; у сессии архива могут быть точки и прежнего её разговора — они только в линии
-  const parts = useMemo(() => cutByPoints(view.rows, list.filter((p) => p.talk === talk)), [view.rows, list, talk]);
+  const parts = useMemo(() => cutByPoints(view.rows, line.filter((p) => p.talk === talk)), [view.rows, line, talk]);
   const selSeq = pointOf(selected)?.talk === talk ? pointOf(selected)?.seq : undefined;
   const selAt = selSeq === undefined ? -1 : parts.findIndex((p) => p.point !== undefined && pointOf(p.point)?.seq === selSeq);
-  const canDelete = !!s && !live && !row && (you?.admin || !s.owner || s.owner === you?.person);
-  const days = byDay([...list].reverse(), (p) => p.at);
-  const tree = branches(list);
+  // удаляет владелец машины и админ — правило архива; владелец не назван — только админ
+  const canDelete = !!s && !live && !row && !!you && (you.admin || s.owner === you.person);
+  const days = byDay(list, (p) => p.at);
+  const tree = branches(line);
   const pointRow = (p: ArchPoint) => {
     const isOpen = open === p.point;
     const br = tree[p.point];
@@ -303,7 +305,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={s.callsign.split("@")[0]!} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
+          <DeleteTyped name={s.callsign.split("@")[0]} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (

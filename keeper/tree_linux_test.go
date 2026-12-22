@@ -5,7 +5,6 @@ package main
 import (
 	"path/filepath"
 	"strings"
-	"switchboard/keeper/hold"
 	"testing"
 )
 
@@ -16,7 +15,7 @@ func TestExitCountsOwnSessionKids(t *testing.T) {
 	h, _, kids := treeStand(t, "child")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	_, exit := o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || exit.Left != 2 {
 		t.Fatalf("выход: %+v, а должен быть код 0 и left 2", exit)
@@ -34,7 +33,7 @@ func TestKillLeavesNobody(t *testing.T) {
 	h, _, _ := treeStand(t, "child")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	hold.WriteFrame(o.c, 'k', nil)
+	writeFrame(o.c, 'k', nil)
 	if _, exit := o.read(""); exit == nil || exit.Left != 0 {
 		t.Fatalf("выход после «убей»: %+v, а должен быть left 0", exit)
 	}
@@ -68,7 +67,7 @@ func TestRunsLeaveNoGroups(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		h, exited := holdApp(t, home, sessID, "host", "SB_CGROUP="+group)
 		o, _ := attachHeld(t, h)
-		hold.WriteFrame(o.c, []byte{'k', 'c'}[i%2], nil)
+		writeFrame(o.c, []byte{'k', 'c'}[i%2], nil)
 		if _, exit := o.read(""); exit == nil || exit.Left != 0 {
 			t.Fatalf("запуск %d: выход %+v", i, exit)
 		}
