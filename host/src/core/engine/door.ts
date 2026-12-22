@@ -22,9 +22,8 @@ export type HookDoor = {
   close(): void;
 };
 
-/** file — файл порта двери; before — порт двери прежней сборки Host, у которой своего файла порта не было: это память Host о живых
- *  процессах, которую новая сборка читает у прежней; warn — строка журнала Host с причиной. */
-export function hookDoor(o: { file: string; before?: () => number | undefined; warn(why: string): void }): HookDoor {
+/** file — файл порта двери; warn — строка журнала Host с причиной. */
+export function hookDoor(o: { file: string; warn(why: string): void }): HookDoor {
   const routes = new Map<string, OnHook>();
   let secret = "";
   let server: Server | undefined, at = "";
@@ -67,8 +66,7 @@ export function hookDoor(o: { file: string; before?: () => number | undefined; w
       try {
         was = Number(readFileSync(o.file, "utf8")) || 0;
       } catch {
-        // файла порта нет: первый старт этой сборки — порт прежней двери, а без неё — первый свой
-        was = o.before?.() ?? 0;
+        // файла порта нет: первый старт на этой машине — дверь берёт первый свой
       }
       server = createServer((req, res) => void serve(req, res));
       const port = await openPort(server, was).catch((e: Error) => { throw new Error(`дверь событий хуков${was ? ` на порту ${was}` : ""} не открылась: ${e.message}`); });
