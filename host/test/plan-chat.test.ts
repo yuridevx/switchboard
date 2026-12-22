@@ -260,17 +260,6 @@ describe("план v2: вести", () => {
     expect(st.services.of("reach.send")[0]).toMatchObject({ to: "~yuri@example.com", kind: "failed", callsign: CS });
   });
 
-  // устав: «процесс claude умер — один resume»; слово пользователя 15 нояб.: вести ведущей — только то, что требует решения
-  it("процесс ведомого умер и поднят — ведущей вести нет: решать ей нечего", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true }, PULT);
-    const wing = st.kernel.sessions.get("lead-wing@laptop")!;
-    const before = st.proc("lead@laptop").inputs.length;
-    st.proc("lead-wing@laptop").exit(1, "упал");
-    await until(() => st!.holders.spawns.filter((x) => x.id === "lead-wing@laptop").length === 2 && wing.state === "idle", "resume ведомого");
-    await st.settle("lead@laptop");
-    expect(st.proc("lead@laptop").inputs.slice(before)).toEqual([]);
-  });
 });
 
 describe("план v2: отказы отката", () => {
@@ -288,7 +277,7 @@ describe("план v2: отказы отката", () => {
     expect(st.kernel.sessions.get(CS)!.rec.upto).toBeUndefined();
   });
 
-  // факт: коробка · windows, 4 дек. — ведущая очистила ведомого сразу за его сжатием и получила busy через 30 с, хотя ход уже кончился
+  // факт: коробка · windows, 4 дек. — родитель очистил дочь сразу за её сжатием и получила busy через 30 с, хотя ход уже кончился
   it("откат пришёл между итогом хода и состоянием «свободна» — хода ждать нечего: откат идёт, как только процесс назвал себя свободным", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");

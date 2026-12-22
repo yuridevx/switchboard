@@ -457,22 +457,19 @@ export function kit(o) {
   }
 
   /** Своя сессия: имя с меткой проверки, папка — своя; уборка — обвязки. spec — поля документа сессии и:
-   *  machine; prompt — первая задача; pair — открыть пару: ведомый — в поле wing; source — открыть с прошлым другого разговора (копия, перенос, точка архива). */
+   *  machine; prompt — первая задача; source — открыть с прошлым другого разговора (копия, перенос, точка архива). */
   async function session(spec = {}) {
-    const { machine = o.machine, name = slug, cwd: given, prompt, pair, source, ...extra } = spec;
+    const { machine = o.machine, name = slug, cwd: given, prompt, source, ...extra } = spec;
     const full = `${name}-${tag}`;
     const cwd = given ?? `${await tmp(machine)}/${full}`;
-    const more = { ...(prompt ? { prompt } : {}), ...(pair ? { pair } : {}), ...(source ? { source } : {}) };
+    const more = { ...(prompt ? { prompt } : {}), ...(source ? { source } : {}) };
     const seated = extra.key && extra.model ? {} : await doc();
     // сессия встаёт в проект проверок, на каком бы ключе ни открылась: аккаунт дают только сессии проекта, а проверка переводит её на аккаунт и после открытия
     const r = await must("session.open", { to: "@" + machine, spec: { name: full, cwd, ...seated, project: LIVE_PROJECT, ...extra }, mkdir: true, ...more });
     const s = own(r.callsign, cwd);
-    // ведомый уходит вместе с ведущей: своей уборки у него нет
-    if (r.wing) s.wing = handle(r.wing, cwd);
     // сессия готова: свободна; с первой задачей — кончился её первый ход, его итог — в first
     if (prompt) s.first = await s.ended();
     else await s.idle();
-    if (s.wing) await s.wing.idle();
     return s;
   }
   /** Сессия, которую проверка завела не запросом session.open (копия из архива, дочь своей сессии), — тоже своя: уборка — обвязки. */

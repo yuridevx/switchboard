@@ -62,17 +62,16 @@ export function dropTarget(rects: Array<{ id: string; group: string; top: number
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
 }
 
-/** Строка дерева списка: сессия, её глубина под родителем и ведомый, если она ведёт пару. */
-export type TreeRow = { s: SessionRow; depth: number; wing?: SessionRow; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
+/** Строка дерева списка: сессия и её глубина под родителем. */
+export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
 
 /** Под кем сессия стоит в списке: родитель из её документа. Его ставит машина при открытии и снимает session.update с parent: null — тогда сессия стоит в корне проекта. */
 export const parentOf = (_p: Picture, s: SessionRow): string | undefined => (s.spec.parent && s.spec.parent !== s.callsign ? s.spec.parent : undefined);
 
-/** Дерево списка: ведомый своей строкой не стоит — он виден в строке ведущего; дочерние идут под родителем с отступом. nested false — без отступов, пары всё равно одной строкой.
+/** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
  * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
 export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
   const here = new Set(rows.map((s) => s.callsign));
-  const hidden = (s: SessionRow) => !!s.lead && here.has(s.lead);
   const up = (s: SessionRow) => {
     const u = parentOf(p, s);
     return u && here.has(u) ? u : undefined;
@@ -82,34 +81,28 @@ export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: st
   const put = (s: SessionRow, depth: number, into?: SessionRow[]) => {
     if (seen.has(s.callsign)) return;
     seen.add(s.callsign);
-    const kids = nested ? rows.filter((c) => !hidden(c) && up(c) === s.callsign && !seen.has(c.callsign)) : [];
+    const kids = nested ? rows.filter((c) => up(c) === s.callsign && !seen.has(c.callsign)) : [];
     // под свёрнутой строкой: потомок в список не идёт, его держит свёрнутый предок
     if (into) return void (into.push(s), kids.forEach((c) => put(c, depth, into)));
-    const wing = s.spec.wing ? p.sessions[s.spec.wing] : undefined;
     const folded = kids.length && closed.includes(s.callsign) ? [] : undefined;
-    out.push({ s, depth, ...(wing ? { wing } : {}), ...(kids.length ? { kids: true as const } : {}), ...(folded ? { folded } : {}) });
+    out.push({ s, depth, ...(kids.length ? { kids: true as const } : {}), ...(folded ? { folded } : {}) });
     for (const c of kids) put(c, depth + 1, folded);
   };
-  for (const s of rows) if (!hidden(s) && !(nested && up(s))) put(s, 0);
+  for (const s of rows) if (!(nested && up(s))) put(s, 0);
   // круг «кто кого открыл» не теряет строк
-  for (const s of rows) if (!hidden(s)) put(s, 0);
+  for (const s of rows) put(s, 0);
   return out;
 }
 
 /** Что светится у свёрнутого — проекта или родителя: сессии, у которых идёт ход, и упавшие. */
 export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => inTurn(s.state) || s.state === "failed").slice(0, 8);
 
-/** Строка списка, в которой стоит сессия: её собственная; у ведомого — строка ведущего; у спрятанной под свёрнутым родителем — строка этого родителя. */
-export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.wing?.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
+/** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
+export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
 
-/** Сессии за строками дерева: сами строки, ведомые их пар и дочерние, свёрнутые в родителя, — из тех, что есть в списке pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
+/** Сессии за строками дерева: сами строки и дочерние, свёрнутые в родителя, — в порядке списка pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
 export function heldBy(pool: SessionRow[], rows: TreeRow[]): SessionRow[] {
-  const by = new Map(pool.map((s) => [s.callsign, s]));
-  const held = new Set<string>();
-  for (const s of rows.flatMap((r) => [r.s, ...(r.folded ?? [])])) {
-    held.add(s.callsign);
-    if (s.spec.wing && by.get(s.spec.wing)?.lead === s.callsign) held.add(s.spec.wing);
-  }
+  const held = new Set(rows.flatMap((r) => [r.s, ...(r.folded ?? [])]).map((s) => s.callsign));
   return pool.filter((s) => held.has(s.callsign));
 }
 

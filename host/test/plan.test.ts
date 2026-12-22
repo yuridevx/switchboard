@@ -66,16 +66,6 @@ describe("план v2: запросы сессии", () => {
     expect(await st.request("session.read", { to: CS }, "docs@server")).toMatchObject({ ok: false, error: "not_client" });
   });
 
-  it("ведомого убрали отдельно — ведущая живёт без пары", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true }, PULT);
-    expect(await st.request("session.remove", { to: "lead-wing@laptop" }, PULT)).toMatchObject({ ok: true });
-    const lead = st.kernel.sessions.get("lead@laptop")!;
-    expect(lead.rec.spec.wing).toBeUndefined();
-    expect(lead.state).toBe("idle");
-    expect(st.kernel.sessions.has("lead-wing@laptop")).toBe(false);
-  });
-
   // чьё: код — подсказка файлов для «@» в поле ввода
   it("файлы папки сессии по слову: пути от папки со слешами «/», без учёта регистра", async () => {
     st = await stand({ modules: [chat()] });

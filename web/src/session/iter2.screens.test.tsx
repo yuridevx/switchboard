@@ -1,4 +1,4 @@
-// Вторая итерация на моке флота: пара, вложения, итог вопроса, «Работа» и «Вам» — как их видит человек.
+// Вторая итерация на моке флота: вложения, итог вопроса, «Работа» и «Вам» — как их видит человек.
 import { pointsList, sessionOpen, sessionRemove, sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,15 +7,15 @@ import { createRef, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending, useUi } from "../common.tsx";
-import { getLocal, setLocal } from "../lib/local.ts";
+import { usePending } from "../common.tsx";
+import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Work } from "../screens/Work.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
-import { Conversation, pairKey } from "./Conversation.tsx";
+import { Conversation } from "./Conversation.tsx";
 import { TaskOutput } from "./Dock.tsx";
 import { Diff, TodoList } from "./Feed.tsx";
 import { HtmlFrame } from "./html.tsx";
@@ -45,7 +45,7 @@ beforeEach(async () => {
   usePending.setState({ items: {} });
   localStorage.clear();
   // настройки устройства — как у нового человека
-  for (const [k, v] of [["work.filter", "mine"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], [pairKey("lead@laptop"), "lead"]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "mine"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
@@ -132,34 +132,7 @@ describe("вопрос: кто видит и кто ответил", () => {
   });
 });
 
-describe("пара", () => {
-  it("шапка пары одна на обоих: два участника с лампой, именем и делом; показанный ещё раз — обе стороны, ведущий слева; инспектор при «обе» открывается у одной стороны и закрытие возвращает обе", async () => {
-    page(<Routes><Route path="/work/:c" element={<Conversation callsign="lead@laptop" />} /></Routes>, "/work/lead@laptop");
-    const bar = await screen.findByRole("group", { name: "Пара" });
-    expect(document.querySelectorAll(".conv")).toHaveLength(1);
-    // своей шапки у колонки нет — участники не повторяются
-    expect(document.querySelector(".conv .conv-head")).toBeNull();
-    const lead = within(bar).getByRole("button", { name: "Ведущий lead@laptop" }), wing = within(bar).getByRole("button", { name: "Ведомый wing@laptop" });
-    expect(lead.getAttribute("aria-pressed")).toBe("true");
-    expect(wing.getAttribute("aria-pressed")).toBe("false");
-    // скрытая сторона видна в шапке: кто и чем занят
-    expect(wing.textContent).toContain("Читает src/jobs/renew.ts");
-    useUi.setState({ inspector: false });
-    fireEvent.click(lead);
-    await waitFor(() => expect(document.querySelectorAll(".conv")).toHaveLength(2));
-    expect(getLocal(pairKey("lead@laptop"), "lead")).toBe("both");
-    expect([...document.querySelectorAll(".conv")].map((e) => e.getAttribute("data-conv"))).toEqual(["lead@laptop", "wing@laptop"]);
-    expect(wing.getAttribute("aria-pressed")).toBe("true");
-    // инспектор стороны ведомого: остаётся её разговор и инспектор; закрытие — снова обе
-    const insp = () => within(document.querySelector('[data-conv="wing@laptop"]') as HTMLElement).getByRole("button", { name: "Инспектор" });
-    fireEvent.click(insp());
-    await waitFor(() => expect(screen.getByRole("complementary", { name: "Инспектор" })).toBeTruthy());
-    expect([...document.querySelectorAll(".conv")].map((e) => e.getAttribute("data-conv"))).toEqual(["wing@laptop"]);
-    expect(lead.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(insp());
-    await waitFor(() => expect(document.querySelectorAll(".conv")).toHaveLength(2));
-    expect(screen.queryByRole("complementary", { name: "Инспектор" })).toBeNull();
-  });
+describe("разговор и инспектор", () => {
   it("все действия разговора — в ряду под полем ввода; в шапке их нет; фокус — значком, сжатие — кольцом занятости контекста", async () => {
     page(<Conversation callsign="site@laptop" />);
     const acts = await screen.findByRole("group", { name: "Действия" });
@@ -190,17 +163,6 @@ describe("пара", () => {
     }
     expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ title: null }, { style: null }]);
   });
-  it("«Обзор» и «Журнал» инспектора у пары — в две колонки: ведущий и ведомый", async () => {
-    page(<Inspector s={session("lead@laptop")} other={session("wing@laptop")} tab="doc" />);
-    const kv = await screen.findByLabelText("Пара");
-    expect(within(kv).getByText("ведущий")).toBeTruthy();
-    expect(within(kv).getByText("▸ ведомый")).toBeTruthy();
-    expect(within(kv).getByText("Состояние")).toBeTruthy();
-    cleanup();
-    page(<Inspector s={session("lead@laptop")} other={session("wing@laptop")} tab="log" />);
-    await waitFor(() => expect(document.querySelectorAll(".pairlog > div")).toHaveLength(2));
-    expect(document.querySelector(".pairlog")!.textContent).toContain("▸ wing@laptop");
-  });
   // чьё: тикет «session.call: форма ответа по методу» — страница читает поля договора, строки готовы для показа
   it("вкладка «Контекст» инспектора на полях договора: занятость и части, серверы, правила, хуки, субагенты, состояние", async () => {
     page(<Inspector s={session("site@laptop")} tab="ctx" />);
@@ -219,15 +181,15 @@ describe("пара", () => {
     await waitFor(() => expect(document.querySelector(".bg-out")!.textContent).toContain("конец вывода, всего 47 КБ"));
     expect(document.querySelector(".bg-out pre")!.textContent).toContain("localhost:5173");
   });
-  it("в «Работе» пара — одной строкой «ведущий ▸ ведомый»; своей строки у ведомого нет; строка объясняет, почему она моя", async () => {
+  it("в «Работе» дочерняя — своей строкой под родителем; строка объясняет, почему она моя", async () => {
     setLocal("work.filter", "all");
     page(<Routes><Route path="*" element={<Work />} /></Routes>, "/work");
     const list = within(await screen.findByLabelText("Работа"));
     await waitFor(() => expect(list.getByText("Замена клиента оплаты")).toBeTruthy());
     const lead = document.querySelector('[aria-label="Работа"] [data-call="lead@laptop"]')!;
-    expect(lead.textContent).toContain("▸");
-    expect(lead.textContent).toContain("Поиск вызовов старого клиента");
-    expect(document.querySelector('[aria-label="Работа"] [data-call="wing@laptop"]')).toBeNull();
+    const kid = document.querySelector('[aria-label="Работа"] [data-call="wing@laptop"]')!;
+    expect(kid.textContent).toContain("Поиск вызовов старого клиента");
+    expect(lead.compareDocumentPosition(kid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lead.getAttribute("title")).toBe("вы открыли");
   });
 });
