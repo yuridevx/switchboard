@@ -179,8 +179,8 @@ export function hookPort(dir: string): number | undefined {
 type Reread = { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
- *  tail — ответ модели кончен, ход держит фон. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
-type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean };
+ *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
+type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string };
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
@@ -234,7 +234,7 @@ export function agyEngine(a: AgyOpts): Engine {
       const settle = () => {
         if (read === told || parts.length || open.size) return;
         told = read;
-        const at = { upto: read, ...remember({ running: [...running], bg: [...bg], tail }) };
+        const at = { upto: read, ...remember({ running: [...running], bg: [...bg], tail, prompt: active }) };
         const last = queue.at(-1);
         if (last && last.seq === read) Object.assign(last, at);
         else queue.push({ records: [], live: [], lines: [], ...at }), wake();
@@ -262,8 +262,8 @@ export function agyEngine(a: AgyOpts): Engine {
        *  и сообщения ждали бы этого конца. Новый session/prompt agy принимает сразу: прежний ход кончает end_turn, фоновая задача живёт
        *  дальше, её итог приходит в новый ход (проба 21 дек. 2026, agy 1.6.1). Поэтому в хвосте сообщение уходит новым ходом */
       let tail = busy && kept.tail;
-      /** номер последнего session/prompt: ответ на прежний, который сменило сообщение из хвоста, — только счёт токенов */
-      let prompts = 0;
+      /** номер session/prompt, который ведёт идущий ход: ответ на прежний, который сменило сообщение из хвоста, — только счёт токенов */
+      let active = busy ? kept.prompt : undefined;
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
       /** ход кончился или процесс вышел: будит взятие следующего сообщения */
@@ -278,6 +278,8 @@ export function agyEngine(a: AgyOpts): Engine {
       /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько сообщений уйдёт;
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
       let reread: Reread | undefined;
+      /** разговоры, которые закрыла очистка */
+      const closed = new Set<string>();
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -342,15 +344,14 @@ export function agyEngine(a: AgyOpts): Engine {
         if (u) emit({ records: [{ kind: "out", harness: AGY, ...(model ? { model } : {}), parts: [], usage: u }] });
       }
       /** session/prompt с концом хода: ответ на prompt, который уже сменил следующий, хода не кончает — его счёт токенов идёт записью ответа */
-      function prompt(params: Record<string, unknown>, id: string, done: (r: any) => void): void {
-        const my = ++prompts;
-        conn.now("session/prompt", params, {
-          done: (r) => {
-            if (my === prompts) return done(r);
-            late(r);
-          },
-          fail: (e) => my === prompts && finish("error", undefined, e.message),
+      function prompt(params: Record<string, unknown>, id: string, done: (r: any) => void): Partial<Step> {
+        const my: string = conn.now("session/prompt", params, {
+          done: (r) => (my === active ? done(r) : late(r)),
+          fail: (e) => my === active && finish("error", undefined, e.message),
         }, id);
+        active = my;
+        // номер уходит ядру тем же шагом, что взятое сообщение: новый Host знает либо и ход, и его запрос, либо ни того, ни другого
+        return remember({ prompt: my });
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
       /** Конец хода: остаток ответа и запись конца. before — записи, которые тот же кусок вывода несёт перед концом (отметка сжатия): у куска
@@ -371,6 +372,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // вызов без итога, не ушедший в фон, с концом хода кончился
         for (const id of running.keys()) if (!bg.has(id)) running.delete(id);
         tail = false;
+        active = undefined;
         denied.clear();
         free();
       }
@@ -393,7 +395,8 @@ export function agyEngine(a: AgyOpts): Engine {
           settle();
         },
         note(method, params) {
-          if (method !== "session/update") return;
+          // о закрытом разговоре очистка уже всё сказала: поздний итог его работы — не запись нового
+          if (method !== "session/update" || closed.has(params?.sessionId)) return;
           const u = params?.update ?? {};
           // agy перечитывает свой разговор (session/load): события — его прошлое, а не идущий ход; здесь они только считаются
           if (reread) {
@@ -447,11 +450,12 @@ export function agyEngine(a: AgyOpts): Engine {
           emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
           return { outcome: { outcome: "cancelled" } };
         },
-        // ход прежнего Host кончился: итогом — как свой; ошибкой — тоже как свой. Подхваченного хода уже нет (его в хвосте сменило новое
-        // сообщение) — идущего хода ответ не кончает
-        orphan: ({ result, error }) => {
-          if (error) { if (joined) finish("error", undefined, String(error.message ?? "ошибка agy")); }
-          else if (typeof result.stopReason === "string") joined ? finish(result.stopReason, result.usage) : late(result);
+        // ход прежнего Host кончился: итогом — как свой; ошибкой — тоже как свой. Ответ на запрос, который ещё прежний Host сменил сообщением
+        // из хвоста, или на ход, который уже сменил этот, — идущего хода не кончает
+        orphan: ({ id, result, error }) => {
+          const mine = joined && (active === undefined || id === active);
+          if (error) { if (mine) finish("error", undefined, String(error.message ?? "ошибка agy")); }
+          else if (typeof result.stopReason === "string") mine ? finish(result.stopReason, result.usage) : late(result);
         },
       });
 
@@ -470,10 +474,11 @@ export function agyEngine(a: AgyOpts): Engine {
         // он молча выбрасывает). Модель видит её одной строкой перед словами сообщения
         const blocks = [{ type: "resource_link", uri: MESSAGE + m.id, name: "message" }, ...(cut ? [...said, ...carried] : [...carried, ...said])];
         // хвост хода: ответ модели уже кончен — ход закрывается здесь, новый prompt agy примет сразу
-        if (busy && tail) finish("end_turn", undefined), emit(remember({ tail }));
+        // слова прежнего хода уже записаны: куски с ними названы обработанными, иначе новый Host приклеил бы их к ответу этого хода
+        if (busy && tail) finish("end_turn", undefined), emit(remember({ tail })), settle();
         busy = true;
-        emit({ taken: [m.id], state: "busy", moved: true, ...(cut ? { lines: [{ level: "warn" as const, msg: "agy.input_cut", why: `ввод хода ${bytes} байт — больше ${INPUT_BYTES}, которые agy отдаёт модели: слова сообщения ушли первыми, конец вложений (${(m.carry ?? []).map((a) => a.name).join(", ")}) модель не увидит` }] } : {}) });
-        prompt({ sessionId: sid, prompt: blocks }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
+        const keep = prompt({ sessionId: sid, prompt: blocks }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
+        emit({ ...keep, taken: [m.id], state: "busy", moved: true, ...(cut ? { lines: [{ level: "warn" as const, msg: "agy.input_cut", why: `ввод хода ${bytes} байт — больше ${INPUT_BYTES}, которые agy отдаёт модели: слова сообщения ушли первыми, конец вложений (${(m.carry ?? []).map((a) => a.name).join(", ")}) модель не увидит` }] } : {}) });
       }
 
       /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
@@ -483,6 +488,7 @@ export function agyEngine(a: AgyOpts): Engine {
         const failed = (why: string) => ({ level: "error" as const, msg: "agy.clear", why });
         try {
           await conn.call("session/close", { sessionId: sid }, limit);
+          closed.add(sid);
         } catch (e) {
           // прежний разговор не закрыт: он и остаётся разговором сессии
           return emit({ taken: [m.id], lines: [failed(`agy не начал разговор заново: ${(e as Error).message}`)] });
@@ -498,7 +504,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // новый разговор открыт: ядро узнаёт о нём сразу — отказ смены модели его не отменяет
         begun = false;
         last = "";
-        emit({ taken: [m.id], conversation: sid, cleared: true });
+        // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
+        const gone = [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live);
+        bg.clear(), running.clear();
+        emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
       }
 
@@ -508,8 +517,8 @@ export function agyEngine(a: AgyOpts): Engine {
       function compact(m: Input): void {
         if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом — разговор не сжат" }] });
         busy = true;
-        emit({ taken: [m.id], state: "busy" });
-        prompt({ sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []));
+        const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []));
+        emit({ ...keep, taken: [m.id], state: "busy" });
       }
 
       const mcpServers = serversOf(o.servers);

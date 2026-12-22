@@ -31,6 +31,9 @@ export class FakeAgy extends FakeHeld {
   sid = "";
   /** счёт токенов хода, который кончил следующий session/prompt */
   cutUsage: AgyUsage | undefined;
+  /** ответ на session/prompt, который сменил следующий, процесс задерживает: он уходит по releaseCut() */
+  holdCut = false;
+  private heldCut: Array<number | string> = [];
   /** на session/cancel ход не завершается: процесс не отвечает на прерывание */
   noCancel = false;
   /** номер идущего session/prompt: ответ на него — конец хода */
@@ -118,7 +121,7 @@ export class FakeAgy extends FakeHeld {
     } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
       // новый prompt посреди хода настоящий agy принимает: прежний кончает end_turn со своим счётом (проба 21 дек. 2026, agy 1.6.1)
-      if (this.turn !== undefined) this.end("end_turn", this.cutUsage);
+      if (this.turn !== undefined) this.holdCut ? void this.heldCut.push(this.turn) : this.end("end_turn", this.cutUsage);
       // ссылка-номер сообщения флота стоит первым блоком: она хранится отдельно — prompts несут слова и вложения, как их кладёт тест
       const blocks = p.prompt as Array<{ type: string; uri?: string }>;
       const link = blocks[0]?.type === "resource_link" ? blocks[0] : undefined;
@@ -191,6 +194,11 @@ export class FakeAgy extends FakeHeld {
     const id = this.turn;
     this.turn = undefined;
     this.fail(id, -32603, message);
+  }
+
+  /** Ответить на все смещённые session/prompt, чей ответ процесс задержал. */
+  releaseCut(): void {
+    for (const id of this.heldCut.splice(0)) this.reply(id, { stopReason: "end_turn", ...(this.cutUsage ? { usage: this.cutUsage } : {}) });
   }
 
   /** Ответить на все session/set_model, на которые процесс молчал. */
