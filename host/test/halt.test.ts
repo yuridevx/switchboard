@@ -79,6 +79,20 @@ describe("прерванный ход", () => {
     expect(await said()).toEqual(both({ why: "harness", by: ME }));
   });
 
+  // чьё: факт — разбор 23 дек. 2026 (pmx6r0757-w1147): человеку приходило «закончила» с пустым текстом о ходе, который он сам и прервал
+  it.each([
+    ["прервал человек", () => st!.request("session.call", { to: CS, method: "interrupt" }, PULT), 0],
+    ["срочно написал сосед", () => st!.request("message", { to: CS, text: "стой", priority: "now" }, BOSS), 0],
+    ["сняла сама программа модели", (proc: FakeProc) => aborted(proc), 1],
+  ] as const)("%s: зовут ли человека, что сессия закончила", async (_how, stop, calls) => {
+    const proc = await busy();
+    await stop(proc);
+    await ended();
+    await until(() => session().state === "idle", "сессия свободна");
+    await proc.settle();
+    expect([st!.services.of("reach.send").length, (st!.link.rows(CS).at(-1)!.row as { unread: string[] }).unread.length]).toEqual([calls, calls]);
+  });
+
   it("процесс умер — чем кончился, словами", async () => {
     // чьё: приёмка code-front 23 дек. — «код null, сигнал SIGKILL» человеку ничего не говорит, и о смерти говорили две строки ленты; код — в журнале
     (await busy()).exit(null, "хвост", "SIGKILL");
