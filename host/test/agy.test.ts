@@ -562,6 +562,29 @@ describe("движок agy", () => {
     expect(await st!.request("session.rewind", { to: CS, upto: ins.at(-2)!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "молча" } });
   });
 
+  // чьё: закреплённое «Не умеет — отказ с причиной»; факт — проба на дев-флоте 23 дек. 2026, agy 1.6.1: session/fork по месту после субагента —
+  // отказ программы, а целиком и до задачи субагенту — работает. Отказ приходил сырым текстом и после перезапуска сессии
+  it("субагент у agy: откат и копия к сообщению после него — отказ словами, процесс тот же; к задаче субагенту и копия целиком — работают", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "поручи", "три"].entries()) {
+      await say(text, n + 1);
+      if (text === "поручи") agy.help();
+      agy.say("готово");
+      agy.end("end_turn");
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const [, task, last] = st!.talk().filter((r) => r.kind === "in"), records = st!.talk().length;
+    const copy = (name: string, upto?: number) => st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: CS, ...(upto === undefined ? {} : { upto }) } }, PULT);
+    for (const dry of [true, false]) expect(await st!.request("session.rewind", { to: CS, upto: last!.id, dry }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("работал субагент") });
+    expect(await copy("late", last!.seq - 1)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("работал субагент") });
+    expect([st!.agy(CS) === agy, agy.of("session/fork"), st!.holders.spawns.length, st!.talk().length]).toEqual([true, [], 1, records]);
+    expect(await copy("whole")).toMatchObject({ ok: true });
+    expect(await copy("early", task!.seq - 1)).toMatchObject({ ok: true });
+    expect(await st!.request("session.rewind", { to: CS, upto: task!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "поручи" } });
+  });
+
   // чьё: находка совета о сборке 105 (16 дек.) и устав — «у всех операций должен быть лимит»: молчащий agy не держит ввод сессии без предела
   it("очистка у agy: session/close без ответа — по сроку отказ со словами в журнале, разговор прежний, следующее сообщение идёт в него же", async () => {
     await fleet();
