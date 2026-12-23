@@ -91,6 +91,9 @@ async function again(file: string, hash: string, at: number, len: number): Promi
   }
 }
 
+/** Что модуль отдаёт соседям: точка сессии сейчас; ответ — архив её принял. */
+export type PointsApi = { save(s: SessionApi): Promise<unknown> };
+
 export function make(): Module {
   let host: HostApi;
   let down = false;
@@ -507,6 +510,7 @@ export function make(): Module {
     requests: {
       "points.save": ({ to, ...o }: { to: string } & SaveOpts) => saveNow(host.session(to)!, o),
     },
+    api: { save: (s) => save(s) } satisfies PointsApi,
     start(h) {
       host = h;
       // прежний Host ушёл, не сохранив разговор до конца, или места точки не записал: снимок — тем же сроком
