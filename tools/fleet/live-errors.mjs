@@ -24,10 +24,10 @@ await check(async (t) => {
     let troubles = [];
     const refused = await t.wait("беда отказа в истории сессии", async () => {
       troubles = (await s.history(end.seq)).troubles ?? [];
-      return troubles.find((e) => e.msg === "call.refused" && String(e.why ?? "").startsWith(REFUSED));
-    }, () => `беды в истории: ${troubles.map((e) => e.msg).join(", ") || "нет"}`);
-    // причина — не один статус: за двоеточием стоят слова провайдера
-    const said = String(refused.why).split("): ")[1] ?? "";
+      return troubles.find((e) => e.msg === "call.refused");
+    }, () => `беды в истории: ${troubles.map((e) => `${e.msg}: ${e.why ?? ""}`).join(" · ") || "нет"}`);
+    // причина в строке Host — слова провайдера, без статуса: его называет строка посредника
+    const said = String(refused.why ?? "");
     if (said.length < 8) throw new Failed(`в беде нет слов провайдера: ${refused.why}`);
     return `${refused.level} · ${String(refused.why).slice(0, 160)}`;
   });
