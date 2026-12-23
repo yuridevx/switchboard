@@ -45,7 +45,10 @@ describe("архив: ветки и хозяин", () => {
     // Аня достаёт до laptop, но владелец — Юра: перенос ей не дан, копия — дана
     expect(await s.ask("points.get", { sid: "s1", move: true, by: "pult~anya@example.com" }, "klaptop")).toMatchObject({ ok: false, error: "not_owner" });
     expect((await s.ask("points.get", { sid: "s1", by: "pult~anya@example.com" }, "klaptop")).ok).toBe(true);
-    expect((await s.ask("points.get", { sid: "s1", move: true, by: "pult~yuri@example.com" }, "klaptop")).ok).toBe(true);
+    // машина во флоте, пусть и без связи, — не ушедшая: её сессия ждёт её
+    s.machines.find((m) => m.name === "laptop")!.online = false;
+    const own = await s.ask("points.get", { sid: "s1", move: true, by: "pult~yuri@example.com" }, "klaptop");
+    expect([own.ok, "gone" in (own.result as object)]).toEqual([true, false]);
   });
 
   // чьё: тикет pmx6r0757-w690 — прошлое убранной машины остаётся за её владельцем
@@ -55,7 +58,7 @@ describe("архив: ветки и хозяин", () => {
     s.machines.splice(s.machines.findIndex((m) => m.name === "oleg-mac"), 1);
     s.state.gone = { "oleg-mac": "~oleg@example.com" };
     expect((await s.ask("points.list", {}, "koleg1")).result).toMatchObject({ sessions: [{ sid: "s1", owner: "~oleg@example.com" }] });
-    expect(await s.ask("points.get", { sid: "s1", move: true, by: "pult~oleg@example.com" }, "kolegm")).toMatchObject({ ok: true });
+    expect(await s.ask("points.get", { sid: "s1", move: true, by: "pult~oleg@example.com" }, "kolegm")).toMatchObject({ ok: true, result: { gone: true } });
     expect(await s.ask("points.delete", { sid: "s1" }, "koleg1")).toMatchObject({ ok: true });
   });
 });

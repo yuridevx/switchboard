@@ -63,9 +63,10 @@ export const pointsStats = request("points.stats", {
 export const pointsGet = request("points.get", {
   owner: "archive", target: "service",
   /** Сессию архива называют её номером sid, разговором флота talk или позывным session — тогда берётся последняя сессия с ним.
-   *  move и by — перенос от имени человека by: не владелец машины сессии и не админ — not_owner. */
+   *  move и by — перенос от имени человека by: не владелец машины сессии и не админ — not_owner; gone в ответе — машины этой сессии во флоте
+   *  больше нет: отпускать её некому. */
   input: z.object({ sid: z.string().optional(), talk: z.string().optional(), session: z.string().optional(), point: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
-  output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })) }),
+  output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })), gone: z.literal(true).optional() }),
 });
 /** Удаляет владелец машины и админ, иначе not_owner. Что удалить — одно из двух: sid — запись архива или одна её точка point; expect — последняя
  *  точка, которую видел удаляющий: в архиве уже другая — отказ changed. serial — всё, что положила в архив сессия с этим постоянным номером:
