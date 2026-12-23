@@ -10,6 +10,13 @@ import { mark as latin, say, tool, turn as script } from "./turn.mjs";
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
 const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
 
+/** Число для картинки по метке проверки: четыре цифры из 0, 1, 4 и 7, соседние разные. Знаки 3×5 у них расходятся на четыре точки и больше; у «2» и «3» —
+ *  на две, и GPT прочла 3155 как 2155 (дев-флот 23 дек. 2026). */
+function readable(tag) {
+  let v = parseInt(tag, 16), n = "147"[v % 3];
+  while (n.length < 4) n += "0147".replace(n.at(-1), "")[(v = Math.floor(v / 3)) % 3];
+  return n;
+}
 /** Картинка с числом: цифры 3×5 точек, точка — 24 пикселя. */
 function digits(n) {
   const FONT = [[7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1], [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7]];
@@ -144,14 +151,19 @@ await check(async (t) => {
     await t.step("возврат: открытое до ухода", async () => {
       // итог последнего вызова до ухода есть только в памяти самой модели; настоящую об этом спрашивает картинка — двойник их не видит
       if (!t.lacks("mind")) {
-        const n = String(1000 + (parseInt(t.tag, 16) % 9000)), x = await open("eyes");
-        await x.turn("На приложенной картинке число. Открой её и запомни число: спрошу позже. Сейчас ответь одним словом: готово.", { files: [await t.put(`eyes-${t.tag}.png`, digits(n))] });
+        const n = readable(t.tag), image = `eyes-${t.tag}.png`, x = await open("eyes");
+        await x.turn("На приложенной картинке число. Открой её и запомни число: спрошу позже. Сейчас ответь одним словом: готово.", { files: [await t.put(image, digits(n))] });
         for (const doc of [next, home]) {
           await move(x, doc);
           await x.turn("Ответь: на месте.");
         }
         const got = await x.turn("Без инструментов: какое число было на картинке? Не знаешь — ответь «не знаю».");
-        if (!got.has(n)) throw new Failed(`числа с картинки прежняя модель не помнит · ${got.quote}`);
+        if (!got.has(n)) {
+          // не помнит или не прочла: спрашивается та же картинка заново
+          const again = await x.turn(`Открой картинку uploads/${image}. Какое на ней число? Ответь одним числом.`);
+          if (!again.has(n)) return `не проверено: числа ${n} на картинке модель не читает · помнит — ${got.quote} · читает — ${again.quote}`;
+          throw new Failed(`числа с картинки прежняя модель не помнит, а прочесть может · ${got.quote}`);
+        }
         return "число с картинки названо без нового чтения";
       }
       const got = await s.turn(script(say("итог: {прошлый итог}")));
