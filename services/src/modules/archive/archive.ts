@@ -102,6 +102,10 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
 /** Конец отрезка, на котором блок стоит в линии: точка, в которой его уже нет; стоит до сих пор — позже любой точки. */
 const TILL = "coalesce((SELECT till FROM ends e WHERE e.hash = refs.hash AND e.sid = refs.sid AND e.point = refs.point), '~')";
 
+/** Стирать ли блоки из хранилища. Выключено на первую выкладку (решение code-chief, 23 дек. 2026): точки и ссылки редеют, блоки лежат, как в сборке 134.
+ *  Вернуть — true; накопленное за это время уберёт разовая сверка хранилища с архивом. Включают его тесты: код стирания они держат рабочим. */
+export const erasing = { on: false };
+
 /** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блок объявляется
  *  стираемым той же пачкой, что снимает последнюю ссылку, а стирается после неё: сбой хранилища оставит лишний блок, а не битую точку.
  *  stop — на чём стояло решение удалить: запрос вернул строку — за это время архив сменился, не убрано ничего, ответ — эта строка. */
@@ -113,14 +117,14 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
     ...["points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those}`, ...args]),
     ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
     // на отрезке блока точек не осталось — ссылка мертва
-    [`INSERT INTO dying (hash, by, since) SELECT DISTINCT hash, ?2, ?3 FROM refs WHERE ${dead} ON CONFLICT (hash) DO UPDATE SET by = excluded.by, since = excluded.since, done = NULL`, sid, by, now],
+    ...(erasing.on ? [[`INSERT INTO dying (hash, by, since) SELECT DISTINCT hash, ?2, ?3 FROM refs WHERE ${dead} ON CONFLICT (hash) DO UPDATE SET by = excluded.by, since = excluded.since, done = NULL`, sid, by, now] as Op] : []),
     [`DELETE FROM refs WHERE ${dead}`, sid],
     ["DELETE FROM ends WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.hash = ends.hash AND r.sid = ?1 AND r.point = ends.point)", sid],
     // блок держит другая линия — он живёт
     ["DELETE FROM dying WHERE done IS NULL AND EXISTS (SELECT 1 FROM refs WHERE refs.hash = dying.hash)"],
     ["DELETE FROM dying WHERE done < ?", now - ERASED_MS],
-    // брошенное чужое берёт одно стирание: у следующего оно уже свежее
-    ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS],
+    // брошенное чужое берёт одно стирание: у следующего оно уже свежее. Стирать некому — брошенный блок снова просто лежит: иначе точку на него не записать
+    erasing.on ? ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS] : ["DELETE FROM dying WHERE done IS NULL AND since < ?", now - ERASE_MS],
     ["SELECT hash FROM dying WHERE done IS NULL AND by = ?", by],
   ];
   const got = stop ? await d.batchUnless(stop, ops) : { rows: await d.batch(ops) };

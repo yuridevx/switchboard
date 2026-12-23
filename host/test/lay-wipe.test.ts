@@ -72,6 +72,7 @@ async function scene(h: keyof typeof HARNESS) {
   let bin = CODEX_BIN, moving = false;
   const slow: Module = { name: "slow", doc: () => (moving ? parts.wait() : Promise.resolve()) };
   st = await stand({ modules: [chat(), machine(), points(), slow], codex: () => bin });
+  st.kernel.removed.erasing = true;
   let last = 1, point: any;
   st.services.handlers["log.write"] = (f: any) => (f.files.flatMap((x: any) => x.lines).forEach((l: string) => (last = Math.max(last, JSON.parse(l).kind ? (JSON.parse(l).seq ?? 0) : 0))), {});
   st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: [{ talk: f.talk, seq: last, at: 1, session: CS, kind: "end", stop: "done" }], cut: false });

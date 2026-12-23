@@ -18,6 +18,9 @@ export class Removed {
   /** сколько сессий открывается на памяти с диска: пока они есть, новое удаление не начинается; wiping — идущее: чей разговор и когда кончится */
   private laying = 0;
   private wiping: { id: string; done: Promise<unknown> } | undefined;
+  /** Удалять ли файлы. Выключено на первую выкладку (решение code-chief, 23 дек. 2026): проход идёт со всеми сверками, последняя точка дописывается, запись
+   *  уходит, а файлы лежат, как в сборке 134. Вернуть — true; накопленное уберёт разовая сверка диска с архивом. Включают его тесты. */
+  erasing = false;
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -113,7 +116,7 @@ export class Removed {
         list.push(...freed.map((f) => ({ id: f.id, serial: f.serial ?? serial })));
         // с ним ушла и причина, по которой отказывали освободившимся
         for (const x of [id, ...under]) this.stay.delete(x);
-        this.k.log.info("memory_drop", { callsign, why: `память разговора ${id} убрана с диска` });
+        this.k.log.info("memory_drop", { callsign, why: `память разговора ${id} ${this.erasing ? "убрана с диска" : "в архиве, её файлы на диске оставлены"}` });
       } catch (e) {
         const why = say(e);
         if (was !== undefined) refused = true;
@@ -147,6 +150,7 @@ export class Removed {
     } else if (!laid) await this.kept(r, { id, key });
     // пока архив отвечал, на этой памяти могли начать открывать
     if (busy()) return undefined;
+    if (!this.erasing) return [];
     const drop = this.k.engine({ key }).memory.drop(id);
     this.wiping = { id, done: drop.catch(() => {}).finally(() => (this.wiping = undefined)) };
     return await drop;
