@@ -1,8 +1,13 @@
 // Пулы ресурсов и что дано проектам.
 import { keysPool, keysRoute, Refusal } from "@sb/protocol";
-import { type Bound, handle } from "../../env.ts";
+import { type Bound, handle, type Module } from "../../env.ts";
 import { type Op } from "../../records.ts";
 import { db, kindOf, type Route, told } from "./store.ts";
+
+/** Проект убран: что ему дано — запись о нём. Машины узнают: без записи его сессиям аккаунт не положен. */
+export const gone: NonNullable<Module["gone"]> = async (env, w, fleet, project) => {
+  if ((await db(env, fleet).all("DELETE FROM projects WHERE project = ? RETURNING project", project)).length) await told({ platform: w.platform, fleet });
+};
 
 export const poolsHandlers: Bound[] = [
   /** Что дано проекту: все ресурсы либо пулы поимённо. Ничего не названо — запись снята. */

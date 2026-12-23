@@ -40,6 +40,22 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     expect((await list(s)).pools).toEqual(l.pools);
   });
 
+  // чьё: секция «Аккаунты — в пулы, проекту — пулы» — сессия без проекта аккаунта не получает; находка pmx6r0757-w785: проект убран, а запись о нём жила
+  it("проект убран: записи о нём нет, его сессиям кандидатов нет, машинам сказано «ключи изменились»; соседний проект цел; записи не было — кадра нет", async () => {
+    const s = await fleet(), told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+    good(await s.ask("keys.route", { project: "site", all: true }));
+    good(await s.ask("keys.route", { project: "app", all: true }));
+    expect(await picked(s, "other", "site")).toEqual([A, B, C].sort());
+    const base = told();
+    good(await s.ask("project.remove", { project: "site" }));
+    expect((await ladder(s)).routes).toEqual([{ project: "app", all: true }]);
+    expect(await picked(s, "other", "site")).toEqual([]);
+    expect(await picked(s, "other", "app")).toEqual([A, B, C].sort());
+    expect(told()).toBe(base + 1);
+    good(await s.ask("project.remove", { project: "site" }));
+    expect(told()).toBe(base + 1);
+  });
+
   // слово владельца 6 дек.: «могут быть аккаунты вне проектов, они не трогаются»; секция: «аккаунт вне пулов достаётся только проектам с отметкой „Все“»
   it("проект с all берёт ресурс вне пулов, проект с пулами — нет", async () => {
     const s = await fleet();
