@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { current, cutOf, goes, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -70,9 +70,9 @@ type Ev = (
   /** снять процесс и поднять на записи после правки: перезапуск, откат, перевод на другой харнес */
   | { t: "renew"; kind: Renewal; patch?: Patch; back?: boolean; cause: Cause }
   /** правка записи сессии */
-  | { t: "edit"; fn: () => void; sync: boolean }
+  | { t: "edit"; fn: () => unknown; sync: boolean }
   /** операция «после хода» */
-  | { t: "defer"; op: After }
+  | { t: "defer"; op: Omit<After, "at"> }
   | { t: "built"; run: Run; parts: Parts; start: Launch }
   | { t: "unbuilt"; run: Run; why: string }
   | { t: "ready"; run: Run }
@@ -91,8 +91,6 @@ type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuil
 const named = (patch: SpecEdit = {}): boolean => patch.key !== undefined || patch.model !== undefined;
 /** Отложенная смена словами: на что меняем. */
 export const moveWords = ({ key, model, cwd }: SpecEdit = {}): string => [key ? `перевод на ${key}` : model ? `смена модели на ${model}` : "", cwd ? `переход в папку ${cwd}` : ""].filter(Boolean).join(" и ");
-/** Причина перезапуска «после хода»: его попросили. */
-const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
 /** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host, версия движка и сама просьба о перезапуске. */
 export const WAITS = { build: "build", sdk: "sdk", restart: "restart" } as const;
 /** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
@@ -111,9 +109,6 @@ const TABLE: Record<SessionState, Partial<Record<Ev["t"], Handler>>> = {
   waiting: LIVE,
   stopping: { ...ANY, ...PROC, ready: "ready", unready: "unready" },
 };
-/** Отложенная операция у сессии одна: старшая вытесняет младшую. Просьбу о перезапуске перевод не теряет: несёт её с собой. */
-const RANK: Record<After["op"], number> = { restart: 1, move: 2, remove: 3 };
-
 const words = (x: Exit) => (x.code === null && !x.signal && x.stderr ? `не запустился: ${x.stderr}` : `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`);
 
 /** Обещание, чей отказ вызывающий может не ждать: ошибка уже в журнале или идёт своей веткой. */
@@ -188,6 +183,8 @@ export class Session {
   /** кто придержал ввод процессу: откат — пока прерывает ход и возвращает файлы, смена харнеса — пока прежняя модель пишет суть и пока
    *  встаёт новая: пришедшее за это время — уже ей */
   private holds = new Set<Holder>();
+  /** отложенная смена сработала и ещё идёт: следующая просьба ждёт её конца */
+  private changing = false;
   /** просьба о сути, которую прежняя модель ещё не взяла: придержанный ввод её пропускает */
   private asking: string | undefined;
   /** процессу отдан приказ — сжать, очистить: занятость, которую он начнёт, — не ход модели, пока она не ответила */
@@ -243,8 +240,8 @@ export class Session {
     this.boundary = new Boundary(k.disk, rec.serial);
     this.waiting = new Inputs(k.disk, rec.serial);
     this.said = new Set(this.waiting.keys());
-    // операция «после хода» пережила подмену Host: её предел считается от времени постановки
-    if (rec.after) this.events.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", what: "after" });
+    // просьбы «после хода» пережили подмену Host — и их пределы
+    this.wishes(rec.after);
   }
 
   /** Модули, выключенные ядром в этой сессии после своей ошибки: имя → причина первой ошибки. Только в памяти — живёт, пока жив Host. */
@@ -295,7 +292,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, openerSerial, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -339,8 +336,8 @@ export class Session {
     const { serial, callsign, spec, by, openerSerial, since, last, error } = this.rec;
     const title = this.title;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины. Смена, которая ждёт, — своим полем
-    const { after, waits } = this.rec, to = after?.op === "move" ? after.patch : undefined;
-    const later = [...(waits ?? []), ...(after?.op === "restart" || after?.restart ? [WAITS.restart] : [])];
+    const { after, waits } = this.rec, to = after?.move?.patch;
+    const later = [...(waits ?? []), ...(after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
@@ -435,7 +432,7 @@ export class Session {
         rec.remove = ev.by;
         rec.halt = { why: "remove", by: ev.by };
         // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
-        this.unafter();
+        this.wishes(undefined);
       }
       this.save();
       if (run) this.lower(run, "stopping");
@@ -465,27 +462,20 @@ export class Session {
       if (ev.sync) this.sync();
     },
 
-    /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, новый выбор модели — прежний; папка и модель, названные порознь, ждут вместе. Сессия уже свободна — срабатывает сразу. */
-    defer: (ev: Extract<Ev, { t: "defer" }>) => {
-      const was = this.rec.after;
+    /** Просьба «после хода» — своим полем: чужих не стирает, повторная заменяет прежнюю; папка и модель, названные порознь, ждут вместе. Сессия уже свободна — срабатывает сразу. */
+    defer: ({ op }: Extract<Ev, { t: "defer" }>) => {
+      const { run, rec: { after: was } } = this;
+      // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен. Причина запуска прежняя
+      if (op.restart && run && !steady(run)) return void (run.phase === "build" && this.raise("resume"));
       // новый выбор вместо ждущего: о чём прежнюю модель уже просили, второй раз не просят
-      const { patch: given } = ev.op, held = was?.op === "move" ? was.patch : undefined;
-      const op = ev.op.op !== "move" ? ev.op : { ...(was?.prior ? { prior: was.prior } : {}), ...ev.op, patch: named(given) ? { ...(held?.cwd ? { cwd: held.cwd } : {}), ...given } : { ...held, ...given } };
-      // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
-      if (op.op === "restart" && !was && this.run && !steady(this.run)) {
-        // причина запуска прежняя: процесса ещё не было, он поднимается по той же просьбе
-        if (this.run.phase === "build") this.raise("resume");
-        return;
-      }
-      // старшая вытесняет младшую; перезапуск к перезапуску — тот же, срок считается от первого
-      const top = was && (RANK[was.op] > RANK[op.op] || (was.op === "restart" && op.op === "restart")) ? was : op;
-      const low = top === was ? op : was;
-      // перезапуск, встретившийся с переводом, идёт следом за ним: смена модели на лету процесс не меняет
-      const restart = top.op === "move" ? (top.restart ?? (low?.op === "restart" ? { ...(low.by ? { by: low.by } : {}) } : low?.restart)) : undefined;
-      this.rec.after = { ...top, ...(restart ? { restart } : {}) };
+      const held = was?.move, given = op.move?.patch;
+      const move = op.move && { ...(held?.prior ? { prior: held.prior } : {}), ...op.move, patch: named(given) ? { ...(held?.patch.cwd ? { cwd: held.patch.cwd } : {}), ...given } : { ...held?.patch, ...given } };
+      // сессия просит убрать себя, а о том же уже просили: просьба остаётся за тем, кто просил, — своё сессия может и снять
+      const remove = op.remove?.by === this.callsign ? (was?.remove ?? op.remove) : op.remove;
+      // перезапуск — тот же, и срок ждущего он не двигает
+      this.wishes({ ...was, ...op, ...(remove ? { remove } : {}), ...(move ? { move } : {}), ...(was?.restart ? { restart: was.restart } : {}), at: op.restart && was ? was.at : this.k.clock.now() });
       this.save();
       this.sync();
-      this.events.arm("after", this.rec.after.at + AFTER_MS - this.k.clock.now(), { t: "late", what: "after" });
       this.due();
     },
 
@@ -506,6 +496,7 @@ export class Session {
         rec.applied = parts.print;
         // новый процесс взял нынешний набор и версию: ждать больше нечего
         rec.waits = undefined;
+        this.wishes({ ...rec.after, restart: undefined });
         rec.fresh = undefined;
         // фоновые работы — прежнего процесса: он ушёл, пока Host не было, и об их конце уже никто не скажет
         this.work([]);
@@ -619,6 +610,7 @@ export class Session {
           this.sync();
         }
       }
+      if (this.want !== "run") this.lower(run, "stopping");
     },
 
     /** Движок отказал запуску: процесс снимается — его выход ведёт ветку сбоя. */
@@ -702,17 +694,16 @@ export class Session {
     late: (ev: Extract<Ev, { t: "late" }>) => {
       const { k, callsign, rec } = this;
       if (ev.what === "after") {
-        const a = rec.after;
-        if (!a) return;
-        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? `отменено: ${moveWords(a.patch)}` : "удаление после хода отменено"}` });
-        this.unafter();
+        const { after: a } = rec, what = [a?.remove && "удаление после хода", a?.move && moveWords(a.move.patch), a?.restart && "перезапуск"].filter(Boolean);
+        k.log.warn(what.length === 1 && a?.restart ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — отменено: ${what.join(", ")}` });
+        this.wishes(undefined);
         this.save();
-        this.pause("move", false);
+        this.wake();
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
       // «свободна» после итога хода так и не названа, нового хода нет: операция срабатывает как есть — когда вышли обе ступени
-      const asIs = () => void (rec.after && !rec.turn && !this.tasks.length && !this.events.armed("told") && !this.events.armed("calm") && this.fire(rec.after));
+      const asIs = () => void (rec.after && !rec.turn && !this.tasks.length && !this.events.armed("told") && !this.events.armed("calm") && this.fire());
       if (ev.what === "told") return this.state === "idle" ? this.due() : asIs();
       if (ev.what === "calm") return asIs();
       k.log.warn("gist_late", { callsign, why: `суть разговора не дописана за ${GIST_MS / 1000} с — смена идёт без неё` });
@@ -794,7 +785,7 @@ export class Session {
     // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
     const known = async (parts: Parts): Promise<void> => {
       if (kind === "attach" || parts.conflicts.length || this.run !== run) return;
-      await this.k.snapshot().catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
+      await this.k.onProxy(() => this.k.snapshot()).catch((e: Error & { why?: string }) => { throw new Error(`посредник не принял сессию: ${e.why ?? e.message}`); });
     };
     // способ раньше частей: он выбирает номер разговора харнеса, а части запуска его читают
     const talk = this.rec.sessionId;
@@ -826,6 +817,8 @@ export class Session {
   private lower(run: Run, to: "stopping" | Renewal): void {
     const stop = to === "stopping", was = run.phase;
     if (was === "build" && !stop) return this.raise(to);
+    // процесс жив, а Host к нему ещё не подключился: снимет его готовность
+    if (was === "build" && run.kind === "attach") return;
     // ход прерывает только остановка: перезапуск, откат и перевод приходят, когда ход кончился или уже прерван запросом
     const next = lowered(run) ? undefined : was !== "ready" ? "kill" : stop && this.rec.turn ? "turn" : "close";
     // остановка отменяет запуск; «снять и поднять» — нет: кто ждал прежний запуск, получит исход нового
@@ -872,6 +865,7 @@ export class Session {
   private crashed(x: Exit, dropped = false, works = 0, /** процесс сняла сама машина: почему */ cut?: string): void {
     const { k, callsign } = this;
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
+    if (this.want !== "run") return this.rest();
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       const halt = (this.rec.halt = { why: "system", by: `@${k.machine}` } satisfies Halt);
@@ -959,31 +953,35 @@ export class Session {
 
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
-    const a = this.rec.after;
-    if (a && this.free) this.fire(a);
+    if (this.free) this.fire();
   }
 
-  /** Операции «после хода» больше нет — с ней и её пределов. */
-  private unafter(): void {
-    this.rec.after = undefined;
-    this.events.disarm("after");
-    this.events.disarm("calm");
+  /** Ждущие просьбы — какими они стали — и их пределы: срок ожидания и срок сути, которую пишет прежняя модель. */
+  private wishes(next: Partial<After> | undefined): void {
+    const after = next?.at !== undefined && (next.remove || next.move || next.restart) ? (next as After) : undefined;
+    const limit = (what: "after" | "brief", ms: number, on: unknown) => (after && on ? this.events.arm(what, after.at + ms - this.k.clock.now(), { t: "late", what }) : this.events.disarm(what));
+    this.rec.after = after;
+    limit("after", AFTER_MS, true);
+    limit("brief", GIST_MS, after?.move?.prior === "gist");
+    if (!after) this.events.disarm("calm");
   }
 
-  private fire(a: After): void {
-    // идёт откат: прерванный им ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — операция сработает
-    if (this.holds.has("rewind")) return;
+  /** Одна просьба за раз: убрать, сменить, перезапустить. Остальные ждут её конца. */
+  private fire(): void {
+    const { after } = this.rec;
+    // идёт откат или смена: прерванный откатом ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — просьба сработает
+    if (!after || this.holds.has("rewind") || this.changing) return;
+    const move = !after.remove && !!after.move;
+    this.changing = move;
     // с этого места ввод — новой модели: и сообщения, и приказы
-    if (a.op === "move" && (this.moves(a.patch) || a.patch?.cwd)) this.pause("move", true);
-    this.unafter();
-    this.events.disarm("brief");
+    if (move && (this.moves(after.move!.patch) || after.move!.patch.cwd)) this.pause("move", true);
+    this.wishes(move ? { ...after, move: undefined } : undefined);
     this.save();
     this.sync();
     // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
-    if (a.op !== "restart") return this.k.after(this, a);
+    if (move || after.remove) return this.k.after(this, after);
     // процесса нет: новый запуск возьмёт новый набор сам
-    if (!this.live) return;
-    this.events.post({ t: "renew", kind: "resume", cause: restartCause(a) });
+    if (this.live) this.events.post({ t: "renew", kind: "resume", cause: { why: "asked", ...after.restart } });
   }
 
   /** Сессию нельзя вести: причина — в журнал и в состояние; процесс не запускается. */
@@ -1078,13 +1076,18 @@ export class Session {
     return !w.given && !this.run?.handed.has(id);
   }
 
+  /** Ввод процессу придержан: его держат руками либо прежняя модель пишет суть — пришедшее за это время новой. */
+  private get held(): boolean {
+    return this.holds.size > 0 || this.rec.after?.move?.prior === "gist";
+  }
+
   /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. Пока процесс занят приказом Host — сжатием,
    *  очисткой, — вложения ждут: ушедшее с приказом осталось бы в прежнем контексте, а новому его дали бы второй раз. */
   private available(): [string, Waiting][] {
     // ход кончается, и смена модели уже ждёт его конца: приказ, отданный сейчас, ушёл бы вместе с прежним процессом. Берёт его тот, кто останется
     // после смены, а с ним — и всё, что пришло после приказа
-    if (this.rec.after?.op === "move" && isBusy(this.state) && [...this.waiting.values()].some((w) => w.opts?.order)) return [];
-    return [...this.waiting].filter(([id, w]) => (!this.holds.size || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && !(w.opts?.attach && (this.ordered || this.rec.turn?.order) && isBusy(this.state)) && (w.opts?.priority !== "later" || this.state === "idle"));
+    if (this.rec.after?.move && isBusy(this.state) && [...this.waiting.values()].some((w) => w.opts?.order)) return [];
+    return [...this.waiting].filter(([id, w]) => (!this.held || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && !(w.opts?.attach && (this.ordered || this.rec.turn?.order) && isBusy(this.state)) && (w.opts?.priority !== "later" || this.state === "idle"));
   }
 
   private stepInput(run: Run): Input[] {
@@ -1415,13 +1418,15 @@ export class Session {
   }
 
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
-   *  или поднимается — запрос ничего не ждёт. */
+   *  или поднимается — запрос ничего не ждёт. Посредника нет — просивший ждёт его до предела чтения и получает отказ no_proxy, а подъём
+   *  остаётся: принятое сообщение цело, и сессия встанет, как только посредник вернётся. */
   async start(by?: string, moving = false): Promise<void> {
     this.moving = moving;
     this.pause("away", false);
     const was = this.launches, failed = this.state === "failed";
     this.events.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
-    await this.risen(was, failed);
+    const up = this.risen(was, failed);
+    await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
@@ -1453,8 +1458,8 @@ export class Session {
   /** Перезапуск процесса после хода: новый документ или окружение вступают в силу. Остановленную и сбойную — запускает. */
   async restart(by: string): Promise<void> {
     if (this.state === "stopped" || this.state === "failed") return this.start(by);
-    await this.ask({ t: "defer", op: { op: "restart", at: this.k.clock.now(), by } });
-    await this.events.when(() => !this.rec.after && (!this.run || this.run.phase === "ready"), AFTER_MS + MOVE_MS);
+    await this.ask({ t: "defer", op: { restart: { by } } });
+    await this.events.when(() => !this.rec.after?.restart && (!this.run || this.run.phase === "ready"), AFTER_MS + MOVE_MS);
   }
 
   /** Ход начался — сессия занята; не начался за ступень — false. */
@@ -1462,9 +1467,15 @@ export class Session {
     return this.events.when(() => isBusy(this.state), STEP_MS);
   }
 
+  /** Отложенная смена кончилась, чем бы ни кончилась. */
+  changed(): void {
+    this.changing = false;
+    this.pause("move", false);
+  }
+
   /** Операция «после хода»: в запись сессии; свободная сессия исполняет её сразу. */
   later(op: Omit<After, "at">): void {
-    this.events.post({ t: "defer", op: { ...op, at: this.k.clock.now() } });
+    this.events.post({ t: "defer", op });
   }
 
   /** Правка меняет харнес, который ведёт сессию. */
@@ -1472,30 +1483,26 @@ export class Session {
     return !!patch.key && patch.key !== this.rec.spec.key && this.k.engine({ key: patch.key }).harness !== this.harness;
   }
 
-  /** Выбрали модель, которая встаёт на ходу, или нынешнюю папку — эта половина ждавшей смены снята; вторая и просьба о перезапуске при ней остаются.
-   *  Суть, которую прежняя модель уже пишет, она допишет обычным ходом. */
+  /** Выбрали модель, которая встаёт на ходу, или нынешнюю папку — эта половина ждавшей смены снята, вторая остаётся. Суть, которую прежняя модель
+   *  уже пишет, она допишет обычным ходом. */
   unmove(what: "model" | "cwd"): void {
-    const { after } = this.rec;
-    if (after?.op !== "move" || !(what === "cwd" ? after.patch?.cwd : named(after.patch))) return;
-    const { cwd, ...model } = after.patch!, left = what === "cwd" ? (named(model) ? model : undefined) : cwd ? { cwd } : undefined;
-    const { prior, ...op } = after;
-    this.edit(() => (this.rec.after = left ? { ...op, ...(prior && what === "cwd" ? { prior } : {}), patch: left } : after.restart && { op: "restart", at: after.at, ...after.restart }));
-    if (what === "model") this.events.disarm("brief");
-    if (!this.rec.after) this.events.disarm("after");
-    if (this.rec.after?.prior !== "gist") this.pause("move", false);
+    this.edit(() => {
+      const { after } = this.rec;
+      if (!after?.move) return;
+      const { prior, ...move } = after.move, { cwd, ...model } = move.patch;
+      const left = what === "cwd" ? named(model) && { ...move, ...(prior ? { prior } : {}), patch: model } : !!cwd && { ...move, patch: { cwd } };
+      this.wishes({ ...after, move: left || undefined });
+    });
   }
 
   /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
    *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся. */
   stay(): void {
-    this.edit(() => {
-      if (this.rec.after?.op !== "remove" || this.rec.after.by !== this.callsign) return;
-      this.unafter();
-    });
+    this.edit(() => this.rec.after?.remove?.by === this.callsign && this.wishes({ ...this.rec.after, remove: undefined }));
   }
 
   /** Правка записи сессии — через её очередь: запись и строка в картину одним шагом. */
-  edit(fn: () => void, sync = true): void {
+  edit(fn: () => unknown, sync = true): void {
     this.events.post({ t: "edit", fn, sync });
   }
 
@@ -1523,7 +1530,7 @@ export class Session {
   /** Ввод процессу придержан или отпущен: откат прерывает ход и возвращает файлы живым процессом. */
   pause(who: Holder, on: boolean): void {
     if (on) return void this.holds.add(who);
-    if (!this.holds.delete(who)) return;
+    this.holds.delete(who);
     this.due();
     this.wake();
   }
@@ -1540,7 +1547,6 @@ export class Session {
       this.drop([id]);
       return false;
     }
-    this.events.arm("brief", GIST_MS, { t: "late", what: "brief" });
     return true;
   }
 
