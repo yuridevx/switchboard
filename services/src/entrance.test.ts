@@ -275,7 +275,7 @@ describe("расход базы в строке запроса", () => {
     expect(wrote).toMatchObject({ msg: "запрос", written: told.written });
     expect(wrote.written).toBeGreaterThanOrEqual(1);
     // отказ: его строка наблюдения пишется после ответа и входит в счёт
-    const refused = await lineOf("warn", "message", () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1"));
+    const refused = await lineOf("log", "message", () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1"));
     expect(refused).toMatchObject({ msg: "отказ", word: "forbidden", read: told.read, written: told.written });
     expect(refused.written).toBeGreaterThanOrEqual(1);
   });
