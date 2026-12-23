@@ -124,6 +124,79 @@ describe("процесс умер посреди хода", () => {
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
+  // чьё: находка совета prod67 (Opus), тикет pmx6r0757-w933 — ход по итогу фоновой работы сообщения не берёт, и процесс умирал в нём молча
+  describe("ход начал сам процесс — итогом фоновой работы", () => {
+    const own = { type: "assistant", uuid: "22222222-2222-4222-8222-222222222222", message: { id: "m-own", role: "assistant", content: [{ type: "text", text: "CI зелёный, вливаю" }] } };
+    /** Ход человека кончен, фоновая работа тоже; дальше процесс начинает ход сам. */
+    async function waited(): Promise<{ st: Stand; proc: FakeProc }> {
+      const st = await working(), s = st.kernel.sessions.get(CS)!, proc = st.proc(CS);
+      proc.send({ type: "system", subtype: "task_started", task_id: "bg-1", description: "жду CI" });
+      await until(() => !!s.rec.tasks, "работа идёт");
+      proc.play("tool", (m) => m.type === "result", {});
+      proc.send({ ...running, state: "idle" });
+      await until(() => s.state === "idle", "свободна");
+      proc.send({ type: "system", subtype: "task_notification", task_id: "bg-1", status: "completed", summary: "зелёный" });
+      await until(() => !s.rec.tasks, "работа кончена");
+      return { st, proc };
+    }
+    const ends = (st: Stand) => st.talk().filter((r) => r.kind === "end").length;
+
+    it("модель уже отвечала: новый продолжает с места обрыва, у оборванного хода есть конец", async () => {
+      const { st, proc } = await waited();
+      proc.send(running);
+      proc.send(own);
+      await until(() => !!st.kernel.sessions.get(CS)!.rec.turn, "ход назван в записи");
+      const was = ends(st), next = await killed(st);
+      await until(() => next.inputs.length === 1, "весть у нового процесса");
+      expect(texts(next)[0]).toMatch(/завершился посреди хода[^]*Продолжи с места/);
+      expect(ends(st)).toBe(was + 1);
+    });
+
+    it("модель ещё думает: новый продолжает; конца у хода, от которого записей нет, не появилось", async () => {
+      const { st, proc } = await waited();
+      proc.send(running);
+      await until(() => st.kernel.sessions.get(CS)!.state === "busy", "ход идёт");
+      const was = ends(st), next = await killed(st);
+      await until(() => next.inputs.length === 1, "весть у нового процесса");
+      expect(texts(next)[0]).toMatch(/завершился посреди хода[^]*Продолжи с места/);
+      expect(ends(st)).toBe(was);
+    });
+
+    it("ход ещё не начался: итог работы ушёл с процессом — новый узнаёт об этом и проверяет", async () => {
+      const { st } = await waited(), next = await killed(st);
+      await until(() => next.inputs.length === 1, "весть у нового процесса");
+      expect(texts(next)[0]).toMatch(/Твой прежний процесс завершился: [^]*Итога фоновых работ прежнего процесса \(1\) не будет/);
+    });
+
+    it("компьютер погиб посреди такого хода: после загрузки сессия продолжает", async () => {
+      const holders = new FakeHolders(), st = await working(holders), s = st.kernel.sessions.get(CS)!, proc = st.proc(CS);
+      proc.play("tool", (m) => m.type === "result", {});
+      proc.send({ ...running, state: "idle" });
+      await until(() => s.state === "idle" && !s.rec.turn, "свободна");
+      proc.send(running);
+      proc.send(own);
+      await until(() => !!s.rec.turn, "ход назван в записи");
+      proc.exit(0, "", null, true);
+      await holders.reboot();
+      const next = keep(await crashed(st, { modules: [chat()] }));
+      await until(() => next.proc(CS).inputs.length === 1, "весть после загрузки");
+      expect(texts(next.proc(CS))[0]).toMatch(/посреди хода[^]*Продолжи с места/);
+    });
+
+    it("ход кончен, агент ещё работает — сессия занята, но хода нет: новому говорят о работе, а не о ходе", async () => {
+      const st = await working(), s = st.kernel.sessions.get(CS)!, proc = st.proc(CS);
+      proc.send({ type: "system", subtype: "task_started", task_id: "a-1", description: "агент", task_type: "local_agent" });
+      await until(() => !!s.rec.tasks, "агент идёт");
+      proc.play("tool", (m) => m.type === "result", {});
+      await until(() => !s.rec.turn, "ход кончен");
+      expect(s.state).toBe("busy");
+      const next = await killed(st);
+      await until(() => next.inputs.length === 1, "весть у нового процесса");
+      expect(texts(next)[0]).not.toContain("посреди хода");
+      expect(texts(next)[0]).toContain("Итога фоновых работ прежнего процесса (1) не будет");
+    });
+  });
+
   // чьё: замечание приёмки w837 — «сбой подряд» считается при живом Host: неудачный подъём после загрузки имеет вторую попытку
   it("компьютер погиб посреди хода вести, первый подъём не вышел: второй состоялся и весть сказана снова", async () => {
     const st = await working(), next = await killed(st);

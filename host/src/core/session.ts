@@ -191,6 +191,8 @@ export class Session {
   }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
+  /** обрывов связи подряд: после прошлого подключения процесс ещё ничего не сказал */
+  private cutoffs = 0;
   /** Запись до правки, с которой поднимается процесс (смена харнеса, откат): не встал — она возвращается. Живёт до готовности, остановки
    *  или следующей такой правки. */
   private undo: Memo | null = null;
@@ -633,13 +635,15 @@ export class Session {
       const run = this.run!;
       this.loose = ev.x.lost && "выхода прежнего процесса не видно, а нужен новый";
       // связь оборвалась, а держатель с процессом, возможно, живы: к нему подключаются, как после смены Host, — ход, работы и вопросы целы.
-      // Держателя нет — подключение кончится выходом, и дальше обычная ветка «процесс умер»
-      if (ev.x.lost && !ev.x.word && run.phase === "ready" && this.want === "run" && !this.k.shutting) {
+      // Держателя нет — подключение кончится выходом, и дальше обычная ветка «процесс умер». Туда же ведёт второй обрыв подряд: связь рвётся сразу,
+      // процесса через неё не вести
+      if (ev.x.lost && !ev.x.word && run.phase === "ready" && this.want === "run" && !this.k.shutting && ++this.cutoffs < 2) {
         this.k.log.warn("holder_lost", { callsign: this.callsign, why: `${ev.x.stderr} — подключаюсь снова` });
         this.cause = { why: "attach" };
         return this.raise("attach");
       }
-      const works = this.tasks.length;
+      // работа кончилась, а модель её итога ещё не взяла: итог ушёл вместе с процессом
+      const works = this.tasks.length + (this.events.armed("told") ? 1 : 0);
       this.left(run);
       if (this.k.shutting) return;
       // держатель снял группу умершего целиком; назвал оставшихся — они живут рядом с новым процессом, и это видно
@@ -1272,6 +1276,7 @@ export class Session {
   }
 
   private apply(run: Run, step: Step): void {
+    if (step.records.length || step.live.length || step.state) this.cutoffs = 0;
     if (step.conversation && step.conversation !== this.rec.sessionId) {
       this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка; прошлого новому разговору не нужно
@@ -1321,6 +1326,11 @@ export class Session {
         this.rec.turn = { ...(w.rec?.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: this.rec.seq! };
         this.save();
       }
+    }
+    // модель отвечает, а сообщения у хода нет: его начал сам процесс — итогом фоновой работы
+    if (step.answered && !step.ended && !this.rec.turn && !this.rec.service) {
+      this.rec.turn = { since: (this.rec.seq ?? 0) + 1 };
+      this.save();
     }
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);

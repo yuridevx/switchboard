@@ -73,6 +73,34 @@ describe("связь с живым держателем оборвалась", (
     expect([whys(), s.rec.turn, s.rec.tasks]).toEqual([["open", "attach", "died"], undefined, undefined]);
   });
 
+  // чьё: находка совета prod67 (Opus), тикет pmx6r0757-w934 — 47 подключений за две секунды
+  it("связь рвётся сразу после каждого подключения: второй обрыв подряд ведёт в обычную ветку — прежний процесс снят, новый один", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, proc } = await st.open("site");
+    for (let n = 1; proc.alive && n < 20; n++) {
+      // подключение готово — и связь рвётся снова; больше не подключились — процесс снят
+      await until(() => !proc.alive || (logged("launch").length === n && s.state === "idle"), `запуск ${n}`);
+      if (proc.alive) cutLink(proc);
+    }
+    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "новый процесс готов");
+    expect([whys(), proc.alive, st.holders.spawns.length]).toEqual([["open", "attach", "dropped"], false, 2]);
+  });
+
+  it("между обрывами процесс говорил — счёт начат заново: процесс прежний", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, proc } = await st.open("site");
+    for (let n = 1; n <= 4; n++) {
+      cutLink(proc);
+      await attached(n + 1);
+      await until(() => logged("launch").length === n + 1 && s.state !== "starting", "подключение готово");
+      proc.send(running);
+      await until(() => s.state === "busy", "процесс говорит");
+      proc.send({ ...running, state: "idle" });
+      await until(() => s.state === "idle", "свободен");
+    }
+    expect([st.holders.spawns.length, proc.alive, new Set(whys().slice(1))]).toEqual([1, true, new Set(["attach"])]);
+  });
+
   it("держатель не принят (подтверждённое им Host не помнит): новый процесс — только после выхода прежнего", async () => {
     st = await stand();
     const { s, proc } = await st.open("site");
