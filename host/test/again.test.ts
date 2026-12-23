@@ -225,6 +225,8 @@ describe("новый компьютер под прежним именем", () 
       await was.settle(CS);
       await was.turn(CS, [answer("a1", "начала")]);
       remember(was, CS, "сделай дело");
+      // ход со снимка — уже продолжение: его начала весть об обрыве
+      if ("lone" in more) s.record({ kind: "in", id: "i-news", from: "@laptop", text: "весть", tag: { kind: "news", cut: true } });
       proc.send(running);
       await until(() => s.state === "busy", "ход идёт");
       s.edit(() => Object.assign(s.rec, { ...(turn ? { turn: { from: PULT, since: 1, ...turn } } : {}), ...more }));
@@ -275,7 +277,11 @@ describe("новый компьютер под прежним именем", () 
     describe("по записям после снимка", () => {
       const at = { talk: "t", seq: 9, at: 1, session: CS }, busy = { turn: {}, state: "busy" as const };
       const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" }), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
-      const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = took("@laptop");
+      const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = { ...took("@laptop"), tag: { kind: "news", cut: true as const } }, event = { ...took("@laptop"), tag: { kind: "news" } }, order: TalkRecord = { ...at, kind: "in", id: "i", text: "/compact" };
+      it("прервал человек до снимка, а снимок сделала сборка 136: видно по записям до него", () => {
+        const b = cutLater({ state: "idle", tasks: ["bg"] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
+        expect(goes(b)).toBe(false);
+      });
       it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
         ["ход так и шёл", busy, [said], "продолжает"],
         ["ход оборвала машина, продолжить не успели", busy, [said, died], "продолжает"],
@@ -287,9 +293,20 @@ describe("новый компьютер под прежним именем", () 
         ["ход кончен, следующий оборвала машина, и его продолжение взято", busy, [done, took(), died, news], "второй обрыв"],
         ["ход кончен, сообщение от другого взято и не отвечено", busy, [done, took("boss@desk")], "ждёт"],
         ["свободна, взятый после снимка ход оборвала машина", { state: "idle" }, [took(), died], "продолжает"],
-        ["продолжение шло уже на снимке", { ...busy, broken: { why: "", turn: true, told: true } }, [], "второй обрыв"],
-        ["продолжение со снимка кончено, следующий ход оборван впервые", { ...busy, broken: { why: "", turn: true, told: true } }, [done, took(), died], "продолжает"],
+        ["продолжение шло уже на снимке, весть ещё не взята", { ...busy, broken: { why: "", turn: true, told: true } }, [], "второй обрыв"],
+        ["продолжение шло уже на снимке", { ...busy, lone: "woke" }, [], "второй обрыв"],
+        ["продолжение со снимка кончено, следующий ход оборван впервые", { ...busy, lone: "woke" }, [done, took(), died], "продолжает"],
+        ["весть отдана и не взята", { state: "idle", broken: { why: "", turn: true, told: true } }, [], "продолжает"],
         ["прервал человек", busy, [end("interrupted", "asked")], "ждёт"],
+        ["свободна, команда в фоне", { state: "idle", tasks: ["bg"] }, [], "продолжает"],
+        ["ход прервал человек, команда осталась в фоне", { ...busy, tasks: ["bg"] }, [end("interrupted", "asked"), done], "ждёт"],
+        ["ход прервал человек ещё до снимка, команда в фоне", { state: "idle", tasks: ["bg"], lone: "held" }, [], "ждёт"],
+        ["ход прервало срочное сообщение, команда в фоне", { ...busy, tasks: ["bg"] }, [end("interrupted", "message")], "продолжает"],
+        ["команду начал ход по вести", { state: "idle", tasks: ["bg"], lone: "woke" }, [], "второй обрыв"],
+        ["весть, ход по ней и команда в фоне — уже после снимка", { state: "idle", tasks: ["bg"] }, [news, said, done], "второй обрыв"],
+        ["команду начал ход по вести, потом машина сжала разговор", { state: "idle", tasks: ["bg"], lone: "woke" }, [order], "второй обрыв"],
+        ["команду начал ход по вести, потом пришла весть о другом", { state: "idle", tasks: ["bg"], lone: "woke" }, [event, said, done], "продолжает"],
+        ["команду начал ход по вести, потом написал сосед", { state: "idle", tasks: ["bg"], lone: "woke" }, [took("boss@desk"), done], "продолжает"],
         ["прерван, а причины нет: так писала сборка 136", busy, [end("interrupted")], "ждёт"],
       ])("%s", (_name, rec, later, want) => {
         const b = cutLater(rec, later);
@@ -298,7 +315,7 @@ describe("новый компьютер под прежним именем", () 
     });
 
     it("снимок застал само продолжение: второй обрыв подряд — сессия стоит с причиной", async () => {
-      const now = await later({}, { why: "system", by: "@laptop" }, { broken: { why: "остановка ОС", turn: true, told: true } });
+      const now = await later({}, { why: "system", by: "@laptop" }, { lone: "woke" });
       expect([now.kernel.sessions.get(CS)!.state, now.holders.spawns.length]).toEqual(["failed", 0]);
       expect(now.kernel.sessions.get(CS)!.row().error).toMatch(/второй раз подряд/);
     });
@@ -453,6 +470,25 @@ describe("перенос занятой сессии", () => {
     await until(() => heard(now, MOVED_CS).includes(NOTICE), "уведомление");
     // сообщением, а не вложением: само начинает ход
     expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
+  });
+
+  // чьё: приёмка code-triage 23 дек. — перенос запускают просьбой, и первый настоящий обрыв после него не второй подряд
+  it("ход по вести о переезде оборвала смерть процесса: сессия продолжает; умер и следующий — стоит", async () => {
+    const { now, move } = await busy([]);
+    expect(await move()).toMatchObject({ ok: true });
+    const s = now.kernel.sessions.get(MOVED_CS)!, seen: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const p = now.proc(MOVED_CS);
+      await until(() => p.inputs.length === 1, "весть у процесса");
+      expect(heard(now, MOVED_CS)).toContain(i ? "Твой прежний процесс завершился" : NOTICE);
+      p.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+      p.send({ type: "assistant", uuid: `m${i}`, user_message_uuids: [p.inputs[0]!.uuid], message: { role: "assistant", content: [{ type: "text", text: "продолжаю" }] } });
+      await until(() => !!s.rec.turn?.since, "ход идёт");
+      p.exit(null, "", "SIGKILL");
+      await until(() => s.state === "failed" || ((now.holders.procs.get(MOVED_CS) ?? p) !== p && s.state === "idle"), "решено, поднимать ли");
+      seen.push(s.state);
+    }
+    expect(seen).toEqual(["idle", "failed"]);
   });
 
   // чьё: слово code-chief 23 дек. — «одно правило о том, когда ход продолжается сам, в одном месте: на смерть процесса, перезагрузку и переезд»

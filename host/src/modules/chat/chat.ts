@@ -32,7 +32,7 @@ type Running = Extract<Live, { t: "task" }>;
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
-type Attrs = Omit<Tag, "kind">;
+type Attrs = Omit<Tag, "kind" | "cut">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
@@ -156,7 +156,7 @@ export function make(): Module {
       ...(works ? [`Итога фоновых работ прежнего процесса (${works}) не будет: ещё нужны — проверь, идут ли они и что успели, и только потом запускай снова.`] : []),
       ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
     ].join("\n");
-    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news", ...(moved === "asked" ? {} : { cut: true as const }) } });
     else s.input(words, { attach: "revived", uuid: randomUUID() });
   }
 
