@@ -253,7 +253,7 @@ describe("о стоящем говорят по очереди", () => {
     await at(s, t0 + 30 * MIN);
     expect(s.pages()).toEqual([]);
     await at(s, t0 + 62 * MIN);
-    expect(s.pages()).toEqual([{ type: "changed", from: ".workshop" }]);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".workshop", what: "workshop/site" }]);
     const lines = s.seen.net.filter((n) => String(n.init?.body ?? "").includes('"msg":"stand"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string });
     expect(lines.map((l) => [l.kind, JSON.parse(l.data)])).toEqual([["holder", expect.objectContaining({ ticket: id, project: "site", board: "problems", behind: 0, to: "coder@laptop" })]]);
   });

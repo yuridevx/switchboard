@@ -1,6 +1,6 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и строки сессии у Host: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
-import { type ArchPoint, type ArchSession, canReach, isUp, machineOf, newId, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, canReach, isUp, machineOf, newId, READ_MS, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -166,9 +166,9 @@ async function find(ctx: Ctx, i: { sid?: string; talk?: string; session?: string
   throw new Refusal("not_found", i.point ? `точки ${i.point} у сессии ${by.arg} нет` : by.none);
 }
 
-/** Строки сессий со всех машин, до которых человек достаёт, новые первыми. */
+/** Строки сессий со всех машин, до которых человек достаёт, новые первыми. Молчит архив одной — отказ с её именем: какая держит ответ, больше узнать неоткуда. */
 async function everywhere(ctx: Ctx, sql: string, ...args: string[]): Promise<{ machine: string; row: SessionRow }[]> {
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, ...args)).map((row) => ({ machine, row }))));
+  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<SessionRow>(sql, ...args), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.last - a.row.last);
 }
 
