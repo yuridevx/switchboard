@@ -13,7 +13,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
-import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
 import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
@@ -46,6 +46,14 @@ function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unkno
   // «done» у agy — «completed» списка дел; прочие слова — как есть: сделанным дело с ними не считается
   if (kind === "todos" && Array.isArray(a.steps)) return { todos: a.steps.map((x) => ({ content: x.title, status: x.status === "done" ? "completed" : x.status })) };
   return a;
+}
+/** Инструмент сервера, чьего объявления в окне модели нет, agy зовёт одним своим инструментом: сервер, имя и вход — в его полях. */
+const LAZY = "call_mcp_tool";
+/** Вызов инструмента как у любого харнеса: имя, род действия и вход. Инструмент сервера зовётся одинаково, объявлен он модели или нет. */
+function callOf(name: string, args: Record<string, unknown>, kind?: string): { tool: string; kind: Action; input: Record<string, unknown> } {
+  if (name === LAZY) return { tool: `mcp_${String(args.ServerName)}_${String(args.ToolName)}`, kind: "other", input: (args.Arguments ?? {}) as Record<string, unknown> };
+  const act = actOf(name, kind);
+  return { tool: name, kind: act, input: inputOf(act, args) };
 }
 /** Базу разговора копирует один шаг: страниц в ней меньше. */
 const ALL_PAGES = 2 ** 31 - 1;
@@ -129,9 +137,6 @@ const MESSAGE = "fleet://message/";
 /** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
 const linked = (text: unknown): string | undefined => /^Resource link: message \(fleet:\/\/message\/([^)\s]+)\)\s*$/.exec(String(text ?? ""))?.[1];
 
-/** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
- *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
-const TOOLS_BYTES = 60_000;
 /** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
  *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
 const SERVERS_MS = 5_000;
@@ -169,7 +174,7 @@ const ASKED = "Вложения кончились. Ответь на сообщ
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
     const s = v as { type?: string; url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
-    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries({ ...s.headers, [TOOLS_BUDGET]: String(TOOLS_BYTES) }).map(([n, value]) => ({ name: n, value })) }];
+    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries(s.headers ?? {}).map(([n, value]) => ({ name: n, value })) }];
     if (s.command) return [{ name, command: s.command, args: s.args ?? [], env: Object.entries(s.env ?? {}).map(([n, value]) => ({ name: n, value })) }];
     return [];
   });
@@ -386,9 +391,8 @@ export function agyEngine(a: AgyOpts): Engine {
           called.add(u.toolCallId);
           // в подхваченном ходе о вызове, начатом до подмены Host, приходит только продолжение: его запись прежний Host уже сделал
           if (!(joined && u.sessionUpdate === "tool_call_update")) {
-            const name = String(u.name ?? u.title ?? "tool"), kind = actOf(name, u.kind), input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
             running.set(u.toolCallId, String(u.title ?? u.name ?? "tool"));
-            records.push(...reply.call(u.toolCallId, { tool: name, kind, input: inputOf(kind, input) }));
+            records.push(...reply.call(u.toolCallId, callOf(String(u.name ?? u.title ?? "tool"), (u.rawInput ?? u.args ?? {}) as Record<string, unknown>, u.kind)));
           }
         }
         // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам,
@@ -497,8 +501,8 @@ export function agyEngine(a: AgyOpts): Engine {
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           const first = { records: tool({ ...call, status: "in_progress" }), ...said };
-          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = actOf(name, call.kind);
-          const answer = await conn.question((signal) => o.decide(name, raw, { act: { kind: act, input: inputOf(act, raw) }, toolUseID: call.toolCallId, signal }), first);
+          const asked = callOf(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, call.kind);
+          const answer = await conn.question((signal) => o.decide(asked.tool, asked.input, { act: { kind: asked.kind, input: asked.input }, toolUseID: call.toolCallId, signal }), first);
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
           if (pick) {
@@ -583,9 +587,9 @@ export function agyEngine(a: AgyOpts): Engine {
       }
 
       const mcpServers = serversOf(o.servers);
-      // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
-      // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
-      const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
+      // объявлением в каждом запросе модели едут только инструменты с отметкой сервера «под рукой»; остальные agy называет именами, а форму
+      // модель читает файлом перед первым вызовом (LAZY). Все объявления разом — 28,7 тыс. токенов на каждый шаг вместо 16,8 (проба 23 дек. 2026, agy 1.6.1)
+      const meta = { _meta: { antigravity: o.append ? { systemPrompt: { append: o.append } } : {} } };
       /** Режим разрешений — запросом разговору, и новому после очистки тоже; «разрешено всё» процесс получил флагом запуска. */
       let mode = o.mode;
       const moded = async (to = mode): Promise<void> => {
@@ -697,8 +701,7 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
-            const tool = String(c.name ?? ""), kind = actOf(tool);
-            return { tool, kind, input: inputOf(kind, c.args ?? {}) };
+            return callOf(String(c.name ?? ""), c.args ?? {});
           };
           if (name === "PreInvocation") {
             if (typeof event.initialNumSteps === "number") calls.push(event.initialNumSteps), calls.splice(0, calls.length - 2);

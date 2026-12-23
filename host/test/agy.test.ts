@@ -81,16 +81,11 @@ describe("движок agy", () => {
     expect(agy.requests.map((r) => r.method)).toEqual(["initialize", "session/new", "session/set_model"]);
     const opened = agy.of("session/new")[0];
     expect(opened.cwd).toBe(s.rec.cwd);
-    // предел объявлений инструментов — заголовком: факт опыта 2 дек. 2026 — agy 1.5.22 объявляет модели около 64 КБ инструментов серверов,
-    // самые объёмные сверх этого молча выбрасывает
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-budget", value: "60000" }],
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }],
     });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
-    // чьё: факт — журнал изменений agy 1.5.26 и коробка 15 дек. 2026 на 1.5.31: без списка серверов agy грузит их инструменты лениво, и модель
-    // их по имени не видит («unknown tool»); названные серверы объявляются сразу
-    expect(opened._meta.antigravity.eagerMcpServers).toEqual(opened.mcpServers.map((x: { name: string }) => x.name));
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);
@@ -126,21 +121,25 @@ describe("движок agy", () => {
     agy.think("нужна одна команда");
     agy.say("запускаю");
     agy.call("t1", "run_command", "execute", { CommandLine: "echo 1" });
+    // инструмент сервера, не объявленный модели: у agy это его call_mcp_tool видом execute (проба 23 дек. 2026, agy 1.6.1), в записи — сам инструмент
+    agy.call("t2", "call_mcp_tool", "execute", { ServerName: "fleet", ToolName: "log_query", Arguments: { limit: 5 } });
     agy.result("t1", "1");
+    agy.result("t2", "{}");
     agy.say("сделано");
     agy.end("end_turn", { inputTokens: 100, outputTokens: 20, cachedReadTokens: 5 });
     await until(() => s.state === "idle", "ход кончился");
     const got = st!.talk();
-    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "tool"], [4, "out"], [5, "end"]]);
+    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "out"], [4, "tool"], [5, "tool"], [6, "out"], [7, "end"]]);
     expect(got[0]).toMatchObject({ kind: "in", from: PULT, text: "запусти echo" });
     expect(got[1]).toMatchObject({
       kind: "out", harness: "agy", model: NEON,
       parts: [{ t: "think", text: "нужна одна команда" }, { t: "text", text: "запускаю" }, { t: "call", id: "t1", tool: "run_command", kind: "command", input: { command: "echo 1" } }],
     });
-    expect(got[2]).toMatchObject({ kind: "tool", id: "t1", text: "1" });
-    expect(got[3]).toMatchObject({ kind: "out", harness: "agy", parts: [{ t: "text", text: "сделано" }] });
-    expect(got[3]!.kind === "out" && got[3]!.usage).toEqual({ in: 100, out: 20, cached: 5 });
-    expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "t2", tool: "mcp_fleet_log_query", kind: "other", input: { limit: 5 } }] });
+    expect(got[3]).toMatchObject({ kind: "tool", id: "t1", text: "1" });
+    expect(got[5]).toMatchObject({ kind: "out", harness: "agy", parts: [{ t: "text", text: "сделано" }] });
+    expect(got[5]!.kind === "out" && got[5]!.usage).toEqual({ in: 100, out: 20, cached: 5 });
+    expect(got[6]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
   // чьё: слово code-front 23 дек. (w847); формы — факт: вызовы настоящей agy из её разговоров, 23 дек. — список дел {steps: [{status, title}]}, у правки
@@ -1307,6 +1306,9 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
     await hook({ hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls -la" } } });
     expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
+    // инструмент сервера, не объявленный модели, agy зовёт своим call_mcp_tool (проба 23 дек. 2026, agy 1.6.1): модулю — сам инструмент и его вход
+    await hook({ hookEventName: "PreToolUse", toolCall: { name: "call_mcp_tool", args: { ServerName: "fleet", ToolName: "session_remove", Arguments: { to: CS } } } });
+    expect(seen.at(-1)).toEqual(["before", { tool: "mcp_fleet_session_remove", kind: "other", input: { to: CS } }]);
   });
 
   // чьё: дизайн «Паритет харнесов», «Одно действие — три харнеса»: вопрос человеку о правке; факт — проба 23 дек., agy 1.6.1: сам он в режиме default
