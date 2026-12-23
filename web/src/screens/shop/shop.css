@@ -48,7 +48,7 @@
 .ps-chart, .spark { height: 40px; width: 100%; display: block; } .ps-chart line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; } .b-done { fill: var(--st-idle); } .b-came { fill: color-mix(in srgb, var(--st-stopped) 50%, transparent); }
 .ps-bar { display: flex; height: 16px; margin: 7px 0 5px; border-radius: 4px; overflow: hidden; background: var(--surface-2); gap: 2px; } .ps-bar i:first-child { background: var(--st-idle); }
 .spark { overflow: visible; fill: none; } .spark path { stroke: var(--st-idle); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; } .spark .goal { stroke: var(--muted); stroke-dasharray: 3 4; opacity: .6; vector-effect: non-scaling-stroke; } .spark.out path { stroke: var(--st-failed); }
-.ps h2 small { float: right; font-size: 13px; line-height: 27px; color: var(--muted); font-weight: 400; }
+.hold h2 { white-space: normal; text-wrap: pretty; } .hold h2 strong { font-weight: 600; } .ps h2 small { float: right; font-size: 13px; line-height: 27px; color: var(--muted); font-weight: 400; }
 .ps-why { display: flex; flex-direction: column; gap: 3px; } .why { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; gap: 0 8px; font-size: 13.5px; line-height: 18px; } .why > b { font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; } .why.hot > :is(b, .trunc) { color: var(--st-waiting); }
 .why.top { grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 3px; } .why.top > span.clamp2 { font-size: 14px; font-weight: 550; } .why i { font-style: normal; font-weight: 400; font-size: 12.5px; color: var(--muted); } .why small { grid-column: 1 / -1; font-size: 13px; line-height: 17px; color: var(--muted); } .why-when { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .ps-first b { display: block; font-weight: 550; color: var(--mantine-color-text); }
@@ -124,7 +124,7 @@
 
 @media (max-width: 860px) {
   .page.shop { padding: 6px 14px 32px; gap: 10px; } .ps-chart, .spark { height: 34px; }
-  .sh-head { flex-wrap: wrap; gap: 2px 8px; } .sh-head nav { order: 9; flex: 1 1 100%; margin: 0 -6px; justify-content: space-between; } .sh-head nav a { padding: 0 8px; font-size: 14.5px; } .sh-head:not(.paused) .sh-pause { display: none; } .sh-rest { display: flex; } .rr-bar { justify-content: flex-start; } .sh-pause { margin-left: auto; }
+  .sh-head { flex-wrap: wrap; gap: 2px 8px; } .sh-head nav { order: 9; flex: 1 1 100%; margin: 0 -6px; justify-content: space-between; } .sh-head nav a { padding: 0 8px; font-size: 14.5px; } .sh-head:not(.paused) .sh-pause { display: none; } .sh-rest { display: flex; } .rr-bar { justify-content: flex-start; } .again-n { display: none; } .sh-pause { margin-left: auto; }
   /* вопросы — лентой вбок: у каждого виден край следующего; нажимается вся карточка */
   .qs { flex-direction: column; align-items: stretch; gap: 6px; padding: 9px 8px 8px; } .qs h2 { padding-left: 4px; } .you-row { gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; margin: 0 -8px; padding: 0 8px; scrollbar-width: none; } .you-card { position: relative; padding: 8px 8px 7px 10px; font-size: 15px; line-height: 19px; flex: none; width: 86%; scroll-snap-align: center; } .you-card.open { width: 100%; } .you-more { padding: 6px 10px; }
   .you-foot button { padding: 0 2px; font-size: 14.5px; } .you-foot button::after { content: ""; position: absolute; inset: 0; }
