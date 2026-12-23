@@ -49,6 +49,7 @@ describe("процесс умер посреди хода", () => {
     const [news] = texts(next);
     expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс умер посреди хода: код null, сигнал SIGKILL/);
     expect(news).toContain("Продолжи с места");
+    expect(news).toContain("могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять");
     expect(news).toContain(`— ${PULT}: и логи посмотри`);
     expect(news).not.toContain("задача");
     expect(dropped(st)).toEqual([[PULT, "и логи посмотри"]]);
@@ -64,6 +65,62 @@ describe("процесс умер посреди хода", () => {
     const next = await killed(st);
     await st.settle(CS);
     expect([next.inputs.length, st.kernel.sessions.get(CS)!.rec.broken]).toEqual([0, undefined]);
+  });
+
+  // чьё: возврат приёмки w837 — свободная сессия ждала фоновую работу, процесс убит, новому ничего не сказано
+  it("умер у свободной сессии, ждавшей фоновую работу: новый узнаёт, что итога не будет, и ход начинается", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!, was = st.proc(CS);
+    was.send({ type: "system", subtype: "task_started", task_id: "bg-1", description: "жду CI" });
+    await until(() => !!s.rec.tasks, "работа идёт");
+    was.play("tool", (m) => m.type === "result", {});
+    was.send({ ...running, state: "idle" });
+    await until(() => s.state === "idle", "свободна");
+    const next = await killed(st);
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс умер: код null[^]*фоновые работы \(1\) остановлены, итога не будет/);
+    expect(texts(next)[0]).not.toContain("Продолжи");
+  });
+
+  // чьё: замечание приёмки w837 — «сбой подряд» считается при живом Host: неудачный подъём после загрузки имеет вторую попытку
+  it("компьютер погиб посреди хода вести, первый подъём не вышел: второй состоялся и весть сказана снова", async () => {
+    const st = await working(), next = await killed(st);
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await busy(st, next);
+    await st.settle(CS);
+    await st.holders.reboot();
+    const spawns = st.holders.spawns.length;
+    st.holders.failInitNext = 1;
+    const { holders } = st, starting = crashed(st, { modules: [chat()] });
+    await until(() => holders.spawns.length === spawns + 1 && holders.procs.get(CS)!.initializes === 1, "первый подъём");
+    holders.procs.get(CS)!.exit(1, "не поднялся");
+    const again = keep(await starting), s = again.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle" || s.state === "failed", "подъём кончен");
+    expect([s.state, again.holders.spawns.length - spawns]).toEqual(["idle", 2]);
+    await until(() => again.proc(CS).inputs.length === 1, "весть сказана снова");
+    expect(texts(again.proc(CS))[0]).toContain("умер посреди хода");
+  });
+
+  // чьё: слово code-chief 23 дек. — «ход, который человек остановил или который ждал его ответа, сам не продолжается»
+  it.each([["остановлен", "велели прервать"], ["ждал ответа", "ждал ответа человека"]] as const)("ход за человеком (%s): сам не продолжается, весть едет с его следующим сообщением; новая смерть у свободной — не второй сбой подряд", async (what, says) => {
+    const st = await working(), was = st.proc(CS), s = st.kernel.sessions.get(CS)!;
+    if (what === "остановлен") {
+      was.noInterrupt = true;
+      void st.request("session.call", { to: CS, method: "interrupt" }, PULT);
+      await until(() => was.interrupts === 1, "прерывание у процесса");
+    } else {
+      was.send({ ...running, state: "requires_action" });
+      void was.ask("AskUserQuestion", { questions: [{ question: "Дальше?", options: [{ label: "Да" }, { label: "Нет" }] }] }, "q-1").catch(() => {});
+      await until(() => s.state === "waiting", "вопрос у человека");
+    }
+    const next = await killed(st);
+    await st.settle(CS);
+    expect([next.inputs.length, s.state, s.rec.broken]).toEqual([0, "idle", undefined]);
+    const third = await killed(st);
+    expect(s.state).toBe("idle");
+    await tell(st, "продолжай");
+    await until(() => third.inputs.length === 1, "сообщение у процесса");
+    expect(texts(third)[0]).toContain(says);
+    expect(texts(third)[0]).toContain("продолжай");
   });
 
   it("новый умер, не кончив хода, — второй сбой подряд: сессия стоит с причиной, третьего процесса нет", async () => {

@@ -576,7 +576,7 @@ export class Session {
       }
       this.judge(run);
       // процесс умер у свободной сессии и ничего с собой не унёс: говорить не о чем
-      if (rec.broken) rec.broken = rec.broken.turn || rec.broken.lost ? { ...rec.broken, told: true } : undefined;
+      if (rec.broken && !rec.broken.turn && !rec.broken.works && !rec.broken.lost) rec.broken = undefined;
       this.rising?.ok();
       const next = run.seen ?? (run.joined ? rec.state! : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
@@ -585,6 +585,8 @@ export class Session {
         this.setState("busy");
       }
       this.setState(next);
+      // сказано; ход, который остался за человеком, не продолжается, и смерть процесса, пока его ждут, — не второй сбой подряд
+      if (rec.broken) this.edit(() => (rec.broken = rec.broken!.human ? undefined : { ...rec.broken!, told: true }));
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {
@@ -640,9 +642,10 @@ export class Session {
         this.cause = { why: "attach" };
         return this.raise("attach");
       }
+      const works = this.tasks.length;
       this.left(run);
       if (this.k.shutting) return;
-      if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop");
+      if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop", works);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
       if (this.want === "run") return this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
@@ -840,13 +843,13 @@ export class Session {
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
-  private crashed(x: Exit, dropped = false): void {
+  private crashed(x: Exit, dropped = false, works = 0): void {
     const { k, callsign } = this;
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
-      this.breaks("остановка ОС");
+      this.breaks("остановка ОС", works);
       return this.setState("stopped");
     }
     k.log.warn("session_exited", { callsign, stop: true, why: `процесс ${this.harness} вышел, ${words(x)}` });
@@ -865,7 +868,7 @@ export class Session {
     }
     // новый процесс встал, узнал о смерти прежнего и умер, не кончив хода: второй сбой подряд — дальше решает человек
     if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${this.rec.broken.why} · ${words(x)}`);
-    this.breaks(words(x));
+    this.breaks(words(x), works);
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
@@ -873,8 +876,9 @@ export class Session {
   }
 
   /** Процесс умирает не по просьбе: что он оборвал, скажут новому. Умер, не дождавшись готовности, — остаётся сказанное о прежнем. */
-  private breaks(why: string): void {
-    this.rec.broken ??= { why, ...(this.rec.turn && !this.rec.service ? { turn: true as const } : {}) };
+  private breaks(why: string, works: number): void {
+    const { turn, service, state } = this.rec;
+    this.rec.broken ??= { why, ...(turn && !service ? { turn: true as const, ...(turn.stopped ? { human: "stopped" as const } : state === "waiting" ? { human: "asked" as const } : {}) } : {}), ...(works ? { works } : {}) };
   }
 
   /** Поля записи, какие они сейчас: с ними правка отменяется. */
@@ -1149,7 +1153,10 @@ export class Session {
   async act(method: CallMethod, args: unknown[]): Promise<unknown> {
     const can = this.engine.able.acts[method], { wire } = this;
     if (can !== true) throw unable(can);
-    if (method === "interrupt" && this.turning) this.stopped = this.turns;
+    if (method === "interrupt" && this.turning) {
+      this.stopped = this.turns;
+      this.edit(() => this.rec.turn && (this.rec.turn.stopped = true));
+    }
     if (method !== "compact" && method !== "clear") return wire ? able(() => wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     const barred = wire?.barred?.(method);
     if (barred) throw unable(barred);
@@ -1331,7 +1338,11 @@ export class Session {
 
   /** Первый запуск открытой сессии: способ и собранные части называет открывающий. */
   begin(kind: Launch, cause: Cause, parts?: Parts): Promise<void> {
-    if (cause.why === "boot") this.breaks("процесс не пережил перезапуск компьютера или Host");
+    if (cause.why === "boot") {
+      // сбоем подряд считается смерть при этом Host, а не загрузка: о прежней скажут снова
+      if (this.rec.broken) this.rec.broken = { ...this.rec.broken, told: undefined };
+      this.breaks("процесс не пережил перезапуск компьютера или Host", this.tasks.length);
+    }
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
     return this.rising?.done ?? Promise.resolve();
   }
