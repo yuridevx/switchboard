@@ -462,10 +462,12 @@ describe("строка ресурса", () => {
     page();
     await drawn();
     await all();
-    const n = (name: string, ch: Channel) => Number(lever(name, ch).querySelector(".chan-n")!.textContent || 0);
+    const n = (name: string, ch: Channel) => Number.parseInt(lever(name, ch).querySelector(".chan-n")!.textContent || "0");
     const on = (ch: Channel) => Object.values(mock.state.sessions).filter((s) => s.account === E("work") && s.state !== "stopped" && s.state !== "failed" && channelOf(s.spec.model, CLAUDE) === ch).length;
     expect([n(E("work"), "fable"), n(E("work"), "other")]).toEqual([on("fable"), on("other")]);
     expect(on("fable")).toBeGreaterThan(0);
+    // чьё: решение code-front 23 дек. (w862) — голое число у ресурса ничего не говорило
+    expect(lever(E("work"), "fable").querySelector(".chan-n")!.textContent).toMatch(/^\d+ сесси[яий]$/);
     const other = on("other");
     fireEvent.click(within(lever(E("work"), "fable")).getByRole("radio", { name: "Выключен" }));
     await waitFor(() => expect(n(E("work"), "fable")).toBe(0));

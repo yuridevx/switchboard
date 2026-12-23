@@ -71,9 +71,9 @@
 .chan[data-ch="fable"] .chan-icon, .chan[data-ch="gemini"] .chan-icon, .rs-kindicon[data-ch="gemini"] { color: var(--st-busy); }
 .chan[data-ch="other"] .chan-icon, .chan[data-ch="3p"] .chan-icon, .chan[data-ch="codex"] .chan-icon, .rs-kindicon { color: var(--st-idle); }
 /* рычаг канала: три режима в ряд, «все сюда», число сессий канала */
-.chan { display: grid; grid-template-columns: 16px auto 26px 14px; align-items: center; gap: 2px 4px; }
+.chan { display: grid; grid-template-columns: 16px auto 26px 70px; align-items: center; gap: 2px 4px; }
 .chan-icon { display: inline-flex; }
-.chan-n { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chan-n { font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chan .pull { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; border-radius: 6px; color: var(--muted); }
 .chan .pull:not(:disabled):hover, .uselever button:not([aria-checked="true"]):not(:disabled):hover, .uselever button[aria-checked="true"], .cal-paid:hover, .cal-paid.sel { background: var(--surface-2); color: var(--mantine-color-text); }
 .chan .pull:disabled { opacity: .3; cursor: default; }

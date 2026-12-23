@@ -10,7 +10,7 @@ import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, Ico
 import { useState } from "react";
 import { barRows, closedWord, isCap, isOff, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
 import { useLocal } from "../../lib/local.ts";
-import { hhmm, leftWord } from "../../lib/time.ts";
+import { hhmm, leftWord, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { WindowMeter } from "./WindowMeter.tsx";
 
@@ -44,7 +44,7 @@ function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Chan
         ))}
       </span>
       <Tooltip label="Все сессии канала — сюда"><button type="button" className="pull" aria-label={`${who}: все сюда`} disabled={!admin || use.mode === "off"} onClick={onPull}><IconArrowMerge size={15} /></button></Tooltip>
-      <b className="chan-n" aria-label={`сессий: ${n}`}>{n || ""}</b>
+      <b className="chan-n">{n ? nSessions(n) : ""}</b>
     </span>
   );
 }
