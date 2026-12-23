@@ -15,6 +15,8 @@ export class Removed {
   private owing = true;
   private cleaning = false;
   private stay = new Map<string, string>();
+  /** разговоры убранных, чью последнюю точку подъём уже дождался: файлы убранной не меняются, и второй раз их не сверяют */
+  private safe = new Set<string>();
   /** сколько сессий открывается на памяти с диска: пока они есть, новое удаление не начинается; wiping — идущее: чей разговор и когда кончится */
   private laying = 0;
   private wiping: { id: string; done: Promise<unknown> } | undefined;
@@ -80,6 +82,7 @@ export class Removed {
 
   /** Убранную сессию подняли, и разговор снова ведёт живая: в списке на удаление его больше нет, и дописывать за убранную нечего. */
   taken(id: string): void {
+    this.safe.delete(id);
     const r = this.holding(id);
     if (r) this.without(r.session.serial, id);
   }
@@ -174,18 +177,29 @@ export class Removed {
     await within(m.kept!({ id, serial: r.session.serial, root, files, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
   }
 
-  /** Последняя точка убранной сессии — в архив: её называет разговор флота или позывной. Имена повторяются: по позывному — та, кто носил его
-   *  последней; живая с этим именем — позже любой убранной. */
+  /** Подъём убранной: её последняя точка — в архиве, прежде чем архив спросят о ней. Называет её разговор флота или позывной. Имена повторяются:
+   *  по позывному — та, кто носил его последней; живая с этим именем — позже любой убранной. */
   async settled({ talk, session }: { talk?: string; session?: string }): Promise<void> {
     if (!talk && this.k.sessions.has(session!)) return;
-    for (const r of this.k.disk.removedAll()) {
-      const { callsign, sessionId: id } = r.session, last = r.talks.find((t) => t.id === id);
-      if (!last || (talk ? r.session.talk !== talk : callsign !== session || r.later)) continue;
-      await this.kept(r, last).catch((e: unknown) => {
-        // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
-        if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
-        this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${id} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
-      });
-    }
+    for (const r of this.k.disk.removedAll()) if (talk ? r.session.talk === talk : r.session.callsign === session && !r.later) await this.last(r);
+  }
+
+  /** На файлы разговора id сейчас лягут другие, из точки архива: чей он последний — той сначала дописывается её точка. Кого подняли, решает не
+   *  имя: копию давней просят и по имени, которое теперь носит другая. */
+  async spared(id: string): Promise<void> {
+    const r = this.holding(id);
+    if (r) await this.last(r, id);
+  }
+
+  /** Последняя точка убранной сессии — в архив; id — только если кончила она на этом разговоре. Архив не принял — отказ. */
+  private async last(r: RemovedRow, id = r.session.sessionId): Promise<void> {
+    const { callsign, sessionId } = r.session, talk = r.talks.find((t) => t.id === id);
+    if (!talk || id !== sessionId || this.safe.has(id)) return;
+    await this.kept(r, talk).catch((e: unknown) => {
+      // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
+      if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
+      this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${id} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
+    });
+    this.safe.add(id);
   }
 }

@@ -679,6 +679,33 @@ describe.each(ALL)("две убранные с одним именем · %s", (
     expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: f.saved.at(-1).point } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
   });
 
+  // чьё: проба приёмки code-triage, 23 дек. — ранняя точка ложилась поверх слов, которых архив не принял, и их не оставалось нигде
+  it.each([["живая", true], ["убранная", false]])("копия из ранней точки давней по имени, которое теперь носит %s: архив отказал — отказ, слова и запись целы; принял — дописана и открыта", async (_what, live) => {
+    const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc), old = s.rec.sessionId, file = M.talk(st, old, "давняя: начало");
+    s.record({ kind: "mark", what: "clear" });
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    const early = f.saved.at(-1).point;
+    M.add(file, "давняя: последнее");
+    f.refused.add(old);
+    await remove(f, st);
+    await stayed(st, old);
+    f.bin = CODEX_BIN;
+    const { s: next } = await st.open("site", M.doc);
+    M.talk(st, next.rec.sessionId, "новая");
+    if (!live) {
+      await remove(f, st);
+      f.bin = CODEX_BIN;
+    }
+    const copy = () => st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: early } }, PULT);
+    expect(await copy()).toMatchObject({ ok: false, error: "store_failed" });
+    expect(words(file)).toContain("давняя: последнее");
+    expect(st.kernel.disk.removedAll().map((r) => r.session.sessionId)).toContain(old);
+    f.refused.delete(old);
+    const n = f.saved.filter((p) => p.sid === old).length;
+    expect((await copy()).result).toEqual({ callsign: "copy@laptop" });
+    expect(f.saved.filter((p) => p.sid === old)).toHaveLength(n + 1);
+  });
+
   it("архив отказывает свежей — подъём по имени отказан: давнюю вместо неё не поднимают", async () => {
     const { f, st, old } = await pair();
     f.refused.delete(old);
