@@ -1,6 +1,6 @@
 // Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt или gemini (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт служба ключей. Каналы вида, окна канала и полосы вида — таблицы и функция договора.
-import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
+import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, MODE_WORD, WINDOWS, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Limit, type Tier } from "@sb/protocol";
 
 export type LimitRow = Limit;
 /** Строка ресурса: одна на флот. */
@@ -31,6 +31,10 @@ export function barRows(c: Pick<Column, "kind" | "limits">): BarRow[] {
   const find = (name?: string) => c.limits.find((l) => l.name === name);
   return barsOf(c.kind).map((b) => ({ ...b, row: find(b.name), fiveRow: find(b.five) }));
 }
+/** Канал полосы ресурс не тратит: выключен. */
+export const isOff = (c: Pick<Column, "channels">, b: Bar): boolean => c.channels[b.channel]?.mode === "off";
+/** Почему ресурс закрыт целиком — одним словом на «Ресурсы» и «План»; берётся хоть одним каналом — пусто. */
+export const closedWord = (c: Column): string | undefined => (!c.ok ? "вход не принят" : barRows(c).every((b) => isOff(c, b)) ? MODE_WORD.off : undefined);
 /** Полоса — свой потолок канала (окно Fable), а не неделя. */
 export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.name;
 

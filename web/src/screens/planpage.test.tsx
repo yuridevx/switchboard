@@ -52,6 +52,7 @@ const CAL = '[data-card="calendar"]';
 const calRows = () => [...document.querySelectorAll<HTMLElement>('[data-card="calendar"] .cal-row[data-account]')];
 const cal = (name: string) => document.querySelector<HTMLElement>(`.cal-row[data-account="${name}"]`);
 const blocks = (name: string, window?: string) => [...cal(name)!.querySelectorAll<HTMLElement>(`.gl-win${window ? `[data-span="${window}"]` : ""}`)];
+const paidWord = (name: string) => cal(name)!.querySelector<HTMLElement>("[data-paid]");
 const info = () => document.querySelector<HTMLElement>('[data-card="info"]')!;
 const spanWord = () => document.querySelector("[data-span-word]")!.textContent;
 const days = () => [...document.querySelectorAll<HTMLElement>(".cal-row.head .cal-day")];
@@ -331,9 +332,38 @@ describe("экран «План»: полосы и окна", () => {
   });
 });
 
+describe("экран «План»: закрытый ресурс", () => {
+  // чьё: проход глазами владельца и решение code-front 23 дек. (w862) — у непринятого входа и выключенного ресурса план рисовал свободное место
+  it("вход не принят или ресурс выключен — причина у имени теми же словами, что в «Ресурсах», и окна без чисел; выключен один канал — без чисел только он", async () => {
+    remap({ "keys.list": (r) => ({ ...r, keys: r.keys.map((k: any) => (k.name === GPT ? { ...k, channels: { codex: { mode: "off" } } } : k.name === E("work") ? { ...k, channels: { ...k.channels, fable: { mode: "off" } } } : k)) }) });
+    page();
+    await drawn();
+    expect([paidWord(E("team"))!.textContent, paidWord(GPT)!.textContent]).toEqual(["вход не принят", "выключен"]);
+    expect([cal(E("team"))!, cal(GPT)!].map((r) => r.querySelectorAll(".gl-win.live, .gl-win em, .mt-lag").length)).toEqual([0, 0]);
+    // окна на месте: ресурс с календаря не ушёл
+    expect(blocks(GPT).length).toBeGreaterThan(0);
+    expect([FABLE, WEEK].map((w) => blocks(E("work"), w).filter((b) => b.classList.contains("live")).length)).toEqual([0, 1]);
+    cleanup();
+    page("accounts");
+    fireEvent.click(await screen.findByRole("radio", { name: "Все ресурсы" }));
+    await waitFor(() => expect(document.querySelector(`.rs-res[data-account="${E("team")}"]`)!.textContent).toContain("вход не принят"));
+  });
+
+  it("день продления прошёл, а нового счёта нет — «продление было», не красным; по нажатию — что счёта за новый период нет", async () => {
+    const was = Date.now() - 5 * DAY;
+    remap({ "strategy.get": (r) => ({ ...r, accounts: r.accounts.map((p: any) => (p.account === GPT ? { ...p, paid: was } : p)) }) });
+    page();
+    await drawn();
+    expect(paidWord(GPT)!.textContent).toMatch(/^продление было \d/);
+    expect(["none", "out"].some((c) => paidWord(GPT)!.classList.contains(c))).toBe(false);
+    fireEvent.click(paidWord(GPT)!);
+    await waitFor(() => expect(info().textContent).toContain("Счёта за новый период нет"));
+    expect(info().textContent).not.toContain("продлевается сама");
+  });
+});
+
 describe("экран «План»: оплата", () => {
   const mark = (name: string, kind: string) => cal(name)!.querySelector<HTMLElement>(`[data-mark="${kind}"]`);
-  const paidWord = (name: string) => cal(name)!.querySelector<HTMLElement>("[data-paid]");
   /** час платежа — шаг «10x» плана */
   const ten = (p: PlanAccount) => p.steps?.find((s) => s.tier === "10x")?.at;
 

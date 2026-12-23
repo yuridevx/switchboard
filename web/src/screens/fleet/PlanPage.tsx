@@ -9,7 +9,7 @@ import { CLAUDE, resourceLabel, type PlanAccount, type PlanStep } from "@sb/prot
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, type BarRow, type Column } from "../../lib/accounts.ts";
+import { barRows, closedWord, isOff, type BarRow, type Column } from "../../lib/accounts.ts";
 import { day, leftWord } from "../../lib/time.ts";
 import { KindIcon } from "./Resources.tsx";
 import { WindowMeter } from "./WindowMeter.tsx";
@@ -97,8 +97,9 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
     const who = resourceLabel(c.name), used = b.row?.used ?? 0;
     return (p?.lanes.find((l) => l.name === b.name)?.windows ?? []).filter((w) => w.to > from && w.from < to).map((w) => {
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
-      // подписка Claude кончилась — идущего окна нет: окна после платежа — прогноз
-      const live = w.from <= now && w.to > now && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
+      // ресурс закрыт или его канал выключен — тратить нечего: окно стоит без чисел, как прошлое и будущее. Подписка Claude кончилась — идущего
+      // окна нет: окна после платежа — прогноз
+      const live = w.from <= now && w.to > now && c.ok && !isOff(c, b) && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
       const wait = live && !!b.row?.full;
       const what = `${who} · ${b.word}${w.tier ? ` · ${w.tier}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
       return (
@@ -124,7 +125,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </span>
         </div>
         {rows.map(({ c, p }) => {
-          const who = resourceLabel(c.name), bars = barRows(c), cancel = c.kind === CLAUDE;
+          const who = resourceLabel(c.name), bars = barRows(c), cancel = c.kind === CLAUDE, closed = closedWord(c), past = p?.paid !== undefined && p.paid <= now;
+          const due = closed ?? (p?.paid ? (cancel ? (past ? "кончилась " : "до ") : past ? "продление было " : "продление ") + day(p.paid) : "нужен срок");
           /** ориентир суммы шага «10x» — прошлый платёж за 10x; счёт 5x цену повышения не называет */
           const sum = sumOf(p);
           return (
@@ -134,8 +136,9 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   <KindIcon c={c} />
                   <b className="trunc" title={c.name}>{who}</b>
                   {/* у Claude срок записывают и руками; у остальных день продления называет только счёт */}
-                  {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (cancel && p.paid <= now ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
-                    onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{p?.paid ? (cancel ? (p.paid <= now ? "кончилась " : "до ") : "продление ") + day(p.paid) : "нужен срок"}</i>}
+                  {closed && !cancel && p?.paid === undefined && <i className={`cal-closed${c.ok ? "" : " none"}`}>{closed}</i>}
+                  {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${closed ? (c.ok ? "" : " none") : p?.paid ? (cancel && past ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
+                    onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{due}</i>}
                 </span>
                 <span className="cal-words">{bars.map((b) => <i key={b.name}>{b.word}</i>)}</span>
               </span>
@@ -190,7 +193,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </>
         ) : sel?.kind === "paid" ? (
           <>
-            <b>{resourceLabel(sel.account)}{sel.to ? ` · ${selRow?.c.kind === CLAUDE ? "оплачено до" : "продление"} ${day(sel.to)}` : ""}</b>
+            <b>{resourceLabel(sel.account)}{sel.to ? ` · ${selRow?.c.kind === CLAUDE ? "оплачено до" : sel.to <= now ? "продление было" : "продление"} ${day(sel.to)}` : ""}</b>
             {selRow?.p?.bill && <span className="cal-info-when" data-bill={selRow.p.bill.invoice ?? ""}>{selRow.p.bill.invoice ? `счёт ${selRow.p.bill.invoice}` : "записано руками"} · {TIER[selRow.p.bill.tier] ?? selRow.p.bill.tier} · {money(selRow.p.bill.amount, selRow.p.bill.currency)} · {day(Date.parse(selRow.p.bill.start))} — {day(Date.parse(selRow.p.bill.end))}</span>}
             {/* шагов нет — тариф или срок ещё не названы: час платежа называет тариф кнопкой; шаги есть — час записывают у знака шага */}
             {selRow?.c.kind === CLAUDE ? (
@@ -198,7 +201,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                 {!selRow.p?.steps && paidForm(selRow.c, ["5x", "10x"])}
                 <span>{TELL_PAID}</span>
               </>
-            ) : <span>{TELL_RENEW}</span>}
+            ) : <span>{sel.to <= now ? "Счёта за новый период нет." : TELL_RENEW}</span>}
           </>
         ) : (
           <span className="cal-legend">
