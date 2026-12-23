@@ -669,7 +669,7 @@ export function createMock(o: MockOptions = {}) {
   const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { number?: boolean; prompt?: string }): { callsign: string } => {
     if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
-    const open = (way: "own" | "memory", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
+    const open = (way: "own" | "memory" | "history", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
     const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
     if (here && !source.point) {
       if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
@@ -712,7 +712,7 @@ export function createMock(o: MockOptions = {}) {
       talks.set(c, talk(was.callsign));
       talks.delete(was.callsign);
       emit(c, [open("memory", {})]);
-    } else emit(c, [open("memory", { from: pt.talk, upto: pt.seq })]);
+    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: pt.talk, upto: pt.seq })]);
     // прежняя машина убирает сессию у себя, и та продолжается здесь со своим номером; не на связи — сессия остаётся на ней, её уберёт человек
     if (gone) (setRow(was.callsign, null), setRow(c, { serial: was.serial }));
     if (source.move) Object.assign(src, { machine: m, callsign: c, serial: sessions[c]!.serial });

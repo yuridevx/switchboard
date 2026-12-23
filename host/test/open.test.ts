@@ -606,6 +606,49 @@ describe("открытие из точки архива", () => {
     expect(visible(recordsOf(st, T)).map((x) => x.seq)).toEqual([1, 2, 3, mark.seq]);
   });
 
+  // чьё: находка pmx6r0757-w757 — окно архива предлагает копию точки на той же машине, а машина отказывала
+  it("копия точки рядом с её сессией: своя сессия, прошлое до места точки — способом history; память и ход исходной не тронуты", async () => {
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню", "Теперь подвал"]);
+    const T = s.rec.talk!, before = recordsOf(st, T).length, spec = { name: "site", cwd: st.dir };
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 2, last: 1, spec }, point: { point: "p1", at: 1, talk: T, seq: 3 }, files: [{ path: `${s.rec.sessionId}.jsonl`, size: 0, blocks: [] }] });
+    // исходная идёт: копия её не касается
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "site-copy" }, source: { talk: T, point: "p1" } }, PULT)).toMatchObject({ ok: true, result: { callsign: "site-copy@laptop" } });
+    const copy = st.kernel.sessions.get("site-copy@laptop")!;
+    expect(copy.rec.sessionId).not.toBe(s.rec.sessionId);
+    expect(recordsOf(st, copy.rec.talk)[0]).toMatchObject({ kind: "mark", what: "open", way: "history", from: T, upto: 3 });
+    expect([st.kernel.sessions.get(CS), s.state, recordsOf(st, T).length]).toEqual([s, "idle", before]);
+    // у точки прежней системы места в разговоре нет — прошлого взять неоткуда
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 2, last: 1, spec }, point: { point: "p0", at: 1 }, files: [{ path: `${s.rec.sessionId}.jsonl`, size: 0, blocks: [] }] });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "site-old" }, source: { talk: T, point: "p0" } }, PULT)).toMatchObject({ ok: false, error: "no_history", why: expect.stringContaining("на другой машине") });
+    // «поднять» под другим именем, пока сессия стоит, — не вторая она же: ни отметки «с человеком», ни срока режима у двойника
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "site-twin" }, source: { talk: T, point: "p0", move: true } }, PULT)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("уже на этой машине") });
+    expect([...st.kernel.sessions.keys()].sort()).toEqual(["site-copy@laptop", CS]);
+  });
+  // чьё: приёмка code-triage 23 дек. — родителя ставит ядро, просившая его не называла
+  it("откат к точке просит другая сессия — сессия возвращена к точке, родителя у неё не появилось", async () => {
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site");
+    await st.open("boss");
+    await talk(st, ["Почини меню"]);
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => s.state === "stopped", "остановлена");
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1, talk: s.rec.talk!, seq: 2 }, files: [{ path: `${s.rec.sessionId}.jsonl`, size: 0, blocks: [] }] });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, "boss@laptop")).toMatchObject({ ok: true, result: { callsign: CS } });
+    expect([st.kernel.sessions.get(CS), s.rec.spec.parent]).toEqual([s, undefined]);
+  });
+  it("откат с другой моделью или папкой — отказ словом: та же сессия, её документ правит session.update", async () => {
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню"]);
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => s.state === "stopped", "остановлена");
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1, talk: s.rec.talk!, seq: 2 }, files: [{ path: `${s.rec.sessionId}.jsonl`, size: 0, blocks: [] }] });
+    expect(await st.request("session.open", { to: "@laptop", spec: { key: "claude", model: "claude-opus-5-5" }, source: { session: CS, point: "p1" } }, PULT)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("model, key при нём не меняют") });
+    expect(s.state).toBe("stopped");
+  });
+
   // чьё: договор «Машины и места», раздел 1, и стыки со сменой модели и непрерывным режимом — сессия встаёт на другой машине из этих строк
   it("session.json точки: запись сессии с местом вида и прежними разговорами, разделы модулей с отдыхом и сроком, сообщение, которого ход не взял; своей отметки архива нет", async () => {
     const store = await blobs();

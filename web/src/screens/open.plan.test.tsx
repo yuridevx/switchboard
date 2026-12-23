@@ -87,6 +87,11 @@ describe("окно подъёма — один вход", () => {
     const talk = await waitFor(() => apiModule.api.call(sessionHistory, { to: "site@laptop" }));
     expect(talk.records.at(-1)).toMatchObject({ kind: "mark", what: "open", upto: expect.any(Number), talk: TALK });
   });
+  // чьё: находка pmx6r0757-w757 — модель в окне отката выбирали, а сессия вставала на прежней
+  it("в окне отката модели нет — та же сессия; у копии она есть", async () => {
+    const s = await archived("site@laptop"), shown = (kind: RaiseKind) => { const v = page(<Raise kind={kind} s={s} point="p2" onDone={() => {}} onClose={() => {}} />); const has = !!screen.queryByText("Модель"); v.unmount(); return has; };
+    expect([shown("copy"), shown("rollback")]).toEqual([true, false]);
+  });
 
 });
 
