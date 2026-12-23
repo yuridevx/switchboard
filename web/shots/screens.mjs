@@ -84,6 +84,32 @@ async function tight(p, quiet) {
 }
 const TERM = "path:/?still&persist#/work/docs@laptop";
 
+/** «Панель» с делами, как у живого проекта: у работника до девяти тикетов, и каждый ждёт своего срока с длинным «иначе». width — ширина окна. Фразу
+ *  «сейчас» читают строкой: по букве в строке — ошибка. */
+const crowded = (width) => async (p, quiet) => {
+  if (width) await p.setViewportSize({ width, height: 800 });
+  await p.evaluate(() => {
+    const link = window.__mock.transport, call = link.call.bind(link), T = Date.now(), H = 3_600_000;
+    const ors = ["идёт без ответа: ворота закрывают на ночь, а срочные машины принимает южный двор до конца ремонта", "оставляем прежний круг и меряем ещё сутки", "считаем сделанным: число держится третью смену, судья смотрел сорок случаев", "снимаем как редкое"];
+    const ticket = (n, o) => ({ id: `arena1r0757-w${n}`, board: "work", title: "Смена не видит срочный заказ", state: "taken", since: T - 20 * H, moved: T - H, ...o });
+    const worker = (role, name, n, text, state = "idle") => ({ role, callsign: `${name}@server-hz-2`, state, now: { text, at: T - 40 * 60_000 }, tickets: Array.from({ length: n }, (_, i) => ticket(100 + n * 10 + i, i % 4 === 3 ? { waits: ["example/arena#612"] } : i % 5 === 4 ? {} : { term: { at: T + (9 + i * 20) * H, or: ors[i % 4] } })) });
+    const workers = [
+      worker("move", "arena-front-coder-3", 3, "переношу разбор двери в общий модуль; дальше — круг у костра и сверка с картой, жду проверок запроса #612", "busy"),
+      worker("crowd", "crowd-owner", 9, "мерю бой с толпой на сорока случаях, жду ночного прогона"),
+      worker("coder", "coder", 0, "свободна"), worker("coder", "coder-2", 1, "жду приговора по выстрелам в стену"), { role: "build", tickets: [] },
+    ];
+    link.call = async (f, ...a) => (f.type === "panel.get" ? { type: "reply", id: f.id, ok: true, result: { project: f.project, workers } } : call(f, ...a));
+    location.hash = "#/workshop/arena/panel";
+  });
+  await p.locator('[data-worker="crowd-owner@server-hz-2"]').waitFor();
+  await quiet();
+  const bad = await p.evaluate(() => [...document.querySelectorAll("[data-worker]")].flatMap((row) => {
+    const now = row.querySelector("[data-now]"), letters = now.textContent.length, w = now.getBoundingClientRect().width;
+    return [letters > 20 && w < 140 && `${row.dataset.worker}: «сейчас» шириной ${Math.round(w)}`, ...[...row.children].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline").map((x) => `${row.dataset.worker}: ${x.className} шире столбца`)].filter(Boolean);
+  }).join("; "));
+  if (bad) throw new Error(bad);
+};
+
 /** имя, путь, действия после загрузки, только широкий (wide) или только узкий (narrow). Действие получает страницу и quiet — дождаться, пока
  *  экран затихнет (take.mjs): времени здесь не ждут; ответ «hover» — указатель остаётся, где стоит. Не вышло — ошибка: она встанет в замечания снимка. */
 export const SCREENS = [
@@ -198,6 +224,9 @@ export const SCREENS = [
   ["workshop-question", "/workshop/arena/t/arena-w41"],
   // поручение: кто кому, у кого оно сейчас
   ["workshop-panel", "/workshop/arena/panel"],
+  ["workshop-panel-full", "/work", crowded()],
+  ["workshop-panel-full-1000", "/work", crowded(1000), "wide"],
+  ["workshop-panel-full-861", "/work", crowded(861), "wide"],
   ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
   // поручение вернулось поручившей — карточкой в ленте
