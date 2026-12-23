@@ -979,7 +979,7 @@ describe("движок Codex: действия над разговором", () 
     expect(await st!.request("session.rewind", { to: CS, upto: first, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "долгая задача" } });
     const r = await st!.request("session.rewind", { to: CS, upto: steered, dry: true }, PULT);
     expect(r).toMatchObject({ ok: false, error: "not_found" });
-    expect(String((r as { why?: string }).why)).toContain("по границе хода");
+    expect(String((r as { why?: string }).why)).toMatch(/^Codex режет разговор только по началу хода/);
   });
 
   // чьё: дизайн «Паритет харнесов», решение 5 — копия до места у Codex: thread/fork по ход включительно
