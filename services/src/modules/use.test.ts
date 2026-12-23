@@ -74,9 +74,10 @@ describe("вход служб", () => {
   it("запрос человека с меткой остаётся в истории с именем действия и меткой, и удачный тоже; метка дальше входа не идёт", async () => {
     const rows = history(), s = stand();
     expect((await s.ask("session.update", { to: "site@laptop", patch: { model: "opus" }, hand: "phone" })).ok).toBe(true);
-    // строгий ввод о метке не знает
+    expect((await s.ask("session.stop", { to: "site@laptop", hand: "pc" })).ok).toBe(true);
+    // строгий ввод о метке не знает; свои настройки страница пишет и сама — это не действие
     expect((await s.ask("prefs.set", { name: "a", value: 1, hand: "pc" })).ok).toBe(true);
-    await vi.waitFor(() => expect(rows.map((r) => [r.msg, r.file, r.machine, r.data.use, r.data.hand, r.data.ok])).toEqual([["запрос", "services", "", "session.update:model", "phone", true], ["запрос", "services", "", "prefs.set", "pc", true]]));
+    await vi.waitFor(() => expect(rows.map((r) => [r.msg, r.file, r.machine, r.data.use, r.data.hand, r.data.ok])).toEqual([["запрос", "services", "", "session.update:model", "phone", true], ["запрос", "services", "", "session.stop", "pc", true]]));
     expect(s.seen.delivered.at(-1)).not.toHaveProperty("hand");
     expect(JSON.stringify(rows)).not.toContain("opus");
   });
