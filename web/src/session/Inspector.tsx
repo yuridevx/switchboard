@@ -1,12 +1,12 @@
-// Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, kindOf, laterWord, peopleList, pointsList, pointsSave, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+// Инспектор сессии: обзор (документ и сведения), контекст, журнал.
+import { isUp, CLAUDE, harnessOf, kindOf, laterWord, peopleList, pointsList, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
-import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
+import { ago, bytesWord, count, kilo } from "../lib/time.ts";
 import { machineOfCall, openerOf, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
@@ -19,11 +19,16 @@ function Field({ label, value, onSave, disabled, mono, placeholder, note }: { la
   return <TextInput label={<>{label} {note}</>} className={mono ? "mono" : undefined} disabled={disabled} placeholder={placeholder} value={v} onChange={(e) => setV(e.currentTarget.value)} onBlur={save} onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" ? setV(value) : undefined)} />;
 }
 
+/** Когда сессия сохранена и сколько весит её память. */
+const savedWord = (x: { last: number; bytes: number }) => [ago(x.last), x.bytes ? bytesWord(x.bytes) : ""].filter(Boolean).join(" · ");
+
 function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
   const os = useFleet((f) => f.machines[machine]?.os);
+  // память сессии в архиве — по её постоянному номеру: позывной раньше могла носить другая. Сессия сохраняется сама, пока открыта эта страница, тоже
+  const saved = useCall(pointsList, s.serial ? { serial: s.serial } : null, { refetch: 60_000 }).data?.sessions[0];
   const later = s.later ?? [], opener = useFleet((f) => openerOf(f, s)?.callsign) ?? s.by;
   return (
     <Stack gap="sm" p="md">
@@ -41,8 +46,9 @@ function Overview({ s }: { s: SessionRow }) {
         <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       </>}
       <dl className="kv">
-        <dt>Открыл</dt><dd className="mono">{kindOf(s.by) === "session" ? <Link to={`/work/${opener}`}>{opener}</Link> : personWord(s.by)}</dd>
+        <dt>Открыл</dt><dd className="mono">{kindOf(s.by) === "session" ? <Link className="linklike" to={`/work/${opener}`}>{opener}</Link> : personWord(s.by)}</dd>
         <dt>Открыта</dt><dd>{ago(s.since)}</dd>
+        {saved && <><dt>В архиве</dt><dd>{saved.talk ? <Link className="linklike" to={`/archive/${encodeURIComponent(saved.talk)}`}>{savedWord(saved)}</Link> : savedWord(saved)}</dd></>}
         {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
         {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>
@@ -111,39 +117,6 @@ function Context({ s }: { s: SessionRow }) {
   );
 }
 
-/** Заголовок вкладки «Точки» по точкам, новые первыми: сколько их, когда последняя и сколько она весит; сбой последней точки — словами. */
-export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: { archiveError?: string }): { word: string; error?: string } {
-  const last = points[0];
-  const word = last ? `${nPoints(points.length)} · последняя ${day(last.at)}, ${hhmm(last.at)}${last.bytes ? ` · ${bytesWord(last.bytes)}` : ""}` : "Точек пока нет";
-  return row.archiveError ? { word, error: `Последняя точка не сохранилась: ${row.archiveError}` } : { word };
-}
-
-function Points({ s }: { s: SessionRow }) {
-  const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
-  if (own.error) return <Failed error={own.error} retry={own.refetch} />;
-  const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
-  const head = pointsHead(points, s);
-  return (
-    <Stack gap="xs" p="md">
-      <Text size="sm">{head.word}</Text>
-      {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
-      <Group gap="xs">
-        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
-        {talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(talk)}`}>Открыть в архиве</Button>}
-      </Group>
-      <div className="timeline">
-        {points.map((p) => (
-          <div key={p.point} className="pt" style={{ cursor: "default" }}>
-            <i />
-            <span className="trunc">{p.label ?? "точка"}</span>
-            <span className="muted">{day(p.at)}, {hhmm(p.at)}</span>
-          </div>
-        ))}
-      </div>
-    </Stack>
-  );
-}
-
 /** Журнал машины о сессии: отбор по уровню и виду. */
 function Journal({ s }: { s: SessionRow }) {
   const [level, setLevel] = useState("all");
@@ -167,13 +140,11 @@ export function Inspector({ s, tab, onTab }: { s: SessionRow; tab?: string; onTa
       <Tabs.List px={4} style={{ flexWrap: "nowrap" }}>
         <Tabs.Tab px={10} value="doc">Обзор</Tabs.Tab>
         <Tabs.Tab px={10} value="ctx">Контекст</Tabs.Tab>
-        <Tabs.Tab px={10} value="points">Точки</Tabs.Tab>
         <Tabs.Tab px={10} value="log">Журнал</Tabs.Tab>
       </Tabs.List>
       <div className="scroll">
         <Tabs.Panel value="doc"><Overview key={s.callsign} s={s} /></Tabs.Panel>
         <Tabs.Panel value="ctx"><Context s={s} /></Tabs.Panel>
-        <Tabs.Panel value="points"><Points s={s} /></Tabs.Panel>
         <Tabs.Panel value="log"><Journal key={s.callsign} s={s} /></Tabs.Panel>
       </div>
     </Tabs>

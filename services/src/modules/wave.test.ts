@@ -1,20 +1,15 @@
-// Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
-// хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { b64url as b64u, type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex, READ_MS } from "@sb/protocol";
+// Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { b64url as b64u, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, READ_MS } from "@sb/protocol";
 import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { costOf } from "./analytics/analytics.ts";
-import { blockKey, erasing, expiries } from "./archive/archive.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
 import { serve } from "../index.ts";
 import { MIN } from "./obs/obs.ts";
 
 const DAY = 86_400_000;
-// стирание блоков в сборке выключено, его код держат эти эталоны
-beforeEach(() => void (erasing.on = true));
-afterEach(() => void (erasing.on = false));
 afterEach(() => vi.useRealTimers());
 
 /* ===== Сервер MCP и вход OAuth ===== */
@@ -821,151 +816,6 @@ describe("журнал флота: чтение вперёд", () => {
     expect((await read({ after: 1000 })).events.map((e) => e.what)).toEqual(["b", "c"]);
     expect(await read({ after: 3000 })).toEqual({ events: [], cut: false });
     expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], cut: true });
-  });
-});
-
-/* ===== Архив ===== */
-
-type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string; serial?: string };
-
-/** Сохранить точку: память харнеса режется на блоки по chunk знаков; недостающие блоки загружаются. */
-async function save(s: Stand, p: Put, as = "klaptop") {
-  const machine = s.whos.get(s.key(as))!.addr.slice(1);
-  const text = (p.lines ?? [{ type: "user", uuid: p.sid + "-" + p.point, message: { role: "user", content: p.point } }]).map((l) => JSON.stringify(l)).join("\n") + "\n";
-  const size = p.chunk ?? 200;
-  const parts: string[] = [];
-  for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
-  const hashes = await Promise.all(parts.map(sha256hex));
-  const put = {
-    sid: p.sid, callsign: p.callsign ?? "site@" + machine, serial: p.serial ?? "s-00000000-0000-4000-8000-000000000001", point: p.point,
-    files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
-  };
-  const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
-  for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), parts[i]!);
-  if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
-  return { hashes, machine };
-}
-const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
-const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
-
-describe("архив: уборка блоков", () => {
-  it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {
-    const s = stand();
-    const shared = { type: "user", uuid: "u0", message: { role: "user", content: "общее начало разговора ".repeat(12) } };
-    const a = await save(s, { sid: "s1", point: "p1", lines: [shared] });
-    const b = await save(s, { sid: "s1", point: "p2", lines: [shared, { type: "assistant", uuid: "a1", message: { content: "продолжение ".repeat(30) } }] });
-    const common = a.hashes.filter((h) => b.hashes.includes(h)), onlyB = b.hashes.filter((h) => !a.hashes.includes(h)), onlyA = a.hashes.filter((h) => !b.hashes.includes(h));
-    expect(common.length).toBeGreaterThan(0);
-    expect(onlyB.length).toBeGreaterThan(0);
-    expect((await s.ask("points.delete", { sid: "s1", point: "p2" })).ok).toBe(true);
-    for (const h of onlyB) expect(await has(s, "laptop", h)).toBe(false);
-    for (const h of [...common, ...onlyA]) expect(await has(s, "laptop", h)).toBe(true);
-    expect((await list(s, { sid: "s1" })).points!.map((p) => p.point)).toEqual(["p1"]);
-    // удаление сессии уносит остальное
-    expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
-    for (const h of a.hashes) expect(await has(s, "laptop", h)).toBe(false);
-    expect((await list(s)).sessions).toHaveLength(0);
-  });
-
-  it("у каждой машины свои блоки: удаление сессии одной машины не трогает такую же сессию другой", async () => {
-    const s = stand();
-    const lines = [{ type: "user", uuid: "u0", message: { role: "user", content: "одинаковый разговор" } }];
-    const a = await save(s, { sid: "s1", point: "p1", lines }, "klaptop");
-    const b = await save(s, { sid: "s2", point: "p1", lines }, "kolegm");
-    expect(a.hashes).toEqual(b.hashes);
-    await s.ask("points.delete", { sid: "s1" });
-    expect(await has(s, "laptop", a.hashes[0]!)).toBe(false);
-    expect(await has(s, "oleg-mac", b.hashes[0]!)).toBe(true);
-  });
-});
-
-describe("архив: срок точек", () => {
-  it("правило: последняя точка — без срока; последняя в неделе — год, последняя в дне — 30 дней, прочие — два дня", () => {
-    const d = (day: number, hour: number) => day * DAY + hour * 3600_000;
-    // день 0 — четверг: дни 0–3 — одна неделя, день 4 — понедельник следующей
-    const until = expiries([{ point: "a", at: d(0, 10) }, { point: "b", at: d(0, 18) }, { point: "c", at: d(3, 9) }, { point: "d", at: d(4, 9) }, { point: "e", at: d(4, 20) }]);
-    expect(until.get("a")).toBe(d(0, 0) + 2 * DAY);
-    expect(until.get("b")).toBe(d(0, 0) + 30 * DAY);
-    expect(until.get("c")).toBe(d(3, 0) + 365 * DAY);
-    expect(until.get("d")).toBe(d(4, 0) + 2 * DAY);
-    expect(until.get("e")).toBeNull();
-  });
-
-  it("новая точка прореживает линию сессии: точка с вышедшим сроком и её блоки убраны, остальные целы, срок виден в списке", async () => {
-    const s = stand();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const t0 = 20_000 * DAY;
-    const at = async (ms: number, point: string) => {
-      vi.setSystemTime(t0 + ms);
-      return save(s, { sid: "s1", point, lines: [{ type: "user", uuid: point, message: { role: "user", content: "точка " + point } }] });
-    };
-    const p1 = await at(10 * 3600_000, "p1");
-    const p2 = await at(18 * 3600_000, "p2");
-    // прошло пять дней: у p1 срок два дня — вышел; p2 — последняя точка своего дня — живёт
-    const p3 = await at(5 * DAY, "p3");
-    const pts = (await list(s, { sid: "s1" })).points!;
-    expect(pts.map((p) => p.point)).toEqual(["p3", "p2"]);
-    expect(pts.find((p) => p.point === "p3")!.until).toBeUndefined();
-    expect(pts.find((p) => p.point === "p2")!.until).toBeGreaterThan(t0 + 5 * DAY);
-    expect(await has(s, "laptop", p1.hashes[0]!)).toBe(false);
-    expect(await has(s, "laptop", p2.hashes[0]!)).toBe(true);
-    expect(await has(s, "laptop", p3.hashes[0]!)).toBe(true);
-    expect((await list(s)).sessions[0]!.points).toBe(2);
-  });
-});
-
-describe("архив: каталог и хозяин", () => {
-  it("каталог: не старше since, пометка «идёт сейчас», владелец машины", async () => {
-    const s = stand();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_000_000);
-    await save(s, { sid: "old", point: "p1", callsign: "old@laptop", serial: "s-00000000-0000-4000-8000-000000000002" });
-    vi.setSystemTime(2_000_000);
-    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop", serial: "s-00000000-0000-4000-8000-000000000003" });
-    vi.setSystemTime(3_000_000);
-    await save(s, { sid: "new", point: "p1", callsign: "new@laptop", serial: "s-00000000-0000-4000-8000-000000000004" });
-    s.state.sessions = [{ serial: "s-00000000-0000-4000-8000-000000000004", callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { serial: "s-00000000-0000-4000-8000-000000000002", callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
-    expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["new", "mid", "old"]);
-    expect((await list(s, { since: 2_000_000 })).sessions.map((x) => x.sid)).toEqual(["new", "mid"]);
-    const all = (await list(s)).sessions;
-    // идёт сейчас — только та, что есть на машине и не остановлена
-    expect(all.map((x) => [x.sid, !!x.live])).toEqual([["new", true], ["mid", false], ["old", false]]);
-    expect(all[0]!.owner).toBe("~yuri@example.com");
-  });
-
-  // чьё: тикет pmx6r0757-w516; факт — на флоте 22 дек. у gemv-2@hz-ex44-2 две записи с разными номерами, у astra@hz-ex44-2 пять записей с одним
-  it("точки сессии по её постоянному номеру: все её записи и ни одной чужой с тем же позывным; удаляет хозяин машины; записей нет — не отказ", async () => {
-    const s = stand();
-    const OWN = "s-00000000-0000-4000-8000-00000000000a", WAS = "s-00000000-0000-4000-8000-00000000000b";
-    vi.useFakeTimers({ toFake: ["Date"] });
-    for (const [n, p] of ([{ sid: "own1", point: "p1", serial: OWN }, { sid: "own2", point: "p2", serial: OWN }, { sid: "was", point: "p3", serial: WAS }] as const).entries()) {
-      vi.setSystemTime((n + 1) * 1_000_000);
-      await save(s, p);
-    }
-    const own = await list(s, { serial: OWN });
-    expect([own.sessions.map((x) => x.sid), own.points!.map((p) => p.point)]).toEqual([["own2", "own1"], ["p2", "p1"]]);
-    expect((await list(s, { serial: OWN, machine: "oleg-mac" })).sessions).toEqual([]);
-    for (const bad of [{}, { sid: "own1", serial: OWN }, { serial: OWN, point: "p1" }]) expect(await s.ask("points.delete", bad)).toMatchObject({ ok: false, error: "bad_input" });
-    // Аня достаёт до laptop, но машина Юры
-    expect(await s.ask("points.delete", { serial: OWN }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
-    expect((await list(s)).sessions).toHaveLength(3);
-    expect((await s.ask("points.delete", { serial: OWN })).ok).toBe(true);
-    expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["was"]);
-    expect((await s.ask("points.delete", { serial: OWN })).ok).toBe(true);
-  });
-
-  it("удаляет хозяин сессии — владелец её машины — и админ; ожидаемая последняя точка сверяется", async () => {
-    const s = stand();
-    await save(s, { sid: "s1", point: "p1" });
-    await save(s, { sid: "s1", point: "p2" });
-    // Аня достаёт до laptop, но машина Юры
-    expect(await s.ask("points.delete", { sid: "s1" }, "kanya1")).toMatchObject({ ok: false, error: "not_owner" });
-    expect(await s.ask("points.delete", { sid: "s1", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
-    expect(await s.ask("points.delete", { sid: "s1", point: "nope" })).toMatchObject({ ok: false, error: "not_found" });
-    expect((await s.ask("points.delete", { sid: "s1", expect: "p2" })).ok).toBe(true);
-    // владелец своей машины удаляет без прав админа
-    await save(s, { sid: "s2", point: "p1" }, "kolegm");
-    expect((await s.ask("points.delete", { sid: "s2" }, "koleg1")).ok).toBe(true);
   });
 });
 

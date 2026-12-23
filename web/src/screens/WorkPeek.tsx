@@ -36,7 +36,7 @@ export const Peek = memo(function Peek({ s, st, above, crown, tickets = [], owne
       <div className="pk-st">{isFolder(s) ? <><IconFolder stroke={1.9} className="st fold" /><span>папка</span></> : <><StateMark st={st} /><span>{ST_WORD[st]}{until ? ` — ${resetWord(until)}` : ""} · {ago(s.last ?? s.since)}</span></>}</div>
       {says && says !== s.now?.text && <div className="pk-says">{says}</div>}
       {s.now && <div className="pk-says">{s.now.text}<span className="muted"> · {ago(s.now.at)}</span></div>}
-      {s.archiveError && <div className="pk-says">точка не сохранилась</div>}
+      {s.archiveError && <div className="pk-says">не сохранилась в архив</div>}
       {/* открывают тикет из строки или из её меню: мышь ушла со списка — карточки уже нет */}
       {tickets.map((t) => <div key={t.id} className={`pk-tk${t.stuck ? " stands" : ""}`}><IconTicket stroke={1.9} className="st" />{t.text}</div>)}
       <div className="pk-foot"><span>{[s.spec.model && modelName(s.spec.model), owner].filter(Boolean).join(" · ")}</span><span className="mono">{s.callsign}</span></div>

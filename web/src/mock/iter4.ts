@@ -50,7 +50,7 @@ export function iter4Handlers(c: MockCtx, base: H): H {
     // сводка архива: всего и по машинам
     "points.stats": (f) => {
       const of = (list: typeof c.archive) => ({
-        sessions: list.length, points: list.reduce((n, a) => n + a.points, 0), bytes: list.reduce((n, a) => n + (a.bytes ?? 0), 0),
+        sessions: list.length, bytes: list.reduce((n, a) => n + a.bytes, 0),
       });
       const mine = c.archive.filter((a) => !f.machine || a.machine === f.machine);
       const names = [...new Set(mine.map((a) => a.machine))].sort();
