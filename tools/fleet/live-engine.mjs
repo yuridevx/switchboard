@@ -337,8 +337,11 @@ await check(async (t) => {
     const all = await t.wait("итог субагента", async () => { const rs = await s.records(); return rs.some((r) => r.kind === "tool" && r.id === call.id && String(r.text).includes("final-" + tag)) && rs; });
     const his = all.filter((r) => r.under === call.id);
     if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
-    if (!his.some((r) => r.kind === "out" && r.usage)) throw new Failed("счёта вызовов субагента нет");
-    return `записей субагента ${his.length} · вызовов со счётом ${his.filter((r) => r.kind === "out" && r.usage).length}`;
+    const counts = his.flatMap((r) => (r.kind === "out" && r.usage ? [r.usage.out] : []));
+    if (!counts.length) throw new Failed("счёта вызовов субагента нет");
+    // начало ответа двойник, как и провайдер, называет единицей: такой счёт — не итог вызова
+    if (counts.some((n) => n <= 1)) throw new Failed(`выход вызова субагента — начало ответа, а не итог: ${short(counts)}`);
+    return `записей субагента ${his.length} · выход по вызовам: ${counts.join(", ")}`;
   });
 
   /* ===== точки хода модулей ===== */
