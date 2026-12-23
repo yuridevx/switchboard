@@ -1674,7 +1674,8 @@ export class Session {
   /** Процесс ушёл без конца хода: конец ставит ядро. Модули видят его, пока ход ещё назван, — как обычный. */
   private endless(): void {
     if (!this.rec.turn) return;
-    const why = this.rec.broken?.why;
+    // ход велели прервать, и процесс умер за этим: причина конца — просьба, по ней его и прочтут на другом компьютере
+    const why = this.rec.broken?.human === "stopped" ? undefined : this.rec.broken?.why;
     this.cut(why ? { why: "died", by: `@${this.k.machine}`, text: why } : undefined);
     this.rec.turn = undefined;
   }

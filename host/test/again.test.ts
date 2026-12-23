@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Halt, HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { cutLater, goes } from "../src/core/broken.ts";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -268,6 +269,32 @@ describe("новый компьютер под прежним именем", () 
       const now = await later({}, { why: "died", by: "@laptop" });
       await until(() => now.proc(CS).inputs.length === 1, "весть у нового процесса");
       expect(goesOn(now)).toBe(true);
+    });
+
+    // чьё: второй круг prod71 (Astra) 23 дек. — точка снята до первого обрыва и о продолжении не знает, его видно по истории
+    describe("по записям после снимка", () => {
+      const at = { talk: "t", seq: 9, at: 1, session: CS }, busy = { turn: {}, state: "busy" as const };
+      const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" } as TalkRecord), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
+      const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = took("@laptop");
+      it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
+        ["ход так и шёл", busy, [said], "продолжает"],
+        ["ход оборвала машина, продолжить не успели", busy, [said, died], "продолжает"],
+        ["машина оборвала, продолжение взято", busy, [died, news], "второй обрыв"],
+        ["машина оборвала, продолжение оборвано ещё раз", busy, [died, news, said, died], "второй обрыв"],
+        ["продолжение кончено", busy, [died, news, said, done], "ждёт"],
+        ["продолжение кончено, следующее сообщение взято и не отвечено", busy, [died, news, done, took()], "ждёт"],
+        ["ход кончен, следующий оборвала машина", busy, [done, took(), died], "продолжает"],
+        ["ход кончен, следующий оборвала машина, и его продолжение взято", busy, [done, took(), died, news], "второй обрыв"],
+        ["ход кончен, сообщение от другого взято и не отвечено", busy, [done, took("boss@desk")], "ждёт"],
+        ["свободна, взятый после снимка ход оборвала машина", { state: "idle" }, [took(), died], "продолжает"],
+        ["продолжение шло уже на снимке", { ...busy, broken: { why: "", turn: true, told: true } }, [], "второй обрыв"],
+        ["продолжение со снимка кончено, следующий ход оборван впервые", { ...busy, broken: { why: "", turn: true, told: true } }, [done, took(), died], "продолжает"],
+        ["прервал человек", busy, [end("interrupted", "asked")], "ждёт"],
+        ["прерван, а причины нет: так писала сборка 136", busy, [end("interrupted")], "ждёт"],
+      ])("%s", (_name, rec, later, want) => {
+        const b = cutLater(rec, later);
+        expect(b.again ? "второй обрыв" : goes(b) ? "продолжает" : "ждёт").toBe(want);
+      });
     });
 
     it("снимок застал само продолжение: второй обрыв подряд — сессия стоит с причиной", async () => {

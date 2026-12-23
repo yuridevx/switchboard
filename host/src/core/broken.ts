@@ -18,17 +18,21 @@ export function cutOf({ turn, early, service, ordered, state, tasks }: Rec, why:
   return { why, ...(going && !service ? { turn: true, ...(human ? { human } : {}) } : {}), ...(works ? { works } : {}) };
 }
 
-/** Оборванное по снимку сессии, когда её компьютера больше нет: разговор мог уйти дальше снимка. last — последнее в нём после снимка: начало хода или
- *  конец. Ход кончен — продолжать нечего, и сказанное о прежнем обрыве тоже позади; прерван, и не самой машиной, — он за человеком. */
-export function cutLater(rec: Rec & { broken?: Broken }, last: TalkRecord | undefined): Broken {
-  const idle = () => cutOf({ ...rec, turn: undefined, state: "idle" }, "");
-  if (last?.kind === "end" && last.stop !== "interrupted") return idle();
-  if (last?.kind === "end" && !BY_MACHINE.has(last.halt?.why ?? "")) return { ...idle(), turn: true, human: "stopped" };
-  const b = rec.broken ?? cutOf(rec, "");
-  return b.told && (last || cutOf(rec, "").turn) ? { ...b, again: true } : b;
-}
 /** Чем ход обрывает машина, а не просьба: такой ход не кончен. */
 const BY_MACHINE = new Set<string>(["died", "system", "update"] satisfies Array<Halt["why"]>);
+const torn = (r: TalkRecord) => r.kind === "end" && r.stop === "interrupted" && BY_MACHINE.has(r.halt?.why ?? "");
+/** Оборванное по снимку сессии, когда её компьютера больше нет; later — записи разговора после снимка: он мог уйти дальше. Ход кончен — продолжать
+ *  нечего, и прежний обрыв тоже позади; прерван, и не самой машиной, — он за человеком; оборван машиной, и после этого ход снова шёл, — это уже было
+ *  продолжение. Сообщение, взятое после конченного хода и не отвеченное, само хода не начинает: начат ли он и что успел, снимок не знает. */
+export function cutLater(rec: Rec & { broken?: Broken }, later: TalkRecord[]): Broken {
+  const steps = later.filter((r) => !r.under && (r.kind === "in" || r.kind === "out" || r.kind === "end"));
+  const over = steps.findLastIndex((r) => r.kind === "end" && !torn(r)), rest = steps.slice(over + 1), cut = rest.findIndex(torn), last = steps[over];
+  const idle = cutOf({ ...rec, turn: undefined, early: undefined, state: "idle" }, "");
+  if (last?.kind === "end" && cut < 0) return last.stop === "interrupted" && !rest.length ? { ...idle, turn: true, human: "stopped" } : idle;
+  const b: Broken = { ...(last ? idle : (rec.broken ?? cutOf(rec, ""))), ...(cut < 0 ? {} : { turn: true }) };
+  const again = cut < 0 ? b.told && (rest.length || cutOf(rec, "").turn) : b.told || rest.length > cut + 1;
+  return again ? { ...b, again: true } : b;
+}
 
 /** Продолжит ли сессия сама: есть что — ход, итог работ, неотвеченное — и человек её не держит. */
 export const goes = (b: Broken): boolean => !b.human && !!(b.turn || b.works || b.lost);
