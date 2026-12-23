@@ -188,7 +188,6 @@ function Health() {
             <div key={x.machine} className="line" style={{ flexWrap: "wrap" }}>
               <button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => go(`/machine/${x.machine}`)}>{x.machine}</button>
               <Text size="sm" className="grow" style={{ minWidth: 0, flex: "1 1 220px", overflowWrap: "anywhere" }}>{hostLine(x)}</Text>
-              <Button size="compact-xs" variant="subtle" onClick={() => go(`/machine/${x.machine}`)}>Ряды</Button>
             </div>
           ))}
         </div>

@@ -98,16 +98,16 @@ it("«Отказы»: сводка здоровья числами флота, �
 });
 
 // чьё: приёмка code-front 23 дек. — вкладки «Ряды» нет: период стоит у графика отказов, ряды машины — на её экране
-it("«Отказы»: период графика меняет запрос; «Ряды» у машины ведут на её экран; прежний адрес вкладки открывает «Отказы»", async () => {
+it("«Отказы»: период графика меняет запрос; имя машины ведёт на её экран, к рядам; прежний адрес вкладки открывает «Отказы»", async () => {
   page(<Routes><Route path="/observe/:tab?" element={<Observe />} /><Route path="/machine/:name" element={<At />} /></Routes>, "/observe/series");
   const hours = () => { const { since, until } = asked(obsStats) as { since: number; until: number }; return (until - since) / 3_600_000; };
-  const series = await screen.findAllByRole("button", { name: "Ряды" });
+  const { hosts } = await ask(obsHealth, {}), machine = hosts![0].machine;
+  const [name] = await screen.findAllByRole("button", { name: machine });
   expect(hours()).toBe(2);
   fireEvent.click(screen.getByRole("radio", { name: "7 дней" }));
   await waitFor(() => expect(hours()).toBe(24 * 7));
-  const { hosts } = await ask(obsHealth, {});
-  fireEvent.click(series[0]);
-  expect(screen.getByTestId("at").textContent).toBe(`/machine/${hosts![0].machine}`);
+  fireEvent.click(name);
+  expect(screen.getByTestId("at").textContent).toBe(`/machine/${machine}`);
 });
 
 it("«Журнал флота»: события флота строками; поиск оставляет подходящие", async () => {
