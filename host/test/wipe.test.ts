@@ -232,6 +232,24 @@ describe.each(ALL)("память убранной сессии и архив · 
     expect(existsSync(file)).toBe(false);
   });
 
+  // чьё: код — исходный разговор ждал в записи копии, а потом стал своим у другой убранной сессии: на машине он в одной записи
+  it("копию убрали раньше исходной: разговор исходной уходит один раз, по её строкам, и записей не остаётся", async () => {
+    const f = new Fleet(), { st, id, file } = await open(f);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
+    const copy = st.kernel.sessions.get("copy@laptop")!.rec.sessionId;
+    await remove(f, st, "copy@laptop");
+    await gone(st, copy);
+    const holds = () => st.kernel.disk.removedAll().filter((r) => r.talks.some((t) => t.id === id)).map((r) => r.session.callsign);
+    expect(holds()).toEqual(["copy@laptop"]);
+    M.add(file, "после копии");
+    await remove(f, st);
+    expect(holds()).toEqual([CS]);
+    await gone(st, id);
+    expect(existsSync(file)).toBe(false);
+    expect(logged(st).filter((l) => l.why.includes(id))).toHaveLength(1);
+    await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+  });
+
   it("архив молчит дольше предела — это отказ: файлы на месте", async () => {
     const f = new Fleet(), { st, id, file } = await open(f);
     M.add(file, "последние слова");

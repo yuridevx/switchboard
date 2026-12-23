@@ -225,14 +225,9 @@ export type Landing = { rows: ReturnType<SessionApi["rows"]>; cwd: string; memor
 /** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое; copy — файл
  *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
 export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
+/** Разговор убранной сессии, чья память ещё на диске: files — память с субагентами; serial и rows — сессии, чей он. */
+export type Left = { id: string; serial: string; root: string; files: MemoryFile[]; rows: ReturnType<SessionApi["rows"]> };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
-/** Разговор убранной сессии, чья память ещё на диске: files — память с субагентами; rows — строки сессии, их нет у списка прежней сборки;
- *  update — правка раздела модуля в этих строках. */
-export type Left = {
-  id: string; callsign: string; serial?: string; root: string; files: MemoryFile[];
-  rows?: { session: Record<string, unknown>; section: Record<string, unknown>; input: unknown[] };
-  update(owner: string, value: unknown): void;
-};
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
 /** Host глазами модуля. */
@@ -277,6 +272,8 @@ export interface HostApi {
     laid<T>(work: () => Promise<T>): Promise<T>;
     /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
     settled(named: { talk?: string; session?: string }): Promise<void>;
+    /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
+    left<T>(serial: string): Store<T>;
     /** слать истории нечего: память убранных сессий, которую подтвердил архив, — с диска */
     clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */

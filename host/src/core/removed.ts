@@ -1,7 +1,7 @@
 // Память убранных сессий на диске машины: какие разговоры харнесов ещё лежат, чьи они и когда уходят. Уходят, только когда архив подтвердил
 // каждый файл; не подтвердил — файлы на месте, причина в журнале, пробует следующий проход.
 import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
-import type { MemoryFile } from "./contract.ts";
+import type { MemoryFile, Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord, RemovedRow } from "./store.ts";
 
@@ -75,6 +75,13 @@ export class Removed {
     if (r) this.without(r.session.serial, id);
   }
 
+  /** Раздел модуля в записи убранной сессии. */
+  section<T>(serial: string, owner: string): Store<T> {
+    const row = this.k.disk.removed(serial), get = () => row.get()?.section[owner] as T | undefined;
+    const set = (value: T | undefined) => void row.update((r) => r && { ...r, section: { ...r.section, [owner]: value } });
+    return { get, set, update: (fn) => (set(fn(get())), get()) };
+  }
+
   /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (архив не подтвердил, нужно
    *  живой копии, история не полна, удаление не вышло), пробует следующий. */
   async clean(): Promise<void> {
@@ -127,7 +134,7 @@ export class Removed {
 
   /** Все файлы разговора — в точках архива; нет — отказ с причиной. */
   private async kept(r: RemovedRow, { id, key }: Talk): Promise<void> {
-    const m = this.k.keptOwner, { serial, callsign } = r.session;
+    const m = this.k.keptOwner;
     let got: { root: string; files: MemoryFile[] };
     try {
       got = this.k.engine({ key }).memory.files(id, true);
@@ -139,10 +146,7 @@ export class Removed {
       if (files.length) throw new Error("подтвердить, что разговор лежит в архиве, некому");
       return;
     }
-    await within(m.kept!({
-      id, callsign, serial, root, files, rows: r,
-      update: (owner, value) => void this.k.disk.removed(serial).update((x) => x && { ...x, section: { ...x.section, [owner]: value } }),
-    }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
+    await within(m.kept!({ id, serial: r.session.serial, root, files, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
   }
 
   /** Последняя точка убранной сессии — в архив: её называет разговор флота или позывной. */
