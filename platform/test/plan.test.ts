@@ -3,7 +3,7 @@
 import { SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CALL_MS, type Frame, type MachineRow, type SessionRow } from "@sb/protocol";
-import { machineStub } from "../src/env.ts";
+import { fleetStub, machineStub } from "../src/env.ts";
 import { ANYA, api, ask, boot, connect, E, hangUp, host, newFleet, OLEG, page, pass, row, tick, trio, YURI } from "./kit.ts";
 
 afterEach(hangUp);
@@ -237,6 +237,19 @@ describe("соединение машины", () => {
     expect(seen).toEqual(["busy", "waiting", "waiting+ask"]);
     const fresh = await (await page(fleet, yuri)).next((f) => f.type === "roster");
     expect((fresh.sessions as SessionRow[])[0]).toMatchObject({ state: "waiting", ask: q });
+  });
+
+  // чьё: факт — дев-флот, 23 дек. 2026: поручение дочери обгоняло её строку. Host зовёт службу после этого ответа
+  it("строка с id: ответ приходит, когда она уже в картине флота, — за всеми, что пришли раньше; без id ответа нет", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    const h = await host(fleet, "laptop", laptop);
+    h.send({ type: "machine.hello", build: 1, sessions: [] });
+    for (let n = 1; n <= 20; n++) h.send({ type: "session.state", callsign: `s${n}@laptop`, row: row(`s${n}@laptop`) });
+    h.send({ type: "session.state", id: "r-kid", callsign: "kid@laptop", row: row("kid@laptop") });
+    const got = await h.next((f) => f.type === "reply");
+    // картину спрашивают сразу за ответом — так её спросит служба
+    const seen = ((await fleetStub(E, fleet).sessions()) as SessionRow[]).map((s) => s.callsign);
+    expect([got, seen.length, seen.includes("kid@laptop")]).toEqual([expect.objectContaining({ id: "r-kid", ok: true }), 21, true]);
   });
 
   // устав: закрытый список ожидаемых веток восстановления — соединение оборвалось, клиенты переподключаются

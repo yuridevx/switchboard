@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
@@ -165,6 +165,8 @@ export class Kernel {
   private accepted = false;
   /** компьютер засыпает: Host отвечает, как машина без связи, — просьба подождёт, пока компьютер встанет. saved — всё сохранено, связь закрывается */
   private dozing: "saving" | "saved" | null = null;
+  /** строки сессий, которые ещё ложатся в картину: номер кадра → кто ждёт ответа платформы */
+  private pending = new Map<string, (r: Reply) => void>();
   private api: Api;
   /** имена сессий и номера разговоров харнеса, которые открываются прямо сейчас */
   private opening = new Set<string>();
@@ -603,6 +605,8 @@ export class Kernel {
 
   private onLink(state: LinkState): void {
     if (state !== "open") this.accepted = false;
+    // соединение закрыто — с правом переподключения или без: ответа ждущие строки уже не получат
+    if (state === "closed" || state === "stopped") for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
     if (this.shutting) return;
     if (state === "open") {
       this.log.info("link_open");
@@ -621,6 +625,7 @@ export class Kernel {
   }
 
   private onFrame(f: Frame): void {
+    if (isReply(f)) return void this.pending.get(f.id)?.(f);
     if (f.type === "hello.ok") {
       // соединение принято — снимок машины: заменяет её строки в картине
       this.accepted = true;
@@ -776,6 +781,16 @@ export class Kernel {
     }
     const own = !def.machineOnly && kindOf(from) === "session" && machineOf(from) === this.machine;
     return this.api.call(def, input, { trace, ...(own ? { as: from } : {}) });
+  }
+
+  /** Строка сессии легла в картину флота. Строка идёт соединением, запрос службе — своей дорогой, и под нагрузкой он строку обгонял: служба
+   *  отвечала «такой сессии нет» (дев-флот, 23 дек. 2026, четыре раза за полминуты). Зовут перед запросом, который ищет сессию в картине. */
+  async known(s: Session): Promise<void> {
+    const id = newId("r"), laid = new Promise<Reply>((res) => this.pending.set(id, res));
+    const r = !this.send({ type: "session.state", id, callsign: s.callsign, row: s.hello() }) ? fail(id, "offline", "нет соединения с флотом")
+      : await waitOr<Reply>(this.clock, laid, READ_MS, () => fail(id, "timeout", `нет ответа за ${READ_MS / 1000} с`));
+    this.pending.delete(id);
+    if (!r.ok) throw new Refusal(r.error ?? "module_failed", `строка сессии ${s.callsign} во флот не легла: ${r.why ?? r.error}`);
   }
 
   // ───────────────────────── сессии ─────────────────────────

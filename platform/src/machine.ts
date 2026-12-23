@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
+import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, ok, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, type RowsChange, send, shut, spanned } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -256,7 +256,12 @@ export class MachineObject extends DurableObject<Env> {
       if ("sessions" in r.data) {
         const { build, sdk, os, sessions } = r.data;
         await this.rows(c.fleet, machine, { kind: "snapshot", build, sdk, os, sessions: sessions.filter((s) => machineOf(s.callsign) === machine) });
-      } else if (machineOf(r.data.callsign) === machine) await this.rows(c.fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
+      } else if (machineOf(r.data.callsign) === machine) {
+        const put = this.rows(c.fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
+        // с id Host ждёт, пока строка ляжет в картину: следом он зовёт службу, и та её уже увидит
+        if (!f.id) await put;
+        else send(ws, await put.then(() => ok(f.id!), (e: unknown) => fail(f.id!, "module_failed", `строка в картину не легла: ${e instanceof Error ? e.message : String(e)}`)));
+      }
       return;
     }
     if (Array.isArray(f.to)) {
