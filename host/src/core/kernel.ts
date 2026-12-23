@@ -961,8 +961,7 @@ export class Kernel {
       if (talk) this.opening.delete(talk);
     }
     this.sessions.set(callsign, s);
-    s.save();
-    this.taken(rec.sessionId);
+    this.disk.tx(() => (s.save(), this.taken(rec.sessionId)));
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
