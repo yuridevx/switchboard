@@ -292,8 +292,8 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (!full) throw new Refusal("bad_dir", `machine.dirs «${path}»: путь не от ~ и не полный`);
         try {
           const dirs = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
-          // недавние — папки сессий этой машины
-          const recent = [...new Set(host.sessions().map((s) => tildePath(s.info.cwd, home)))];
+          // недавние — папки сессий этой машины, которые ещё есть на диске: в убранной сессию не открыть
+          const recent = [...new Set(host.sessions().map((s) => s.info.cwd).filter((dir) => existsSync(dir)).map((dir) => tildePath(dir, home)))];
           return { path, dirs, recent };
         } catch (e) {
           const { code } = e as NodeJS.ErrnoException;
