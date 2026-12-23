@@ -1,6 +1,6 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
 import { CLAUDE, sessionUpdate, takesMessages, type SessionRow } from "@sb/protocol";
-import { IconArrowsLeftRight, IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
+import { IconArrowsLeftRight, IconChevronDown, IconChevronRight, IconFolderSymlink, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import { act, actSession, sayError } from "../api.ts";
 import { unableProps, useNow, useSessionCall, useShown } from "../common.tsx";
@@ -89,11 +89,13 @@ export function Running({ callsign, view }: { callsign: string; view: View }) {
 }
 
 const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "после хода", busy: "после хода", waiting: "после ответа" };
-/** Смена модели, которая ждёт тишины: на что меняем и чего ждём. «сейчас» снимает фоновые работы и ход, «отменить» выбирает нынешнюю модель. */
+/** Смена, которая ждёт тишины: другая модель, другая папка или обе — то, чем next отличается от документа, — и чего ждём. «сейчас» снимает фоновые работы
+ *  и ход, «отменить» называет нынешнее у того, что ждёт. */
 export function Switching({ s, view }: { s: SessionRow; view: View }) {
   const word = useModelWord();
   if (!s.next || !takesMessages(s.state)) return null;
-  const { callsign: to, spec, state } = s, works = runningOf(view).filter((r) => r.task);
+  const { callsign: to, spec, state, next } = s, key = spec.key ?? CLAUDE, works = runningOf(view).filter((r) => r.task);
+  const model = next.key !== key || next.model !== spec.model, cwd = next.cwd;
   // прервать можно идущий ход, снять — работу, номер которой назвала лента: после подмены Host номеров нет, а признак в строке стоит
   const turn = state === "busy" || state === "waiting", can = turn || works.length > 0;
   const now = async () => {
@@ -101,15 +103,18 @@ export function Switching({ s, view }: { s: SessionRow; view: View }) {
     // хода нет — прерывать нечего: прерванной оказалась бы суть, которую прежняя модель начнёт сразу за последней работой
     if (turn) await actSession(to, "interrupt");
   };
+  // у пути важен конец: сокращается начало
+  const folder = cwd && <><IconFolderSymlink size={14} /><span className="trunc mono path" title={cwd}><bdi>{cwd}</bdi></span></>;
   return (
-    <div className="runs" role="group" aria-label="Ждёт смены модели">
+    <div className="runs" role="group" aria-label={model ? cwd ? "Ждёт смены модели и папки" : "Ждёт смены модели" : "Ждёт перехода в папку"}>
       <div className="run-row">
-        <IconArrowsLeftRight size={14} />
-        <span className="trunc">{word(s.next.model)}</span>
-        <span className="muted run-n switch-why">{s.wait ? "после сброса лимита" : WAITS[state] ?? (works.length || s.background ? "после фона" : "меняем")}</span>
+        {model ? <><IconArrowsLeftRight size={14} /><span className="trunc">{word(next.model)}</span></> : folder}
+        <span className="muted run-n switch-why">{s.wait ? "после сброса лимита" : WAITS[state] ?? (works.length || s.background ? "после фона" : model ? "меняем" : "переходим")}</span>
         {can && <button type="button" className="linkbtn" {...(works.length ? unableProps(s, "taskStop") : {})} onClick={() => void now()}>сейчас</button>}
-        <button type="button" className="linkbtn" onClick={() => void act(sessionUpdate, { to, patch: { key: spec.key ?? CLAUDE, model: spec.model } })}>отменить</button>
+        <button type="button" className="linkbtn" onClick={() => void act(sessionUpdate, { to, patch: { ...(model ? { key, model: spec.model } : {}), ...(cwd ? { cwd: spec.cwd } : {}) } })}>отменить</button>
       </div>
+      {/* ждут обе — у папки своя строка: в одной с моделью на телефоне не прочесть ни той, ни другой */}
+      {model && folder && <div className="run-row">{folder}</div>}
     </div>
   );
 }

@@ -187,6 +187,8 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 
 /* «Идут сейчас» сворачивается до одной строки */
 .switch-why { margin-right: auto; }
+.run-row > svg { flex: none; }
+.path { direction: rtl; }
 .runs-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; padding: 2px 10px; font-size: 12px; color: var(--muted); text-align: left; }
 
 /* низ разговора в узкой колонке (вид «обе», узкое окно, телефон): значения — в кратком виде, действия — второй строкой, лишние колонки строк уходят */

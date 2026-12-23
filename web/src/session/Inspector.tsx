@@ -28,7 +28,8 @@ function Overview({ s }: { s: SessionRow }) {
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
-      <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
+      {/* папка, в которую сессия переходит, стоит здесь сразу; прежнюю возвращает её же путь */}
+      <Field label="Папка" mono disabled={off} value={s.next?.cwd ?? s.spec.cwd} onSave={(cwd) => patchDoc(s, { cwd })} />
       {/* предел держит группа ОС: на Windows машина его не ставит. Не число — ноль: его откажет договор, а пустое снимает предел */}
       {os === "linux" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
         onSave={(gb) => patchDoc(s, { ram: gb.trim() ? Number(gb.replace(",", ".")) || 0 : null })} />}
