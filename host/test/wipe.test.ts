@@ -736,7 +736,7 @@ it.each(ALL)("сессия молчала пять суток, её записе
   const tick = (what: () => boolean, name: string) => until(() => what() || (st.clock.advance(SHIP_MS), false), name);
   st.clock.advance(5 * 86_400_000);
   near.record({ kind: "end", stop: "done" });
-  await tick(() => st.kernel.disk.talkEnd(s.rec.talk!).seq === 0, "записи убраны с машины");
+  await tick(() => st.kernel.talk.end(s.rec.talk!).seq === 0, "записи убраны с машины");
   await remove(f, st);
   await gone(st, id);
   expect(existsSync(file)).toBe(false);

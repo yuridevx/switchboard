@@ -489,7 +489,7 @@ export class Kernel {
         this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
         continue;
       }
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.disk.talkEnd(rec.talk).seq);
+      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.end(rec.talk).seq);
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
@@ -843,6 +843,17 @@ export class Kernel {
     }
   }
 
+  /** Записи разговора с места seq: с машины, а ушедшие с неё — из истории. */
+  async recordsFrom(talk: string, seq: number): Promise<TalkRecord[]> {
+    return this.talk.after(talk, seq - 1) ?? (await this.told(talk, seq - 1)).filter((r) => r.seq >= seq);
+  }
+
+  /** Место входящего с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
+  async placeOf(talk: string | undefined, id: string): Promise<number | undefined> {
+    if (!talk) return undefined;
+    return this.talk.find(talk, id) ?? (await this.told(talk, 0).catch(() => [])).find((r) => r.kind === "in" && r.id === id)?.seq;
+  }
+
   /** Документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений: ключа, которого в договоре
    *  нет, в документе сессии здесь не будет. Снятое названо в журнале: потеря не молчаливая. */
   private document(given: object): Spec {
@@ -999,6 +1010,7 @@ export class Kernel {
     this.disk.tx(() => {
       for (const r of ready) {
         this.disk.seat(r.rec, r.section, r.input);
+        if (r.rec.talk) this.talk.cut(r.rec.talk, r.rec.seq ?? 0);
         this.removed.taken(r.rec.sessionId);
       }
     });
@@ -1075,7 +1087,7 @@ export class Kernel {
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
       memory: { of: (s, kids) => this.engine(s.spec).memory.files(s.info.sessionId, kids), place: async (id, cwd, files, key) => (await this.removed.free(id, files.keys()), await this.removed.spared(id), this.removed.taken(id), [...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.removed.laid(work), settled: (named) => this.removed.settled(named), left: <T>(serial: string) => this.removed.section<T>(serial, m.name), clean: () => quiet(this.removed.clean()) },
-      talk: { unsent: () => this.disk.unsent(), sent: (n, lost) => this.disk.talkSent(n, lost), drop: (day) => this.disk.dropTalk(day) },
+      talk: this.talk,
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };

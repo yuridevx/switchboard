@@ -138,7 +138,7 @@ export class Removed {
     const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
     if (busy()) return undefined;
     // запись, сделанная уже после ухода, в строках сессии не названа — её знает база
-    const { talk, sessionId, old } = r.session, end = talk ? this.k.disk.talkEnd(talk) : undefined, seq = Math.max(r.session.seq ?? 0, end?.seq ?? 0);
+    const { talk, sessionId, old } = r.session, end = talk ? this.k.talk.end(talk) : undefined, seq = Math.max(r.session.seq ?? 0, end?.seq ?? 0);
     if (end && !end.sent) return void (this.owing = true);
     if (talk && seq) {
       const { records } = await within(this.k.call(sessionHistory, { talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.k.clock);
@@ -149,7 +149,7 @@ export class Removed {
     // ускорение: вернётся поднятая сессия к прежней модели — та начнёт с сути и истории. Положенное из архива он и отдал: сверять его с архивом
     // нечем — agy при запуске копии правит служебные файлы исходного (дев-флот, 23 дек. 2026)
     if (talk && seq && id !== sessionId && old?.some((o) => o.id === id)) {
-      const lost = this.k.disk.lost(talk);
+      const lost = this.k.talk.lost(talk);
       if (lost) throw new Error(`история флота приняла не весь разговор: запись ${lost} длиннее пачки и не ушла`);
     } else if (!laid) await this.kept(r, { id, key });
     // пока архив отвечал, на этой памяти могли начать открывать

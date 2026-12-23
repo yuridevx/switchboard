@@ -1215,11 +1215,16 @@ export class Session {
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. Состояние и конец хода — события очереди. */
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
+    const { seq } = this.rec;
     // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
     this.k.disk.tx(() => {
       this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
       try {
         this.apply(run, step);
+      } catch (e) {
+        // база отступит, и место последней записи — с ней
+        this.rec.seq = seq;
+        throw e;
       } finally {
         this.unit = undefined;
       }
@@ -1510,8 +1515,8 @@ export class Session {
    *  запуске. С сообщением пришёл вид — он даётся снова, до места отката. Места в памяти нет (сообщение брал другой харнес или оно в ней
    *  первое) — разговор харнеса новый, вид с начала до места отката. Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти
    *  следующим сообщением — второго прерывания нет. */
-  async rewind(kept: string | undefined, id: string, by: string): Promise<void> {
-    const { rec } = this, upto = (this.place(id) ?? 1) - 1;
+  async rewind(kept: string | undefined, id: string, at: number, by: string): Promise<void> {
+    const { rec } = this, upto = at - 1;
     // ждавшие сообщения — к разговору, которого больше нет; откат не состоялся — они остаются
     const gone = this.messages();
     await this.renew(by, () => {
@@ -1529,17 +1534,12 @@ export class Session {
     this.drop(gone);
   }
 
-  /** Место сообщения в разговоре флота — по записям машины. */
-  place(id: string): number | undefined {
-    return this.rec.talk ? this.k.disk.talkMsg(this.rec.talk, id) : undefined;
-  }
-
   /** Сообщение с этим номером: ждёт в очереди либо уже записью разговора. Своего списка виденных нет: оба места переживают подмену Host.
    *  Промежутка между ними нет: ход взял — запись встаёт и строка очереди уходит одним шагом, без ожиданий, и запись — первой. */
   private got(id: string): { from: string; waits: boolean } | undefined {
     const w = this.waiting.get(id)?.rec;
     if (w?.kind === "in") return { from: w.from ?? "", waits: true };
-    const seq = this.place(id), r = seq === undefined ? undefined : this.k.disk.talkAt(this.rec.talk!, seq);
+    const { talk } = this.rec, seq = talk && this.k.talk.find(talk, id), r = talk && seq ? this.k.talk.at(talk, seq) : undefined;
     return r?.kind === "in" ? { from: r.from ?? "", waits: false } : undefined;
   }
 
@@ -1583,11 +1583,10 @@ export class Session {
     return true;
   }
 
-  /** Откат записан в разговор: отметка «открыт до записи перед сообщением id» — чтение истории и лента записи после неё не показывают.
-   *  Сообщения нет среди записей машины (разговор старше истории) — отметка ничего не скрывает. */
-  rewound(id: string, by: string, text: string): void {
-    const at = this.place(id);
-    if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: `сообщения ${id} нет среди записей разговора на машине: история покажет и ушедшее` });
+  /** Откат записан в разговор: отметка «открыт до записи перед сообщением на месте at» — чтение истории и лента записи после неё не показывают.
+   *  Места не нашлось ни на машине, ни в истории — отметка ничего не скрывает. */
+  rewound(at: number | undefined, by: string, text: string): void {
+    if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: "сообщения, до которого откатили, нет среди записей разговора: история покажет и ушедшее" });
     this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: this.harness, way: "own", by, text });
   }
 
@@ -1618,7 +1617,7 @@ export class Session {
     const rec = this.rec;
     const talk = this.talkId();
     // запись куска, пришедшего повторно, уже есть: второй раз не пишется, модулям идёт та, что записана
-    const src = this.unit && `${this.unit.start}:${this.unit.seq}:${this.unit.i++}`, had = src ? this.k.disk.talkFrom(talk, src) : undefined;
+    const src = this.unit && `${this.unit.start}:${this.unit.seq}:${this.unit.i++}`, had = src ? this.k.talk.from(talk, src) : undefined;
     if (had) return void this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, had));
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход

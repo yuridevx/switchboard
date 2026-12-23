@@ -569,10 +569,10 @@ describe("записи разговора в базе машины", () => {
     await say(s, "раз");
     await s.turn(CS, reply(s, 1));
     const written = talk(s);
-    expect([s.kernel.talk.after(id, 2), s.kernel.disk.talkAt(id, 3), s.kernel.disk.talkMsg(id, (written[0] as { id: string }).id)]).toEqual([written.slice(2), written[2], 1]);
-    s.kernel.disk.talkSent([...s.kernel.disk.unsent()].at(-1)!.n, []);
-    s.kernel.disk.dropTalk("9999");
-    expect([s.kernel.disk.talkAt(id, 3), s.kernel.talk.after(id, 0), s.kernel.disk.talkEnd(id)]).toEqual([undefined, null, { seq: 0, sent: true }]);
+    expect([s.kernel.talk.after(id, 2), s.kernel.talk.at(id, 3), s.kernel.talk.find(id, (written[0] as { id: string }).id)]).toEqual([written.slice(2), written[2], 1]);
+    s.kernel.talk.sent([...s.kernel.talk.unsent()].at(-1)!.n, []);
+    s.kernel.talk.drop("9999");
+    expect([s.kernel.talk.at(id, 3), s.kernel.talk.after(id, 0), s.kernel.talk.end(id)]).toEqual([undefined, null, { seq: 0, sent: true }]);
     const { home, holders } = s;
     await s.kernel.shutdown("подмена");
     const next = await stand({ home, holders, modules: [chat()] });
@@ -581,6 +581,33 @@ describe("записи разговора в базе машины", () => {
     await say(next, "два");
     await next.turn(CS, reply(next, 2));
     expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
+  });
+
+  // чьё: слепой архитектор, 23 дек. — проверялась только первая запись, и модель получала разговор с дырой как целый
+  it("сессия уезжала и вернулась: середины разговора на машине нет — хвост не отдаётся целым; истории её тоже нет — отказ с номерами", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    for (const seq of [1, 2, 3, 7, 8]) s.kernel.talk.append({ talk: "t", seq, at: s.clock.now(), session: CS, kind: "end", stop: "done" });
+    expect([s.kernel.talk.after("t", 0), s.kernel.talk.after("t", 6)?.map((r) => r.seq)]).toEqual([null, [7, 8]]);
+    expect(() => s.kernel.talk.tail("t", 0)).toThrow(/записей 4–6 нет/);
+  });
+
+  // чьё: слепой архитектор, 23 дек. — номер рос в памяти, а операция базы отступала: в разговоре оставалась дыра
+  it("база отказала в записи куска: кусок пришёл снова — записи идут подряд", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const { s: session } = await s.open("site");
+    await say(s, "раз");
+    const real = s.kernel.talk.append.bind(s.kernel.talk);
+    let broke = 0;
+    s.kernel.talk.append = (...x) => { real(...x); if (!broke++) throw new Error("database or disk is full"); };
+    await s.turn(CS, reply(s, 1)).catch(() => {});
+    await until(() => broke > 1 || session.state !== "busy", "после отказа");
+    await say(s, "два").catch(() => {});
+    await s.turn(CS, reply(s, 2)).catch(() => {});
+    const seqs = talk(s).map((r) => r.seq);
+    expect(seqs.length).toBeGreaterThan(0);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
 });
 

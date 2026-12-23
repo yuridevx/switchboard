@@ -218,9 +218,9 @@ describe("chat: строка и лента", () => {
     const result = (n: number) => proc.send({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
     /** Записи ушли в историю и убраны с машины — так его убирает отправка журнала. */
     const shipped = () => {
-      const { disk } = st!.kernel;
-      disk.talkSent([...disk.unsent()].at(-1)!.n, []);
-      disk.dropTalk("9999");
+      const log = st!.kernel.talk;
+      log.sent([...log.unsent()].at(-1)!.n, []);
+      log.drop("9999");
     };
     const watch = async (after: number) => (await st!.request("session.watch", { to: CS, after }, PHONE)).result as { seq: number; events?: Array<{ seq: number }>; gap?: boolean };
     for (const n of [1, 2, 3]) result(n);

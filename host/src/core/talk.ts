@@ -7,20 +7,49 @@ import { join } from "node:path";
 import { Refusal, TALK_BLOBS, type TalkRecord } from "@sb/protocol";
 import type { CoreRecord, Disk } from "./store.ts";
 
+/** Раздел ядра на машину: номер последней записи, которую приняла история флота. */
+const SENT = "core.sent";
+/** Столько самых старых записей уборка смотрит за вызов: миллисекунды при любом размере базы. */
+const DROP = 500;
+/** n — порядок записи на машине; day — день записи; msg — номер сообщения у входящего; src — источник: старт держателя, номер куска вывода и номер
+ *  записи в нём; lost — длиннее пачки, в историю не ушла. */
+const TABLE = `
+  create table if not exists record (n integer primary key autoincrement, talk text not null, seq integer not null, day text not null, msg text, src text, value text not null, lost integer, unique (talk, seq));
+  create index if not exists record_msg on record (talk, msg) where msg is not null;
+  create index if not exists record_src on record (src) where src is not null`;
+type Row = { value: string };
+const parsed = (r: unknown) => (r ? (JSON.parse((r as Row).value) as TalkRecord) : undefined);
+
 export class TalkLog {
-  private dir: string;
-  private disk: Disk;
+  private readonly dir: string;
+  private readonly disk: Disk;
+  private readonly q;
+  private readonly place;
 
   constructor(dir: string, disk: Disk) {
     this.dir = dir;
     this.disk = disk;
     mkdirSync(dir, { recursive: true });
+    this.place = disk.section<number>(SENT);
+    this.q = disk.table(TABLE, {
+      put: "insert into record (talk, seq, day, msg, src, value) values (?, ?, ?, ?, ?, ?)",
+      after: "select value from record where talk = ? and seq > ? order by seq",
+      at: "select value from record where talk = ? and seq = ?",
+      msg: "select seq from record where talk = ? and msg = ?",
+      src: "select value from record where src = ? and talk = ?",
+      end: "select n, seq from record where talk = ? order by seq desc limit 1",
+      cut: "delete from record where talk = ? and seq > ?",
+      unsent: "select n, day, value from record where n > ? order by n",
+      lose: "update record set lost = 1 where n = ?",
+      lost: "select seq from record where talk = ? and lost = 1",
+      drop: `delete from record where n in (select n from (select n, day, lost from record order by n limit ${DROP}) where n <= ? and day < ? and lost is null)`,
+    });
   }
 
   /** Запись — в базу; тем же шагом — запись сессии rec с её номером: принятое историей с машины уйдёт, а счёт записей — нет. */
   append(r: TalkRecord, rec?: CoreRecord, src?: string): void {
     this.disk.tx(() => {
-      this.disk.putTalk(r, src);
+      this.q.put.run(r.talk, r.seq, new Date(r.at).toISOString().slice(0, 10), (r.kind === "in" && r.id) || null, src ?? null, JSON.stringify(r));
       if (rec) this.disk.saveRecord(rec);
     });
   }
@@ -40,18 +69,75 @@ export class TalkLog {
     return { hash, size: body.length };
   }
 
-  /** Записи разговора после места seq, по порядку: зовут, когда такие записи у разговора есть. Следующей за местом записи на машине нет —
-   *  null: она уже убрана, её отдаёт история. */
+  /** Записи разговора после места seq, по порядку: зовут, когда такие записи у разговора есть. Идут не подряд с этого места — null: чего-то на
+   *  машине нет, его отдаёт история. */
   after(talk: string, seq: number): TalkRecord[] | null {
-    const found = this.disk.talkAfter(talk, seq);
-    return found[0]?.seq === seq + 1 ? found : null;
+    const found = this.rows(talk, seq);
+    return found.length && found.at(-1)!.seq === seq + found.length ? found : null;
   }
 
-  /** Хвост разговора на машине после места seq, которым кончается история флота. Записей после него нет — хвост пустой. Первая — не
-   *  следующая за ним: записей между историей и машиной нет нигде — отказ словом с номерами, а не обрезанный разговор. */
+  /** Хвост разговора на машине после места seq, которым кончается история флота. Записей после него нет — хвост пустой. Идут не подряд —
+   *  записей между ними нет нигде: отказ словом с номерами, а не разговор с дырой. */
   tail(talk: string, seq: number): TalkRecord[] {
-    const found = this.disk.talkAfter(talk, seq), first = found[0]?.seq;
-    if (first !== undefined && first !== seq + 1) throw new Refusal("talk_gap", `разговор ${talk}: история флота кончается записью ${seq}, на машине следующая — ${first}; записей ${seq + 1}–${first - 1} нет ни там, ни тут`);
+    const found = this.rows(talk, seq), hole = found.findIndex((r, i) => r.seq !== seq + i + 1);
+    if (hole >= 0) throw new Refusal("talk_gap", `разговор ${talk}: история флота кончается записью ${seq}, на машине после ${hole ? seq + hole : "неё"} следующая — ${found[hole]!.seq}; записей ${seq + hole + 1}–${found[hole]!.seq - 1} нет ни там, ни тут`);
     return found;
+  }
+
+  private rows(talk: string, seq: number): TalkRecord[] {
+    return this.q.after.all(talk, seq).map((r) => parsed(r)!);
+  }
+
+  /** Запись разговора на месте seq; на машине её нет — undefined. */
+  at(talk: string, seq: number): TalkRecord | undefined {
+    return parsed(this.q.at.get(talk, seq));
+  }
+
+  /** Место входящего с этим номером сообщения. */
+  find(talk: string, msg: string): number | undefined {
+    return (this.q.msg.get(talk, msg) as { seq: number } | undefined)?.seq;
+  }
+
+  /** Запись разговора с этим источником: кусок вывода её уже дал. */
+  from(talk: string, src: string): TalkRecord | undefined {
+    return parsed(this.q.src.get(src, talk));
+  }
+
+  /** Последняя запись разговора на машине: место и ушла ли она в историю; записей нет — место 0. */
+  end(talk: string): { seq: number; sent: boolean } {
+    const r = this.q.end.get(talk) as { n: number; seq: number } | undefined;
+    return { seq: r?.seq ?? 0, sent: (r?.n ?? 0) <= this.sentTo };
+  }
+
+  /** Разговор садится на эту машину с местом seq: записи после него — след прежней, сорванной посадки. */
+  cut(talk: string, seq: number): void {
+    this.q.cut.run(talk, seq);
+  }
+
+  private get sentTo(): number {
+    return this.place.get() ?? 0;
+  }
+
+  /** Записи, которых история флота ещё не приняла, старшие первыми. */
+  unsent(): Iterable<{ n: number; day: string; value: string }> {
+    return this.q.unsent.iterate(this.sentTo) as Iterable<{ n: number; day: string; value: string }>;
+  }
+
+  /** История приняла записи по n включительно, кроме lost: они длиннее пачки, в историю не уйдут и остаются на машине. */
+  sent(n: number, lost: number[]): void {
+    this.disk.tx(() => {
+      for (const x of lost) this.q.lose.run(x);
+      this.place.set(n);
+    });
+  }
+
+  /** Место записи разговора, которой история флота не получила. */
+  lost(talk: string): number | undefined {
+    return (this.q.lost.get(talk) as { seq: number } | undefined)?.seq;
+  }
+
+  /** Принятые историей записи дней раньше day — с машины, частью за вызов: день занятой машины одним удалением останавливал бы Host на секунды. */
+  drop(day: string): void {
+    this.q.drop.run(this.sentTo, day);
   }
 }

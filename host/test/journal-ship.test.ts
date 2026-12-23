@@ -125,7 +125,7 @@ describe("журнал машины → история флота", () => {
     const ch = history(), dir = join(st.home, "journal"), day = new Date(st.clock.now()).toISOString().slice(0, 10);
     const proxy = join(dir, `proxy-${day}.jsonl`);
     let seq = 0;
-    const record = () => st.kernel.disk.putTalk({ talk: "t", seq: ++seq, at: st.clock.now(), session: "site@laptop", kind: "end", stop: "done" });
+    const record = () => st.kernel.talk.append({ talk: "t", seq: ++seq, at: st.clock.now(), session: "site@laptop", kind: "end", stop: "done" });
     record();
     writeFileSync(proxy, `${JSON.stringify({ t: 1, msg: "call" })}\n`);
     st.services.handlers["log.write"] = (f) => (record(), ch.take(f));
@@ -180,7 +180,7 @@ describe("журнал машины → история флота", () => {
     // записи давнего дня: принятые, они были бы убраны
     const base = { talk: "t1", at: Date.UTC(2000, 0, 1), session: "site@laptop" }, file = "talk-2000-01-01.jsonl";
     const long = { ...base, kind: "tool", seq: 1, id: "x", text: "x".repeat(1500) } as TalkRecord, after = { ...base, kind: "end", seq: 2, stop: "done" } as TalkRecord;
-    for (const r of [long, after]) st.kernel.disk.putTalk(r);
+    for (const r of [long, after]) st.kernel.talk.append(r);
     await tickShip(st, SHIP_MS);
     const ofFile = () => [...ch.rows].filter(([key]) => key.startsWith(`${file}|`)).map(([, text]) => JSON.parse(text));
     await until(() => ofFile().length > 0, "запись за длинной дошла до истории");

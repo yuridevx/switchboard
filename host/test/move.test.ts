@@ -929,7 +929,7 @@ describe("своя память до места, остальное — из р�
     st!.agy(CS).end();
     await until(() => s.state === "idle", "ход agy кончен");
     const was = s.memo(), had = recordsOf(s.rec.talk).length;
-    st!.kernel.disk.talkMsg = () => undefined;
+    st!.kernel.talk.find = () => undefined;
     expect(await st!.request("session.rewind", { to: CS, upto: id }, PULT)).toMatchObject({ ok: false, error: "no_history" });
     expect([s.memo(), recordsOf(s.rec.talk).length]).toEqual([was, had]);
   });
