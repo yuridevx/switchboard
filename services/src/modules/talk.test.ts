@@ -60,8 +60,9 @@ function clickhouse(s: Stand) {
       }) });
     }
     if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
-      // слово по номеру: входящая запись сессии или отметка ответа с этим номером
-      const hers = mine.filter((r) => r.session === p.get("param_session"));
+      // слово по номеру: входящая запись или отметка ответа с этим номером — в разговорах сессии, а без отбора разговоров — под её позывным
+      const named = mine.filter((r) => r.session === p.get("param_session")), talks = new Set(named.map((r) => r.talk));
+      const hers = q.includes("talk IN (SELECT talk") ? mine.filter((r) => talks.has(r.talk)) : named;
       const said = (r: Row) => r.kind === "in" || (q.includes("'answer'") && r.kind === "mark" && (JSON.parse(String(r.data)) as { what?: string }).what === "answer");
       return Response.json({ data: hers.filter((r) => said(r) && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
     }
@@ -407,6 +408,16 @@ describe("session.history: разговор записями из истории
     expect(await ask("m9")).toBeNull();
     expect(await ask("m5")).toBeNull();
     expect(await ask("m1", "other@laptop")).toBeNull();
+  });
+
+  // чьё: живой случай 23 дек. — сессии проекта переехали на другую машину, и слова владельца, сказанные им до переезда, под новым позывным не находились
+  it("слово, сказанное сессии под прежним позывным, — в том же разговоре под новым", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    expect((await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два").map((r) => ({ ...r, session: "site@server" })), ...turn("t-2", 1, "чужое").map((r) => ({ ...r, id: "x1", session: "other@server" }))])).ok).toBe(true);
+    const ask = (id: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@server", id });
+    expect(await ask("m1")).toEqual({ who: "~yuri@example.com", words: "сделай раз" });
+    expect(await ask("x1")).toBeNull();
   });
 
   // чьё: живой случай 22 дек. — четыре секции дизайна закреплены фразой «задай все вопросы», а решением был ответ «После уборки» на вопрос сессии

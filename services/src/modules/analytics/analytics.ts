@@ -98,9 +98,10 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 }
 
 /** Слово человека в разговоре сессии по номеру его сообщения или вопроса, на который он ответил: кто и что сказал — из самой записи истории, её
- *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. */
+ *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному
+ *  позывному читал бы историю всего флота; и слово, сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
 export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
   const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
   if (!row) return null;
   const word = wordOf(JSON.parse(row.data) as TalkRecord);
