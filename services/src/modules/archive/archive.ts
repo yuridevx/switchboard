@@ -1,6 +1,6 @@
 // Архив сессий: последняя точка каждой памяти харнеса. Точка — место в разговоре флота, память харнеса и строки сессии у Host: файлы блоками в R2
 // под именем хэша содержимого, в папке этой записи; запись — строка на память в записях машины. Разговор точка не хранит: его отдаёт история флота.
-import { ArchSession, canReach, isUp, machineOf, READ_MS, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete, within } from "@sb/protocol";
+import { ArchSession, canReach, isMemory, isUp, machineOf, READ_MS, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -98,6 +98,8 @@ export const archive: Module = {
       if (bad) throw new Refusal("bad_input", `блок ${bad} — не хэш SHA-256`);
       const was = await d.first<Whole>("SELECT * FROM memory WHERE sid = ?", i.sid), had = was ? blocksOf(was.files) : new Set<string>();
       if (was && was.point >= i.point) throw new Refusal("out_of_order", `точка ${i.point} не позже записанной ${was.point}`);
+      // файлов памяти на диске машины не нашлось, а запись их хранит: точка одна, и пустая стёрла бы память насовсем
+      if (was && (JSON.parse(was.files) as FileIn[]).some(isMemory) && !i.files.some(isMemory)) throw new Refusal("memory_broken", `в точке ${i.point} нет ни одного файла памяти, а в записанной ${was.point} они есть: прежняя остаётся`);
       const dir = was?.dir ?? `memory/${ctx.fleet}/${machine}/${i.sid}/${i.point}`;
       const upload = await uploadLinks(ctx.env, hashes.filter((h) => !had.has(h)), (h) => blockKey(dir, h)), need = Object.keys(upload).length;
       if (need && i.commit) throw new Refusal("blocks_missing", `не загружено блоков: ${need}`);

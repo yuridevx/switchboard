@@ -24,6 +24,13 @@ export const ArchSession = z.object({
 });
 export type ArchSession = z.infer<typeof ArchSession>;
 
+/** Файл точки со строками сессии в базе Host: запись, разделы модулей и принятый ввод. */
+export const SESSION_FILE = "session.json";
+/** Начало пути файлов, которые о сессии держат модули Host; дальше — путь от папки данных Host. */
+export const HOST_DIR = "host/";
+/** Файл точки — память харнеса, а не строки сессии и не файлы модулей; git.bundle — снимок папки у точек до 22 дек. 2026. */
+export const isMemory = (f: { path: string }): boolean => f.path !== SESSION_FILE && f.path !== "git.bundle" && !f.path.startsWith(HOST_DIR);
+
 /** Сохранить память сессии точкой — прежняя ею заменяется: Host называет файлы блоками (хэш содержимого); ответ — ссылки на загрузку блоков, которых ещё нет. */
 export const pointsPut = request("points.put", {
   owner: "archive", target: "service", machineOnly: true,

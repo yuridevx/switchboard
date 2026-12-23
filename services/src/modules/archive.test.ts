@@ -76,6 +76,17 @@ describe("архив: запись точки", () => {
     expect((await get(s, { sid: "one" })).session.point).toBe("p5");
   });
 
+  // чьё: проба code-3 и слово code-think 23 дек. — файлов памяти на диске уже нет, а строки сессии есть: точка без памяти легла бы поверх последней
+  it("в точке остались одни строки сессии, а запись хранит память: отказ, запись и её блоки прежние; память вернулась — точка пишется", async () => {
+    const s = stand(), rows = async (text: string) => ({ files: [{ path: "session.json", blocks: [await sha256hex(text)], size: 1 }, { path: "host/note.json", blocks: [await sha256hex(text)], size: 1 }] });
+    await save(s, "one", "p1", ["а", "б"]);
+    expect(await ask(s, "one", "p2", [], await rows("строки"))).toMatchObject({ ok: false, error: "memory_broken" });
+    expect((await list(s)).sessions).toMatchObject([{ sid: "one", point: "p1" }]);
+    expect(await stored(s)).toEqual(["а", "б"]);
+    await save(s, "one", "p3", ["а", "в"]);
+    expect(await read(s, await get(s, { sid: "one" }))).toEqual(["а", "в"]);
+  });
+
   it("пока точка писалась, запись удалили: отказ, и повтор начинает с новой папки — ни одного блока мимо", async () => {
     const s = stand();
     await save(s, "one", "p1", ["а"]);

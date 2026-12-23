@@ -10,10 +10,10 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
+import { isBusy, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec, HOST_DIR, isMemory, SESSION_FILE } from "@sb/protocol";
 import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
-import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
+import { download, writeFiles } from "./files.ts";
 
 const NAME = "host-points";
 const BLOCK = 1 << 20;
