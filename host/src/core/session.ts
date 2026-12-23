@@ -641,6 +641,8 @@ export class Session {
       const works = this.tasks.length;
       this.left(run);
       if (this.k.shutting) return;
+      // держатель снял группу умершего целиком; назвал оставшихся — они живут рядом с новым процессом, и это видно
+      if (!lowered(run) && ev.x.left) this.k.log.warn("left", { callsign: this.callsign, left: ev.x.left, why: `процесс умер, а в его группе ОС осталось процессов: ${ev.x.left} — живут рядом с новым` });
       // харнес сам отказал запуску (why): живого процесса не было, снимать было нечего — это «вышел сам». Отказал в подключении — снят живой
       if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop" && (!run.why || run.kind === "attach"), works);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
