@@ -15,11 +15,6 @@
 .subtabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
 .subtabs button, .subtabs a { border: 0; background: none; font: inherit; text-decoration: none; color: var(--muted); padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .subtabs [aria-selected="true"] { color: var(--mantine-color-text); border-bottom-color: var(--mantine-color-text); font-weight: 600; }
-.split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; }
-@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
-.tree { margin: 0; padding-left: 16px; list-style: none; }
-.tree > li { padding: 2px 0; }
-.lost { text-decoration: line-through; color: var(--muted); }
 
 /* архив: точки по дням, приглушение после точки */
 .feed-in .after-point { opacity: 0.45; }
