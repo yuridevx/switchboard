@@ -596,6 +596,12 @@ export function createMock(o: MockOptions = {}) {
     }
   };
   const timer = o.live === false ? null : setInterval(tick, 1600);
+  // «Склад» живёт: раз в секунду одна его сессия кончает или начинает ход — на застывшем списке не видно, что он прыгает
+  let beat = 0;
+  const life = o.live === false || !o.stock ? null : setInterval(() => {
+    const free = Object.values(sessions).filter((s) => s.spec.project === STOCK_PROJECT && !live.has(s.callsign) && (s.state === "busy" || (s.state === "idle" && !s.rest))), s = free[(beat += 37) % free.length];
+    if (s) setRow(s.callsign, s.state === "busy" ? { state: "idle", doing: undefined, last: now(), unread: [ME] } : { state: "busy", doing: "Правит src/stock/index.ts", last: now(), unread: undefined });
+  }, 1000);
 
   /** Модель другого харнеса, как у Host: ждёт тишины — конца хода, ответа, фоновых работ; прежняя модель пишет суть последним ходом, и новая встаёт. */
   const briefs = new Set<string>();
@@ -1265,7 +1271,7 @@ export function createMock(o: MockOptions = {}) {
     text: memory.text,
     /** рычаги для снимков и тестов */
     tick,
-    stop: () => timer && clearInterval(timer),
+    stop: () => { for (const t of [timer, life]) if (t) clearInterval(t); },
     setAnalyticsDown: (v: boolean) => (analyticsDown = v),
     /** процесс сессии умер, пока ждал ответа человека: вопрос остаётся в строке и в ленте */
     die(c: string) {
