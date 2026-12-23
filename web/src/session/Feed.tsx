@@ -417,7 +417,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "cmd":
       return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} {r.args}</span>{r.out && <span className="trunc">— {r.out}</span>}</div>;
     case "asked":
-      return <AskedCard {...r} open={env.gone === r.ask.id} />;
+      return <AskedCard ask={r.ask} got={r.got} at={r.at} open={env.gone === r.ask.id} />;
     case "sys":
     case "line":
       return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;
