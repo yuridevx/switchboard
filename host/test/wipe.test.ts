@@ -466,6 +466,20 @@ it.each(ALL)("обход прошёл, пока убранную поднима�
   expect(existsSync(file)).toBe(false);
 });
 
+// чьё: приёмка pmx6r0757-w942 (code-triage, 23 дек.) — подъём кладёт те же файлы, пока обход их снимает: память без отметки лежала бы вечно
+it("пока обход снимал память, её положили заново: номер остаётся в списке ушедших со своим новым часом", async () => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS.claude, { s } = await st.open("site", M.doc), id = s.rec.sessionId, { disk, removed } = st.kernel, { key } = s.rec.spec;
+  M.talk(st, id, "начало");
+  await remove(f, st);
+  await removed.settled({ id });
+  aged(st);
+  const now = st.clock.now(), engine = (st.kernel as any).engine({ key }), drop = engine.memory.drop;
+  engine.memory.drop = async (x: string) => (await drop(x), disk.bury([{ id: x, key }], now));
+  await removed.clean();
+  engine.memory.drop = drop;
+  expect(disk.dead(now)).toEqual([{ id, key, at: now }]);
+});
+
 // чьё: случай code-3, 23 дек. — сессия сама запустила программу модели: разговор флот не вёл, в архиве и истории его нет
 it.each(ALL)("разговор, которого флот не вёл, обход не трогает · %s", async (h: H) => {
   const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, alien = "019b0000-7777-7222-8333-444444444444";

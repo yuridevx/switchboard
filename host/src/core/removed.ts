@@ -121,7 +121,7 @@ export class Removed {
 
   private async sweep(now: number): Promise<void> {
     const { disk, log } = this.k;
-    for (const { id, key, talk } of disk.dead(now - IDLE_MS)) {
+    for (const { id, key, talk, at } of disk.dead(now - IDLE_MS)) {
       if (this.k.shutting) return;
       if ([...disk.records(), ...disk.removedAll().map((r) => r.session)].some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id))) continue;
       // прежний разговор сессии хранит одна история: запись длиннее пачки она не приняла и не примет — память остаётся
@@ -132,7 +132,7 @@ export class Removed {
       }
       try {
         await this.k.engine({ key }).memory.drop(id);
-        disk.undead(id);
+        disk.undead(id, at);
         this.refused.delete(id);
         log.info("memory_drop", { why: `память разговора ${id} убрана с диска` });
       } catch (e) {

@@ -177,8 +177,8 @@ export class Disk {
       delGone: this.db.prepare("delete from removed where serial = ?"),
       allGone: this.db.prepare("select value from removed order by n"),
       putDead: this.db.prepare("insert into dead (id, key, talk, at) values (?, ?, ?, ?) on conflict do update set key = excluded.key, talk = excluded.talk, at = excluded.at"),
-      delDead: this.db.prepare("delete from dead where id = ?"),
-      allDead: this.db.prepare("select id, key, talk from dead where at <= ? order by at"),
+      delDead: this.db.prepare("delete from dead where id = ? and at = ?"),
+      allDead: this.db.prepare("select id, key, talk, at from dead where at <= ? order by at"),
       recs: this.db.prepare("select rec from session order by callsign"),
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
@@ -220,12 +220,13 @@ export class Disk {
   }
 
   /** Ушедшие не позже часа at, давние первыми. */
-  dead(at: number): Dead[] {
-    return (this.q.allDead.all(at) as Array<{ id: string; key: string | null; talk: string | null }>).map((r) => ({ id: r.id, ...(r.key ? { key: r.key } : {}), ...(r.talk ? { talk: r.talk } : {}) }));
+  dead(at: number): Array<Dead & { at: number }> {
+    return (this.q.allDead.all(at) as Array<{ id: string; key: string | null; talk: string | null; at: number }>).map((r) => ({ id: r.id, at: r.at, ...(r.key ? { key: r.key } : {}), ...(r.talk ? { talk: r.talk } : {}) }));
   }
 
-  undead(id: string): void {
-    this.q.delDead.run(id);
+  /** Память снята. at — час, с которым номер прочли: пока её снимали, на диск могли лечь файлы нового подъёма, и у них час свой. */
+  undead(id: string, at: number): void {
+    this.q.delDead.run(id, at);
   }
 
   /** Одно значение базы. Прочтённое — таким, каким его прочтёт следующий Host. */
