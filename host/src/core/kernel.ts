@@ -923,10 +923,10 @@ export class Kernel {
     try {
       // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
       // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
-      let parent: Promise<Spec | undefined> | undefined;
+      let opener: Promise<Spec | undefined> | undefined;
       for (const [key, owner] of this.own.specs) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
+        const from = await (opener ??= o.opener?.() ?? Promise.resolve(undefined));
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }

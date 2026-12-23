@@ -36,8 +36,11 @@ export function aboveOf<T extends Seated>(rows: T[], s: T): T[] {
   for (let x = up(s); x && x !== s && !out.includes(x); x = up(x)) out.unshift(x);
   return out;
 }
+/** Число последнего места: больше, чем у всех соседей. */
+export const atLast = (peers: Seated[]): number => (peers.length ? Math.max(...peers.map(atOf)) + 1 : 0);
 /** Число места перед соседом: среднее между ним и тем, кто выше. peers — будущие соседи без самой сессии. */
 export function atBefore(peers: Seated[], before: Seated): number {
-  const list = [...peers].sort(byPlace), i = list.indexOf(before);
+  // у соседей бывает одно место: встать надо перед всеми, кто на нём, — иначе порядок решит номер
+  const list = [...peers].sort(byPlace), i = list.findIndex((s) => atOf(s) === atOf(before));
   return i > 0 ? (atOf(list[i - 1]!) + atOf(before)) / 2 : atOf(before) - 1;
 }

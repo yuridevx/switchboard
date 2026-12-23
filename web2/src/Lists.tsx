@@ -1,5 +1,17 @@
 // Списки: «Сегодня» — ждёт вас и идёт; сессии проекта папками; найденное; сделанное за сутки.
-import { ACTION_WORD, answer, type Space, spacesOf, type WsRow } from "@sb/protocol";
+import { ACTION_WORD, answer, type WsRow }
+
+/** Складка списка: раскрытое человеком помнит устройство. */
+function Fold({ id, word, n, open = false, more, children }: { id: string; word: string; n: number; open?: boolean; more?: ReactNode; children: ReactNode }) {
+  const key = `sb2.folder.${id}`, was = localStorage.getItem(key);
+  return (
+    <details className="folder" open={was ? was === "1" : open} onToggle={(e) => (e.currentTarget.open === open ? localStorage.removeItem(key) : localStorage.setItem(key, e.currentTarget.open ? "1" : "0"))}>
+      <summary><b>{word}</b><em>{n}</em>{more}</summary>
+      {children}
+    </details>
+  );
+}
+ from "@sb/protocol";
 import { type ReactNode, useState } from "react";
 import { act } from "./api.ts";
 import { questionsOf } from "./ask.ts";
@@ -98,7 +110,6 @@ export function Sessions({ room }: { room: Room }) {
   const live = room.sessions.filter(on).sort((a, b) => rankOf(a) - rankOf(b) || newest(seatOf(a), seatOf(b))), off = room.sessions.filter((x) => !on(x));
   // держит тикет, который ждёт, — не свободна: видно, чего ждёт
   const wait = off.filter((x) => held.has(x.s.callsign)).sort(newest), free = off.filter((x) => !held.has(x.s.callsign));
-  const { spaces, rest } = spacesOf(free, (x) => x.s.callsign);
   const n = (f: (l: Lamp) => boolean) => room.sessions.filter((x) => f(x.lamp)).length;
   return (
     <div className="list">
@@ -111,8 +122,7 @@ export function Sessions({ room }: { room: Room }) {
       {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={held.get(x.s.callsign)?.stuck} />)}
       {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.wait(held.get(x.s.callsign)!.holds[0])} />)}</Fold>}
       {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length && !wait.length}>
-        {spaces.map((sp) => <Folder key={sp.prefix} sp={sp} room={room} />)}
-        {rest.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
+        {free.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
       </Fold>}
     </div>
   );
@@ -122,26 +132,6 @@ export function Sessions({ room }: { room: Room }) {
 export function Lamps({ room }: { room: Room }) {
   const r = useRoute();
   return <span className="lamps">{room.sessions.map(({ s, lamp }) => <button key={s.callsign} title={titleOf(s)} tabIndex={-1} aria-current={r.id === s.callsign || undefined} onClick={() => go({ at: "session", id: s.callsign, in: room.id })}><LampDot lamp={lamp} /></button>)}</span>;
-}
-
-/** Складка списка: раскрытое человеком помнит устройство. */
-function Fold({ id, word, n, open = false, more, children }: { id: string; word: string; n: number; open?: boolean; more?: ReactNode; children: ReactNode }) {
-  const key = `sb2.folder.${id}`, was = localStorage.getItem(key);
-  return (
-    <details className="folder" open={was ? was === "1" : open} onToggle={(e) => (e.currentTarget.open === open ? localStorage.removeItem(key) : localStorage.setItem(key, e.currentTarget.open ? "1" : "0"))}>
-      <summary><b>{word}</b><em>{n}</em>{more}</summary>
-      {children}
-    </details>
-  );
-}
-const countOf = (sp: Space<Seat>): number => sp.items.length + sp.spaces.reduce((n, x) => n + countOf(x), 0);
-function Folder({ sp, room }: { sp: Space<Seat>; room: Room }) {
-  return (
-    <Fold id={`${room.id}/${sp.prefix}`} word={sp.space} n={countOf(sp)} more={<a className="quiet" href={href({ at: "new", id: room.id, name: sp.prefix + "-", in: room.id })} aria-label={`Новая сессия в ${sp.prefix}`}>+</a>}>
-      {sp.spaces.map((x) => <Folder key={x.prefix} sp={x} room={room} />)}
-      {[...sp.items].sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
-    </Fold>
-  );
 }
 
 export function Found({ rooms, q }: { rooms: Room[]; q: string }) {
