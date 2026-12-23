@@ -9,7 +9,7 @@ import { rowMark, SessionLine } from "../common.tsx";
 import { createMock } from "../mock/fleet.ts";
 import { applyFrame, emptyPicture, type Picture } from "../store/fleet.ts";
 import { nudge, Sortable } from "./Sortable.tsx";
-import { BUILTIN, dropTarget, groupsByMachine, groupsOf, holderOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
+import { BUILTIN, dropTarget, groupsByMachine, groupsOf, holderOf, homeOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -53,6 +53,14 @@ describe("«Работа»", () => {
     expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0].callsign).toBe("migrate@server");
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"], callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"].spec, project: undefined } } } };
     expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
+  });
+  // чьё: слова окна удаления — «сессии останутся и встанут в «Без проекта»»; документ сессии удаление не правит (находка w785)
+  it("проекта во флоте уже нет — сессия в «Без проекта», одной группой с остальными без проекта; список проектов не прочитан — группы не сливаются", async () => {
+    const p = await snap(), one = (project?: string): SessionRow => ({ ...p.sessions["docs@laptop"], callsign: `${project ?? "none"}@laptop`, spec: { ...p.sessions["docs@laptop"].spec, project } });
+    const rows = [one("site"), one("gone"), one()];
+    expect(groupsOf(rows, ["gone"], { site: "Сайт" }).map((g) => [g.project, g.name, g.rows.map((s) => s.callsign)])).toEqual([["site", "Сайт", ["site@laptop"]], ["", "Без проекта", ["gone@laptop", "none@laptop"]]]);
+    expect(groupsOf(rows, []).map((g) => g.project)).toEqual(["gone", "site", ""]);
+    expect([homeOf(one("gone"), { site: "Сайт" }), homeOf(one("gone"))]).toEqual(["", "gone"]);
   });
   it("перестановка: перед строкой, в конец", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);

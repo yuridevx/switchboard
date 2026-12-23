@@ -15,7 +15,7 @@ import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, homeOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { cellOf, holding, isShut, type Layout, layoutOf, type Pose, posed, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
 import { groupOf, isMine, lampOf, useFleet, useOut } from "../store/fleet.ts";
@@ -253,7 +253,7 @@ export function Work() {
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
   const all = useMemo(() => rowsOf(placed, BUILTIN[1], pins, order), [placed, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(placed, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
+  const names = people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name]));
   const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
   // найденное идёт одним списком: без проектов, машин, складок, папок и отступов
   const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", quiet: true, secs: [{ level: -1, rows: treeOf(placed, rows, false) }] }] : groups.map((g) => {
@@ -301,12 +301,12 @@ export function Work() {
     onDrop: ({ id, before, group }) => {
       const s = picture.sessions[id];
       if (!s) return;
-      const moved = (s.spec.project ?? NO_PROJECT) !== group, whole = all.map((r) => r.callsign);
+      const moved = homeOf(s, names) !== group, whole = all.map((r) => r.callsign);
       const place = moved ? before : within(blocks.find((b) => b.id === group)?.secs ?? [], whole, id, before);
       if (place === undefined) return;
       void prefs.save("order", reorder(whole, id, place));
       // строка упала в другой проект — меняется документ сессии
-      if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
+      if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names?.[group] ?? (group || "без проекта")}`);
     },
   });
   // свёрнутое — одним списком: проект, машина, складка, папка или сессия-родитель
@@ -349,7 +349,7 @@ export function Work() {
                 <div key={b.id} data-drop-group={asked ? undefined : b.id}>
                   {!asked && <Grp id={b.id} word={b.name} shut={b.shut} on={on} lit={b.shut ? litOf(known) : undefined} menu={real ? (admin ? "admin" : "own") : undefined}
                     plusTip={groupBy === "machine" ? "Новая сессия на машине" : "Новая сессия в проекте"} plusName={b.name} plus={newPath(groupBy === "machine" ? { machine: b.id.slice(1) } : real ? { project: b.id } : null)} />}
-                  {!b.shut && !asked && (!b.quiet || tickets.length > 0) && <Sum project={b.id} rows={groupBy === "machine" ? known : Object.values(picture.sessions).filter((s) => (s.spec.project ?? NO_PROJECT) === b.id)} hands={hands} me={me} open={callsign} tickets={tickets} onPick={on.pick} />}
+                  {!b.shut && !asked && (!b.quiet || tickets.length > 0) && <Sum project={b.id} rows={groupBy === "machine" ? known : Object.values(picture.sessions).filter((s) => homeOf(s, names) === b.id)} hands={hands} me={me} open={callsign} tickets={tickets} onPick={on.pick} />}
                   {b.secs.map(({ level, head, rows }, i) => <div key={head?.id ?? i} className={head ? "space" : undefined}>
                     {head && <Grp id={head.id} self={head.self} word={head.word} mono={head.prefix !== undefined} level={level} n={head.held.length} shut={head.shut} on={on} lit={head.shut && head.prefix !== undefined ? litOf(head.held) : undefined}
                       plusTip="Новая сессия в неймспейсе" plusName={head.prefix} plus={head.prefix === undefined ? undefined : newPath({ project: b.id, name: head.prefix + "-" })} />}
@@ -377,7 +377,7 @@ export function Work() {
       )}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
       <Page name="order" opened={orderProjects} onClose={() => setOrderProjects(false)} title="Порядок проектов">
-        <Sortable ids={projectIds} label={(id) => names[id] ?? id} onOrder={(ids) => void prefs.save("projects", ids)} row={(id) => <div className="line" style={{ borderTop: 0 }}><span className="grow trunc">{names[id] ?? id}</span></div>} />
+        <Sortable ids={projectIds} label={(id) => names?.[id] ?? id} onOrder={(ids) => void prefs.save("projects", ids)} row={(id) => <div className="line" style={{ borderTop: 0 }}><span className="grow trunc">{names?.[id] ?? id}</span></div>} />
       </Page>
       <Page name="rename" opened={!!rename} onClose={() => setRename(null)} title="Переименовать проект">
         {rename && (
