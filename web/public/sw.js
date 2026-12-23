@@ -22,7 +22,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 /** Тег уведомления: то же событие заменяет себя, другое встаёт рядом. У сессии — она и вид; у оповещения без сессии — вид и его предмет. */
 const tagOf = (n) => (n.callsign ? n.callsign + ":" + (n.kind ?? "") : (n.kind ?? "fleet") + (n.subject ? ":" + n.subject : ""));
 
-/** Пуш флота: { title, text, callsign?, kind?, ask?, options? }. У вопроса — до двух вариантов кнопками. */
+/** Пуш флота: { title, text, callsign?, kind?, subject?, path?, ask?, options? }; path — адрес страницы, о которой оно. У вопроса — до двух вариантов кнопками. */
 self.addEventListener("push", (e) => {
   let n = { title: "Switchboard", text: "" };
   try {
@@ -40,8 +40,8 @@ self.addEventListener("push", (e) => {
 });
 
 function route(n) {
-  // нажатие на уведомление ведёт прямо в сессию: вопрос с кнопками ответа стоит внизу её разговора
-  return n.callsign ? "/#/work/" + n.callsign : n.kind === "alert" ? "/#/observe" : "/#/work";
+  // нажатие ведёт туда, о чём уведомление: на названную страницу либо прямо в сессию — вопрос с кнопками ответа стоит внизу её разговора
+  return n.path ? "/#" + n.path : n.callsign ? "/#/work/" + n.callsign : n.kind === "alert" ? "/#/observe" : "/#/work";
 }
 
 async function show(n) {

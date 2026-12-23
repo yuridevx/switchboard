@@ -207,6 +207,10 @@ export type WsTicket = z.infer<typeof WsTicket>;
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
 export type WsBoard = z.infer<typeof WsBoard>;
 /** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
+/** Адрес страницы мастерской проекта; tab — её вкладка. */
+export const shopPath = (project: string, tab = ""): string => `/workshop/${project}${tab ? `/${tab}` : ""}`;
+/** Адрес страницы тикета; проект назван в самом номере: site-w12. */
+export const ticketPath = (id: string): string => shopPath(id.slice(0, id.lastIndexOf("-w")), `t/${id}`);
 export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | null }): boolean => board.owner === HUMAN && (!t.holder || kindOf(t.holder) === "person");
 
 /** Действие с тикетом: post — завести, add — дописать, edit — переписать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть,
@@ -218,7 +222,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет project_set {repo}; нет — отказ no_repo. В файле: roles (title — имя работников: роль и предмет, до " + NAME_FITS + " знаков; duties, boards, at, cwd, key, model, effort, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}]}), boards (title, about, owner — роль или human), call (кого звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — непрерывный режим). Работники ролей открываются (opened); убранной роли и лишние по size — останавливаются (closed), тикеты свободны. Сменился title — работники зовутся так же, и названные отдельно (notes). Ошибка — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя.",
+  tool: "Применить определение мастерской: workshop.json в папке проекта твоей памяти: правь там, в git его отправит машина. Папки нет — no_repo. В файле: roles (title — имя работников: роль и предмет, до " + NAME_FITS + " знаков; duties, boards, at, cwd, key, model, effort, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}]}), boards (title, about, owner — роль или human), call (кого звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags, persist (файл .md — непрерывный режим). Работники ролей открываются (opened); убранной роли и лишние по size — останавливаются (closed), тикеты свободны. Сменился title — работники зовутся так же, и названные отдельно (notes). Ошибка — bad_workshop с путём, действует прежнее; доску с тикетами убрать нельзя.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })), notes: z.array(Note).optional() }),
@@ -234,10 +238,11 @@ export const workshopGet = request("workshop.get", {
 
 export const workshopPause = request("workshop.pause", {
   owner: "workshop", target: "service",
-  tool: "Пауза мастерской: никого не будят, числа и проверки стоят, события и стуки ждут; board_do — как обычно. Снятие говорит накопленное. on: true — пауза, false — снять.",
-  example: { on: true },
-  input: z.object({ project: z.string().optional(), on: z.boolean() }),
-  output: z.object({ paused: z.boolean() }),
+  tool: "Пауза мастерской: никого не будят, числа стоят, события и стуки ждут; board_do — как обычно. on: true — с in (1h) и or: тогда тебя разбудят, снимет on: false.",
+  example: { on: true, in: "1h", or: "сниму" },
+  /** in и or — срок паузы: сессии обязателен, человеку — по желанию */
+  input: z.object({ project: z.string().optional(), on: z.boolean(), in: Term.optional(), or: z.string().min(1).optional() }),
+  output: z.object({ paused: z.boolean(), till: z.number().optional() }),
 });
 
 export const boardGet = request("board.get", {

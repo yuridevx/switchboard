@@ -9,11 +9,12 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках, ждущее событие или слова соседа в тикете работника.
-import { bySerial, CALL_MS, effortPick, effortsOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { bySerial, CALL_MS, effortPick, effortsOf, errFields, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine } from "./base.ts";
+import { sendTo } from "../reach/contract.ts";
+import { cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -264,6 +265,21 @@ export async function resumed(sh: Shop): Promise<void> {
     const me = workerOf(sh, row);
     if (me && alive(me)) await wake(sh, me, "resume", false);
   }
+}
+
+/** Час паузы пришёл — мимо самой паузы: поставившей сессии одно слово её машине, накопленное ждёт снятия. Её нет, она стоит или машина не
+ *  взяла — людям мастерской; паузу ставил человек — ему. */
+export async function pauseDue(sh: Shop, o: { by: string; serial?: string; or: string }): Promise<void> {
+  const row = bySerial(await sh.sessions(), o.serial);
+  if (row && alive({ callsign: row.callsign, row })) {
+    const text = `— час твоей паузы мастерской проекта ${sh.project} пришёл: ${o.or}. Пауза стоит, без тебя её не снимут. Кончила — workshop_pause {on: false}; нужна ещё — workshop_pause {on: true, in, or}`;
+    const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(row.callsign)}`, name: sessionName(row.callsign), text });
+    await history(sh, { msg: "wake", kind: r.ok ? "pause" : "failed", who: row.callsign, text: r.ok ? text : r.why, data: { worker: row.callsign, source: "pause", lines: 1 } });
+    if (r.ok) return;
+  }
+  for (const to of o.serial ? await peopleOf(sh) : [o.by])
+    await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: "Мастерская стоит на паузе", text: `${o.serial ? `Поставила ${row?.callsign ?? o.by}, её не разбудить. Собиралась` : "Вы собирались"}: ${o.or}`, kind: "alert", subject: `pause/${sh.project}`, path: shopPath(sh.project), force: true })
+      .catch((e: unknown) => sh.w.log.warn("человеку о паузе не сказано", { module: NAME, fleet: sh.fleet, project: sh.project, to, ...errFields(e) }));
 }
 
 /** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. serial — её постоянный номер:
