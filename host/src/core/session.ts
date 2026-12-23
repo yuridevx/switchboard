@@ -16,7 +16,7 @@ import { Events } from "./events.ts";
 import type { Exit, Group, Hold } from "./holders.ts";
 import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import { type After, begun, type CoreRecord, type Old, type Turn, type Waiting } from "./store.ts";
+import { type After, begun, type CoreRecord, type Old, type Task, type Turn, type Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -145,7 +145,7 @@ export class Session {
   /** причина идущего или ближайшего запуска: её называет тот, кто запуск начал */
   private cause: Cause = { why: "boot" };
   /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
-  private get tasks(): string[] {
+  private get tasks(): Task[] {
     return this.rec.tasks ?? [];
   }
   /** Ход начался. Зовут его два события: процесс занялся и модель отвечает либо взяла сообщение, а хода нет (его начал сам процесс — итогом
@@ -164,11 +164,11 @@ export class Session {
   }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
    *  после конца хода идёт фон. */
-  private work(ids: string[]): void {
+  private work(tasks: Task[]): void {
     const had = this.tasks.length > 0;
-    this.rec.tasks = ids.length ? ids : undefined;
-    if (had === ids.length > 0) return;
-    this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+    this.rec.tasks = tasks.length ? tasks : undefined;
+    if (had === tasks.length > 0) return;
+    this.k.log.info("tasks", { callsign: this.callsign, kind: tasks.length ? "began" : "ended" });
     this.sync();
   }
   /** процесс у движка: пока части запуска собираются, его нет */
@@ -203,9 +203,6 @@ export class Session {
   }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
-  /** идущие работы, о которых известно, что это команды: снятая команда хода не начинает, а о снятом агенте процесс говорит модели новым ходом.
-   *  После подмены Host род работы не известен — её конца ждут, как у агента */
-  private commands = new Set<string>();
   /** обрывов связи подряд: после прошлого подключения процесс ещё ничего не сказал */
   private cutoffs = 0;
   /** Запись до правки, с которой поднимается процесс (смена харнеса, откат): не встал — она возвращается. Живёт до готовности, остановки
@@ -295,7 +292,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, openerSerial, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -303,8 +300,11 @@ export class Session {
         halt: (h) => self.halt(h),
         stop: (h) => quiet(self.stop(h)),
         start: (memory, moving) => {
-          // память из точки полна до её места: вида к ней не нужно
-          if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
+          // память из точки полна до её места: вида к ней не нужно, а кончается она там же, где кончалась в час точки
+          if (memory) self.edit(() => {
+            if (memory.id !== self.rec.sessionId) self.turnTo(memory.id), (self.rec.view = undefined);
+            self.rec.upto = memory.upto;
+          });
           return quiet(self.start(m.name, moving));
         },
         // те же три таблицы, что стирает dropSession
@@ -746,16 +746,17 @@ export class Session {
       if (!pending) rec.open = { ...(was && was !== this.harness ? { was } : {}), by: this.cause.by ?? this.callsign };
       this.turnTo(randomUUID());
     }
-    if (pending) this.unremember();
     rec.view = past && { after: start === "spawn" ? 0 : after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) };
     this.save();
     return { start, ...(past ? { past } : {}) };
   }
 
   /** Вид разговора — вложением в очередь ввода: модель возьмёт его с первым сообщением. room — окно модели: знаков в виде не больше, чем в нём
-   *  токенов, и не больше, чем донесёт харнес. */
-  private show(past: TalkRecord[], room?: number): void {
+   *  токенов, и не больше, чем донесёт харнес. Он у запуска один: прежний, которого модель не взяла, с очереди снят. */
+  private show(past?: TalkRecord[], room?: number): void {
     const { rec } = this;
+    this.unremember();
+    if (!past) return;
     const v = transcript(past, Math.min(room ?? ROOM, this.engine.room ?? Infinity), (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
     else rec.view = undefined;
@@ -799,7 +800,7 @@ export class Session {
       }
       const { start, past } = await this.plan(run);
       const parts = given && this.rec.sessionId === talk ? given : await this.k.parts(this);
-      if (past && this.run === run) this.show(past, parts.launch.window);
+      if (kind !== "attach" && this.run === run) this.show(past, parts.launch.window);
       await known(parts);
       await this.k.turn();
       return [parts, start];
@@ -847,7 +848,7 @@ export class Session {
   private left(run: Run): void {
     if (this.run === run) this.unrun();
     // процесс ушёл — его работ нет, и зритель узнаёт о каждой; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
-    if (!this.k.shutting) for (const id of this.tasks) this.tell({ t: "task", id, end: "gone" });
+    if (!this.k.shutting) for (const { id } of this.tasks) this.tell({ t: "task", id, end: "gone" });
     this.events.disarm("told");
     this.events.disarm("brief");
     this.events.disarm("stage");
@@ -1295,7 +1296,7 @@ export class Session {
   private turnTo(id: string): void {
     const { rec } = this;
     const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
-    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}) }];
+    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}), ...(rec.upto ? { upto: rec.upto } : {}) }];
     rec.sessionId = id;
     rec.fork = rec.upto = rec.replaced = rec.unfit = rec.ran = undefined;
   }
@@ -1318,7 +1319,7 @@ export class Session {
   handOver(spec: Spec, cwd: string, by: string): Renewal {
     const { rec } = this, was = this.harness, own = this.former(this.k.engine(spec).harness);
     this.turnTo(own?.id ?? randomUUID());
-    Object.assign(rec, { spec, cwd, ran: own?.ran, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
+    Object.assign(rec, { spec, cwd, ran: own?.ran, upto: own?.upto, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
     return own ? "resume" : "spawn";
   }
 
@@ -1730,14 +1731,17 @@ export class Session {
     if (l.t === "note" && l.what === "retry") this.k.meter.count("provider.retry");
     this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
     if (l.t !== "task") return;
+    const was = this.tasks.find((x) => x.id === l.id), left = this.tasks.filter((x) => x !== was);
     if (!l.end) {
-      if (this.tasks.includes(l.id)) return;
-      if (l.title !== undefined && !l.agent) this.commands.add(l.id);
-      this.work([...this.tasks, l.id]);
-      return this.save();
+      if (!was) return this.work([...left, { ...l }]), this.save();
+      // слова и счёт шагов идут потоком: в базу они уходят со следующей записью, а сразу — только то, чего поток не повторит
+      const lasting = (["title", "call", "agent", "bg"] as const).some((k) => l[k] !== undefined && l[k] !== was[k]);
+      Object.assign(was, l);
+      return lasting ? this.save() : undefined;
     }
-    if (!this.tasks.includes(l.id)) return;
-    const left = this.tasks.filter((id) => id !== l.id), quiet = this.commands.delete(l.id) && l.end === "stopped";
+    if (!was) return;
+    // снятая команда хода не начинает, а о снятом агенте процесс говорит модели новым ходом
+    const quiet = was.title !== undefined && !was.agent && l.end === "stopped";
     this.work(left);
     this.save();
     // работа кончила внутри идущего хода — её итог модель получает в нём же: ждать нечего
