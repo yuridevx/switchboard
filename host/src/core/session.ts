@@ -1296,6 +1296,11 @@ export class Session {
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
+    // хода с итогом работы не будет — операция «после хода» его не ждёт
+    if (step.quiet && this.timers.has("told")) {
+      this.disarm("told");
+      this.post({ t: "late", what: "told" });
+    }
     // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
     if (step.ended) this.post({ t: "ended", run });
     if (step.state) this.post({ t: "state", run, state: step.state });

@@ -407,7 +407,8 @@ export function codexEngine(a: CodexOpts): Engine {
             else if (it.type === "contextCompaction") conn.emit({ records: [{ kind: "mark", what: "compact" }] });
             else {
               const records = tool(it, true), live = ended(it);
-              if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
+              // о конце команды после хода Codex модели сам не говорит: нового хода не будет (замер 23 дек. 2026, 0.179.0)
+              if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), ...(live.length ? { quiet: true } : {}), keep: keep() });
             }
             // готовое сообщение и размышление Codex кладёт в свою память: после обрыва он продолжает с них, а не повторяет их
             if (it.type === "agentMessage" || it.type === "reasoning") reply.whole();
