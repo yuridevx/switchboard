@@ -9,7 +9,7 @@
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, changedWhat, CHECK_EARLY, checkRun, errFields, inGoal, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, bookHistory, changedWhat, CHECK_EARLY, checkRun, errFields, goalUnit, inGoal, PROD_UNITS, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -102,6 +102,12 @@ async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
   const out = (got.out ?? "").trim();
   return valueOf(out.split("\n")[0]!.trim().split(/\s+/)[0], out);
 }
+
+/** Как менялись числа проекта: за HISTORY_DAYS — последний снимок каждого отрезка, отрезков HISTORY_POINTS. */
+const HISTORY_DAYS = 4, HISTORY_POINTS = 60;
+const HISTORY = `SELECT JSONExtractString(data, 'number') AS number, toUnixTimestamp64Milli(max(at)) AS t, argMax(JSONExtractFloat(data, 'value'), at) AS value FROM sb2_log
+  WHERE fleet = {fleet:String} AND file = '${NAME}' AND msg = 'number' AND kind = 'snapshot' AND JSONExtractString(data, 'project') = {project:String} AND at > now() - INTERVAL ${HISTORY_DAYS} DAY
+  GROUP BY number, intDiv(toUnixTimestamp(at), ${(HISTORY_DAYS * 86_400) / HISTORY_POINTS}) ORDER BY number, t DESC LIMIT ${HISTORY_POINTS} BY number`;
 
 /** Значение словами: до шести значащих цифр. */
 const shown = (v: number) => String(Number(v.toPrecision(6)));
@@ -211,8 +217,20 @@ export const book: Module = {
         const quiet = mine.filter((r) => r.asked !== null && !early(r)).sort((x, y) => y.asked! - x.asked!)[0];
         return { name, kind: c.kind, url: c.url, user: c.user, ...(at ? { at } : {}), ...(quiet && quiet.asked! > at ? { silent: { at: quiet.asked!, why: quiet.why ?? "" } } : {}) };
       });
+      // сколько ждёт прода самое старое слитое, говорит число с отметкой prod: раньше его снимка на столько — уже в проде
+      const old = numbers.find((n) => a.def.numbers[n.name]!.prod && n.value !== undefined);
       // главное число проекта — первым; остальные — в порядке определения
-      return { now: Date.now(), numbers: [...numbers.filter((n) => n.main), ...numbers.filter((n) => !n.main)], connections };
+      return { now: Date.now(), numbers: [...numbers.filter((n) => n.main), ...numbers.filter((n) => !n.main)], connections, ...(old ? { prod: Math.round(old.at! - old.value! * PROD_UNITS[goalUnit(old.goal)]!) } : {}) };
+    }),
+    // отдельно от книги: её читают сессии и Host, а зависшая история держала бы и их
+    handle(bookHistory, async (i, ctx) => {
+      const project = (await projectFor(ctx, i.project)).id, base = fleetBase(ctx.env), { def } = await applied(ctx.env, ctx.fleet, project);
+      if (!base) throw new Refusal("analytics_unavailable", "история флота не подключена");
+      const text = await clickhouse(ctx.fetch, base, HISTORY, { settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", final: "1" }, params: { fleet: ctx.fleet, project }, ms: (QUERY_SEC + 5) * 1000 })
+        .catch((e: unknown) => { throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e)); });
+      const points: Record<string, [number, number][]> = {};
+      for (const [name, t, value] of (JSON.parse(text) as { data: [string, string | number, number][] }).data) if (def.numbers[name]) (points[name] ??= []).unshift([Number(t), value]);
+      return { points };
     }),
   ],
 };

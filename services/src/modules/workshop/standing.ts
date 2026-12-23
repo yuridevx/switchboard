@@ -11,8 +11,8 @@ export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & 
 /** На ком стоящий: держатель, у поручения за ним поручившая, потом роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
 export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 /** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
- *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку. */
-export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
+ *  стоит: с какого часа он не двигался, limit — его предел, мс; steps — кому о нём говорить, по порядку; due — раньше этого часа тикет не кончится. */
+export type Stand = { root?: number; behind: number[]; due?: number; stands?: number; limit?: number; steps?: Step[] };
 export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online" | "kind">[]; now: number };
 
 /** Каких открытых тикетов ждёт каждый открытый. */
@@ -22,7 +22,7 @@ function aheadOf(project: string, open: Pick<Open, "n" | "waits">[]): Map<number
 }
 
 /** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
- *  нет срока, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
+ *  нет срока, час проверки, которую он ждёт, прошёл или не назван, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
  *  проект час молчит; иначе сутки. */
 export function standing(open: Open[], { project, def, sessions, machines, now }: World): Map<number, Stand> {
   const of = new Map(open.map((t) => [t.n, t]));
@@ -63,8 +63,20 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   };
   const stands = (n: number, after: number): { at: number; limit: number } | undefined => {
     const t = of.get(n)!, limit = (t.state === "taken" && !t.waits.length) || after || silent ? HOUR : DAY;
-    return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
+    return t.term || Object.values(t.till ?? {}).some((at) => at > now) || now - moved(n) <= limit || busy(t, limit) ? undefined : { at: moved(n), limit };
   };
+
+  /** Раньше какого часа тикет не кончится: самый поздний из его срока и часов всех, кого он ждёт. Кто-то один часа не назвал — его работают, не
+   *  взяли, ждут слова или слияния — либо час прошёл: обещать нечего. */
+  const known = new Map<number, number | undefined>();
+  function due(n: number): number | undefined {
+    if (known.has(n)) return known.get(n);
+    known.set(n, undefined); // кольцо часа не называет
+    const t = of.get(n)!, hours = [...(t.term ? [t.term.at] : []), ...t.waits.map((w) => { const x = ownOf(project, w); return x === undefined ? t.till?.[w] : of.has(x) ? due(x) : undefined; })];
+    const at = hours.length && hours.every((h): h is number => h !== undefined && h > now) ? Math.max(...hours) : undefined;
+    known.set(n, at);
+    return at;
+  }
 
   /** Ступень сессии по её номеру или человека, который держит сам. */
   const one = (to: "holder" | "asker", serial: string | null | undefined): Step[] => {
@@ -86,8 +98,8 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   const since = new Map([...new Set([...rooted.values()].flat())].map((n) => [n, stands(n, after.get(n)!.length)]));
   return new Map(open.map((t) => {
     const mine = rooted.get(t.n)!, still = mine.filter((n) => since.get(n) !== undefined), root = oldest(still.length ? still : mine);
-    const at = root === t.n ? since.get(t.n) : undefined;
-    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...one("holder", t.holder), ...one("asker", t.asker === t.holder ? null : t.asker), ...owner(t)] }) }];
+    const at = root === t.n ? since.get(t.n) : undefined, till = due(t.n);
+    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(till === undefined ? {} : { due: till }), ...(at === undefined ? {} : { stands: at.at, limit: at.limit, steps: [...one("holder", t.holder), ...one("asker", t.asker === t.holder ? null : t.asker), ...owner(t)] }) }];
   }));
 }
 
@@ -115,8 +127,8 @@ export function loop(open: ReadonlyMap<string, readonly string[]>, self: string,
 export type Ended = { n: number; outcome: WsOutcome };
 export type Took = { board: string; ms: number };
 export type Past = { ended: Ended[]; took: Took[]; rounds: ReadonlyMap<number, number> };
-/** Куски тикета и, если он — дело, его дорога (WsPieces и WsRoad договора). */
-export type Deed = { pieces: WsPieces; road?: { left: number; pace?: number; on?: number } };
+/** Куски тикета и, если он — дело, его дорога (WsPieces и WsRoad договора); all — номера кусков дела, открытого и закрытого. */
+export type Deed = { pieces: WsPieces; all?: number[]; road?: { left: number; pace?: number; on?: number } };
 /** Куски — тикеты этого проекта из ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски). Дело — тикет с двумя
  *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». Подряд — самая длинная цепочка от незакрытых кусков:
  *  срок чужого дела, которого ждут, — срок и этого. Проверка самого дела дороги не держит: она начинается, когда куски кончились. */
@@ -145,7 +157,8 @@ export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open,
     for (const n of ns) { const k = out.get(n) ?? pileOf(of.get(n)!); pieces[k] = (pieces[k] ?? 0) + 1; }
     const still = ns.filter((n) => of.has(n)), round = still.filter((n) => rounds.get(n)).map((n) => idOf(project, n));
     if (round.length) pieces.round = round;
-    return [[t.n, { pieces, ...(mine && ns.length > 1 && !inner.has(t.n) ? { road: { ...longest(still), ...paceOn(mine.board) } } : {}) }]];
+    const deed = ns.length > 1 && !inner.has(t.n);
+    return [[t.n, { pieces, ...(deed ? { all: ns } : {}), ...(mine && deed ? { road: { ...longest(still), ...paceOn(mine.board) } } : {}) }]];
   }));
 }
 /** Те же куски и дороги у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
