@@ -182,6 +182,11 @@ export class TalkLog {
     return [...new Set(this.disk.ptrs(talk, 0).map((p) => p.file))];
   }
 
+  /** Последняя запись разговора в файлах машины: место и где её строка лежит. */
+  end(talk: string): TalkPtr | undefined {
+    return this.disk.ptr(talk, this.last(talk));
+  }
+
   /** Место последней записи разговора в файлах машины; записей нет — 0. */
   last(talk: string): number {
     return this.disk.ptrLast(talk);

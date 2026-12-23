@@ -14,7 +14,7 @@ import { visible } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { CODEX_BIN, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { CODEX_BIN, crashed, memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
 const PULT = "pult~yuri@example.com", CS = "site@laptop", KID = "019b0000-1111-7222-8333-444444444444";
 let stands: Stand[] = [], servers: Server[] = [];
@@ -517,6 +517,26 @@ it("память, которой отказано, не стоит вперед�
   const { s } = await st.open("last", M.doc);
   await remove(f, st, s.callsign);
   for (const id of stuck) await gone(st, id);
+});
+
+// чьё: факт — гонка, найденная под нагрузкой 23 дек. 2026: пачка журнала уже в пути, сессия пишет последнюю запись и уходит; проход после этой пачки
+// конца разговора в истории не находил, и память ждала удаления другой сессии
+it.each(ALL)("сессию убрали, пока пачка журнала в пути · %s: последняя запись уйдет следующей — это не отказ, память уходит сама", async (h) => {
+  const f = new Fleet(), st = await f.up(), { s } = await st.open("site", HARNESS[h].doc), id = s.rec.sessionId, file = HARNESS[h].talk(st, id, "начало");
+  s.record({ kind: "end", stop: "done" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const write = st.services.handlers["log.write"]!;
+  let go!: () => void, held = false;
+  const passed = new Promise<void>((r) => (go = r));
+  st.services.handlers["log.write"] = async (x: any) => { held = true; signal(); await passed; return write(x); };
+  st.clock.advance(SHIP_MS);
+  await until(() => held, "пачка в пути");
+  s.record({ kind: "mark", what: "clear" });
+  await remove(f, st);
+  go();
+  await gone(st, id);
+  expect(existsSync(file)).toBe(false);
+  expect(logged(st).filter((l) => l.level === "warn")).toEqual([]);
 });
 
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)
