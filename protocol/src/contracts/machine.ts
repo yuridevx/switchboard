@@ -8,9 +8,9 @@ const toMachine = z.object({ to: MachineAddr });
 
 export const pointsSave = request("points.save", {
   owner: "host-points", target: "session",
-  tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
-  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
-  input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
+  tool: "Сохранить точку сессии в архив сейчас. label — подпись точки. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"}, hidden: ["move"],
+  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается. Зовёт машина, куда сессия едет */
+  input: z.object({ to: Callsign, label: z.string().optional(), move: z.boolean().optional() }),
   /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
   output: z.object({ point: z.string(), same: z.boolean().optional() }),
 });

@@ -6,8 +6,8 @@
 // Источник файлов у сайта один: список «путь → хэш» выкладки либо папки проекта в git — оттуда файл читается в момент запроса, копии нет:
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта: коммит в неё переводит выложенный сайт на git, и папкой его больше не выкладывают.
-import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
+import { FLEET, home, layout, page as recordPage } from "@memory/core";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, sha256hex, within, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -361,19 +361,6 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
-/** Замечания к странице: меры — одни с проверкой памяти проекта, у замечания службы место — блок страницы. */
-const siteNotes = (html: string, path: string): Note[] => measured(html, path).map(({ sign, text, section }) => ({ sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) }));
-
-/** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
-async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
-  const out: Array<{ path: string; note: Note }> = [];
-  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages)) {
-    const body = await read(ctx.env, ctx.fleet, f.hash);
-    for (const note of body ? siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
-  }
-  return out;
-}
-
 export const sites: Module = {
   name: NAME,
   handlers: [
@@ -395,25 +382,15 @@ export const sites: Module = {
       const label = was ?? i.address ?? `${i.name}-${secret()}`;
       // занятый адрес не перезаписывается: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
       if (!was && (await ctx.env.FILES.head(siteKey(label)))) throw new Refusal("taken", `адрес ${label}${host} занят другим сайтом`);
-      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
-      // предела: мера — подсказка, а не ревизия всего сайта
-      let notes: Note[] = [], stays: Record<string, number> = {};
-      try {
-        // сбой ниже счёт не сбрасывает: в запись идёт прежний
-        const before = (stays = old?.stays ?? {}), now: Record<string, number> = {};
-        // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
-        const kept = old?.files, repeat = !!kept && Object.keys(kept).length === i.files.length && i.files.every((f) => kept[f.path]?.hash === f.hash);
-        for (const { path, note: n } of await pageNotes(ctx, i.files)) {
-          // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
-          // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
-          const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (now[key] = repeat ? (before[key] ?? 1) : (before[key] ?? 0) + 1);
-          notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
-        }
-        stays = now;
-      } catch (e) {
-        // замечания — подсказка автору: их сбой сайт записать не мешает, выкладка идёт без них
-        notes = [];
-        ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, label, why: e instanceof Error ? e.message : String(e) });
+      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают
+      const notes: Note[] = [], stays: Record<string, number> = {}, before = old?.stays ?? {};
+      // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
+      const kept = old?.files, repeat = !!kept && Object.keys(kept).length === i.files.length && i.files.every((f) => kept[f.path]?.hash === f.hash);
+      for (const { path, note: n } of i.notes) {
+        // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
+        // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
+        const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (stays[key] = repeat ? (before[key] ?? 1) : (before[key] ?? 0) + 1);
+        notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
       }
       const rec: Site = {
         fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false, ...(Object.keys(stays).length ? { stays } : {}),
@@ -428,14 +405,6 @@ export const sites: Module = {
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });
       return { url, notes };
-    }),
-
-    // те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет; текст страниц — в запросе
-    handle(sitesCheck, async (i, ctx) => {
-      const notes: Note[] = [];
-      for (const p of i.pages) notes.push(...siteNotes(p.text, p.path));
-      ctx.log.info("страницы проверены", { pages: i.pages.length, from: i.callsign, notes: notes.length });
-      return { notes };
     }),
 
     handle(siteRemove, async (i, ctx) => {
