@@ -107,7 +107,7 @@ describe("строка", () => {
   });
   // чьё: решение дизайна 23 дек. — папка есть сессия, которую ни разу не запускали: не идёт, и хода не было
   it("папка — та, которую не запускали, и пустая тоже; остановленная рабочая с нижними остаётся остановленной: знак, модель и время при ней", () => {
-    const never = one({ state: "stopped", last: undefined }), worked = one({ state: "stopped" });
+    const never = one({ state: "stopped", last: undefined, fresh: true }), worked = one({ state: "stopped" });
     const kind = () => [at(".st")!.getAttribute("aria-label"), !!at(".modelmark"), at(".tm")!.textContent];
     for (const more of [{}, { under: ["idle" as const] }]) { draw(more, never); expect(kind()).toEqual(["папка", false, ""]); }
     for (const more of [{}, { under: ["idle" as const] }]) { draw(more, worked); expect(kind()).toEqual(["остановлена", true, "3м"]); }
@@ -155,7 +155,7 @@ describe("карточка строки", () => {
     expect(text(peek(one(SAMPLE.limit[0])), ".pk-st")).toEqual(["ждёт сброса лимита — 13:35 · 3 мин"]);
   });
   it("папка названа папкой: ни состояния, ни часа у неё нет; тикеты — словами, открывают их из строки и её меню", () => {
-    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined }), { hands: { stuck: [], holds: [ticket("w2")] } });
+    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true }), { hands: { stuck: [], holds: [ticket("w2")] } });
     expect([text(card, ".pk-st"), text(card, ".pk-tk"), card.querySelectorAll("a, button").length]).toEqual([["папка"], ["Дело w2"], 0]);
   });
   it("чужая сессия подписана владельцем, несохранённая точка названа; у своей и целой — ни того ни другого", () => {

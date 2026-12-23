@@ -400,16 +400,22 @@ describe("сессия, которую не запускали", () => {
   it("открыта остановленной: запусков ноль, под неё ставят, подмену Host переживает; запустили — работает", async () => {
     await fleet("a");
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "folder", cwd: st!.dir }, stopped: true }, PULT)).toMatchObject({ ok: true, result: { callsign: at("folder") } });
-    expect([one("folder").state, st!.sdk.of(at("folder")).length]).toEqual(["stopped", 0]);
+    expect([one("folder").state, one("folder").row().fresh, st!.sdk.of(at("folder")).length]).toEqual(["stopped", true, 0]);
     expect(await move("a", { under: at("folder") })).toMatchObject({ ok: true });
     const { home, holders } = st!;
     old = st;
     await st!.kernel.shutdown("подмена");
     st = await stand({ home, holders, modules: [chat(), work()] });
-    expect([one("folder").state, st.sdk.of(at("folder")).length, under("a")]).toEqual(["stopped", 0, "folder"]);
+    expect([one("folder").state, one("folder").row().fresh, st.sdk.of(at("folder")).length, under("a")]).toEqual(["stopped", true, 0, "folder"]);
     expect(await st.request("session.start", { to: at("folder") }, PULT)).toMatchObject({ ok: true });
     await until(() => one("folder").state === "idle", "запущена");
-    expect(st.sdk.of(at("folder"))).toHaveLength(1);
+    expect([one("folder").row().fresh, st.sdk.of(at("folder")).length]).toEqual([undefined, 1]);
+    // остановили до первого ответа — рабочая, а не папка
+    expect(await st.request("session.stop", { to: at("folder") }, PULT)).toMatchObject({ ok: true });
+    expect([one("folder").state, one("folder").row().fresh]).toEqual(["stopped", undefined]);
+    // копия от неё — тоже обычная: процесс у копии был
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: at("folder") } }, PULT)).toMatchObject({ ok: true });
+    expect(one("copy").row().fresh).toBeUndefined();
   });
 
   it("с задачей или с прошлым — отказ: сессии нет", async () => {

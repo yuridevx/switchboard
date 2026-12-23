@@ -28,8 +28,8 @@ export function stockSeats(T: number, me: string): Seat[] {
     { name: "lead", title: "склад · ведущая: доски, порядок работ и вопросы владельцу", state: "idle", last: T - 40 * MIN, unread: [me], result: "**Приёмка** быстрее на треть: 41 паллета в час против 31.\n\n- сканер `dock` больше не читает дважды" },
     ...FREE.map(([name, title], i): Seat => ({ name, title, state: "idle", last: last(i + 7), ...(name === "critic" ? { now: { text: "разбор распродажи сдан, свободна", at: last(i + 7) } } : {}) })),
     // папки — сессии, которых не запускали: хода у них не было
-    { name: "crowd", title: "Прошлый сезон", state: "stopped", last: undefined },
-    ...CROWD.map(([name, title]): Seat => ({ name: `all-${name}`, title, state: "stopped", under: "crowd", last: undefined })),
+    { name: "crowd", title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true },
+    ...CROWD.map(([name, title]): Seat => ({ name: `all-${name}`, title, state: "stopped", under: "crowd", last: undefined, fresh: true })),
     ...CROWD.flatMap(([name, title, n], k) => Array.from({ length: n }, (_, i): Seat => ({ name: `${name}-${i + 2}`, title: `склад · ${title.toLowerCase()}: дела с доски прошлого сезона · ${name === "judge-old" ? "Sonnet" : name === "own-old" ? "Fable" : "Opus"}`, state: "idle", under: `all-${name}`, last: last(k * 31 + i) }))),
   ];
   return seats.map((s) => ({ ...s, name: "stock-" + s.name, ...(s.under ? { under: `stock-${s.under}${AT}` } : {}) }));
