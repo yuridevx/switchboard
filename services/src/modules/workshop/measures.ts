@@ -15,6 +15,9 @@ const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) A
 
 /** Строки истории флота о проекте с именем msg: время, вид и данные строки целиком. */
 const LINES = (msg: string) => `SELECT at, kind, data FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = '${msg}' AND JSONExtractString(data, 'project') = {project:String}`;
+/** У кого взятые тикеты сейчас, позывными: взял — сам держатель (by), поручение дали, передали или вернули — тот, у кого тикет после события (to). */
+const HOLDERS = `SELECT argMaxIf(if(kind = 'take', JSONExtractString(data, 'by'), JSONExtractString(data, 'to')), at, kind = 'take' OR JSONExtractString(data, 'to') <> '') FROM (${LINES("ticket")})
+  GROUP BY JSONExtractString(data, 'ticket') HAVING argMax(JSONExtractString(data, 'state'), at) = 'taken'`;
 /** Чем принято «сделано»: путь называет строка закрытия (way). События прежних сборок его не несут — у них путь по началу факта. Нет ни
  *  того ни другого — none: машиной не принято. */
 const WAY = `if(said <> '', said, multiIf(startsWith(fact, 'запрос '), 'pr', startsWith(fact, 'тикеты из ссылок'), 'tickets', startsWith(fact, 'число в цели'), 'number', startsWith(fact, 'проверка '), 'check', startsWith(fact, 'подтвердил человек'), 'human', 'none'))`;
@@ -42,7 +45,7 @@ export const MEASURES: Record<string, string> = {
   LEFT JOIN (SELECT session, argMax(kind, at) = 'began' AS busy FROM (${HOST("tasks")}) GROUP BY session) AS b USING (session)
   WHERE last_project = {project:String} AND last_kind = 'end' AND NOT busy AND last < now() - INTERVAL {hours:UInt32} HOUR AND gone < last
     AND NOT has({workers:Array(String)}, session)
-    AND session NOT IN (SELECT argMaxIf(JSONExtractString(data, 'by'), at, kind = 'take') FROM (${LINES("ticket")}) GROUP BY JSONExtractString(data, 'ticket') HAVING argMax(JSONExtractString(data, 'state'), at) = 'taken')
+    AND session NOT IN (${HOLDERS})
     AND (stands AND marked > gone) = ({human:String} = 'yes')`,
   // свободные срочные на доске board: сколько их и какие
   "urgent-free": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'free' AND last_urgent AND last_board = {board:String}`,
