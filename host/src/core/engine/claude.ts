@@ -263,11 +263,15 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         if (id) deciding.set(id, answer), void answer.catch(() => {}).then(() => deciding.delete(id));
         return answer;
       };
+      // Придержанное одной строкой пишет только сборка 135. Есть и части — новую сборку откатывали на 135 при живом процессе: части старше
+      // строки, и у потока, который есть в строке, верна строка.
+      const row = kept?.t.held ?? [], parts = (o.parts ?? []) as Array<[string, Held]>;
+      const held = [...parts.filter(([key]) => !row.some(([k]) => k === key)), ...row];
       const t = translator(o.sent, o.now, (id) => {
         const no = denied.get(id);
         denied.delete(id);
         return no;
-      }, kept || o.parts ? { ...(kept?.t ?? EMPTY), ...(o.parts ? { held: o.parts as Array<[string, Held]> } : {}) } : undefined, o.filed);
+      }, { ...(kept?.t ?? EMPTY), held }, o.filed);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = kept?.summary ?? "";
