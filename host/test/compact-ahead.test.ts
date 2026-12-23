@@ -38,7 +38,7 @@ async function run(model: string, window: number, sizes: number[]): Promise<{ ca
   let next = () => {};
   const input = (async function* (): AsyncGenerator<SDKUserMessage> {
     for (const i of [...sizes, 0].keys()) {
-      yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: `ход ${i}` } } as SDKUserMessage;
+      yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: `ход ${i}` } };
       await new Promise<void>((r) => (next = r));
     }
   })();
