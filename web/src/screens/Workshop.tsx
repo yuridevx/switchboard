@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { actingDef, bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { actingDef, bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, shopPath, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -30,7 +30,6 @@ const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "�
 const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 /** Отказ «определение не применено»: им отвечают доски, панель и определение такого проекта. */
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
-const path = (project: string, tab: Tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 const callName = (call: string) => (call.includes("@") ? sessionName(call) : call);
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (kindOf(who) === "session" ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
@@ -168,7 +167,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
         <section className="wboard" aria-label="Ждёт вас" data-over="human">
           <header className="wboard-h"><h2>Ждёт вас</h2><span className="fnote">{mine.length} · старшему {ago(Math.min(...mine.map((t) => t.since)))}</span></header>
           <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} human titles={titles} />)}</div>
-          {mine.length > 3 && <Link className="linkish fnote" to={path(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
+          {mine.length > 3 && <Link className="linkish fnote" to={shopPath(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
         </section>
       )}
       <Deeds byId={byId} waits={waiting} />
@@ -193,7 +192,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
           {ended.length > 0 && <span className="fnote" data-closed>закрыто: {ended.map(([o, n]) => `${OUTCOME[o]} ${n}`).join(" · ")}</span>}
         </header>
         <div className="wpiles">
-          {piles.map((p) => <Link key={p.pile} className={`wpile ${p.pile}`} to={path(project, "boards")} data-pile={p.pile}><b>{p.n}</b>{p.word}</Link>)}
+          {piles.map((p) => <Link key={p.pile} className={`wpile ${p.pile}`} to={shopPath(project, "boards")} data-pile={p.pile}><b>{p.n}</b>{p.word}</Link>)}
           {held && <span className="wpile" data-held><b>{valueWord(held)}</b>правок держат</span>}
           {kept && <span className="wpile" data-kept><b>{valueWord(kept)}</b>держат</span>}
           {failed && <span className="wpile" data-failed><b>{valueWord(failed)}</b>не держат</span>}
@@ -303,7 +302,7 @@ export function Workshop() {
   const projects = people.data?.projects ?? [];
   const pick = project ?? (projects.find((p) => p.id === last) ?? projects.find((p) => p.repo) ?? projects[0])?.id;
   useEffect(() => {
-    if (!project && pick) go(path(pick), { replace: true });
+    if (!project && pick) go(shopPath(pick), { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick, go, last, setLast]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
@@ -345,10 +344,10 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
         <header className={`fhead${defRead.data?.paused ? " paused" : ""}`}>
           <h1>Мастерская</h1>
           {projects.length > 1
-            ? <Select size="xs" w={230} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => v && go(path(v))} />
+            ? <Select size="xs" w={230} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => v && go(shopPath(v))} />
             : <Text fw={600}>{name}</Text>}
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы мастерской">
-            {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
+            {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{word}</Link>)}
           </nav>
           <span className="grow" />
           {defRead.data && <Switch label="Пауза" checked={!!defRead.data.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(workshopPause, { project, on }); }} />}
@@ -366,7 +365,7 @@ export function WorkshopTicket() {
   const { read, def } = useDef(project), known = !read.isPending;
   const t = got.data?.ticket, near = useCall(boardGet, t?.waits?.length ? { project } : null);
   const seat = useFleet((f) => { const s = f.sessions[t?.holder ?? ""]; return s && stIn(f, s); });
-  const home = path(project);
+  const home = shopPath(project);
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
   if (!t) return <RoutePage title={id} home={home}>{null}</RoutePage>;
   return (
