@@ -90,9 +90,9 @@ button.chev:hover { color: var(--mantine-color-text); }
 
 @media (max-width: 860px) {
   :is(.pane.list > .dragbox, .here) { --rh: 40px; --step: 16px; }
-  /* наведения у пальца нет: меню проекта видно всегда, «+» — первым пунктом в нём */
+  /* наведения у пальца нет: меню проекта видно всегда и стоит у правого края, клетки — левее него; «+» — первым пунктом в нём */
   .proj > .grp { font-size: 16px; }
-  .grp > .grp-acts { width: auto; margin: 0; opacity: 1; }
+  .grp > .grp-acts { order: 3; width: auto; margin: 0 -8px 0 -4px; opacity: 1; }
   .grp-acts > span { position: static; height: 100%; padding: 0; }
   .grp-acts button { width: 36px; height: 100%; }
   .cl { font-size: 16px; line-height: 21px; gap: 7px; }

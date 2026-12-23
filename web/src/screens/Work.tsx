@@ -263,7 +263,7 @@ export function Work() {
     const s = sessions[c], project = s?.spec.project, was = project ? rootOf(all, people.data?.projects.find((p) => p.id === project)) : undefined, id = "crown";
     if (!project || !(await act(projectSet, { project, root: c }))) return;
     notifications.hide(id);
-    const label = `${names?.[project] ?? project} открывает «${nameOfRow(s)}»`;
+    const label = `Корневая проекта ${names?.[project] ?? project} — «${nameOfRow(s)}»`;
     notifications.show({ id, autoClose: 6000, message: was ? <Undo label={label} onUndo={() => (notifications.hide(id), void act(projectSet, { project, root: was.callsign }))} /> : label });
   };
   // с новыми действиями на каждый кадр рисовалась бы заново каждая строка: наружу идёт один объект, нынешнее он берёт из latest

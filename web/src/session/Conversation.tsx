@@ -172,7 +172,8 @@ function save(name: string, text: string) {
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
-  const [placing, setPlacing] = useState(false);
+  // корневая стоит в заголовке проекта: места в списке у неё нет
+  const [placing, setPlacing] = useState(false), crown = useCrown(s);
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
@@ -185,7 +186,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>
+          {!crown && <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>}
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           {isFolder(s) ? <Menu.Item color="red" disabled={offline} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
