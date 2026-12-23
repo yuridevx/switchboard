@@ -100,13 +100,16 @@ function stepsOf(a: Resource, cut: Cycle | undefined): PlanStep[] | undefined {
 }
 
 /** План ресурса на отрезке. */
-function planOf(a: Resource, from: number, to: number, now: number, subs: Sub[] = [], hours: PlanStep[] = []): PlanAccount {
+function planOf(a: Resource, from: number, to: number, now: number, past: Sub[] = [], hours: PlanStep[] = []): PlanAccount {
   // у Claude срок — в записи ресурса; у остальных видов — день продления из записи подписки
   const paid = a.kind === CLAUDE ? a.paid : a.sub ? billPaid(a.sub) : undefined;
   const cut = cycleOf(a, now);
   const steps = stepsOf(a, cut);
   const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
+  // действующая запись — тоже платёж: положенная до появления истории записей, стоит только в ресурсе
+  const own = a.sub && a.sub.start >= day(from) && a.sub.start <= day(to - 1) && !past.some((b) => b.start === a.sub!.start);
+  const subs = own ? [...past, a.sub!] : past;
   const pays = hours.filter((h) => !subs.some((b) => b.start === day(h.at) && b.tier === h.tier));
   return { account: a.name, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}), ...(pays.length ? { pays } : {}) };
 }
