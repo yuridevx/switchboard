@@ -1065,17 +1065,10 @@ export function createMock(o: MockOptions = {}) {
         session: [["ingest@server", 1.4], ["site@laptop", 1.2], ["lead@laptop", 0.9], ["nightcheck@server", 0.8], ["landing@anya-pc", 0.7], ["deploy@server", 0.5], ["docs@laptop", 0.4]],
         person: [["~yuri@example.com", 5.6], ["~anya@example.com", 1.2], ["~oleg@example.com", 0.2]],
         project: [["infra", 3.0], ["site", 2.8], ["research", 1.2]],
+        account: [["yuri@example.com", 4.1], ["anya@example.com", 2.9]],
       };
       if (f.by === "day") {
-        return { rows: Array.from({ length: days }, (_, i) => {
-          const r = mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i);
-          const cut = f.split ? KEYS[f.split as string] : undefined;
-          if (!cut) return r;
-          const sum = cut.reduce((a, [, w]) => a + w, 0);
-          // доли слоёв немного гуляют по дням
-          const raw = cut.map(([k, w], j) => [k, w * (0.7 + ((i * 5 + j * 3) % 7) / 10)] as const), rawSum = raw.reduce((a, [, w]) => a + w, 0);
-          return { ...r, parts: Object.fromEntries(raw.map(([k, w]) => [k, Math.round((r.cost * w * sum) / (rawSum * sum) * 100) / 100])) };
-        }) };
+        return { rows: Array.from({ length: days }, (_, i) => mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i)) };
       }
       return { rows: KEYS[f.by].map(([k, w], i) => mk(k, (w * days) / 7, i)) };
     },

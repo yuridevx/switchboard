@@ -10,8 +10,8 @@ import { right, StackTable } from "../lib/StackTable.tsx";
 
 const BY = [["model", "Модели"], ["account", "Аккаунты"], ["machine", "Машины"], ["session", "Сессии"], ["person", "Люди"], ["project", "Проекты"]] as const;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
-/** Цвета слоёв столбика: средние тона, читаются в обеих темах. */
-const LAYERS = ["#5f7a71", "#2f6fde", "#c77700", "#2e8b62", "#8a6fd1", "#c5352b", "#8a9692"];
+/** Цвет столбика: средний тон, читается в обеих темах. */
+const BAR = "#5f7a71";
 const money = (v: number) => `$${num(Math.round(v))}`;
 
 export function Spend() {
@@ -19,29 +19,14 @@ export function Spend() {
   const [days, setDays] = useState("7");
   const [by, setBy] = useState<(typeof BY)[number][0]>("model");
   const to = iso(Date.now()), from = iso(Date.now() - (Number(days) - 1) * 86_400_000);
-  // по дням с раскладкой по выбранному разрезу: служба, которая раскладки не знает, вернёт дни без неё — столбики будут одним слоем
-  const daily = useCall(analyticsQuery, { by: "day", since: from, until: to, split: by } as never);
+  const daily = useCall(analyticsQuery, { by: "day", since: from, until: to });
   const cut = useCall(analyticsQuery, { by, since: from, until: to });
   const projects = useCall(peopleList, {});
   const down = daily.error instanceof CallError && daily.error.word === "analytics_unavailable";
   const word = (key: string) => (by === "model" ? modelWord(key) : by === "person" ? personWord(key) : by === "project" ? (projects.data?.projects.find((p) => p.id === key)?.name ?? key) : key);
   const rows = daily.data?.rows ?? [];
   const total = rows.reduce((a, r) => ({ cost: a.cost + (r.cost ?? 0), calls: a.calls + r.calls, out: a.out + r.output }), { cost: 0, calls: 0, out: 0 });
-  const keys = (cut.data?.rows ?? []).map((r) => r.key);
-  const split = rows.some((r) => (r as { parts?: Record<string, number> }).parts);
-  const shown = keys.slice(0, LAYERS.length - 1), rest = keys.slice(LAYERS.length - 1);
-  const data = rows.map((r) => {
-    const parts = (r as { parts?: Record<string, number> }).parts ?? {};
-    const out: Record<string, number | string> = { day: day(Date.parse(r.key)) };
-    // ключи слоёв — без точек и пробелов: график читает точку в имени как путь; подпись слоя — отдельно
-    if (!split) out.k0 = r.cost ?? 0;
-    else {
-      shown.forEach((k, i) => (out["k" + i] = parts[k] ?? 0));
-      if (rest.length) out.rest = rest.reduce((a, k) => a + (parts[k] ?? 0), 0);
-    }
-    return out;
-  });
-  const series = !split ? [{ name: "k0", label: "Расход", color: LAYERS[0] }] : [...shown.map((k, i) => ({ name: "k" + i, label: word(k), color: LAYERS[i] })), ...(rest.length ? [{ name: "rest", label: "остальное", color: LAYERS.at(-1)! }] : [])];
+  const data = rows.map((r) => ({ day: day(Date.parse(r.key)), cost: r.cost ?? 0 }));
   return (
     <div className="scroll">
       <div className="page">
@@ -64,7 +49,7 @@ export function Spend() {
             </Group>
             <SegmentedControl size="xs" w={wide ? "fit-content" : "100%"} value={by} onChange={(v) => setBy(v)} data={BY.map(([value, label]) => ({ value, label }))} aria-label="Разрез" />
             <div className="card">
-              <BarChart h={wide ? 240 : 180} data={data} dataKey="day" type="stacked" series={series} tickLine="none" gridAxis="y" withTooltip withLegend={split} valueFormatter={money} yAxisLabel={wide ? "$ в день" : undefined} />
+              <BarChart h={wide ? 240 : 180} data={data} dataKey="day" series={[{ name: "cost", label: "Расход", color: BAR }]} tickLine="none" gridAxis="y" withTooltip valueFormatter={money} yAxisLabel={wide ? "$ в день" : undefined} />
             </div>
             <StackTable verticalSpacing={6} head={[BY.find(([v]) => v === by)![1], ...["Расход", "Вызовы", "Ввод", "Ответ", "Из кэша"].map(right)]}>
               {(cut.data?.rows ?? []).map((r) => (
