@@ -143,9 +143,7 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
       )}
       <SessionLine s={s} depth={d} call={call} deed={deed} aged={aged} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} pin={pin && <ActionIcon size="xs" variant="subtle" className={`pinbtn${pin === "on" ? " on" : ""}`} title={pin === "on" ? "Открепить" : "Закрепить"} aria-label={pin === "on" ? "Открепить" : "Закрепить"} onClick={(e) => (e.stopPropagation(), on.pin(c))}>
         {pin === "on" ? <IconPinFilled size={13} /> : <IconPin size={13} />}
-      </ActionIcon>} sub={<>
-        {owner && <> <span className="chip">{owner}</span></>}
-      </>} />
+      </ActionIcon>} sub={owner && <> <span className="chip">{owner}</span></>} />
     </div>
   );
 }, alike);
