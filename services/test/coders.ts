@@ -3,6 +3,8 @@ import { type Frame, type Reply, type SessionRow, sha256hex, type WsTicket } fro
 import type { Stand } from "./stand.ts";
 import { FILE, type Repo, repoFleet, signed, STOOD } from "./workshop.ts";
 
+const CH_URL = "https://ch.test:8443/";
+
 export const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
 export const DEF = {
@@ -25,7 +27,7 @@ export const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2)
 /** Флот с проектом-мастерской «site»; sessions — сессии, которые уже есть во флоте. */
 export async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; repo: Repo }> {
   const repo: Repo = { files: { [FILE]: JSON.stringify(def) }, sha: "c1" };
-  const s = await repoFleet(repo, { CH_URL: "https://ch.test:8443/" });
+  const s = await repoFleet(repo, { CH_URL });
   const net = s.state.net;
   s.state.net = (url, init) => {
     const path = new URL(url).pathname;
@@ -42,6 +44,11 @@ export const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 export const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
 export const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
 export const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
+/** Строки истории флота о тикетах мастерской, которые записала служба. */
+export const trail = (s: Stand) =>
+  s.seen.net.filter((n) => n.url.startsWith(CH_URL) && String(n.init?.body ?? "").includes('"file":"workshop"'))
+    .map((n) => JSON.parse(String(n.init!.body)) as { msg: string; kind: string; session: string; machine: string; text: string; data: string })
+    .map((l): Record<string, unknown> => ({ kind: l.kind, session: l.session, machine: l.machine, text: l.text, ...(JSON.parse(l.data) as Record<string, unknown>) }));
 export const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
 export const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
 /** Чаты людей стенда: у каждого устройство — Telegram. */
