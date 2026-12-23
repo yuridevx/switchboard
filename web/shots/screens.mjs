@@ -88,7 +88,7 @@ export const SCREENS = [
   ["fleet-account-new", "/fleet/accounts", async (p) => void (await p.getByRole("button", { name: "Добавить аккаунт" }).click())],
   ["fleet-providers", "/fleet/providers"],
   ["fleet-provider-form", "/fleet/providers", async (p) => { await p.getByLabel("Действия: провайдер orca").click(); await p.getByText("Изменить", { exact: true }).click(); }],
-  ["fleet-provider-remove", "/fleet/providers", async (p) => { await p.getByLabel("Действия: провайдер xai").click(); await p.getByText("Удалить…").click(); }, "wide"],
+  ["fleet-provider-remove", "/fleet/providers", async (p) => { await p.getByLabel("Действия: провайдер xai", { exact: true }).click(); await p.getByText("Удалить…").click(); }, "wide"],
   ["fleet-history", "/fleet/history"],
   ["fleet-plan", "/fleet/plan"],
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
