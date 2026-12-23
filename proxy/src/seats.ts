@@ -26,11 +26,7 @@ const channelFor = (s: ProxySession) => channelOf(s.pair.model, kindOf(s));
 export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(): Ladder | null; send: Channel["send"]; now(): number; log: Logger }) {
   const all = new Map<string, Seat>();
   const flying = new Set<Flying>();
-  /** «полон»: при скольких вызовах в полёте провайдер отказал аккаунту */
-  const full = new Map<string, number>();
 
-  const count = (name: string) => [...flying].filter((f) => f.account === name).length;
-  const isFull = (name: string) => full.has(name) && count(name) >= full.get(name)!;
   const warm = (seat: Seat | undefined, t: number) => !!seat?.account && Math.max(seat.at, seat.touched ?? 0) + WARM_MS > t;
   /** Тёплые сессии по аккаунтам на этой машине — без сессии other. */
   function warmBy(t: number, other: string): Record<string, number> {
@@ -88,10 +84,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
     const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
     const stays = !!bound && warm(seat, t);
-    const warmNow = warmBy(t, s.serial);
-    // тёплая сессия своего аккаунта не пропускает, даже если он полон; новая и остывшая полный обходят
-    const skip = (n: string) => skipped.has(n) || (isFull(n) && !(n === bound && stays));
-    const pick = chooseAccount(rungs, warmNow, skip);
+    const pick = chooseAccount(rungs, warmBy(t, s.serial), (n) => skipped.has(n));
     // тёплая сессия остаётся на своём аккаунте, пока он открыт её каналу, — и на горячем
     if (bound && stays && pick.candidates.some((c) => c.account === bound)) {
       // ждала и дождалась своего аккаунта: место то же, кадр — один
@@ -110,14 +103,14 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       }
       throw new Refusal("no_account", `${s.callsign}: ${why}`);
     }
-    // аккаунт тёплой сессии этот вызов уже пробовал, а её каналу он открыт (полон либо служба ещё не назвала закрытие): вызов уходит на соседа, место прежнее
+    // аккаунт тёплой сессии этот вызов уже пробовал, а её каналу он открыт (служба ещё не назвала закрытие либо провайдер отказал без названного окна): вызов уходит на соседа, место прежнее
     if (bound && stays && skipped.has(bound) && openTo(rungs, bound)) return { account: to, commit: () => decided(s, to, `${bound} отказал вызову: он ушёл на ${to}, место прежнее`, pick.candidates) };
     const was = seat?.account ? ladder.accounts.find((a) => a.name === seat.account) : undefined;
     const reason = wake ? "аккаунт открылся" : !seat?.account ? "новая сессия"
       : !was?.channels[channelFor(s)] ? "прежний аккаунт выбыл"
       : was.channels[channelFor(s)]?.mode === "off" ? "канал выключен"
       : !bound ? "аккаунт не подключён к проекту"
-      : !stays ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : isFull(bound) && skipped.has(bound) ? "аккаунт полон" : "лимит";
+      : !stays ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : "лимит";
     const got = pick.candidates.find((c) => c.account === to)!;
     const note = (got.mode === "first" ? " · первым" : "") + (got.hotUntil ? " · все горячие" : "");
     return { account: to, commit: () => (decided(s, to, reason + note, pick.candidates), move(s, to, reason)) };
@@ -161,14 +154,6 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     },
     done(f: Flying): void {
       flying.delete(f);
-      // вызовов стало меньше, чем при отказе, — аккаунт снова в выборе
-      if (full.has(f.account) && count(f.account) < full.get(f.account)!) full.delete(f.account);
-    },
-    /** Провайдер отказал аккаунту без названного окна и без короткой паузы: аккаунт полон при стольких вызовах разом. */
-    filled(account: string): number {
-      const n = Math.max(1, count(account));
-      full.set(account, n);
-      return n;
     },
     /** Аккаунт места не довёл вызов сессии до провайдера (его прокси не отвечает): место снято — следующий выбор идёт заново и сажает
      *  сессию на аккаунт, которым вызов уйдёт. Без этого тёплая сессия час шла бы в сломанный прокси на каждом ходе. */

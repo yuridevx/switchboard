@@ -91,20 +91,20 @@ describe("история флота: журнал машин в ClickHouse", () 
       line(T, "call", { callsign: "site@laptop", account: "a@example.com", status: 200 }),
       line(T + 1000, "account.closed", { account: "a@example.com", kind: "week", why: "неделя выбрана до 18:00" }),
       line(T + 2000, "account.moved", { callsign: "site@laptop", account: "b@example.com", why: "a@example.com → b@example.com: неделя выбрана" }),
-      line(T + 3000, "account.full", { level: "warn", account: "a@example.com", inflight: 16 }),
+      line(T + 3000, "account.spent", { level: "warn", account: "a@example.com", windows: ["five_hour"] }),
       line(T + 4000, "route", { callsign: "docs@laptop", account: "a@example.com", candidates: [{ account: "a@example.com", score: 0.98 }, { account: "b@example.com", score: 0.43 }] }),
     ]);
     await write(s, [line(T + 5000, "account.token", { level: "error", account: "a@example.com", why: "Claude ответил 401" })], 0, "kolegm");
     const got = await read(s, { msg: "account.", account: "a@example.com" });
-    expect(got.lines.map((l) => [l.msg, l.machine])).toEqual([["account.token", "oleg-mac"], ["account.full", "laptop"], ["account.closed", "laptop"]]);
-    expect(got.lines[1]).toEqual({ at: T + 3000, machine: "laptop", part: "host", level: "warn", msg: "account.full", account: "a@example.com", data: { inflight: 16 } });
+    expect(got.lines.map((l) => [l.msg, l.machine])).toEqual([["account.token", "oleg-mac"], ["account.spent", "laptop"], ["account.closed", "laptop"]]);
+    expect(got.lines[1]).toEqual({ at: T + 3000, machine: "laptop", part: "host", level: "warn", msg: "account.spent", account: "a@example.com", data: { windows: ["five_hour"] } });
     expect(got.lines[2]).toEqual({ at: T + 1000, machine: "laptop", part: "host", level: "info", msg: "account.closed", account: "a@example.com", kind: "week", text: "неделя выбрана до 18:00" });
     expect(got.cut).toBe(false);
     // решение со счётом кандидатов — строкой route; отбор по сессии, уровню и времени
     expect((await read(s, { msg: "route" })).lines[0]).toMatchObject({ session: "docs@laptop", account: "a@example.com", data: { candidates: [{ account: "a@example.com", score: 0.98 }, { account: "b@example.com", score: 0.43 }] } });
     expect((await read(s, { session: "site@laptop" })).lines.map((l) => l.msg)).toEqual(["account.moved", "call"]);
-    expect((await read(s, { level: "warn" })).lines.map((l) => l.msg)).toEqual(["account.token", "account.full"]);
-    expect((await read(s, { since: T + 2000, before: T + 4000 })).lines.map((l) => l.msg)).toEqual(["account.full", "account.moved"]);
+    expect((await read(s, { level: "warn" })).lines.map((l) => l.msg)).toEqual(["account.token", "account.spent"]);
+    expect((await read(s, { since: T + 2000, before: T + 4000 })).lines.map((l) => l.msg)).toEqual(["account.spent", "account.moved"]);
     expect(await read(s, { limit: 2 })).toMatchObject({ lines: [{ msg: "account.token" }, { msg: "route" }], cut: true });
     // человек видит строки только тех машин, до которых достаёт
     expect((await read(s, {}, "kanya1")).lines.map((l) => l.machine)).not.toContain("oleg-mac");

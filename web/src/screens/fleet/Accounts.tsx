@@ -6,7 +6,7 @@ import { CLAUDE, isProvider, keysFresh, keysList, keysPool, keysRemove, keysRout
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
-import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh, IconUsers } from "@tabler/icons-react";
+import { IconArrowsShuffle, IconCheck, IconCopy, IconDots, IconHourglass, IconKey, IconKeyOff, IconMail, IconPlugConnected, IconPlus, IconRefresh } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
@@ -52,13 +52,13 @@ function TokenForm({ account, onDone }: { /** имя ресурса, чей то
   );
 }
 
-/** Вид события аккаунта — по концу имени строки: moved — переход, full — полон, closed — окно закрыто, token — токен не годен. */
-const MOVE_ICON: Record<string, React.ReactNode> = { moved: <IconArrowsShuffle size={14} />, full: <IconUsers size={14} />, closed: <IconHourglass size={14} />, token: <IconKeyOff size={14} /> };
+/** Вид события аккаунта — по концу имени строки: moved — переход, closed — окно закрыто, token — токен не годен. */
+const MOVE_ICON: Record<string, React.ReactNode> = { moved: <IconArrowsShuffle size={14} />, closed: <IconHourglass size={14} />, token: <IconKeyOff size={14} /> };
 /** Строка о рычаге аккаунта: значок — его новое положение. */
 const moveIcon = (l: LogRow) => (moveKind(l) === "use" ? useIcon(l.kind ?? "auto") : MOVE_ICON[moveKind(l)]);
 const moveKind = (l: LogRow) => l.msg.slice(l.msg.indexOf(".") + 1);
 
-/** Что система сделала с аккаунтами сама: переходы сессий, полные аккаунты, закрытые окна, негодные токены — строки истории флота. */
+/** Что система сделала с аккаунтами сама: переходы сессий, закрытые окна, негодные токены — строки истории флота. */
 function Moves() {
   const q = useCall(logQuery, { msg: "account.", limit: 40 }, { refetch: 60_000 });
   const lines = q.data?.lines ?? [];

@@ -55,7 +55,7 @@ function claude(h: Headers, at: number): Record<string, LimitWindow> {
   return out;
 }
 
-/** Отказ 429: какое окно Claude закрыл и до какого часа. Окно не названо — отказ не по окну (аккаунт полон или короткая пауза). */
+/** Отказ 429: какое окно Claude закрыл и до какого часа. Окно не названо — отказ не по окну (много вызовов разом или короткая пауза). */
 export function closed(h: Headers): { name: string; resets: number } | undefined {
   const claim = one(h, `${UNIFIED}-representative-claim`);
   const short = Object.keys(HEADER).find((k) => HEADER[k] === claim) ?? Object.keys(HEADER).find((k) => one(h, `${UNIFIED}-${k}-status`) === "rejected");
