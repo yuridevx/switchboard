@@ -1,7 +1,7 @@
 // Эталоны самого стенда: поддельные службы отвечают, как настоящие, — по договору (чьё: код служб, services/src/entrance.ts);
 // поддельный процесс claude говорит видами и формами закреплённой версии SDK.
 import { describe, expect, it } from "vitest";
-import { FakeHolders, FakeServices } from "../stand/index.ts";
+import { FakeHolders, FakeServices, stand } from "../stand/index.ts";
 import { recorded } from "../stand/recorded.ts";
 
 const call = (s: FakeServices, type: string, fields: Record<string, unknown> = {}) => s.call({ type, id: "q1", trace: "t1", ...fields });
@@ -65,5 +65,13 @@ describe("стенд: поддельный процесс говорит вид�
     expect([result, uuid === real.uuid]).toEqual(["своё", false]);
     expect(same).toEqual((({ session_id: _a, uuid: _b, result: _c, ...rest }) => rest)(real));
     await holders.close();
+  });
+
+  // чьё: проба памяти, 23 дек. 2026 (pmx6r0757-w884) — номер метки был свой у каждого процесса, а набор пришедших один: второй барьер стоял вечно
+  it("барьеры двух процессов разом: дождались оба", async () => {
+    const st = await stand({ modules: [] });
+    const procs = [(await st.open("a")).proc, (await st.open("b")).proc];
+    expect(await Promise.all(procs.map((p) => p.settle()))).toHaveLength(2);
+    await st.stop();
   });
 });

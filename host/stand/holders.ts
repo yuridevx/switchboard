@@ -128,7 +128,8 @@ export class FakeProc extends FakeHeld {
 
   /** Барьер: метка тем же путём, что сообщения процесса; пришла — ядро взяло всё, что процесс написал до неё. */
   settle(): Promise<void> {
-    const id = `m${++this.seq}`;
+    // набор пришедших меток один на все процессы: с одним номером у двух сессий вторая ждала бы вечно
+    const id = `${this.id} m${++this.seq}`;
     this.write({ $: "mark", id });
     return until(() => marks.delete(id), `метка ${this.id}`).then(() => {});
   }
