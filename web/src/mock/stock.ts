@@ -64,7 +64,7 @@ export function stockHandlers(T: number, was: H): H {
       const full: WsTicket | undefined = t && { ...t, by: `stock-lead${AT}`, gist: t.title, ready: "владелец посмотрел", lines: [{ at: t.since, by: `stock-lead${AT}`, text: "Завела по итогам смены." }], machine: "", links: t.waits ?? [] };
       return full ? { ticket: full } : { boards };
     },
-    "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, paused: false, def }),
+    "workshop.get": () => ({ project: STOCK_PROJECT, repo: "example/stock", commit: "0f1e2d3c4b5a", at: T, def }),
     "panel.get": () => ({ project: STOCK_PROJECT, workers: [] }), "book.get": () => ({ now: T, numbers: [], connections: [] }),
   };
   return Object.fromEntries(Object.entries(mine).map(([name, h]) => [name, (f: { project?: string; ticket?: string }) => (f.project === STOCK_PROJECT || f.ticket?.startsWith(STOCK_PROJECT + "-w") ? h(f) : was[name](f))]));

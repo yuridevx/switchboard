@@ -3,7 +3,7 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsPause } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { exact } from "./workshop/wake.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
@@ -323,7 +323,8 @@ describe("мастерская: будильники роли", () => {
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     wakes(s);
     expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
-    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(true);
+    // чьё: page/d-shop — на странице видно, с какого часа пауза и кто её поставил
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused?: WsPause }).paused).toEqual({ at: expect.any(Number), by: expect.stringContaining("~") });
     // стук роли и стук о тикете держателя приняты; событие на адрес ложится тикетом; строка — в тикет держателя; новое на доске
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: mine, text: "проверь замер" })).ok).toBe(true);
@@ -351,7 +352,7 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
     // хозяин доски слышит о ночной сборке впервые: до него дошёл проход о стоящих
     expect(wakes(s).filter((x) => x.to !== "move-owner@laptop").flatMap((x) => x.lines).join("\n")).not.toMatch(/есть работа|проверь замер|ночная сборка/);
-    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(false);
+    expect((await s.ask("workshop.get", { project: "site" })).result).not.toHaveProperty("paused");
   });
 
   // чьё: находки совета о выкладке паузы на прод (15 дек.) — три места, где на паузе уходила побудка или терялось событие
