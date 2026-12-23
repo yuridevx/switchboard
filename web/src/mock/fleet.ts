@@ -1217,6 +1217,8 @@ export function createMock(o: MockOptions = {}) {
     stop: () => timer && clearInterval(timer),
     setAnalyticsDown: (v: boolean) => (analyticsDown = v),
     /** память проекта в git не отвечает: нет машины на связи */
+    /** строка сессии меняется, как от машины: кадром всем страницам */
+    setRow,
     setMemoryDown: memory.setDown,
     /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */
     trouble: (c: string, level: "warn" | "error", msg: string, why: string) => void emit(c, [trouble(level, msg, why, now())]),

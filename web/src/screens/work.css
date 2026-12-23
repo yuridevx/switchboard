@@ -1,8 +1,3 @@
-/* «Работа»: вторая строка сессии, счёт и карта проекта. */
-/* вторая строка сессии: дело целиком, пока влезает; место уступает позывной */
-.row .sub.deed { display: flex; }
-.row .sub.deed > :first-child { flex: 0 1 auto; }
-.row .sub.deed > :last-child:not(:first-child) { flex: 0 1000000 auto; white-space: pre; }
 /* «Работа»: счёт и карта проекта. Цвета — те же, что у ламп; свободная — бледно: её много, и звать она не должна */
 .psum { padding: 2px 12px 8px; display: grid; gap: 7px; }
 .pcount { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }
