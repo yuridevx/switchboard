@@ -8,6 +8,13 @@ import { Repo } from "./github.ts";
 /** Место p лежит в месте at или ниже. */
 export const under = (at: string, p: string) => !at || p === at || p.startsWith(`${at}/`);
 
+/** Держит ли запись файл path: code — строки её шапки. Строка — файл, папка или образец: * — в пределах одного имени, ** — на любую глубину. */
+export const holds = (code: readonly string[], path: string): boolean => code.some((c) => {
+  if (!c.includes("*")) return under(c.replace(/\/$/, ""), path);
+  const words: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*" };
+  return new RegExp(`^${c.replace(/\*\*\/|\*\*|\*|[^\w/]/g, (x) => words[x] ?? `\\${x}`)}${c.endsWith("/") ? ".*" : ""}$`).test(path);
+});
+
 /** Имя сайта записей проекта. Имена с этим началом заняты: выкладка папкой на них получает отказ. */
 export const DOCS_SITE = "docs-";
 export const docsSite = (project: string) => `${DOCS_SITE}${project}`;
@@ -58,7 +65,7 @@ export const memoryUnsent = request("memory.unsent", {
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
  *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста.
- *  code — пути кода, которые держит запись, как они стоят в её шапке; news — последнее, что в ней стало иначе: день и слова.
+ *  code — что из кода держит запись, строками её шапки (holds); news — последнее, что в ней стало иначе: день и слова.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
@@ -66,8 +73,8 @@ export const MemoryDoc = z.object({
   code: z.array(z.string()).optional(), news: z.object({ at: z.number(), text: z.string() }).optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
-/** «Направление» проекта — запись memory/direction.md его папки: vision — фраза, куда он идёт; lines — что важно: имя и зачем; to — куда идёт место. */
-export const Direction = z.object({ vision: z.string(), lines: z.array(z.object({ name: z.string(), text: z.string() })), to: z.array(z.object({ place: z.string(), text: z.string() })) });
+/** «Направление» проекта — запись memory/direction.md его папки: vision — фраза, куда он идёт; to — куда идёт место. */
+export const Direction = z.object({ vision: z.string(), to: z.array(z.object({ place: z.string(), text: z.string() })) });
 export type Direction = z.infer<typeof Direction>;
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —
  *  прочитанное устарело. */

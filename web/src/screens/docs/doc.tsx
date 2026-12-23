@@ -76,6 +76,11 @@ function InfoView({ row }: { row: MemoryDoc }) {
   );
 }
 
+/** Страница записи отстала: новость (news) позже дня, когда её рисовали. Правка текста без новости её не старит. Новость знает день, а страница — час:
+ *  сравниваются дни, у часа — день того, кто смотрит. */
+const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc["news"]> } =>
+  !!d.drawn && !!d.news && new Date(d.news.at).toISOString().slice(0, 10) > new Date(d.drawn).toLocaleDateString("sv");
+
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
@@ -120,7 +125,7 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
         <Views value={view} pick={setView} />
       </PageHead>
       {row.kind === FEATURE && <UseLine id={row.id} />}
-      {!!row.drawn && (row.at ?? 0) > row.drawn && view === "page" && <div className="tuse" role="note"><span>Страница на {day(row.drawn)}, текст с тех пор правили</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
+      {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
       {!url ? <div className="hole" hidden={view !== "page"} />
         : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}

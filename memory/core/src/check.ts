@@ -65,7 +65,7 @@ export function check(w: Write): Verdict {
     // место — папка записи: по нему её ищут; корень памяти — место записей всего проекта
     if (w.places && place && !w.places.includes(place)) notes.push({ sign: "место", path: r.path, text: `места «${place}» в словаре проекта нет: есть ${w.places.join(", ") || "ни одного"} — перенеси запись или добавь место в словарь` });
     if (!head.tags.length && !isDirection(r.path)) notes.push({ sign: "тег", path: r.path, text: "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)" });
-    if (head.news === null) notes.push({ sign: "новое", path: r.path, text: "строка news в шапке не прочитана, на карте проекта её не будет: нужны день и слова — «news: 2026-12-24 — что стало иначе»" });
+    if (head.news === null) notes.push({ sign: "новое", path: r.path, text: "строка news в шапке не прочитана, на карте проекта её не будет: нужны день и слова — «news: 2026-12-24 что стало иначе»" });
     notes.push(...recordNotes(r.path, { ...r.rec, head }, { known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [] }));
   }
   for (const e of touched) { const p = layout(e.path); if (p.kind === "page" || (p.kind === "site" && p.page)) notes.push(...siteNotes(e.text, e.path)); }

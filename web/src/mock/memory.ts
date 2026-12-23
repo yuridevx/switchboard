@@ -11,7 +11,7 @@ import type { MockCtx } from "./screens.ts";
 type H = Record<string, (f: any) => unknown>;
 /** Секция: pic — рисунок, lines — короткие строки. */
 type Section = { name: string; title: string; pic?: string; lines: string[] };
-type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** час правки страницы, нарисованной рядом */ drawn?: number; work: string; sections: Section[]; commits: string[]; at: number };
+type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** час правки страницы, нарисованной рядом */ drawn?: number; /** последнее, что стало иначе */ news?: { at: number; text: string }; work: string; sections: Section[]; commits: string[]; at: number };
 type Repo = { records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -69,7 +69,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         sections: [{ name: "where", title: "Куда идём", lines: ["Один человек ведёт десятки сессий с телефона.", "Страница показывает, настраивает разговор."] }, { name: "taste", title: "Как решаем", lines: ["Простое раньше полного.", "Убрать раньше, чем добавить."] }],
       });
       put(g, who, T - 2 * DAY, "порядок переноса", {
-        name: "move-plan", drawn: T - 4 * DAY, place: "", kind: "design", about: "Перенос проекта в git: по записям, прежнее удаляется последним", tags: ["проект"],
+        name: "move-plan", drawn: T - 4 * DAY, news: { at: Math.floor(T / DAY - 1) * DAY, text: "прежнее удаляется только после сверки" }, place: "", kind: "design", about: "Перенос проекта в git: по записям, прежнее удаляется последним", tags: ["проект"],
         work: "Переносят агенты: документ становится записью, прежний документ убирается после сверки.",
         sections: [
           { name: "by-records", title: "Проект переносят по записям", lines: ["Экран показывает оба источника одним списком.", "Удаление прежнего — последним шагом."],
@@ -108,7 +108,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
   const docOf = (r: Record_): MemoryDoc => ({
     id: r.name, place: r.place, kind: r.kind, title: r.name === "direction" ? "Направление" : r.name, about: r.about, tags: r.tags,
     // у настоящего сайта записей адрес страницы — «место/имя.html»; в прототипе страницу рисует образец по имени записи
-    page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.drawn ? { drawn: r.drawn } : {}), ...(r.shared ? { shared: true } : {}),
+    page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.drawn ? { drawn: r.drawn } : {}), ...(r.news ? { news: r.news } : {}), ...(r.shared ? { shared: true } : {}),
   });
   // страница записи в рамке спрашивает свою запись: заголовок, секции и рабочий текст — мок рисует её из того же, что отдаёт реестр
   if (typeof window !== "undefined")

@@ -30,9 +30,9 @@ function outline(text: string): { lines: string[]; head: number; sections: { fro
   return { lines, head, sections: starts.map((from, n) => ({ from, to: starts[n + 1] ?? lines.length })) };
 }
 
-/** Строка «2026-12-24 — что стало иначе». Дня или слов нет — null. */
+/** Строка «2026-12-24 что стало иначе». Дня или слов нет — null. */
 function newsOf(s: string): Head["news"] {
-  const m = /^(\d{4}-\d\d-\d\d)\s*[—–:-]\s*(\S.*)$/.exec(s), at = m ? Date.parse(m[1]!) : NaN;
+  const m = /^(\d{4}-\d\d-\d\d)(?:\s*[—–:-])?\s+(\S.*)$/.exec(s), at = m ? Date.parse(m[1]!) : NaN;
   return Number.isNaN(at) ? null : { at, text: m![2]! };
 }
 

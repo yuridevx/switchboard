@@ -90,13 +90,13 @@ describe("машина читает память проекта из клона"
   // чьё: page/d-project-map, «Договор» — карта складывается из реестра
   it("реестр несёт карте пути кода и новое из шапки записи и «Направление» папки проекта; общей папки — нет; записи нет — нет и поля", async () => {
     const st = await machine(), way = (words: string) => `---\nname: Направление\ndescription: Куда идём\ntype: charter\ntags: []\n---\n${words}\n`;
-    commit(["a@laptop", "a@laptop: fork", { "fleet/memory/direction.md": way("Общее."), "site/memory/fork.md": "---\nname: Форк\ndescription: Копия\ntype: feature\ntags: []\ncode: [web/src/a.ts, host/src/]\nnews: 2026-12-24 — сразу целиком\n---\nТекст.\n" }]);
+    commit(["a@laptop", "a@laptop: fork", { "fleet/memory/direction.md": way("Общее."), "site/memory/fork.md": "---\nname: Форк\ndescription: Копия\ntype: feature\ntags: []\ncode: [web/src/a.ts, host/src/]\nnews: 2026-12-24 сразу целиком\n---\nТекст.\n" }]);
     const before = await ask(st, "memory.book"), of = (id: string) => before.docs.find((d: any) => d.id === id);
     expect(before).not.toHaveProperty("direction");
     expect(of("fork")).toMatchObject({ code: ["web/src/a.ts", "host/src/"], news: { at: Date.UTC(2026, 11, 24), text: "сразу целиком" } });
     expect([of("ports").code, of("ports").news]).toEqual([undefined, undefined]);
     commit(["a@laptop", "a@laptop: direction", { "site/memory/direction.md": way("Одна система.\n\n- [Связь](at/ui) — дошло") }]);
-    expect((await ask(st, "memory.book")).direction).toEqual({ vision: "Одна система.", lines: [], to: [{ place: "ui", text: "дошло" }] });
+    expect((await ask(st, "memory.book")).direction).toEqual({ vision: "Одна система.", to: [{ place: "ui", text: "дошло" }] });
   });
 
   it("журнал записи — история git её файла: кто, когда и какими словами её положил", async () => {
