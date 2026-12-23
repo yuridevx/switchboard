@@ -9,10 +9,14 @@ import { sendTo } from "../reach/contract.ts";
 
 const NAME = "obs";
 const KEEP_MS = 7 * 24 * 3600 * 1000;
+/** Имя строки, которой среди отказов лежит ошибка, пойманная на месте: word — уровень, why — «часть: что случилось». */
+const REPORT = "report";
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS refused (trace TEXT, at INTEGER, type TEXT, src TEXT, dst TEXT, word TEXT, why TEXT, ms INTEGER, spans TEXT)",
   "CREATE INDEX IF NOT EXISTS refused_at ON refused (at)",
   "CREATE INDEX IF NOT EXISTS refused_trace ON refused (trace)",
+  // только их строки: обычный отказ этот индекс не пишет
+  `CREATE INDEX IF NOT EXISTS refused_report ON refused (at) WHERE type = '${REPORT}'`,
   // когда о чём оповещали: одно оповещение на причину за промежуток; строка «said/<причина>» — о причине сказано раз и навсегда
   "CREATE TABLE IF NOT EXISTS alerts (kind TEXT PRIMARY KEY, at INTEGER)",
   // числа Host по минутам: ряд на машину
@@ -26,9 +30,6 @@ const KEPT = ["refused", "alerts", "hosts"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 type Stored = { trace: string; at: number; type: string; src: string; dst: string | null; word: string | null; why: string | null; ms: number; spans: string | null };
-
-/** Имя строки, которой среди отказов лежит ошибка, пойманная на месте: word — уровень, why — «часть: что случилось». */
-const REPORT = "report";
 
 /* ===== Оповещения =====
    Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
@@ -194,7 +195,7 @@ export const obs: Module = {
         falls(ctx.env, ctx.fleet, now - 24 * 3600_000, 20),
         db(ctx.env, ctx.fleet).batch([
           ["SELECT dst FROM refused WHERE at >= ? AND type != ? LIMIT 50000", now - 3600_000, REPORT],
-          ["SELECT at, src AS who, word AS level, why FROM refused WHERE type = ? AND at >= ? ORDER BY at DESC LIMIT 20", REPORT, now - 24 * 3600_000],
+          [`SELECT at, src AS who, word AS level, why FROM refused WHERE type = '${REPORT}' AND at >= ? ORDER BY at DESC LIMIT 20`, now - 24 * 3600_000],
           // последняя строка чисел каждой своей машины — поиском по ключу: в ряду машины 10 тысяч строк за неделю, а экран спрашивает раз в 15 секунд
           ["SELECT m.value AS machine, (SELECT data FROM hosts WHERE machine = m.value ORDER BY at DESC LIMIT 1) AS data FROM json_each(?) m ORDER BY machine", JSON.stringify(ctx.who.machines)],
           ["SELECT at FROM alerts WHERE kind = 'watch'"],
