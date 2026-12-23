@@ -107,7 +107,7 @@ export type Shows = { doing: boolean; ticket: boolean; model: boolean; when: boo
 export type RowActs = { open: (c: string) => void; fold: (id: string, self?: boolean) => void; grab: (c: string, e: PointerEvent) => void; menu: (c?: string) => void };
 export type RowProps = {
   s: SessionRow; st: St; label: string; /** чем тёзки различаются */ tag?: string; depth: number; says?: string; time: string; shows: Shows; on: RowActs;
-  /** состояния всех, кто под ней: она верхняя */ under?: St[]; /** у кого-то под ней стоит тикет */ jam?: boolean; shut?: boolean;
+  /** состояния всех, кто под ней: она верхняя */ under?: St[]; /** у неё или у кого-то под ней стоит тикет */ jam?: boolean; shut?: boolean;
   selected?: boolean; dragging?: boolean; /** на неё кладут */ target?: boolean; /** строку можно взять */ free?: boolean; group?: string; stuck?: WsRow[]; holds?: WsRow[];
   /** под рукой у строки ручка: потянуть — перенести, нажать — меню */ acts?: boolean; /** меню открыто — его пункты */ menu?: ReactNode;
 };
@@ -123,7 +123,7 @@ export const Row = memo(function Row({ s, st, label, tag, depth, says, time, sho
   const Shape = under && !shut ? IconFolderOpen : IconFolder;
   return (
     <div className={`rowwrap${under ? " over" : ""}${dragging ? " dragging" : ""}${target ? " target" : ""}`} data-drag-id={c} data-drag-group={group} data-depth={depth} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
-      <div className={`cl${selected ? " sel" : ""}${under ? " top" : ""}${COLD.has(st) ? " cold" : CALM.has(st) ? " calm" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined}
+      <div className={`cl${selected ? " sel" : ""}${under ? " top" : ""}${folder || CALM.has(st) ? " calm" : COLD.has(st) ? " cold" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined}
         style={{ "--d": Math.min(depth, 8) } as CSSProperties} onClick={() => on.open(c)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && on.open(c)}>
         {under ? <button type="button" className="chev" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${label}`} onClick={(e) => (e.stopPropagation(), on.fold(branchId(s), true))}>{shut ? <IconChevronRight /> : <IconChevronDown />}</button> : <span className="chev" />}
         {folder ? <Shape stroke={1.9} className="st fold" role="img" aria-label="папка" /> : <StateMark st={st} />}

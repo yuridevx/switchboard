@@ -7,6 +7,7 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { useShallow } from "zustand/react/shallow";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, useUi, useWide, wordOf } from "../common.tsx";
@@ -250,8 +251,8 @@ function usePower(callsign: string): { power?: Power; at: number; driver?: strin
 
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
-  const offline = useOut(s.callsign), sessions = useFleet((f) => f.sessions);
-  const above = useMemo(() => aboveOf(Object.values(sessions), s), [sessions, s]);
+  // путь верхних: шапка рисуется заново, когда сменилась одна из них, а не на каждый кадр картины
+  const offline = useOut(s.callsign), above = useFleet(useShallow((f) => aboveOf(Object.values(f.sessions), s)));
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
   const own = offline || s.compacting ? undefined : ownWord(s), words = own && phaseOf(s) === "works" ? own.text : [nowWord(s, offline), own?.text].filter(Boolean).join(" · ");
   return (

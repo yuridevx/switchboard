@@ -1,12 +1,10 @@
 // Карточка строки «Работы»: подробности сессии под мышью — рядом со списком, над разговором. Список она не закрывает.
 import { modelName, type SessionRow } from "@sb/protocol";
-import { IconTicket } from "@tabler/icons-react";
+import { IconFolder, IconTicket } from "@tabler/icons-react";
 import { memo, type PointerEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import { ago, resetWord } from "../lib/time.ts";
-import { nameOfRow } from "../lib/work.ts";
+import { isFolder, nameOfRow } from "../lib/work.ts";
 import { type Hands } from "../lib/worklist.ts";
-import { ticketPath } from "../session/index.ts";
 import { saysOf, type St, ST_WORD, StateMark } from "./WorkRow.tsx";
 
 /** Сколько мышь стоит на строке до карточки; когда карточка уже есть — до следующей. */
@@ -34,11 +32,12 @@ export const Peek = memo(function Peek({ s, st, above, hands, owner, at }: { s: 
     <div className="peek" style={{ left: at.x, top: Math.max(8, Math.min(at.y, window.innerHeight - CARD_H)) }}>
       {above.length > 0 && <div className="pk-path">{above.map(nameOfRow).join(" › ")}</div>}
       <div className="pk-name">{nameOfRow(s)}</div>
-      <div className="pk-st"><StateMark st={st} /><span>{ST_WORD[st]}{until ? ` — ${resetWord(until)}` : ""} · {ago(s.last ?? s.since)}</span></div>
+      <div className="pk-st">{isFolder(s) ? <><IconFolder stroke={1.9} className="st fold" /><span>папка</span></> : <><StateMark st={st} /><span>{ST_WORD[st]}{until ? ` — ${resetWord(until)}` : ""} · {ago(s.last ?? s.since)}</span></>}</div>
       {says && says !== s.now?.text && <div className="pk-says">{says}</div>}
       {s.now && <div className="pk-says">{s.now.text}<span className="muted"> · {ago(s.now.at)}</span></div>}
       {s.archiveError && <div className="pk-says">точка не сохранилась</div>}
-      {tickets.map(({ t, stands }) => <Link key={t.id} className={`pk-tk${stands ? " stands" : ""}`} to={ticketPath(t.id)}><IconTicket stroke={1.9} className="st" />{t.title}</Link>)}
+      {/* открывают тикет из строки или из её меню: мышь ушла со списка — карточки уже нет */}
+      {tickets.map(({ t, stands }) => <div key={t.id} className={`pk-tk${stands ? " stands" : ""}`}><IconTicket stroke={1.9} className="st" />{t.title}</div>)}
       <div className="pk-foot"><span>{[s.spec.model && modelName(s.spec.model), owner].filter(Boolean).join(" · ")}</span><span className="mono">{s.callsign}</span></div>
     </div>
   );

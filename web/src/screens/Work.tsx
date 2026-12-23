@@ -110,7 +110,7 @@ const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu }: { id
   );
 }, alike);
 /** Пункты меню строки: тикет в руках, место в дереве, новое под ней, имя. */
-function RowItems({ s, hands, on }: { s: SessionRow; hands?: Hands; on: On }) {
+function RowItems({ s, root, hands, on }: { s: SessionRow; /** стоит в корне проекта */ root: boolean; hands?: Hands; on: On }) {
   const c = s.callsign, project = s.spec.project, tickets = hands ? [...hands.stuck, ...hands.holds] : [];
   return (
     <>
@@ -118,7 +118,7 @@ function RowItems({ s, hands, on }: { s: SessionRow; hands?: Hands; on: On }) {
       <Menu.Item leftSection={<IconCornerDownRight size={15} />} onClick={() => on.place(c)}>Поставить под…</Menu.Item>
       <Menu.Item leftSection={<IconArrowUp size={15} />} onClick={() => on.shift(c, -1)}>Выше</Menu.Item>
       <Menu.Item leftSection={<IconArrowDown size={15} />} onClick={() => on.shift(c, 1)}>Ниже</Menu.Item>
-      {s.spec.under && <Menu.Item leftSection={<IconArrowBarToLeft size={15} />} onClick={() => void putAt(c, { under: null })}>В корень проекта</Menu.Item>}
+      {!root && <Menu.Item leftSection={<IconArrowBarToLeft size={15} />} onClick={() => void putAt(c, { under: null })}>В корень проекта</Menu.Item>}
       <Menu.Divider />
       <Menu.Item leftSection={<IconMessagePlus size={15} />} onClick={() => on.go(newPath({ project, under: c }))}>Новая сессия под ней</Menu.Item>
       <Menu.Item leftSection={<IconFolderPlus size={15} />} onClick={() => on.folder(project ?? NO_PROJECT, c)}>Новая папка под ней…</Menu.Item>
@@ -288,8 +288,8 @@ export function Work() {
   const line = (group: string, s: SessionRow, depth: number, under: SessionRow[] = NONE, shut = false) => {
     const c = s.callsign, mine = hands.get(c), st = stOf(s), name = labels.get(c);
     return <Row s={s} st={st} group={group} depth={depth} on={on} shows={view} label={name?.label ?? nameOfRow(s)} tag={name?.tag} says={saysOf(s, st)} time={timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds}
-      under={under.length ? under.map(stOf) : undefined} jam={shut && stands(under)} shut={shut} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked}
-      acts={wide && !asked} menu={menu === c ? <RowItems s={s} hands={mine} on={on} /> : undefined} />;
+      under={under.length ? under.map(stOf) : undefined} jam={shut && stands([s, ...under])} shut={shut} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked}
+      acts={wide && !asked} menu={menu === c ? <RowItems s={s} root={!depth} hands={mine} on={on} /> : undefined} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутой — только открытая сейчас сессия. */
   const branch = (group: string, n: Branch<SessionRow>, depth: number): ReactNode => {
