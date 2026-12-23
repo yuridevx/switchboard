@@ -83,8 +83,10 @@ describe("движок agy", () => {
     expect(opened.cwd).toBe(s.rec.cwd);
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-answer-budget", value: "10000" }],
+      // чего харнес не умеет, модели не объявляют: сервер инструментов узнаёт об этом заголовком
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-lack", value: "turn_end" }, { name: "x-sb-answer-budget", value: "10000" }],
     });
+    expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
@@ -1596,6 +1598,22 @@ describe("движок agy: точки хода хуками agy", () => {
     agy.result("bg", "фон готов");
     agy.end();
     await until(() => !again.rec.tasks && again.state === "idle", "фон кончился");
+  });
+
+  // чьё: прототип code-think 23 дек. (pmx6r0757-w1105) — работы гасил движок раньше, чем их сосчитает ядро: новому процессу говорили об одной
+  it("процесс умер с тремя фоновыми работами: новый узнаёт о трёх, слова модели до смерти — в разговоре", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    for (const id of ["b1", "b2", "b3"]) agy.call(id, "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("всё пущено");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await until(() => (st!.kernel.sessions.get(CS)!.rec.tasks ?? []).length === 3, "три работы у сессии");
+    agy.exit(null, "", "SIGKILL");
+    await until(() => st!.agy(CS) !== agy && st!.agy(CS)?.prompts.length === 1, "весть у нового процесса");
+    expect(JSON.stringify(st!.agy(CS).prompts[0]!.prompt)).toContain("Итога фоновых работ прежнего процесса (3) не будет");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])) : []))).toEqual(["всё пущено"]);
+    expect(st!.talk().filter((r) => r.kind === "end")).toMatchObject([{ stop: "interrupted", halt: { why: "died" } }]);
   });
 
   // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)

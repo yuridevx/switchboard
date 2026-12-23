@@ -87,7 +87,7 @@ function clickhouse(s: Stand) {
     // только переписка с людьми: то же правило, что в запросе службы
     const human = (r: Row) => {
       const d = JSON.parse(String(r.data)) as { from?: string; what?: string };
-      return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes("reach_send"))) || (r.kind === "mark" && d.what === "answer");
+      return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes('"to":"~'))) || (r.kind === "mark" && d.what === "answer");
     };
     const fits = (r: Row) => !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after"))) && (!q.includes("position(JSONExtractString(data, 'from'), '~')") || human(r));
     const up = q.includes("ORDER BY seq ASC");

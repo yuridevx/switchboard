@@ -5,7 +5,7 @@
 // каждого проекта, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
 // Части документа — закреплённые и предложенные — лежат здесь (Seed); свободная часть его версии для агента — текст:
 // у главных документов он написан (botFree, SB_FREE), у сотен — складывается по виду (freeOf).
-import { under, type EntityState, type Held, type KindDef, type MemoryDoc, type MemoryPart, type PlaceDef, type Ref, type TagDef } from "@sb/protocol";
+import { under, type EntityState, type Held, type KindDef, type MemoryDoc, type MemoryPart, type PlaceDef, type Ref, type TagDef, type UseRow } from "@sb/protocol";
 
 /** Виды устава обоих проектов, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
  *  когда закрепляемое не ложится ни в один документ. Платформа этих имён не знает: это слова устава. */
@@ -348,13 +348,14 @@ export const SB_KINDS: KindDef[] = [
   { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "на проде", work: "в работе", ask: "ждёт «делай»", none: "черновик" } },
   { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека" },
   { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу" },
+  { name: "feature", title: "Фичи", one: "фича", about: "Что человек может сделать или увидеть" },
   { name: "test", title: "Эталоны", one: "эталон", about: "Свойство части на зафиксированном входе", many: true, states: { ok: "зелёный", bad: "красный", none: "чьё: код" } },
 ];
 const SB_TREE: Array<[place: string, id: string, title: string, note?: string]> = [
   ["", "web", "Страница", "Пульт и телефон: показывает флот человеку и шлёт его запросы"], ["", "services", "Службы", "Worker без состояния: запросы флота, записи и файлы модулей"],
   ["", "platform", "Платформа", "Объекты флота и машины: люди, пропуска, сокеты, доставка кадров"], ["", "host", "Host", "Один на машину: единственная точка к сессиям Claude"],
   ["", "protocol", "Договор", "Общий язык: конверт кадра, адреса, имена запросов и их поля"], ["", "keeper", "Keeper", "Служба ОС: держит Host и процессы, сама ничего не решает"],
-  ["", "tools", "Инструменты", "Сборка, выкладка, гейт и живые проверки"],
+  ["", "tools", "Инструменты", "Сборка, выкладка, гейт и живые проверки"], ["", "system", "Система", "Что человек может сделать и увидеть"],
   ["host", "core", "ядро"], ["host", "chat", "chat"], ["host", "work", "work"], ["host", "accounts", "accounts"], ["host", "files", "files"], ["host", "proxy", "proxy"],
   ["services", "workshop", "workshop"], ["services", "mcp", "mcp"], ["services", "sites", "sites"], ["services", "reach", "reach"], ["services", "archive", "archive"], ["services", "keys", "keys"],
   ["web", "screens", "экраны"], ["web", "shell", "оболочка"], ["web", "lib", "общее"],
@@ -388,9 +389,27 @@ export function sbRows(T: number): Entity[] {
     { id: "charter", place: "", kind: "charter", title: "Устав репозитория", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "charter", flow: "sbcharter" }), made: { from: "CLAUDE.md", by: "arch@laptop", commit: "32a02bc" } },
     ...[["host", "Host"], ["platform", "Платформа"], ["platform/machine", "объект машины"], ["keeper", "Keeper"], ["services", "Службы"], ["tools", "Инструменты"], ["protocol", "Договор"]].map(([place, title]) => rulesRow("sb", place!, title!, T - 12 * DAY)),
   );
+  for (const [id, title, tag] of SB_FEATURES) out.push({ id, place: "system", kind: "feature", title, state: "none", ...(tag ? { tags: [tag] } : {}), at: T - 3 * DAY, page: page("page.html", { site: "sb", page: id, title }) });
   out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", state: "ok", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
   out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
   return dress(out, SB_ABOUT, { charter: ["процесс"], "flow-request": ["зависимости"] });
+}
+/** Фичи: имя записи — из таблицы «действие → фича», слова придуманы. */
+const SB_FEATURES: Array<[id: string, title: string, tag?: string]> = [
+  ["talk-input", "Сообщение сессии"], ["questions", "Ответ на вопрос"], ["session-open", "Новая сессия"], ["model-switch", "Смена модели"], ["rewind", "Откат разговора"], ["fork", "Копия разговора"],
+  ["voice", "Голос"], ["spend", "Расход"], ["telegram", "Telegram", "держим"], ["work-list", "Список сессий"],
+];
+/** Счёт действий для них — числа придуманы. own — только свои. */
+export function useOf(T: number, me: string, own: boolean): UseRow[] {
+  const none = { stuck: 0, refused: 0, again: 0, slow: 0, left: 0 }, last = T - 2 * 3_600_000, anya = "~anya@example.com";
+  const by = (person: string, n: number, days: number, phone = 0) => ({ person, n, days, phone, last });
+  const all: UseRow[] = [
+    { page: "talk-input", sign: "ok", ...none, stuck: 3, refused: 3, stuckAt: last, people: [by(me, 1840, 21, 412), by(anya, 96, 9, 96)] }, { page: "questions", sign: "ok", ...none, people: [by(me, 44, 14, 20)] },
+    { page: "session-open", sign: "stuck", ...none, stuck: 7, refused: 4, left: 3, stuckAt: T - 26 * 3_600_000, people: [by(me, 21, 12)] }, { page: "model-switch", sign: "ok", ...none, stuck: 1, again: 1, stuckAt: T - 5 * DAY, people: [by(me, 51, 13, 4)] },
+    { page: "rewind", sign: "stuck", ...none, stuck: 3, refused: 1, slow: 2, stuckAt: T - 3 * DAY, people: [by(me, 6, 3), by(anya, 1, 1, 1)] }, { page: "work-list", sign: "ok", ...none, people: [by(me, 320, 22, 60), by(anya, 41, 11, 41)] },
+    ...["fork", "voice", "spend", "telegram"].map((page): UseRow => ({ page, sign: "none", ...none, people: [] })),
+  ];
+  return own ? all.map((r) => { const people = r.people.filter((p) => p.person === me); return people.length ? { ...r, people } : { page: r.page, sign: "none", ...none, people }; }) : all;
 }
 const SB_ABOUT: Record<string, string> = {
   charter: "Правила репозитория и путь изменения от слова человека до прода",

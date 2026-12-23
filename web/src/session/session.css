@@ -83,9 +83,9 @@
 .docval:has(> .w.word) { width: 30px; flex: 1 1 30px; min-width: 30px; max-width: max-content; }
 .docval > .w.word { max-width: 220px; min-width: 0; }
 /* час кэша разговора и срок токена: дуга убывает к концу срока; засечка — где машина сожмёт разговор сама; холодный кэш — пустое кольцо */
-.cacheclock { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; min-height: 28px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
-.cacheclock circle { fill: none; stroke-width: 2.5; }
-.cacheclock .track { stroke: var(--line); }
+.ctxring, .cacheclock { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; min-height: 28px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.ctxring circle, .cacheclock circle { fill: none; stroke-width: 2.5; }
+.ctxring .track, .cacheclock .track { stroke: var(--line); }
 .cacheclock .arc { stroke: currentColor; }
 .cacheclock .notch { stroke: var(--st-waiting); stroke-width: 2; stroke-linecap: round; }
 .cacheclock.soon { color: var(--st-waiting); }
@@ -104,7 +104,7 @@
 .svgview { display: block; max-width: 100%; max-height: 420px; background: #fff; border-radius: 6px; margin: 6px 10px 10px; }
 .htmlframe.gone { height: auto; background: var(--surface); display: flex; gap: 12px; align-items: center; padding: 10px 12px; font-size: 13px; color: var(--muted); }
 /* правка одной лентой: общие куски свёрнуты */
-.tool-body pre.diff { padding: 6px 0; }
+pre.diff, .tool-body pre.diff { margin: 0; padding: 6px 0; border-radius: 6px; background: var(--surface-2); font-family: var(--mantine-font-family-monospace); font-size: 12px; }
 .diff .dl { display: block; padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-body pre.tool-err, .diff .dl.old { background: var(--st-failed-weak); }
 .diff .dl.new { background: var(--st-idle-weak); }
@@ -182,10 +182,8 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .docacts .mantine-ActionIcon-root { min-width: 28px; min-height: 28px; }
 @media (max-width: 860px) { .docacts .mantine-ActionIcon-root { min-width: 32px; min-height: 32px; } }
 /* кольцо занятости контекста сжимает разговор */
-.ctxring { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); min-height: 28px; white-space: nowrap; }
+.ctxring { border-radius: 6px; }
 .ctxring:disabled { cursor: default; }
-.ctxring circle { fill: none; stroke-width: 2.5; }
-.ctxring .track { stroke: var(--line); }
 .ctxring .arc { stroke: currentColor; stroke-linecap: round; }
 .ctxring.warn .arc { stroke: var(--st-waiting); }
 .ctxring.bad .arc { stroke: var(--st-failed); }
@@ -225,7 +223,7 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docval, .ctxring, .cacheclock { padding-inline: 2px; min-width: 28px; justify-content: center; }
   .docval:has(> .mp-word) { flex: 0 1 auto; padding-inline: 4px; }
   .docval .mp-word { max-width: none; min-width: 0; }
-  .docval .mp-on, .docval .n, .ctxring > span { display: none; }
+  .docval .mp-on, .ctxring > span { display: none; }
   .docacts { gap: 0; }
   .docacts .far { margin-left: 0; }
 }

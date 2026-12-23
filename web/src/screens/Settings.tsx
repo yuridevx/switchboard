@@ -5,7 +5,7 @@ import { Passes } from "./settings/Passes.tsx";
 import { People } from "./settings/People.tsx";
 import { ProxyRules } from "./settings/Proxy.tsx";
 import { Device, GitHub } from "./settings/Rest.tsx";
-import { TabsPage } from "./Fleet.tsx";
+import { TabsPage } from "../lib/TabsPage.tsx";
 
 import { REST } from "../shell/nav.ts";
 export function Settings() {

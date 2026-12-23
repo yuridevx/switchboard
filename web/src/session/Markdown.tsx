@@ -1,7 +1,7 @@
 // Markdown ответа модели: отдельный кусок сборки, грузится при первом тексте.
 // Таблицы и сноски; сырой HTML — через очистку; блок кода — с копированием; HTML — с просмотром в песочнице, SVG — картинкой; ссылки открываются в новой вкладке.
 import { CopyButton } from "@mantine/core";
-import { isValidElement, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { isValidElement, memo, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Page } from "../shell/Page.tsx";
@@ -126,7 +126,7 @@ const COMPONENTS: ComponentProps<typeof ReactMarkdown>["components"] = {
 const asIs = (url: string) => url;
 const REMARK = [remarkGfm, addresses] as ComponentProps<typeof ReactMarkdown>["remarkPlugins"];
 
-export default function Markdown({ text }: { text: string }) {
+export default memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
       <ReactMarkdown
@@ -140,4 +140,4 @@ export default function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
