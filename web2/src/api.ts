@@ -1,6 +1,6 @@
 // Провод страницы: настоящий адрес флота или мок. Экраны разницы не знают.
 import { type Api, CallError, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type Transport } from "@sb/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "./toast.ts";
 
 const KEY = "sb2.key";
@@ -65,17 +65,17 @@ function entry(id: string, def: RequestDef<any, any>, input: unknown): Entry {
 /** Чтения с общей копией: один ответ на всех читателей. Своего кадра у досок и окон лимита нет: копия старше минуты перечитывается, когда
  *  экран открыт снова или окно получило фокус; после своего действия её обновляет again. */
 export function useReads<D extends RequestDef<any, any>>(def: D, inputs: Array<InputOf<D>>): Array<Read<OutputOf<D>>> {
-  const ids = inputs.map((x) => def.name + JSON.stringify(x));
+  // чтение названо своим id: новый объект с теми же полями его не меняет
+  const ids = inputs.map((x) => def.name + JSON.stringify(x)), named = ids.join();
   const [, tick] = useState(0);
+  const renew = useEffectEvent(() => ids.forEach((id, i) => { const e = entry(id, def, inputs[i]); if (Date.now() - e.at > FRESH) void e.run(); }));
   useEffect(() => {
-    const bump = () => tick((n) => n + 1);
-    const look = () => ids.forEach((id, i) => { const e = entry(id, def, inputs[i]); if (Date.now() - e.at > FRESH) void e.run(); });
+    const bump = () => tick((n) => n + 1), look = () => renew();
     readers.add(bump);
     look();
     window.addEventListener("focus", look);
     return () => (readers.delete(bump), window.removeEventListener("focus", look));
-    // чтение названо своим id: новый объект с теми же полями его не меняет
-  }, [ids.join()]);
+  }, [named]);
   return ids.map((id) => (reads.get(id)?.value ?? {}) as Read<OutputOf<D>>);
 }
 export const useRead = <D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null): Read<OutputOf<D>> => useReads(def, input ? [input] : [])[0] ?? {};

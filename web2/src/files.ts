@@ -1,6 +1,6 @@
 // Файлы разговора: в записи — имя, хэш и размер, содержимое лежит в хранилище флота. Страница кладёт и берёт его по подписанным ссылкам, мимо машины.
 import { type FileIn, type FileNote, filesGet, filesPut } from "@sb/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { api, sayError } from "./api.ts";
 
 const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml" };
@@ -52,11 +52,11 @@ export async function download({ name, hash }: FileNote): Promise<void> {
 
 type Got<T> = { data?: T; error?: string };
 function useGot<T>(key: unknown, read: () => Promise<T>): Got<T> {
-  const [got, put] = useState<Got<T>>({});
+  const [got, put] = useState<Got<T>>({}), ask = useEffectEvent(read);
   useEffect(() => {
     let on = true;
     put({});
-    read().then((data) => on && put({ data }), (e) => on && put({ error: sayError(e) }));
+    ask().then((data) => on && put({ data }), (e) => on && put({ error: sayError(e) }));
     return () => void (on = false);
   }, [key]);
   return got;
