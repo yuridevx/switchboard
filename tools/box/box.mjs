@@ -33,6 +33,7 @@ import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
 import * as cloud from "./cloud.mjs";
+import { rooted } from "../fleet/root.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const command = process.argv.slice(2);
@@ -245,6 +246,8 @@ async function up() {
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
   for (const project of [docs.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  // корневая проекта — постоянная, до первой пробной сессии: и когда проверку гоняют одну, мимо списка
+  await Promise.all([docs.PROJECT, book.PROJECT].map((project) => rooted((type, fields = {}) => call(type, fields, admin), { project, machine: MACHINES[0], key: KEY, model: MODELS[0].id })));
   // первое число машины заводит сверку картины на часах флота. Свой Host шлёт его через минуту после старта, и проверка «часы флота» ждала
   // обе минуты; коробка шлёт первое сама — пропуском машины и по договору, — а минуту сверки часы отсчитывают настоящую
   await call("obs.metrics", obsMetrics.input.parse({ at: Date.now(), sessions: {}, queue: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0, retries: 0 }, crashes: 0, resumes: 0 }), fs.readFileSync(path.join(state, MACHINES[0], "machine.key"), "utf8").trim());

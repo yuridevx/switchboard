@@ -1,20 +1,11 @@
 /* Стили экранов (кроме разговора): оболочка, «Работа», «Флот», «Архив», «Настройки», «Наблюдение». */
 
 /* оболочка */
-.morerow { grid-template-columns: 24px 1fr; align-items: center; text-decoration: none; color: inherit; border: 0; background: none; font: inherit; text-align: left; width: 100%; }
-.linklamp { position: absolute; top: 7px; right: calc(50% - 20px); width: 7px; height: 7px; margin: 0; box-shadow: none !important; }
 .banner .mantine-Button-root { flex: none; }
 
-/* списки, где строки переставляют: линия — куда встанет */
-.dragbox { position: relative; }
-.dragline { position: absolute; left: 10px; right: 10px; height: 2px; background: var(--st-busy); border-radius: 2px; pointer-events: none; z-index: 3; }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; max-width: 100%; }
 .chip.warn { background: var(--st-waiting-weak); color: var(--mantine-color-text); }
 
-/* списки с действиями в строке */
-.line { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
-.line:first-child { border-top: 0; }
-.line .grow { flex: 1; min-width: 0; }
 .sect { font-weight: 600; margin: 0 0 6px; }
 .codebox { font-family: var(--mantine-font-family-monospace); font-size: 12.5px; background: var(--surface-2); padding: 10px; border-radius: 6px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qr { background: #fff; padding: 10px; border-radius: 8px; width: fit-content; line-height: 0; }
@@ -49,26 +40,8 @@
 
 .linklike { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; font-weight: 600; }
 
-
-
-
 /* строка машины в «Флот → Машины»: поля в ряд, сессии занимают остаток */
 .card.mline { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; font-size: 13px; }
 .mline .grow { flex: 1 1 260px; min-width: 0; }
 .rows { display: flex; flex-direction: column; gap: 6px; }
 
-/* час кэша разговора и срок токена: дуга убывает к концу срока; засечка — где машина сожмёт разговор сама; холодный кэш — пустое кольцо */
-.cacheclock { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; min-height: 28px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
-.cacheclock circle { fill: none; stroke-width: 2.5; }
-.cacheclock .track { stroke: var(--line); }
-.cacheclock .arc { stroke: currentColor; }
-.cacheclock .notch { stroke: var(--st-waiting); stroke-width: 2; stroke-linecap: round; }
-.cacheclock.soon { color: var(--st-waiting); }
-.cacheclock.cold .track { stroke-dasharray: 2.5 3; }
-
-/* шапка страницы с вкладками: имя и разделы, в которые входят с неё, — «Настройки» ведут в «Архив», «Расход» и «Наблюдение» */
-.pagetop { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 10px; }
-.pagelinks { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
-.pagelinks a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; }
-.pagelinks a:hover, .pagelinks a:focus-visible { border-color: var(--mantine-color-text); outline: none; }
-@media (max-width: 860px) { .pagelinks { margin-left: 0; flex: 1 1 100%; } .pagelinks a { flex: 1; justify-content: center; min-height: 40px; } }

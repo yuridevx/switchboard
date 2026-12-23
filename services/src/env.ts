@@ -1,7 +1,7 @@
 import { CHANGED, changedKind, consoleSink, errFields, logger, type Sink } from "@sb/protocol";
 // Окружение Worker'а служб и то, что получает обработчик модуля.
 import type { PlatformApi } from "@sb/platform";
-import type { Logger, RequestDef, Who } from "@sb/protocol";
+import type { Frame, Logger, RequestDef, Who } from "@sb/protocol";
 import type { Records, Spent } from "./records.ts";
 
 /** Вход платформы по её договору. */
@@ -52,6 +52,8 @@ export interface Ctx {
   env: Env;
   fleet: string;
   who: Who;
+  /** запрос со страницы, за которой сидит человек: с компьютера или телефона */
+  hand?: Frame["hand"];
   trace: string;
   log: Logger;
   platform: Platform;

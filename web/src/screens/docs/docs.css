@@ -47,6 +47,8 @@
 .tfind { cursor: text; }
 @container (max-width: 290px) { .tfind input:not(:focus)::placeholder { color: transparent; } }
 .tviews .ttoggle { margin: 0; position: relative; }
+/* пять обзоров в узкой колонке: значкам — тесно, поиску остаётся его значок */
+@container (max-width: 290px) { .tviews .ttoggle { width: 23px; } }
 .tviews .tmark { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; }
 .tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
 .tnode.top { font-weight: 600; min-height: 34px; }
@@ -110,7 +112,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 /* документы места карточками: страница — настоящая, миниатюрой; у документа-данных — первое, что в нём стоит */
 /* Документ в любом списке — строкой с превью своей страницы: превью, имя и «что это», справа — что о нём важно */
 /* карточка «Документов» */
-.drows, .tlink-g, .gist.here, .tkids, .ehere, .lgroup, .dkcard { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.drows, .tlink-g, .gist.held, .tkids, .ehere, .lgroup, .dkcard { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .drows { display: flex; flex-direction: column; min-width: 0; padding: 4px 6px; }
 .drow { display: grid; grid-template-columns: 128px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-width: 0; }
 .drow:hover, .drow:focus-visible, .gline:hover, .gline:focus-visible { background-color: var(--surface-2); outline: none; }
@@ -121,7 +123,8 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .drow-b > b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .drow-b > b .etile, .drow-b > b .tlock { flex: none; }
 .drow .vmeta { justify-content: flex-end; max-width: 360px; }
-.drow .fwhen { margin-left: 6px; min-width: 62px; text-align: right; }
+.twhen { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.drow .twhen { margin-left: 6px; min-width: 62px; text-align: right; }
 .lgroup > .drow { margin: 0; }
 .vthumb { position: relative; width: 272px; height: 170px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .vtext { place-self: stretch; display: flex; flex-direction: column; gap: 7px; padding: 13px 14px; text-align: left; overflow: hidden; font-size: 11.5px; line-height: 1.32; color: var(--mantine-color-text); -webkit-mask: linear-gradient(#000 78%, transparent); mask: linear-gradient(#000 78%, transparent); }
@@ -177,6 +180,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jrow[data-what="offer"] .jwhat { color: var(--st-waiting); font-weight: 600; }
 .jbody b { font-weight: 600; }
 .jbody q { flex-basis: 100%; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.jmore { color: var(--muted); font-size: 13.5px; padding: 8px 2px; }
 .jlinks { grid-column: 3; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
 .jlinks:empty { display: none; }
 .trow { grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; }
@@ -211,7 +215,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 
 /* часть документа строкой пульта: закреплённая — с замком в цвет состояния, предложенная — жёлтая */
 .gist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
-.gist.here { padding: 6px; }
+.gist.held { padding: 6px; }
 .gline { --st: var(--st-stopped); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 9px; align-items: start; padding: 7px 8px; border-radius: 8px; min-width: 0; cursor: pointer; }
 .gline.ok { --st: var(--st-idle); }
 .gline.bad { --st: var(--st-failed); }
@@ -369,9 +373,44 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .drow .vframe { transform: scale(.1067); }
   .drow-b { align-self: end; }
   .drow .vmeta { grid-column: 2; align-self: start; justify-content: flex-start; max-width: none; }
-  .drow .fwhen { margin-left: auto; min-width: 0; }
+  .drow .twhen { margin-left: auto; min-width: 0; }
   /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
   .tspace.notree .thead > :first-child { padding-left: 34px; }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
+}
+
+/* чем пользуются люди: строка в записи фичи и обзор */
+.tuse { flex: none; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 7px 16px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.tuse b { color: var(--mantine-color-text); font-weight: 600; }
+.tuse svg { vertical-align: -2px; margin-left: 4px; }
+.tuse .bad, .ustuck.bad { color: var(--st-failed); }
+.tuses { padding: 14px 20px 40px; }
+.uspan { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.tuses section { max-width: 980px; margin-bottom: 26px; }
+.tuses h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.tuses h3 span { color: var(--muted); font-weight: 400; }
+.uhead, .urow { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(var(--people), minmax(92px, .7fr)) minmax(150px, 1.3fr); gap: 14px; align-items: center; width: 100%; text-align: left; }
+.uhead { padding: 0 8px 4px; font-size: 12.5px; color: var(--muted); }
+.uhead span { overflow: hidden; text-overflow: ellipsis; }
+.urow { padding: 7px 8px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 13.5px; }
+.urow b { font-weight: 500; }
+.ucell { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.ucell.no { color: var(--muted); }
+.ucell > i { flex: none; width: 40px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.ucell > i > i { display: block; min-width: 3px; height: 100%; background: var(--st-idle); }
+.ucell svg { flex: none; color: var(--muted); }
+.ustuck { font-size: 12.5px; color: var(--muted); }
+.tnobody { display: flex; flex-wrap: wrap; gap: 6px; }
+.tnobody button { padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; }
+:is(.urow, .tnobody button):enabled { cursor: pointer; }
+:is(.urow, .tnobody button):enabled:hover { background: var(--surface-2); }
+@media (max-width: 860px) {
+  .tuses { padding: 12px 14px 36px; }
+  .uhead { display: none; }
+  .urow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 2px; }
+  .urow b, .ustuck { flex: 1 0 100%; }
+  .ustuck:empty, .ucell.no { display: none; }
+  .ucell::before { content: attr(data-who); color: var(--muted); font-size: 12.5px; }
+  .tnobody button { min-height: 34px; }
 }

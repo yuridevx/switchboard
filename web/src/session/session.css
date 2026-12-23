@@ -56,7 +56,6 @@
 
 /* Карточки состояния сессии в ленте */
 .statecard { display: flex; flex-direction: column; gap: 4px; }
-.after-turn { font-size: 11.5px; color: var(--st-waiting); white-space: nowrap; }
 
 .insp-sec { display: flex; flex-direction: column; gap: 4px; }
 .insp-sec h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
@@ -83,11 +82,15 @@
 /* в ряду шириной от 600 сжимается только одно — имена тегов */
 .docval:has(> .w.word) { width: 30px; flex: 1 1 30px; min-width: 30px; max-width: max-content; }
 .docval > .w.word { max-width: 220px; min-width: 0; }
-.effort rect { fill: var(--line); }
-.effort rect.on { fill: currentColor; }
-.effortmark { display: inline-flex; align-items: center; flex: none; color: var(--muted); margin-right: 6px; }
+/* час кэша разговора и срок токена: дуга убывает к концу срока; засечка — где машина сожмёт разговор сама; холодный кэш — пустое кольцо */
+.cacheclock { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; min-height: 28px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.cacheclock circle { fill: none; stroke-width: 2.5; }
+.cacheclock .track { stroke: var(--line); }
+.cacheclock .arc { stroke: currentColor; }
+.cacheclock .notch { stroke: var(--st-waiting); stroke-width: 2; stroke-linecap: round; }
+.cacheclock.soon { color: var(--st-waiting); }
+.cacheclock.cold .track { stroke-dasharray: 2.5 3; }
 .menu-face { display: inline-flex; align-items: center; gap: 8px; }
-.after-turn.brief { width: 6px; height: 6px; border-radius: 50%; background: var(--st-waiting); flex: none; }
 .docacts { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
 .docacts .far { margin-left: 10px; }
 @media (max-width: 860px) {
@@ -166,12 +169,12 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .run-main > .trunc { min-width: 0; flex: 2 1 0; }
 .run-main > .run-now { flex: 1 1 0; }
 .run-n { white-space: nowrap; font-size: 12px; flex: none; }
-.run-n.steps { width: 56px; text-align: right; }
+.run-n.did { width: 56px; text-align: right; }
 .run-n.time { width: 64px; text-align: right; }
 .run-row .bgw { flex: none; width: 44px; text-align: left; }
 .run-steps { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
 .run-steps pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mantine-font-family-monospace); font-size: 12px; color: var(--muted); }
-@media (max-width: 860px) { .run-main > .run-now, .run-n.steps { display: none; } .run-main .toolchip { width: auto; max-width: 96px; } .run-n.time { width: auto; } }
+@media (max-width: 860px) { .run-main > .run-now, .run-n.did { display: none; } .run-main .toolchip { width: auto; max-width: 96px; } .run-n.time { width: auto; } }
 /* кнопка «К последнему» не закрывает полосу ответа на вопросы */
 .feed-wrap:has(.askdone) .to-last { bottom: 92px; }
 
@@ -189,11 +192,13 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 
 /* «Идут сейчас» сворачивается до одной строки */
 .switch-why { margin-right: auto; }
+.run-row > svg { flex: none; }
+.path { direction: rtl; }
 .runs-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; padding: 2px 10px; font-size: 12px; color: var(--muted); text-align: left; }
 
 /* низ разговора в узкой колонке (вид «обе», узкое окно, телефон): значения — в кратком виде, действия — второй строкой, лишние колонки строк уходят */
 .dock-in { container: dock / inline-size; }
-@container dock (max-width: 640px) { .run-n.steps { display: none; } }
+@container dock (max-width: 640px) { .run-n.did { display: none; } }
 @container dock (max-width: 480px) { .run-main > .run-now { display: none; } }
 /* модель и усилие субагента: в широкой строке — рядом с плашкой типа, в узкой колонке и на телефоне — второй строкой под описанием */
 .run-who { display: inline-flex; align-items: center; flex: none; }
@@ -242,9 +247,8 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .asked-opt { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .asked-opt[aria-current] { color: var(--mantine-color-text); border-color: var(--mantine-color-text); background: var(--surface-2); font-weight: 600; }
 
-/* модель в ряду: провайдер и модель, которая ответила вместо выбранной */
+/* модель в ряду: модель, которая ответила вместо выбранной */
 .docval.loud, .mp-drift { color: var(--st-waiting); }
-.mp-on { color: var(--muted); }
 /* знак непрерывного режима */
 .persist-mark { display: inline-flex; align-items: center; gap: 5px; }
 .persist-mark.on { color: var(--st-busy); }

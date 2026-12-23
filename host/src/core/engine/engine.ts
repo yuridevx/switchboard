@@ -12,6 +12,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
  *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
+ *  unfit — харнес не смог сжать разговор: он не помещается в окно; словом харнеса.
  *  quiet — работа этого шага кончила, а хода с её итогом харнес не начнёт: ждать его нечего.
  *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
  *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
@@ -21,7 +22,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  часть хранится своей строкой под своим именем, и шаг называет только изменившиеся (null — части больше нет): запись стоит нового, а не накопленного. */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
-  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; quiet?: boolean;
+  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; unfit?: string; quiet?: boolean;
   seq?: number; upto?: number; keep?: unknown; parts?: Array<[name: string, value: unknown]>;
 };
 
@@ -144,8 +145,8 @@ export type StartOpts = Launching & {
   callsign: string;
   /** постоянный номер сессии: по нему посредник узнаёт её секрет и её вызовы */
   serial: string;
-  /** свой разговор харнеса и папка сессии */
-  id: string; cwd: string;
+  /** свой разговор харнеса и папка сессии; ran — папка, где этот разговор работал последним: харнес, чей разговор помнит её рядом с новой, продолжает его копией */
+  id: string; cwd: string; ran?: string;
   start: Launch;
   /** подключение (attach) застало ход: его конец придёт от процесса. Без него сессия после подключения свободна */
   busy?: boolean;
@@ -203,5 +204,5 @@ export interface Engine {
    *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
   readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
-  ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
+  ask(name: string, id: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

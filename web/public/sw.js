@@ -60,14 +60,14 @@ async function show(n) {
 /** Предел ожидания флота на ответ из уведомления. */
 const ANSWER_MS = 15000;
 
-/** Ответ на вопрос сессии — запрос answer договора флота: { to, ask, answer, via }. */
+/** Ответ на вопрос сессии — запрос answer договора флота: { to, ask, answer, via }; hand — метка человека, её кладёт страница рядом с пропуском. */
 async function answer(n, label) {
-  const [key, base] = await Promise.all([kv("key"), kv("base")]);
+  const [key, base, hand] = await Promise.all([kv("key"), kv("base"), kv("hand")]);
   if (!key || !base) throw new Error("нет пропуска на этом устройстве");
   const id = "sw" + Date.now().toString(36);
   const res = await fetch(base + "/call", {
     method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key },
-    body: JSON.stringify({ type: "answer", id, trace: "t" + id, to: n.callsign, ask: n.ask, answer: label, via: "push" }),
+    body: JSON.stringify({ type: "answer", id, trace: "t" + id, to: n.callsign, ask: n.ask, answer: label, via: "push", ...(hand && { hand }) }),
     signal: AbortSignal.timeout(ANSWER_MS),
   }).catch((err) => {
     throw err.name === "TimeoutError" ? new Error("флот не ответил за " + ANSWER_MS / 1000 + " с") : err;

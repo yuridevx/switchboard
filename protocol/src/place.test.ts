@@ -1,6 +1,6 @@
 // Дерево сессий на своём входе. чьё: слово владельца 23 дек. 2026 — «папки и сессии паренты и вложеность была нативно на уровне моделей», «позицию неотьемлемой части модели иерархии».
 import { describe, expect, it } from "vitest";
-import { aboveOf, atBefore, atLast, type Branch, overOf, type Seated, treeOf } from "./place.ts";
+import { aboveOf, atBefore, atLast, type Branch, branchOf, overOf, peersOf, type Seated, treeOf } from "./place.ts";
 import { Place, SpecEdit } from "./contracts/session.ts";
 
 const s = (n: string, spec: Seated["spec"] = {}, since = Number(n.replace(/\D/g, "")) || 0): Seated => ({ callsign: `${n}@m`, serial: `s-${n}`, since, spec });
@@ -40,5 +40,10 @@ describe("место сессии", () => {
   it("все над сессией — от корня", () => {
     const rows = [s("1"), s("2", { under: "s-1" }), s("3", { under: "s-2" })];
     expect(aboveOf(rows, rows[2]!).map((x) => x.serial)).toEqual(["s-1", "s-2"]);
+  });
+  it("ветка — сессия и все под ней, где бы она ни стояла; соседи — кто прямо под той же верхней, по порядку", () => {
+    const rows = [s("5", { under: "s-3" }), s("4", { under: "s-2" }), s("3", { under: "s-2" }), s("2"), s("1")], of = (list?: Seated[]) => list?.map((x) => x.serial);
+    expect([of(branchOf(rows, "2@m")?.all), of(branchOf(rows, "3@m")?.all), branchOf(rows, "9@m")]).toEqual([["s-3", "s-5", "s-4"], ["s-5"], undefined]);
+    expect([of(peersOf(rows, rows[3])), of(peersOf(rows, undefined))]).toEqual([["s-3", "s-4"], ["s-1", "s-2"]]);
   });
 });

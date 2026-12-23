@@ -2,7 +2,7 @@
 // обработчики модулей и сеть живут в Worker'е. Схему модуля применяет при первом обращении. С ответом отдаёт, сколько строк прочитал и записал.
 // У объекта один будильник: модуль ставит его на свой ближайший срок, срок пришёл — объект зовёт обработчик модуля.
 import { DurableObject } from "cloudflare:workers";
-import { Refusal } from "@sb/protocol";
+import { Refusal, within } from "@sb/protocol";
 import type { Env } from "./env.ts";
 
 type Value = string | number | null;
@@ -117,14 +117,19 @@ export class Records extends DurableObject<Env> {
   }
 }
 
-/** Объект записей модуля во флоте; scope — машина у архива. Переполнение и сбой хранилища — отказ словом. */
+/** Предел одного обращения к записям. Обычное — доли секунды; дольше Cloudflare поднимает хранилище объекта, минуту и больше (дев-флот, 23 дек.
+ *  2026, за день у трёх модулей). Меньше предела запроса: спросивший узнаёт, чьи записи молчат, а отказ успевает лечь в журнал. */
+export const RECORDS_MS = 30_000;
+
+/** Объект записей модуля во флоте; scope — машина у архива. Переполнение, сбой и молчание хранилища — отказ словом. */
 export function records(env: Env, fleet: string, module: string, schema: string[], scope?: string): Db {
   const name = nameOf(fleet, module, scope);
   const stub = env.RECORDS.get(env.RECORDS.idFromName(name));
   const guard = async <T>(work: () => Promise<T>): Promise<T> => {
     try {
-      return await work();
+      return await within(work(), RECORDS_MS, `записи ${name} не ответили за ${RECORDS_MS / 1000} с: исполнен ли запрос, неизвестно`);
     } catch (e) {
+      if (e instanceof Refusal) throw e;
       throw new Refusal("records_failed", `записи ${name}: ${e instanceof Error ? e.message : e}`);
     }
   };

@@ -3,7 +3,7 @@
 // только правки человека; окно ряда времени кончается минутой запроса; рамка документа перемонтируется с новой версией.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн «Страница узнаёт об изменении», тикет pmx6r0757-144.
 import { MantineProvider } from "@mantine/core";
-import { obsSeries, obsStats, pricesGet, pricesSet, projectBook, projectSay, rewriteGet, rewriteSet } from "@sb/protocol";
+import { obsSeries, obsStats, pricesGet, pricesSet, memoryBook, memorySay, rewriteGet, rewriteSet } from "@sb/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -136,8 +136,8 @@ describe("рамка открытого документа", () => {
     show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/about");
     const frame = () => document.querySelector<HTMLIFrameElement>("iframe.siteframe");
     const first = await waitFor(() => { expect(frame()).toBeTruthy(); return frame()!; });
-    const part = (await elsewhere(apiModule.api.call(projectBook, { project: "bot" }))).parts.find((p) => p.doc === "about" && p.state === "ask")!;
-    await elsewhere(apiModule.api.call(projectSay, { project: "bot", says: [{ record: "about", section: part.name, word: "yes" }] }));
+    const part = (await elsewhere(apiModule.api.call(memoryBook, { project: "bot" }))).parts.find((p) => p.doc === "about" && p.state === "ask")!;
+    await elsewhere(apiModule.api.call(memorySay, { project: "bot", says: [{ record: "about", section: part.name, word: "yes" }] }));
     await waitFor(() => expect(frame()).not.toBe(first));
     expect(frame()!.src).toBe(first.src);
   });
