@@ -11,7 +11,7 @@ export const byPlace = (a: Seated, b: Seated): number => atOf(a) - atOf(b) || ((
 /** Пока сессию переносят, строк с её номером две — на новой машине и остановленная на прежней: берётся живая, за ней остановленная, упавшая — последней. */
 const rank = (s: { state?: string }): number => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
 /** Номер → строка сессии. */
-function serials<T extends { serial?: string; state?: string }>(rows: T[]): Map<string, T> {
+export function serials<T extends { serial?: string; state?: string }>(rows: T[]): Map<string, T> {
   const by = new Map<string, T>();
   for (const s of rows) {
     const was = s.serial && by.get(s.serial);
