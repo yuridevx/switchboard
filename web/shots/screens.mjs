@@ -210,7 +210,8 @@ export const SCREENS = [
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   // «Мастерская»: карта, дела, доски, одна доска, поиск по закрытым, сессии, числа, устройство
-  ["workshop", "/workshop/arena"],
+  ["workshop", "/workshop/arena", async (p) => { await led(p); await p.locator(".aim-row .ab-say").waitFor(); }],
+  ["workshop-tile", "/workshop/arena", async (p) => { await p.locator(".ft.trip").hover(); await p.locator(".sh-peek").waitFor(); return "hover"; }, "wide"],
   ["workshop-deeds", "/workshop/arena/deeds"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
   ["workshop-boards", "/workshop/arena/boards"],
@@ -273,6 +274,7 @@ export const SCREENS = [
   // проект под мастерской: шапка с «идёт», «Задачей» и паузой — над документами
   ["docs-shop", "/docs/arena"],
   // запись карты: справа «О ней»; разговор — второй вкладкой
+  ["docs-area", "/docs/arena/at/fight", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); await p.locator(".gal .fc-use").first().waitFor(); }],
   ["docs-about", "/docs/arena/page/rewind", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); }],
   ["docs-about-talk", "/docs/arena/page/rewind", async (p) => { await led(p); await p.getByRole("tab", { name: "Разговор" }).click(); }, "wide"],
   // телефон: раздел открывается записями

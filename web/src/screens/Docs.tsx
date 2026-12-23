@@ -17,7 +17,7 @@ import { rootOf } from "../lib/roots.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { About, Say } from "./docs/about.tsx";
+import { About, AboutArea } from "./docs/about.tsx";
 import { useBook, useLog } from "./docs/book.ts";
 import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, PageHead, usePage } from "./docs/doc.tsx";
@@ -26,6 +26,7 @@ import { Place } from "./docs/place.tsx";
 import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
 import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
+import { Say } from "./shop/Say.tsx";
 
 export function Docs() {
   const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
@@ -112,8 +113,11 @@ export function Docs() {
   // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека и комментариев
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
-  // колонка «О ней» — у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
-  const known = !!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map))), say = known && <Say key={row.id} to={root ?? chat} about={row.title} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
+  // место на карте; прямо под её корнем — область: о ней тоже есть что сказать
+  const spot = map !== undefined && !pageId && !tag ? areaOf(at, map) : undefined, area = !!spot && spot === at;
+  // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
+  const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
+  const say = known && <Say key={addr} to={root ?? chat} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
   const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
@@ -130,8 +134,8 @@ export function Docs() {
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} under={!wide && known && <About row={row} />} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} /></>;
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} under={!wide && known && told} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} mapped={!!spot} to={book.aims?.find((x) => x.place === at)?.text} under={!wide && known && told} side={!area && <span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />{!wide && say}</>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -148,13 +152,13 @@ export function Docs() {
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
         {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
-        {wide && <aside className="pane tchat" aria-label={known && side === "about" ? "О записи" : "Рабочая сессия"}>
+        {wide && <aside className="pane tchat" aria-label={known && side === "about" ? `О «${named}»` : "Рабочая сессия"}>
           {known && (
-            <nav className="ab-tabs" role="tablist" aria-label="Рядом с записью">
+            <nav className="ab-tabs" role="tablist" aria-label={`Рядом с «${named}»`}>
               {([["about", "О ней"], ["talk", "Разговор"]] as const).map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}>{word}</button>)}
             </nav>
           )}
-          {known && side === "about" ? <div className="scroll ab-side">{say}<About row={row} /></div> : chat && sessions[chat] ? (
+          {known && side === "about" ? <div className="scroll ab-side">{say}{told}</div> : chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,

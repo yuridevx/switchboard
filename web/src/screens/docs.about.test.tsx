@@ -73,14 +73,50 @@ it("«Как решали» — дизайны, на которые запись
   fireEvent.click(one("[data-why]")!);
   await waitFor(() => expect(at().textContent).toBe("/docs/arena/page/d-boss"));
 });
-it("записи вне карты: справа разговор, как был, — ни вкладок, ни поля; у места — тоже", async () => {
+it("записи вне карты: справа разговор, как был, — ни вкладок, ни поля; у места внутри области — тоже", async () => {
   const { unmount } = docs("/docs/sb/page/d-memory");
   await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());
   expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
   unmount();
+  docs("/docs/arena/at/move/doors");
+  await waitFor(() => expect(one(".thub .fc")).toBeTruthy());
+  expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
+});
+// чьё: page/d-project-map — «Область — её фичи картинками, рядом работа над ней: в руках, стоит, дальше, сделано за сутки»; адрес места прежний
+it("область карты: записи по видам — картинками, под именем — что делают сейчас или что нового, и чем пользуются; под описанием — куда она идёт", async () => {
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(all(".fc-use").map((x) => [x.textContent, x.className])).toEqual([["7 раз за 30 дней · споткнулись 3 раза", "fc-use trip"], ["никто за 30 дней", "fc-use"]]));
+  expect(all(".gal h3").map((x) => x.textContent)).toEqual(["Умения 2", "Правила 1"]);
+  expect(all(".fc").map((x) => x.getAttribute("href"))).toEqual(["rewind", "fork", "rules-fight"].map((id) => `/docs/arena/page/${id}`));
+  await waitFor(() => expect(all(".fc-new").map((x) => x.textContent)).toEqual(["у Лахланна кувырок больше не ведёт в стену", "Выстрелы в стену на Валах поместья"]));
+  expect(one(".tto")!.textContent).toBe("направление бой без смертей на любой карте");
+  expect(one(".thub .drow")).toBeNull();
+});
+it("рядом с областью — её работа: каждый тикет один раз, под своим словом; слово о ней уходит корневой с адресом места", async () => {
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(parts()).toEqual(["В руках", "Стоит", "Дальше", "Сделано за сутки"]));
+  const ids = all(".ab .tr").map((x) => x.dataset.ticket);
+  expect([ids.length, new Set(ids).size]).toEqual([6, 6]);
+  expect(all(".ab-part").map((x) => [...new Set([...x.querySelectorAll(".tr")].map((r) => r.classList[1]))])).toEqual([["work"], ["stuck"], ["wait", "free"], ["done"]]);
+  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Бой»" });
+  fireEvent.change(field, { target: { value: "сначала боссы" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой · at/fight]\nсначала боссы" }]));
+});
+it("область на телефоне: работа — под картинками, поле — внизу на виду, выбирать адресата не нужно", async () => {
+  phone();
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(one(".thub > .ab .ab-part")).toBeTruthy());
+  expect([one(".tchat"), one(".tsess")]).toEqual([null, null]);
+  expect(one(".tmain > .ab-say textarea")).toBeTruthy();
+});
+it("карты у проекта нет — место, как было: документы строками, справа разговор", async () => {
+  const real = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: unknown) => { const r = await (real as any)(def, input); return def.name === "workshop.get" ? { ...r, def: { ...r.def, map: undefined } } : r; }) as never);
   docs("/docs/arena/at/fight");
   await waitFor(() => expect(one(".thub .drow")).toBeTruthy());
-  expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
+  await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());
+  expect([one(".fc"), one(".ab-tabs")]).toEqual([null, null]);
 });
 it("телефон: «О ней» под страницей в той же прокрутке, поле «Сказать» — внизу и в каждом виде записи", async () => {
   phone();
@@ -93,7 +129,7 @@ it("телефон: «О ней» под страницей в той же пр�
   expect(one(".tmain > .ab-say textarea")).toBeTruthy();
 });
 it("рабочая сессия нарисовала запись карты посреди разговора — запись открылась сама, а на виду остался разговор", async () => {
-  docs("/docs/arena/at/fight");
+  docs("/docs/arena/at");
   await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("Арена"));
   await waitFor(() => expect(one(".thub .drow")).toBeTruthy());
   await waitFor(() => apiModule.api.call(message, { to: LEAD, text: "[Арена / Бой · at/fight]\nпокажи, как бот выбирает цель" }));

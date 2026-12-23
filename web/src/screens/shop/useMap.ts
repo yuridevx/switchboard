@@ -3,6 +3,7 @@
 import { type MemoryDoc, memoryBook, type OutputOf, useGet, type UseRow, type WorkshopDef } from "@sb/protocol";
 import { useMemo } from "react";
 import { useCall } from "../../common.tsx";
+import { count } from "../../lib/time.ts";
 import { areaOf, type Spot, spotter } from "../../lib/map.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
@@ -13,13 +14,13 @@ import { DAY } from "./words.ts";
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт, словами «Направления»; не сказано — пусто. */
 export type Area = { path: string; title: string; about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
-export type Atlas = { vision?: string; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
+export type Atlas = { vision?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
 /** Новое в записи стареет: неделю назад — уже не новое. */
 const NEWS = 7 * DAY;
-export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use: UseRow[] = []): Atlas {
-  const root = def.map ?? "", used = new Map(use.map((r) => [r.page, r])), aims = new Map(book.direction?.to.map((x) => [x.place, x.text]));
+export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
+  const root = def.map ?? "", used = new Map(use?.rows.map((r) => [r.page, r])), aims = new Map(book.direction?.to.map((x) => [x.place, x.text]));
   const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aims.get(p.path) ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
   const feats = new Map(book.docs.flatMap((doc): Array<[string, Feat]> => { const area = areaOf(doc.place, root); return doc.shared || !area || !byPath.has(area) ? [] : [[doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, use: used.get(doc.id) }]]; }));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
@@ -29,13 +30,13 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use: UseRow[] = [
     spots.set(x.t.id, at);
     if (x.fate === "done") line.done.push(x); else if (x.t.state !== "closed" && x.fate !== "you") line.open.push(x);
   }
-  return { vision: book.direction?.vision, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
+  return { vision: book.direction?.vision, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
 /** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. Пользование видит админ: остальным служба
  *  отдаёт только их действия, и «никто» было бы неправдой. */
 export function useMap(project: string, s?: Shop, def?: WorkshopDef): { atlas?: Atlas; wait?: boolean; error?: unknown; retry: () => void } {
-  const has = def?.map !== undefined, admin = useFleet((f) => !!f.you?.admin), on = useCall(memoryBook, has ? { project } : null), use = useCall(useGet, has && admin ? {} : null, { quiet: true }).data?.rows, book = on.data;
+  const has = def?.map !== undefined, admin = useFleet((f) => !!f.you?.admin), on = useCall(memoryBook, has ? { project } : null), use = useCall(useGet, has && admin ? {} : null, { quiet: true }).data, book = on.data;
   const atlas = useMemo(() => (s && def && book ? atlasOf(s, def, book, use) : undefined), [s, def, book, use]);
   return { atlas, wait: !def || (has && !atlas && !on.error), error: on.error, retry: () => void on.refetch() };
 }
@@ -45,12 +46,35 @@ export const timesOf = (f: Feat) => f.use?.people.reduce((n, p) => n + p.n, 0) ?
 export const levelOf = (f: Feat) => { const n = timesOf(f); return n === 0 ? 0 : n < 10 ? 1 : n < 60 ? 2 : n < 400 ? 3 : 4; };
 export const trips = (f: Feat) => f.use?.sign === "stuck";
 
-/** Об одной записи — её экрану: тикеты в работе и открытые, сделанные за сутки, свежее первым; news — что в ней стало иначе за неделю. Карты у проекта нет или она ещё читается — нет. */
-export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; news?: string } | undefined {
+/** Чем пользуются — словами: сколько раз и за сколько дней. Счёта нет — людям запись не видна, и сказать нечего. */
+export function usedWord(f: Feat, of = 0): string | undefined {
+  const n = timesOf(f), days = count(of, "день", "дня", "дней");
+  if (!f.use) return undefined;
+  return [n ? `${count(n, "раз", "раза", "раз")} за ${days}` : `никто за ${days}`, f.use.stuck > 0 && trips(f) && `споткнулись ${count(f.use.stuck, "раз", "раза", "раз")}`].filter(Boolean).join(" · ");
+}
+
+/** Карта — экрану места и записи. Карты у проекта нет или она ещё читается — нет. */
+export function useAtlas(project: string): { s: Shop; atlas: Atlas } | undefined {
   const { s, def } = useShop(project), { atlas } = useMap(project, s, def);
+  return useMemo(() => (s && atlas ? { s, atlas } : undefined), [s, atlas]);
+}
+const fresh = (a: Item, b: Item) => b.t.moved - a.t.moved, today = (list: Item[], now: number) => list.filter((x) => x.at! > now - DAY).sort((a, b) => b.at! - a.at!);
+/** Об одной записи: тикеты в работе и открытые, сделанные за сутки, свежее первым; news — что в ней стало иначе за неделю. */
+export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; news?: string } | undefined {
+  const on = useAtlas(project);
   return useMemo(() => {
-    if (!s || !atlas) return undefined;
-    const mine = [...s.items.values()].filter((x) => atlas.at(x).feat === id && x.fate !== "you").sort((a, b) => b.t.moved - a.t.moved);
-    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: mine.filter((x) => x.fate === "done" && x.at! > s.now - DAY), news: atlas.feats.get(id)?.news };
-  }, [s, atlas, id]);
+    if (!on) return undefined;
+    const { s, atlas } = on, mine = [...s.items.values()].filter((x) => atlas.at(x).feat === id && x.fate !== "you").sort(fresh);
+    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: today(mine.filter((x) => x.fate === "done"), s.now), news: atlas.feats.get(id)?.news };
+  }, [on, id]);
+}
+/** Об области: её работа по порядку — что в руках, что стоит, что дальше (раньше срок — раньше), что сделано за сутки. */
+export function useArea(project: string, path: string): { s: Shop; area: Area; work: Array<readonly [word: string, list: Item[]]> } | undefined {
+  const on = useAtlas(project);
+  return useMemo(() => {
+    const area = on?.atlas.areas.find((a) => a.path === path);
+    if (!on || !area) return undefined;
+    const open = [...area.open].sort(fresh), next = open.filter((x) => x.fate !== "work" && x.fate !== "stuck").sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+    return { s: on.s, area, work: [["В руках", open.filter((x) => x.fate === "work")], ["Стоит", open.filter((x) => x.fate === "stuck")], ["Дальше", next], ["Сделано за сутки", today(area.done, on.s.now)]] };
+  }, [on, path]);
 }

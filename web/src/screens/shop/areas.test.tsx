@@ -2,9 +2,10 @@
 import { CallError } from "@sb/protocol";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { all, open, seen, served, shopTests, text } from "./test-shop.tsx";
+import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -19,7 +20,7 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("all");
     await still();
-    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim", "look", "pulse", "road", "nw"]);
+    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "aim-row", "look", "pulse", "road", "nw"]);
     expect(all(".areas [data-line]").map((x) => [x.dataset.line, x.querySelector("b")!.textContent])).toEqual([["all", "Весь проект"], ["fight", "Бой"], ["move", "Движение"], ["farm", "Ферма"], ["rest", "Вне областей"]]);
     expect([text(".aim"), document.querySelector(".aim")!.getAttribute("href")]).toEqual([["Герой проходит игру сам, а человек только смотрит, где стало лучше."], "/docs/arena/page/direction"]);
   });
@@ -43,6 +44,33 @@ describe("карта", () => {
     await waitFor(() => expect(of("fight")).toEqual([["rewind", "ft l1 trip"], ["fork", "ft l0"], ["rules-fight", "ft un"]]));
     fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
     expect(await screen.findByText("спотыкаются: отказы и повторы")).toBeTruthy();
+  });
+  it("столбик безымянный: под мышью — что это за запись и чем пользуются; сколько дней есть счёт, говорит служба", async () => {
+    served((def, r) => (def === "use.get" ? { ...r, of: 3 } : r));
+    open("/workshop/arena");
+    const tile = await seen(".ft.trip");
+    fireEvent.pointerOver(tile, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Карточки боссовЧто умеет босс и как от этого уйти7 раз за 3 дня · споткнулись 3 раза");
+    fireEvent.click(screen.getByRole("button", { name: "чем пользуются" }));
+    expect(await screen.findByText("никто за 3 дня")).toBeTruthy();
+  });
+  // чьё: page/d-project-map — «Сказать: над картой — всему проекту»; нет корневой — нет и поля
+  it("рядом с фразой — «Сказать проекту»: уходит корневой сессии; корневой нет — нет и поля; на остальных разделах его нет", async () => {
+    const { unmount } = open("/workshop/arena");
+    await row("fight");
+    expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull();
+    unmount();
+    seat("arena");
+    const m = apiModule.mock!;
+    m.state.projects.find((p) => p.id === "arena")!.root = m.state.sessions["arena@server"].serial;
+    reads.clear();
+    open("/workshop/arena");
+    const field = await screen.findByRole("textbox", { name: "Сказать проекту" }), spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.change(field, { target: { value: "сначала боссы" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(spy.mock.calls.filter(([d]) => (d as { name: string }).name === "message").map((c) => c[1])).toEqual([{ to: "arena@server", text: "[Арена]\nсначала боссы" }]));
+    fireEvent.click(screen.getByRole("tab", { name: "Доски" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Сказать проекту" })).toBeNull());
   });
   // чьё: page/d-project-map — остальным служба отдаёт только их действия, и «никто» было бы неправдой
   it("не админ — столбиков нет: службу он не спрашивает", async () => {

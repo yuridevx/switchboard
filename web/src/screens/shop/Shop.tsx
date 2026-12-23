@@ -1,9 +1,11 @@
 // Разделы проекта из его мастерской: под общей шапкой (Head.tsx) — дела, доски, сессии, числа, устройство. Чтения на весь экран одни (useShop).
-import { bookHistory, peopleList, shopPath, sitesFresh } from "@sb/protocol";
+import { bookHistory, peopleList, type Project, shopPath, sitesFresh } from "@sb/protocol";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
 import { docsPath } from "../../session/index.ts";
+import { rootOf } from "../../lib/roots.ts";
+import { useFleet } from "../../store/fleet.ts";
 import { Areas } from "./Areas.tsx";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
@@ -15,6 +17,7 @@ import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
+import { Say } from "./Say.tsx";
 import { Setup } from "./Setup.tsx";
 import { useMap } from "./useMap.ts";
 import { useShop } from "./useShop.ts";
@@ -25,7 +28,7 @@ export function Workshop() {
   useEffect(() => { if (!project && pick) go(shopPath(pick), { replace: true }); }, [project, pick, go]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
-  return <Screen key={project} project={project} tab={tab ?? ""} />;
+  return <Screen key={project} project={project} own={people.data.projects.find((p) => p.id === project)} tab={tab ?? ""} />;
 }
 
 /** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
@@ -37,10 +40,10 @@ function usePlace(at: string) {
   return { ref, onScroll: () => void places.set(key, ref.current!.scrollTop) };
 }
 
-function Screen({ project, tab }: { project: string; tab: string }) {
+function Screen({ project, own, tab }: { project: string; own?: Project; tab: string }) {
   const shop = useShop(project), { s, def, boards, refused, retry, onBook, applied, home } = shop, hands = useHands(project, def, s), working = hands.some((h) => h.live), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused;
   // карту включает определение; у остальных первым стоят «Дела»
-  const has = def?.map !== undefined, map = useMap(project, s, def);
+  const has = def?.map !== undefined, map = useMap(project, s, def), root = useFleet((f) => rootOf(Object.values(f.sessions), own)?.callsign);
   const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`);
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
@@ -50,7 +53,7 @@ function Screen({ project, tab }: { project: string; tab: string }) {
     if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        {!tab && map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}
+        {!tab && has && (map.atlas?.vision || root) && <div className="aim-row">{map.atlas?.vision && <Link to={docsPath(project, "page/direction")} className="aim">{map.atlas.vision}</Link>}<Say to={root} ask="Сказать проекту" head={own?.name ?? project} /></div>}
         {!tab && <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />}
         {/* над картой — только сами числа: подробности на своих разделах */}
         <div className={`pulse${!tab && has ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
@@ -61,7 +64,7 @@ function Screen({ project, tab }: { project: string; tab: string }) {
   };
   return (
     <div className="scroll" {...place}>
-      <Peek s={s}>
+      <Peek s={s} map={map.atlas}>
         <div className="page shop">
           <ProjectHead project={project} tab={tab} shop={shop} working={working} />
           {body()}
