@@ -66,11 +66,13 @@ await check(async (t) => {
   const isMove = (r) => r.kind === "mark" && r.what === "open" && r.way === "history";
   const opened = async (s) => (await s.records()).filter(isMove);
   /** Строки журнала машины о сессии. */
-  const journal = async (s) => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 1000 })).lines.sort((a, b) => a.t - b.t);
-  /** Отметка n-й смены. Новый процесс не встал — Host вернул прежний и сказал причину: ждать больше нечего. */
+  const journal = async (s) => (await t.journal({ session: s.callsign, limit: 1000 })).sort((a, b) => a.t - b.t);
+  /** Отметка n-й смены. Новый процесс не встал — Host вернул прежний и сказал причину: ждать больше нечего. Причина — в журнале, и читается он, только
+   *  когда отметки нет, а сессия свободна и смены не ждёт: чтение журнала на каждом опросе задерживало его, когда смена уже встала (23 дек. 2026). */
   const moved = (s, n = 1) => t.wait(`смена встала у ${s.callsign}`, async () => {
     const mark = (await opened(s))[n - 1];
-    if (mark) return mark;
+    const row = await s.row();
+    if (mark || row?.next || row?.state !== "idle") return mark;
     const no = (await journal(s)).findLast((l) => l.msg === "undone");
     if (no) throw new Failed(`смена отменена: ${no.why}`);
   });

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { httpTransport, newId } from "@sb/protocol";
-import { cloudflareFile, fleetEnv, readEnv, pass } from "../dev.mjs";
+import { cloudflareFile, dev, fleetEnv, readEnv, pass } from "../dev.mjs";
 import { sealed } from "./steps.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -83,16 +83,12 @@ export function render(c, lines, notes = []) {
 
 /* ===== Источники ===== */
 
-/** Флот в коробке: файлы журналов частей и машин всех папок коробки. */
+/** Флот в коробке: файлы журналов частей и машин своей коробки — папка настроек лежит в ней; рядом может идти другая. */
 function boxLines() {
-  const out = [];
-  const base = path.join(root, "dist", "box");
-  for (const f of fs.existsSync(base) ? fs.readdirSync(base, { recursive: true }) : []) {
-    const name = String(f).replaceAll("\\", "/");
-    if (!/^\d+\/[^/]+\.log$|^\d+\/m[^/]*\/journal\/[^/]+\.jsonl$/.test(name)) continue;
-    out.push(...fileLines(fs.readFileSync(path.join(base, name), "utf8"), path.basename(name).replace(/\.[^.]+$/, "")));
-  }
-  return out;
+  const box = path.dirname(dev), files = (dir, end) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.endsWith(end)).map((n) => path.join(dir, n));
+  const machines = fs.readdirSync(box).filter((n) => n.startsWith("m"));
+  return [...files(box, ".log"), ...machines.flatMap((m) => files(path.join(box, m, "journal"), ".jsonl"))]
+    .flatMap((f) => fileLines(fs.readFileSync(f, "utf8"), path.basename(f).replace(/\.[^.]+$/, "")));
 }
 
 /** Журнал Worker'ов живого флота у Cloudflare: строки, в которых есть слово, за окно. */

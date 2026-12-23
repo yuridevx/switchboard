@@ -35,7 +35,7 @@ function foldTurn(turn: Row[], tools: Record<string, Tool>, out: Item[]) {
     // беда сессии на виду и в фокусе
     // суть для новой модели стоит после конца хода, а не среди его шагов
     // вопрос, которого не дождался процесс, — последнее в ходе: после текста, которым сессия его предварила
-    if (r.k === "gone" || (r.k === "sum" && ends.length)) return void ends.push(r);
+    if ((r.k === "asked" && !r.got) || (r.k === "sum" && ends.length)) return void ends.push(r);
     if (r.k === "ban" || r.k === "sum" || r.k === "task" || (r.k === "sys" && r.tone === "wait") || (r.k === "line" && r.log)) return void shown.push(r);
     if (r.k === "res") return void ends.push(r);
     if (r.k !== "reply") return void hidden.push(r);

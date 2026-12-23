@@ -1,7 +1,6 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, имена строк, куда упала строка.
 import { type Ask, byPlace, modelFits, type SessionRow } from "@sb/protocol";
-import { type Group, groupOf, isMine, machineOfCall, phaseOf, type Picture } from "../store/fleet.ts";
-import { limitWait, restWord } from "./time.ts";
+import { type Group, groupOf, isMine, machineOfCall, type Picture } from "../store/fleet.ts";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
@@ -59,7 +58,9 @@ export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRo
     while (words.every((w) => k < w.length && w[k] === words[0][k])) k++;
     // голый номер — со знаком: рядом стоит счёт тех, кто под ней
     const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
-    twins.forEach((s, i) => out.set(s.callsign, { label, tag: numbered ? `#${rest[i] || 1}` : rest[i] || words[i].at(-1)! }));
+    // имя без номера — первая, ей метка не нужна: у копии номер свой, и начинается он с единицы. Одно имя на двух машинах различает машина
+    const alone = (i: number) => rest.indexOf(rest[i]) === rest.lastIndexOf(rest[i]);
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: !alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)! }));
   }
   return out;
 }
@@ -85,15 +86,6 @@ export function dropTarget(rects: Array<{ id: string; group: string; top: number
   }
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
 }
-
-/** Что с сессией прямо сейчас — фразой, в порядке phaseOf: до какого часа ждёт сброса, чем занята, до какого часа отдыхает и зачем. */
-export function phaseWord(s: SessionRow): string | undefined {
-  const p = phaseOf(s);
-  return p === "limit" ? limitWait(s.wait!) : p === "rest" ? restWord(s.rest!) : p === "works" ? s.doing ?? (s.state === "idle" ? "идёт фоновая работа" : undefined) : undefined;
-}
-
-/** Её собственная фраза «сейчас» в шапке разговора, когда её пора показать: вопрос, сбой, лимит и отдых говорят сами. */
-export const ownWord = (s: SessionRow): SessionRow["now"] => (s.ask || s.state === "failed" || ["limit", "rest"].includes(phaseOf(s) ?? "") ? undefined : s.now);
 
 /** Чего ждёт сессия от человека, словами; у плана текст — он сам целиком, и в строку он не идёт. lead — слова перед текстом вопроса. */
 export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "ждёт решения по плану" : lead + ask.text);

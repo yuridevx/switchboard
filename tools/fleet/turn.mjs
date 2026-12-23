@@ -26,7 +26,8 @@ export const filled = (fields, id) => Object.fromEntries(Object.entries(fields).
  *  с размышлением только на неё. */
 export const PUZZLE = "Сколько существует четырёхзначных чисел с суммой цифр 17, в которых ни одна цифра не повторяется? Инструменты не нужны. Ответь одним числом.";
 
-/** Шаг: вызвать инструмент с точными полями. Имя — как его видит модель (у сервера флота — mcp__fleet__<имя>). */
+/** Шаг: вызвать инструмент с точными полями. Имя — как его видит модель (у сервера флота — mcp__fleet__<имя>). note у шага — что модели знать
+ *  об этом инструменте: строкой перед шагами. */
 export const tool = (name, fields = {}) => ({ tool: name, fields });
 /** Шаг: ответить текстом. after — чего дождаться перед ответом: «придёт уведомление о конце фоновой команды». Ответ заканчивает ход. */
 export const say = (text, after) => ({ say: text, ...(after ? { after } : {}) });
@@ -46,7 +47,7 @@ export function turn(...steps) {
   if (steps.some((s) => /[\r\n]/.test(s.say ?? ""))) throw new Error("ответ шага — одной строкой");
   const lines = steps.map((s, i) => `${i + 1}. ${"tool" in s ? `Вызови инструмент ${s.tool} с полями: ${JSON.stringify(s.fields)}` : `${s.after ? `Когда ${s.after}, ответь` : "Ответь"} текстом: ${s.say}`}`);
   const text = steps.map((s) => s.say ?? "").join("\n");
-  return [HEAD, ...NOTES.filter(([re]) => re.test(text)).map(([, note]) => note), ...(steps.some(errands) ? [ERRAND] : []), ...(steps.some(inner) ? [INNER] : []), ...lines].join("\n");
+  return [HEAD, ...NOTES.filter(([re]) => re.test(text)).map(([, note]) => note), ...(steps.some(errands) ? [ERRAND] : []), ...(steps.some(inner) ? [INNER] : []), ...new Set(steps.flatMap((s) => s.note ?? [])), ...lines].join("\n");
 }
 
 const STEP = /^\d+\. (?:Вызови инструмент (\S+) с полями: (.*)|(?:Когда [^,]+, ответь|Ответь) текстом: (.*))$/;

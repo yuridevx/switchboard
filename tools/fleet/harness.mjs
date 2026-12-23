@@ -47,13 +47,14 @@ export const launchBrowser =() => chromium.launch({ channel: process.platform ==
 /** Флот в коробке: проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
 export { local };
 
-/** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
 /** Проект сессий проверок: аккаунт сессия получает только через проект, этому проекту даны все ресурсы.
  *  Заводит его запуск списка (live.mjs), а не проверка: запись — общая для флота. */
 export const LIVE_PROJECT = "live";
 /** Второй проект проверок, с теми же ресурсами: в нём стоит сессия, которая по проверке чужая сессиям первого (spec.project у t.session). */
 export const LIVE_PROJECT_OTHER = "live-other";
-export const newTag = () => crypto.randomBytes(3).toString("hex");
+/** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. Одни цифры, первая
+ *  не ноль: букву рядом с русским словом модель пишет русской — «слово-fff40д» вместо fff40d (дев-флот 23 дек. 2026). */
+export const newTag = () => String(crypto.randomInt(100_000, 1_000_000));
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
@@ -91,7 +92,9 @@ export const HARNESS = {
 // Codex: команда — exec_command; правка файла — инструмент свободной формы apply_patch (вход — текст заплатки); чтение и поиск он делает
 // командами — род действия движок берёт из разбора команды самим Codex; инструменты сервера — mcp__<сервер>__<имя>
 HARNESS.codex = {
-  command: (command) => tool("exec_command", { cmd: command }),
+  // команда отпускает вызов раньше своего конца: сама — через 10 с, по просьбе — не позже 30. Номер идущей команды модель при этом теряла и кончала
+  // ход, который держит проверка (дев-флот 23 дек. 2026): ждать конца её просят словами
+  command: (command) => ({ ...tool("exec_command", { cmd: command, yield_time_ms: 30_000 }), note: "Ответ exec_command с session_id значит, что команда ещё идёт: опрашивай её через write_stdin с пустым chars, пока она не кончится, и только потом делай следующий шаг." }),
   // в фон команду уводит срок ожидания вызова: модель получает ответ через секунду, команда идёт дальше
   background: (command) => tool("exec_command", { cmd: command, yield_time_ms: 1000 }),
   write: (path, content) => tool("apply_patch", { input: `*** Begin Patch\n*** Add File: ${path}\n+${content}\n*** End Patch\n` }),
@@ -422,12 +425,18 @@ export function kit(o) {
     if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.out ?? "").trim().slice(-200)}`);
     return String(r.out ?? "");
   }
+  // час запаса — на часы машины, идущие не вровень с часами проверки
+  const began = clock.now() - 3_600_000;
+  /** Строки журнала машины, новые первыми; о своей сессии — session, её машину называет позывной. Старше самой проверки ей ничего не нужно, а без
+   *  начала (since) машина читает файлы за все дни: под полным списком ответ шёл до 25 с (23 дек. 2026). */
+  const journalOf = async ({ session, machine = session ? session.slice(session.indexOf("@") + 1) : o.machine, ...q } = {}) => (await must("machine.journal", { to: "@" + machine, since: began, limit: 200, ...(session ? { session } : {}), ...q })).lines;
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
-   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). */
+   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). Предел в ней виден: команду без предела модель
+   *  отказалась передать другой сессии (дев-флот 23 дек. 2026); он больше бюджета любой проверки. */
   function gate(machine, dir) {
     const id = newId("g"), file = `${dir}/gate-${id}`;
-    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');(function w(){fs.existsSync('${file}')?console.log('${word}'):setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
+    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');const end=Date.now()+10*60*1000;(function w(){fs.existsSync('${file}')?console.log('${word}'):Date.now()<end&&setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
   }
   const dirs = new Map();
   /** Своя папка на машине — во временной папке машины под её настоящим именем (на Windows os.tmpdir() бывает коротким: RUNNER~1). */
@@ -596,7 +605,8 @@ export function kit(o) {
       },
       ended, after, alive,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
-       *  Ответ — release(): отпустить и дождаться итога хода. */
+       *  Ответ — still(): ход ещё идёт, иначе красный сразу: модель вправе кончить его, не дождавшись команды; release(): отпустить идущий ход и
+       *  дождаться его итога; open() — только открыть ворота: тому, кто ход уже оборвал. */
       async hold(...then) {
         const g = gate(machine, cwd);
         const uuid = await send(script(TOOLS.command(g.command()), ...(then.length ? then : [say("готово")])));
@@ -610,7 +620,11 @@ export function kit(o) {
           await alive(uuid, all);
         }, () => seen);
         // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
-        return { uuid, gate: g.id, release: async (how) => (await g.open(), ended(uuid, how)) };
+        const still = async () => {
+          const all = await records(), end = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1).find((r) => r.kind === "end");
+          if (end) throw new Failed(`ход ${cs} кончился раньше, чем проверка его отпустила: «${String(end.text ?? end.stop).slice(0, 80)}»`);
+        };
+        return { uuid, gate: g.id, still, open: g.open, release: async (how) => (await still(), await g.open(), ended(uuid, how)) };
       },
       /** Ход, чью правку файлов проверка потом откатывает: вызовы then идут, только когда снимок файлов к этому сообщению сделан. Claude Code
        *  снимает файлы в начале хода и модель не ждёт: двойник отвечает за десятки миллисекунд, и правка попадала в снимок — возвращать было
@@ -791,7 +805,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

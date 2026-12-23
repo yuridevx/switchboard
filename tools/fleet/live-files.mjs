@@ -38,7 +38,7 @@ await check(async (t) => {
   let s, page;
   const box = () => page.getByLabel("Сообщение сессии");
   /** Строки журнала машины о своей сессии. */
-  const journal = async () => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 200 })).lines;
+  const journal = () => t.journal({ session: s.callsign });
   /** Файл — в поле ввода страницы, сообщение — Enter; ждём, пока ход возьмёт сообщение: среди записей разговора — входящее с файлом по имени. Ответ — запись сообщения. */
   async function uploadFromPage(file, text) {
     const name = path.basename(file);

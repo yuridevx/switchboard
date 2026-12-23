@@ -5,7 +5,8 @@ import { memo, type PointerEvent, useEffect, useRef, useState } from "react";
 import { ago, resetWord } from "../lib/time.ts";
 import { isFolder, nameOfRow } from "../lib/work.ts";
 import { type Hands } from "../lib/worklist.ts";
-import { saysOf, type St, ST_WORD, StateMark } from "./WorkRow.tsx";
+import { type St, ST_WORD, StateMark } from "../lib/state.tsx";
+import { saysOf } from "./WorkRow.tsx";
 
 /** Сколько мышь стоит на строке до карточки; когда карточка уже есть — до следующей. */
 const REST_MS = 450, NEXT_MS = 60, CARD_H = 220;

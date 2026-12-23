@@ -1,6 +1,5 @@
-// Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
-import { ModelIcon } from "./lib/ModelIcon.tsx";
+// Общее для экранов: слова, запросы с кэшем, граница ошибки.
+import { callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -9,16 +8,12 @@ import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from 
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
-import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
-import { phaseWord } from "./lib/work.ts";
-import { lampOf, unanswered, useFleet, useOut } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
 
-export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт ответа", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
 export const MODES = Object.entries(MODE_LABEL) as Array<[Mode, string]>;
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
@@ -47,41 +42,11 @@ export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) =
   <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
 );
 
-/** Что с сессией прямо сейчас, словом: сжатие, оставшийся без ответа вопрос, фраза phaseWord, иначе состояние. Одно на шапку, строку режима, карточку в ленте и поиск. */
-export const wordOf = (s: SessionRow): string => (s.compacting ? "сжимает контекст" : unanswered(s) ? STATE_WORD.waiting : phaseWord(s) ?? STATE_WORD[s.state]);
-
-export function Lamp({ state, offline }: { /** у строки сессии — lampOf */ state: SessionState | "rest"; offline?: boolean }) {
-  return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;
-}
-
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerOf = (s: SessionRow, me: string): string | undefined => {
   const owner = personOf(s.by);
   return owner && owner !== me ? shortPerson(owner) : undefined;
 };
-
-/** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
-export const rowMark = (s: SessionRow, me: string): "ask" | "new" | null => (asks(s, me) ? "ask" : s.unread?.includes(me) ? "new" : null);
-
-/** Строка сессии на экране машины: лампа, заголовок, модель и время; под ними — чем занята, позывной и чья. */
-export function SessionLine({ s, onPick }: { s: SessionRow; onPick: () => void }) {
-  const me = useFleet((f) => f.you?.person ?? ""), offline = useOut(s.callsign), mark = rowMark(s, me), owner = ownerOf(s, me);
-  const said = offline ? "нет связи" : s.doing ?? (s.state === "failed" ? s.error ?? "сбой" : "");
-  return (
-    <div className={`row${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
-      <Lamp state={lampOf(s)} offline={offline} />
-      <div className="t trunc">{s.title ?? s.spec.name}</div>
-      <span className="when"><ModelIcon model={s.spec.model} /><span className="ago">{ago(s.last ?? s.since)}</span></span>
-      <div className="sub">
-        {said && <span className="trunc said">{said}</span>}
-        <span className="trunc who">{said && " · "}<span className="mono">{s.callsign}</span>{owner && ` · ${owner}`}</span>
-        {s.archiveError && !offline ? <span className="trunc who"> · точка не сохранилась</span> : null}
-        {/* знак приходит и уходит с занятостью: он стоит в конце второй строки, и имя от него не сдвигается */}
-        {mark && <span className="marks">{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : <span className="newdot" role="img" aria-label="есть новое" />}</span>}
-      </div>
-    </div>
-  );
-}
 
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
 export const QUIET = { meta: { quiet: true } } as const;
