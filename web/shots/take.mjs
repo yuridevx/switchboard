@@ -198,10 +198,10 @@ export async function take({ dist, out, only = "" }) {
   return { names: names.sort(), problems: problems.sort(), chrome };
 }
 
-/** Что видно и без эталона: страница или блок едут вбок, срок у имени ресурса на «Плане» срезан. */
+/** Что видно и без эталона: страница или блок едут вбок (лента с остановками — нет: её листают), срок у имени ресурса на «Плане» срезан. */
 function faults(phone) {
   const over = document.documentElement.scrollWidth - window.innerWidth;
-  const inner = phone ? [...document.querySelectorAll("body *")].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && /(auto|scroll)/.test(getComputedStyle(el).overflowX) && !el.closest("[aria-hidden=true]")).map((el) => `.${String(el.className).split(" ").slice(0, 2).join(".")} ${el.scrollWidth}>${el.clientWidth}`) : [];
+  const inner = phone ? [...document.querySelectorAll("body *")].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && /(auto|scroll)/.test(getComputedStyle(el).overflowX) && getComputedStyle(el).scrollSnapType === "none" && !el.closest("[aria-hidden=true]")).map((el) => `.${String(el.className).split(" ").slice(0, 2).join(".")} ${el.scrollWidth}>${el.clientWidth}`) : [];
   const cut = [...document.querySelectorAll(".cal-paid")].filter((el) => el.getBoundingClientRect().width === 0 || el.scrollWidth > el.clientWidth).map((el) => el.textContent);
   return [...(over > 0 ? [`горизонтальная прокрутка ${over}px`] : []), ...inner.map((x) => `едет вбок ${x}`), ...(cut.length ? [`срок режется: ${cut.slice(0, 3).join(", ")}`] : [])];
 }
