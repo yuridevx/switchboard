@@ -4,7 +4,7 @@ import { errFields, forHuman, HUMAN, newId, prOf, utcWord, WORKSHOP, type WsOutc
 import type { Op } from "../../records.ts";
 import { sendTo } from "../reach/contract.ts";
 import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, numberOf, OUTCOME, peopleOf, said, type Shop, type Stored, waiting, watched } from "./base.ts";
-import { type Fact, factOf, ring } from "./links.ts";
+import { decide, ring } from "./links.ts";
 import { toHolder } from "./wake.ts";
 
 /** Новый тикет: что кладётся на доску. */
@@ -19,9 +19,8 @@ type Keyed = { t: Stored; again: boolean; key: string; rings: string[][] };
 /** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится, ключ
  *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
  *  Повтор — не движение тикета: час последней правки прежний. Ссылка повтора, замыкающая кольцо ожиданий, не ложится, событие идёт.
- *  facts — исходы запросов из его ссылок.
  *  again — событие легло в открытый тикет. */
-export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string, f: Fresh, now: number, facts: Fact[] = []): Promise<Keyed> {
+export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string, f: Fresh, now: number): Promise<Keyed> {
   const { d, project } = sh;
   const open = `${KEY_OWNER} AND state <> 'closed'`, more = f.machine ?? "";
   const prev = await d.first<Pick<Stored, "n" | "state" | "outcome" | "moved" | "count" | "links">>(`SELECT n, state, outcome, moved, count, links FROM tickets WHERE ${KEY_OWNER}`, key, key);
@@ -40,7 +39,6 @@ export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string
     // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
     ...(prev?.state === "closed" ? [lineOp({ text: `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, sys: LINE.service }, f.by, now, ["rev = ?", rev])] : []),
     ...(f.line ? [lineOp({ text: f.line, sys: LINE.words }, f.by, now, ["rev = ?", rev])] : []),
-    ...facts.map((x): Op => factOf(x, now, [open, key, key])),
   ]);
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
 }
@@ -92,7 +90,7 @@ export async function change(sh: Shop, t: Stored, c: Edit & { source: string; cl
  *  Сделан кусок (done), а тикет ждёт ещё других ссылок — делать держателю пока нечего: строка придёт со следующей сводкой, разбудит последний кусок.
  *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
  *  Ответ — номера тикетов. */
-export async function linked(sh: Shop, o: { links: string[]; text: string; word?: "merged" | "closed"; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** закрыт «сделано» тикет из ссылок */ done?: boolean; /** кто положил закрытый вопрос человеку: исход говорят и ему */ asker?: string }): Promise<string[]> {
+export async function linked(sh: Shop, o: { links: string[]; text: string; word?: "merged" | "closed" | /** открыт снова */ null; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** закрыт «сделано» тикет из ссылок */ done?: boolean; /** кто положил закрытый вопрос человеку: исход говорят и ему */ asker?: string }): Promise<string[]> {
   const { d, project, def } = sh, now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
@@ -109,11 +107,10 @@ export async function linked(sh: Shop, o: { links: string[]; text: string; word?
     const links = JSON.parse(t.links) as string[], number = numberOf(def, links), rest = restOf(t);
     return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
-  await d.batch(hit.flatMap((t): Op[] => [
+  await d.batch([...(o.word === undefined ? [] : [...refs].map((l) => decide(l, o.word!))), ...hit.flatMap((t): Op[] => [
     lineOp({ text: textOf(t), sys: LINE.service }, by, now, ["n = ?", t.n]),
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
-    ...(o.word ? [factOf({ link: t.link, word: o.word }, now, ["n = ?", t.n])] : []),
-  ]));
+  ])]);
   for (const t of hit)
     await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
   // строка в тикете остаётся при любом ответе
