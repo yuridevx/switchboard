@@ -1230,24 +1230,26 @@ export class Session {
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
     const { seq } = this.rec;
-    // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
-    this.k.disk.tx(() => {
-      this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
-      try {
-        this.apply(run, step);
-      } catch (e) {
-        // база отступит, и место последней записи — с ней
-        this.rec.seq = seq;
-        throw e;
-      } finally {
-        this.unit = undefined;
-      }
-      // сессии, которой в списке ядра уже нет, строки не достаются — как в save
-      if (start === undefined || !this.listed) return;
-      if (step.keep !== undefined) this.boundary.remember(start, step.keep);
-      for (const [name, value] of step.parts ?? []) this.boundary.part(start, name, value);
-      if (step.upto !== undefined) this.boundary.seen(start, step.upto);
-    });
+    try {
+      // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
+      this.k.disk.tx(() => {
+        this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
+        try {
+          this.apply(run, step);
+        } finally {
+          this.unit = undefined;
+        }
+        // сессии, которой в списке ядра уже нет, строки не достаются — как в save
+        if (start === undefined || !this.listed) return;
+        if (step.keep !== undefined) this.boundary.remember(start, step.keep);
+        for (const [name, value] of step.parts ?? []) this.boundary.part(start, name, value);
+        if (step.upto !== undefined) this.boundary.seen(start, step.upto);
+      });
+    } catch (e) {
+      // база отступила — и место последней записи с ней
+      this.rec.seq = seq;
+      throw e;
+    }
     // порядок закреплён: база, подтверждение держателю
     if (step.upto !== undefined) run.held?.ack(step.upto);
   }
@@ -1657,7 +1659,12 @@ export class Session {
     }
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
     const full = { ...this.filed(r), ...(halt ? { halt } : {}), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
-    this.k.talk.append(full, this.listed ? rec : undefined, src);
+    try {
+      this.k.talk.append(full, this.listed ? rec : undefined, src);
+    } catch (e) {
+      rec.seq--;
+      throw e;
+    }
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 

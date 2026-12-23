@@ -592,21 +592,36 @@ describe("записи разговора в базе машины", () => {
     expect(() => s.kernel.talk.tail("t", 0)).toThrow(/записей 4–6 нет/);
   });
 
-  // чьё: слепой архитектор, 23 дек. — номер рос в памяти, а операция базы отступала: в разговоре оставалась дыра
-  it("база отказала в записи куска: кусок пришёл снова — записи идут подряд", async () => {
+  // чьё: слепой архитектор и приёмка code-trim, 23 дек. — номер рос в памяти, а операция базы отступала: в разговоре оставалась дыра
+  it.each(["запись", "конец операции", "курсор"])("база отказала на шаге «%s»: кусок придёт снова, записи идут подряд", async (where) => {
     const s = await stand({ modules: [chat()] });
     st = s;
     const { s: session } = await s.open("site");
     await say(s, "раз");
+    let broke = 0, wrote = 0;
     const real = s.kernel.talk.append.bind(s.kernel.talk);
-    let broke = 0;
-    s.kernel.talk.append = (...x) => { real(...x); if (!broke++) throw new Error("database or disk is full"); };
+    s.kernel.talk.append = (...x) => { real(...x); wrote++; if (where === "запись" && !broke++) throw new Error("database or disk is full"); };
+    const db = (s.kernel.disk as any).db, exec = db.exec.bind(db);
+    if (where === "конец операции") db.exec = (q: string) => { if (q === "commit" && wrote && !broke) { broke++; throw new Error("database or disk is full"); } return exec(q); };
+    if (where === "курсор") { const b = (session as any).boundary, seen = b.seen.bind(b); b.seen = (...x: unknown[]) => { if (wrote && !broke) { broke++; throw new Error("database or disk is full"); } return seen(...x); }; }
     await s.turn(CS, reply(s, 1)).catch(() => {});
-    await until(() => broke > 1 || session.state !== "busy", "после отказа");
+    await until(() => broke > 0, "отказ был");
     await say(s, "два").catch(() => {});
     await s.turn(CS, reply(s, 2)).catch(() => {});
     const seqs = talk(s).map((r) => r.seq);
-    expect(seqs.length).toBeGreaterThan(0);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+  });
+  it("база отказала в отметке вне куска: следующая запись не оставляет дыры", async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const { s: session } = await s.open("site");
+    await say(s, "раз"); await s.turn(CS, reply(s, 1));
+    const real = s.kernel.talk.append.bind(s.kernel.talk);
+    let broke = 0;
+    s.kernel.talk.append = (...x) => { if (!broke++) throw new Error("database or disk is full"); return real(...x); };
+    try { session.record({ kind: "mark", what: "clear" } as any); } catch {}
+    session.record({ kind: "mark", what: "clear" } as any);
+    const seqs = talk(s).map((r) => r.seq);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
 });

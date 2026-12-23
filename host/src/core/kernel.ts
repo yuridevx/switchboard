@@ -477,8 +477,6 @@ export class Kernel {
     // убранной сессии знаком: прежний Host упал между её уборкой и уходом держателя
     const left = new Set(this.disk.removedAll().map((r) => r.session.serial)), alive = seen.filter((r) => r.off?.word !== "stale" && !left.has(r.id));
     if (!recs.length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
-    // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
-    // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     // сессию убирали, когда прежний Host ушёл: удаление доводится после снятия её процесса — он снимается как процесс без хозяина
     const leaving = recs.filter((rec) => rec.remove !== undefined);
     for (const rec of recs) {
@@ -827,8 +825,9 @@ export class Kernel {
     return realDir(dir);
   }
 
-  /** Записи разговора из истории флота — страницами, пока не дойдёт до места after: в ответе бывают и записи раньше него. Не ответила — отказ словом. */
-  private async told(talk: string, after: number): Promise<TalkRecord[]> {
+  /** Записи разговора из истории флота — страницами, пока не дойдёт до места after: в ответе бывают и записи раньше него. found — дальше
+   *  страницы с этой записью не идти. Не ответила — отказ словом. */
+  private async told(talk: string, after: number, found?: (r: TalkRecord) => boolean): Promise<TalkRecord[]> {
     const head: TalkRecord[] = [];
     // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
     const end = this.clock.now() + CALL_MS;
@@ -839,7 +838,7 @@ export class Kernel {
       const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
       head.unshift(...page.records);
       before = page.records[0]?.seq;
-      if (!page.cut || !before || before <= after + 1) return head;
+      if (!page.cut || !before || before <= after + 1 || (found && page.records.some(found))) return head;
     }
   }
 
@@ -851,7 +850,8 @@ export class Kernel {
   /** Место входящего с этим номером сообщения: на машине, а ушло с неё — в истории. Нет нигде или история не ответила — undefined. */
   async placeOf(talk: string | undefined, id: string): Promise<number | undefined> {
     if (!talk) return undefined;
-    return this.talk.find(talk, id) ?? (await this.told(talk, 0).catch(() => [])).find((r) => r.kind === "in" && r.id === id)?.seq;
+    const it = (r: TalkRecord) => r.kind === "in" && r.id === id;
+    return this.talk.find(talk, id) ?? (await this.told(talk, 0, it).catch(() => [])).find(it)?.seq;
   }
 
   /** Документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений: ключа, которого в договоре
