@@ -5,23 +5,25 @@
 // Сверху — шапка проекта, та же, что у остальных его разделов. Слева — структура, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы.
-import { docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary } from "@sb/protocol";
+import { docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary, workshopGet } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
+import { areaOf } from "../lib/map.ts";
 import { rootOf } from "../lib/roots.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { About, Say } from "./docs/about.tsx";
 import { useBook, useLog } from "./docs/book.ts";
 import { SessionPick, useDrawn, useNotes } from "./docs/chat.tsx";
 import { DocView, OverviewPage, PageHead, usePage } from "./docs/doc.tsx";
 import { TagPage } from "./docs/pages.tsx";
 import { Place } from "./docs/place.tsx";
-import { type DocsCtx, DocsProvider, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
+import { type DocsCtx, DocsProvider, FEATURE, overviewsOf, pathUp, PhoneBar } from "./docs/shared.tsx";
 import { Side } from "./docs/tree.tsx";
 import { DocsHead, Up, useLastProject } from "./shop/Head.tsx";
 
@@ -51,11 +53,14 @@ export function Docs() {
   // Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
+  // у записи под корнем карты справа два вида: «О ней» и разговор; какой — помнится. Пришли из ленты сессии или она рисует сама — на виду разговор
+  const [side, setSide] = useLocal<"about" | "talk">("docs.side", "about");
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
-  useEffect(() => { if (from) setPicked(from); }, [from, setPicked]);
+  useEffect(() => { if (from) (setPicked(from), setSide("talk")); }, [from, setPicked, setSide]);
+  const root = rootOf(Object.values(sessions), people.data?.projects.find((x) => x.id === pick))?.callsign;
   const lead = site.data?.by ? sessions[site.data.by] : undefined, asked = !!site.data || !!site.error;
-  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? rootOf(Object.values(sessions), people.data?.projects.find((x) => x.id === pick))?.callsign : undefined;
+  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? root : undefined;
   const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
@@ -85,15 +90,16 @@ export function Docs() {
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id, among) => go(`${base}/page/${id}`, among ? { state: { among } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
-      toTalk: (session) => { if (session !== chat) setPicked(session); },
+      toTalk: (session) => { setSide("talk"); if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => kinds.find((k) => k.name === e.kind)?.one ?? "",
     };
-  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked]);
+  }, [pick, rows, refs, words, talks, chat, name, site.data, base, go, setPicked, setSide]);
 
   const unsent = useNotes(has ? siteName : null, chat, rows, ctx.pathOf, tell);
-  useDrawn(pick, journal, rows, chat, ctx.toPage);
+  useDrawn(pick, journal, rows, chat, (id) => { setSide("talk"); ctx.toPage(id); });
+  const map = useCall(workshopGet, pick ? { project: pick } : null, { quiet: true }).data?.def.map;
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
@@ -106,6 +112,8 @@ export function Docs() {
   // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека и комментариев
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : view ? `${name} / ${view.title}` : ctx.pathOf(at);
   const addr = row ?? view ? `page/${(row ?? view)!.id}` : `at/${at}`, head = row || view || at ? `${about} · ${addr}` : about;
+  // колонка «О ней» — у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
+  const known = !!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map))), say = known && <Say key={row.id} to={root ?? chat} about={row.title} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
   const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу
@@ -122,7 +130,7 @@ export function Docs() {
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} under={!wide && known && <About row={row} />} say={!wide && say} unsent={unsent(row.id) && <SessionPick value={chat ?? ""} project={pick} onPick={setPicked} />} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
     : <>{bar && <header className="tphead">{bar}</header>}<Place key={at} at={at} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} /></>;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
@@ -140,8 +148,13 @@ export function Docs() {
         )}
         <section className="pane detail tmain"><PhoneBar value={bar || null}>{main}</PhoneBar></section>
         {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке места */}
-        {wide && <aside className="pane tchat" aria-label="Рабочая сессия">
-          {chat && sessions[chat] ? (
+        {wide && <aside className="pane tchat" aria-label={known && side === "about" ? "О записи" : "Рабочая сессия"}>
+          {known && (
+            <nav className="ab-tabs" role="tablist" aria-label="Рядом с записью">
+              {([["about", "О ней"], ["talk", "Разговор"]] as const).map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={side === id} onClick={() => setSide(id)}>{word}</button>)}
+            </nav>
+          )}
+          {known && side === "about" ? <div className="scroll ab-side">{say}<About row={row} /></div> : chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,

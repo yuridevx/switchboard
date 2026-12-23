@@ -17,6 +17,9 @@ const archiveAfter = (frames) => async (p) => {
 /** Запись памяти в своей рамке показала секции. */
 const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-block]:visible").first().waitFor());
 
+/** У «Арены» есть корневая сессия: ей уходит слово о записи. */
+const led = (p) => p.evaluate(() => { const m = window.__mock, docs = m.state.sessions["docs@laptop"], c = "arena@server"; m.setRow(c, { ...structuredClone(docs), callsign: c, serial: "s-33333333-3333-4333-8333-333333333333", title: "Арена", state: "idle", spec: { ...docs.spec, name: "arena", project: "arena" } }); void m.transport.call({ type: "project.set", id: "led", project: "arena", root: c }); });
+
 /** Процесс сессии умирает с вопросом человеку. */
 const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
 
@@ -269,6 +272,9 @@ export const SCREENS = [
   ["docs-place", "/docs/sb/at/services"],
   // проект под мастерской: шапка с «идёт», «Задачей» и паузой — над документами
   ["docs-shop", "/docs/arena"],
+  // запись карты: справа «О ней»; разговор — второй вкладкой
+  ["docs-about", "/docs/arena/page/rewind", async (p) => { await led(p); await p.locator(".ab-part .tr").first().waitFor(); }],
+  ["docs-about-talk", "/docs/arena/page/rewind", async (p) => { await led(p); await p.getByRole("tab", { name: "Разговор" }).click(); }, "wide"],
   // телефон: раздел открывается записями
   ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],

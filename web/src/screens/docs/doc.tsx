@@ -8,8 +8,8 @@ import { day } from "../../lib/time.ts";
 import { useLog, useText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, SessionPage } from "./pages.tsx";
-import { UseLine, UsePage } from "./use.tsx";
-import { Crumbs, FEATURE, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
+import { UsePage } from "./use.tsx";
+import { Crumbs, follow, type FromPage, type Overview, PhoneBar, useDocs, useStill } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. На телефоне путь — строка
  *  вверх (PhoneBar), а имя записи стоит заголовком на самой странице (inside). */
@@ -78,10 +78,15 @@ function InfoView({ row, head }: { row: MemoryDoc; /** телефон: имя з
   );
 }
 
+/** Страница записи отстала: новость (news) позже дня, когда её рисовали. Правка текста без новости её не старит. Новость знает день, а страница — час:
+ *  сравниваются дни, у часа — день того, кто смотрит. */
+const isBehind = (d: MemoryDoc): d is MemoryDoc & { news: NonNullable<MemoryDoc["news"]> } =>
+  !!d.drawn && !!d.news && new Date(d.news.at).toISOString().slice(0, 10) > new Date(d.drawn).toLocaleDateString("sv");
+
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Комментарии человек пишет на самой странице, а отправляет их
  *  экран — сессии, которую он выбрал. В шапке — теги и ещё два вида документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
-export function DocView({ row, bind, unsent }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode }) {
+export function DocView({ row, bind, unsent, under, say }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** комментарий ещё не у сессии: выбор, кому его отдать */ unsent?: React.ReactNode; /** телефон: «О ней» — под страницей */ under?: React.ReactNode; /** телефон: поле «Сказать» — внизу, на виду */ say?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -124,15 +129,16 @@ export function DocView({ row, bind, unsent }: { row: MemoryDoc; bind: (tell: ((
         {unsent && <span className="tunsent" role="status">Комментарий не отправлен {unsent}</span>}
         <Views value={view} pick={setView} />
       </PageHead>
-      {row.kind === FEATURE && <UseLine id={row.id} />}
-      {!!row.drawn && (row.at ?? 0) > row.drawn && view === "page" && <div className="tuse" role="note"><span>Страница на {day(row.drawn)}, текст с тех пор правили</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
+      {isBehind(row) && view === "page" && <div className="tuse" role="note"><span>С {day(row.news.at)} иначе: {row.news.text}</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
       {/* страница стоит в полный рост: прокрутка одна — у колонки. Высоту называет сама страница; пока не назвала — рамка во всю колонку */}
       <div ref={box} className="scroll trec" hidden={view !== "page"}>
         {name}
         {url && <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} style={h ? { height: h } : undefined} />}
+        {under}
       </div>
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}
       {view === "info" && <InfoView row={row} head={name} />}
+      {say}
     </>
   );
 }

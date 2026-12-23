@@ -180,27 +180,25 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
   });
 
-  // чьё: задание code-design-shop 23 дек. — отстала ли страница, видно до чтения; не отстала — слов нет
-  it("18 · страница записи отстала от текста — под шапкой её день и ход к тексту; правили её вместе с текстом или её рисует сайт — строки нет", async () => {
+  // чьё: page/d-project-map, «Две формы записи» — страницу старит новость, а не всякая правка
+  it("18 · новость позже нарисованной страницы — над ней сама новость и ход к тексту; новость того же дня, правка без новости и страница, которую рисует сайт, — слов нет", async () => {
     docs("/docs/sb/page/move-plan");
-    expect((await screen.findByRole("note")).textContent).toMatch(/^Страница на \d+ \S+, текст с тех пор правили/);
+    expect((await screen.findByRole("note")).textContent).toMatch(/^С \d+ \S+ иначе: прежнее удаляется только после сверки/);
     fireEvent.click(screen.getByRole("button", { name: "Показать текст" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("Проект переносят по записям"));
     expect(screen.queryByRole("note")).toBeNull();
-    cleanup();
-    docs("/docs/sb/page/d-memory");
-    await frameOf("iframe.siteframe");
-    expect(screen.queryByRole("note")).toBeNull();
-    cleanup();
-    reads.clear();
-    const real = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
-      const r = await real(def, input) as OutputOf<typeof memoryBook>;
-      return (def as unknown) === memoryBook ? { ...r, docs: r.docs.map((d) => ({ ...d, drawn: d.at ?? undefined })) } : r;
-    }) as never);
-    docs("/docs/sb/page/move-plan");
-    await frameOf("iframe.siteframe");
-    expect(screen.queryByRole("note")).toBeNull();
+    const real = apiModule.api.call.bind(apiModule.api), drew = new Date(2026, 11, 23, 0, 30).getTime(), news = { at: Date.UTC(2026, 11, 23), text: "иначе" };
+    for (const [case_, doc] of Object.entries({ "тот же день": { drawn: drew, news }, "правка без новости": { drawn: drew, news: undefined }, "рисует сайт": { drawn: undefined, news } })) {
+      cleanup();
+      reads.clear();
+      vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
+        const r = await real(def, input) as OutputOf<typeof memoryBook>;
+        return (def as unknown) === memoryBook ? { ...r, docs: r.docs.map((d) => ({ ...d, ...doc })) } : r;
+      }) as never);
+      docs("/docs/sb/page/move-plan");
+      await frameOf("iframe.siteframe");
+      expect(screen.queryByRole("note"), case_).toBeNull();
+    }
   });
 
   it("страница назвала высоту — рамка в полный рост; пузырь за нижним краем колонки — колонка подвинулась к нему", async () => {

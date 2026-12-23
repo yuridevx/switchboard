@@ -45,12 +45,12 @@ export const timesOf = (f: Feat) => f.use?.people.reduce((n, p) => n + p.n, 0) ?
 export const levelOf = (f: Feat) => { const n = timesOf(f); return n === 0 ? 0 : n < 10 ? 1 : n < 60 ? 2 : n < 400 ? 3 : 4; };
 export const trips = (f: Feat) => f.use?.sign === "stuck";
 
-/** Тикеты об одной записи — её экрану: что в работе и открыто, что сделано за сутки; свежее первым. Карты у проекта нет или она ещё читается — нет. */
-export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[] } | undefined {
+/** Об одной записи — её экрану: тикеты в работе и открытые, сделанные за сутки, свежее первым; news — что в ней стало иначе за неделю. Карты у проекта нет или она ещё читается — нет. */
+export function useTickets(project: string, id: string): { s: Shop; open: Item[]; done: Item[]; news?: string } | undefined {
   const { s, def } = useShop(project), { atlas } = useMap(project, s, def);
   return useMemo(() => {
     if (!s || !atlas) return undefined;
     const mine = [...s.items.values()].filter((x) => atlas.at(x).feat === id && x.fate !== "you").sort((a, b) => b.t.moved - a.t.moved);
-    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: mine.filter((x) => x.fate === "done" && x.at! > s.now - DAY) };
+    return { s, open: mine.filter((x) => x.t.state !== "closed"), done: mine.filter((x) => x.fate === "done" && x.at! > s.now - DAY), news: atlas.feats.get(id)?.news };
   }, [s, atlas, id]);
 }

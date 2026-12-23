@@ -188,6 +188,11 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* рабочая сессия: о чём разговор */
 .tabout { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); padding: 1px 6px 2px; }
 .tabout svg { flex: none; }
+/* «О ней»: колонка у записи — сказать, кто пользуется, что делается, на чём решено */
+.ab-tabs { display: flex; gap: 16px; flex: none; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); } .ab-tabs button { font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; } .ab-tabs button:hover, .ab-tabs button:focus-visible { color: var(--mantine-color-text); outline: none; } .ab-tabs button[aria-selected="true"] { color: var(--mantine-color-text); font-weight: 600; border-bottom-color: var(--mantine-color-text); }
+.ab-side { padding: 14px 16px 28px; } .ab { display: flex; flex-direction: column; gap: 18px; } .ab-side > .ab { margin-top: 18px; }
+.ab-say { display: flex; align-items: flex-end; gap: 6px; flex: none; } .ab-send { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 8px; background: var(--mantine-color-text); color: var(--surface); } .ab-send:disabled { background: var(--surface-2); color: var(--muted); }
+.ab-part h3 { margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); } .ab-part p { margin: 0; font-size: 14px; line-height: 19px; } .ab-part ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 14px; } .ab-part ul b { font-weight: 600; } .ab-part .bad { color: var(--st-failed); }
 /* какая сессия работает: имя в шапке колонки — кнопка выбора */
 .tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 6px; font-weight: 600; padding: 1px 4px 1px 6px; margin-left: -6px; }
 .tsess svg { flex: none; color: var(--muted); }
@@ -204,6 +209,7 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 @media (max-width: 860px) {
   .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
   .thead .tcrumbs { display: none; }
+  .trec > .ab { padding: 18px 16px 24px; } .tmain > .ab-say { padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); } .ab-send { width: 44px; height: 44px; }
   .trname { margin: 0; padding: 14px 12px 0; font-size: 22px; line-height: 27px; font-weight: 650; overflow-wrap: anywhere; } .tinfo > .trname { padding: 0; }
   .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
   .tspace > .pane.list { border-right: 0; }

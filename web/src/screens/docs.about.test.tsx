@@ -1,0 +1,103 @@
+// Колонка «О ней» у записи карты: сказать слово, что нового, кто пользуется, что делается, как решали.
+// чьё: page/d-project-map, 24 дек. 2026 — «у фичи на её странице видно всё сразу и можно сказать слово прямо здесь; страница записи одна»
+import { memoryBook, message } from "@sb/protocol";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+import * as apiModule from "../api.ts";
+import type { Mock } from "../mock/fleet.ts";
+import "../session/Markdown.tsx";
+import { all, at, called, docs, one } from "../test-docs.tsx";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
+
+let mock: Mock;
+const LEAD = "arena@server", parts = () => all(".ab-part h3").map((x) => x.textContent), tabs = () => all(".ab-tabs [role=tab]").map((x) => [x.textContent, x.getAttribute("aria-selected")]);
+/** Корневая сессия «Арены»: у мока её строки нет. */
+const lead = () => {
+  const base = mock.state.sessions["docs@laptop"], serial = "s-33333333-3333-4333-8333-333333333333";
+  mock.setRow(LEAD, { ...structuredClone(base), callsign: LEAD, serial, state: "idle", title: "Арена", spec: { ...base.spec, name: "arena", project: "arena" } });
+  mock.state.projects.find((p) => p.id === "arena")!.root = serial;
+};
+const phone = () => void vi.spyOn(window, "matchMedia").mockImplementation(((q: string) => ({ matches: /max-width|coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never);
+beforeEach(async () => (void (mock = await fleetUp("sample")), lead()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
+
+it("запись карты: справа первой «О ней» — новое, кто пользуется, что делается; строка тикета ведёт на его страницу; «Разговор» — второй вкладкой", async () => {
+  docs("/docs/arena/page/rewind");
+  await waitFor(() => expect(parts()).toEqual(["Новое за неделю", "Кто пользуется", "Что делается"]));
+  expect(tabs()).toEqual([["О ней", "true"], ["Разговор", "false"]]);
+  expect(one(".ab-part p")!.textContent).toBe("у Лахланна кувырок больше не ведёт в стену");
+  expect(all(".ab .tr").length).toBeGreaterThan(0);
+  expect(all(".ab .tr").every((x) => x.getAttribute("href")!.startsWith("/workshop/arena/t/"))).toBe(true);
+  // того же второй раз над страницей нет
+  expect(all("[data-use-line]")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("tab", { name: "Разговор" }));
+  await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("Арена"));
+  expect(one(".ab")).toBeNull();
+});
+it("«Сказать» — сообщение корневой сессии проекта с адресом записи первой строкой; ушло — поле пустое, перевод строки его не отправляет", async () => {
+  docs("/docs/arena/page/rewind");
+  const spy = vi.spyOn(apiModule.api, "call"), field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Сказать о «Карточки боссов»" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.change(field, { target: { value: "короче и без таблиц" } });
+  fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+  expect(called(spy, message)).toEqual([]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой / Карточки боссов · page/rewind]\nкороче и без таблиц" }]));
+  await waitFor(() => expect(field.value).toBe(""));
+});
+it("отказали — слова остаются в поле", async () => {
+  docs("/docs/arena/page/rewind");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^Сказать о/ });
+  mock.setRow(LEAD, { state: "stopped" });
+  fireEvent.change(field, { target: { value: "короче" } });
+  const spy = vi.spyOn(apiModule.api, "call");
+  fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
+  await waitFor(() => expect(called(spy, message)).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Отправить" }).disabled).toBe(false));
+  expect(field.value).toBe("короче");
+});
+it("«Как решали» — дизайны, на которые запись ссылается, и только они", async () => {
+  const real = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => {
+    const r = await (real as any)(def, input);
+    return def === memoryBook ? { ...r, docs: [...r.docs, { id: "d-boss", place: "fight", kind: "design", title: "Карточка босса — одна" }], refs: [...r.refs, { from: "rewind", to: "page/d-boss" }, { from: "rewind", to: "page/work-list" }, { from: "rewind", to: "at/move" }] } : r;
+  }) as never);
+  docs("/docs/arena/page/rewind");
+  await waitFor(() => expect(all("[data-why]").map((x) => x.textContent)).toEqual(["Карточка босса — одна"]));
+  fireEvent.click(one("[data-why]")!);
+  await waitFor(() => expect(at().textContent).toBe("/docs/arena/page/d-boss"));
+});
+it("записи вне карты: справа разговор, как был, — ни вкладок, ни поля; у места — тоже", async () => {
+  const { unmount } = docs("/docs/sb/page/d-memory");
+  await waitFor(() => expect(one(".tchat .tsess")).toBeTruthy());
+  expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
+  unmount();
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(one(".thub .drow")).toBeTruthy());
+  expect([one(".ab-tabs"), one(".ab-say")]).toEqual([null, null]);
+});
+it("телефон: «О ней» под страницей в той же прокрутке, поле «Сказать» — внизу и в каждом виде записи", async () => {
+  phone();
+  docs("/docs/arena/page/rewind");
+  await waitFor(() => expect(one(".trec > .ab .ab-part")).toBeTruthy());
+  expect([one(".tchat"), one(".ab-tabs")]).toEqual([null, null]);
+  expect(one(".tmain > .ab-say textarea")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
+  await waitFor(() => expect(one(".tinfo")).toBeTruthy());
+  expect(one(".tmain > .ab-say textarea")).toBeTruthy();
+});
+it("рабочая сессия нарисовала запись карты посреди разговора — запись открылась сама, а на виду остался разговор", async () => {
+  docs("/docs/arena/at/fight");
+  await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("Арена"));
+  await waitFor(() => expect(one(".thub .drow")).toBeTruthy());
+  await waitFor(() => apiModule.api.call(message, { to: LEAD, text: "[Арена / Бой · at/fight]\nпокажи, как бот выбирает цель" }));
+  await waitFor(() => { mock.tick(); expect(mock.state.sessions[LEAD].state).toBe("idle"); });
+  await waitFor(() => expect(at().textContent).toBe("/docs/arena/page/view-1"));
+  expect(tabs()).toEqual([["О ней", "false"], ["Разговор", "true"]]);
+});

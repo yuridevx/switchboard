@@ -116,3 +116,5 @@ export function Crumbs({ up }: { up: string[] }) {
   const t = useDocs();
   return <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>;
 }
+/** Раздел колонки «О ней»: имя и то, что под ним. Пустого раздела нет — его не рисует тот, кому сказать нечего. */
+export const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <section className="ab-part"><h3>{title}</h3>{children}</section>;
