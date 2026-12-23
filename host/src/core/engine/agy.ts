@@ -219,8 +219,9 @@ const ABLE: Able = {
 };
 
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
- *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели. */
-type Reread = { silent?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
+ *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели;
+ *  helped — до места работал субагент. */
+type Reread = { silent?: true; helped?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
@@ -461,7 +462,7 @@ export function agyEngine(a: AgyOpts): Engine {
             } else if (u.sessionUpdate === "agent_message_chunk") {
               reread.user = false;
               if (!reread.found) reread.last = String(u.messageId);
-            }
+            } else if (u.sessionUpdate === "tool_call" && u.name === "invoke_subagent" && !reread.found) reread.helped = true;
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
@@ -652,6 +653,8 @@ export function agyEngine(a: AgyOpts): Engine {
             if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
             // копия кончается ходом, чей шаг назван, — ходом целиком; а у хода без слов модели agy шага не называет ни в одном событии: место по
             // прежнему ответу молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
+            // до места, перед которым работал субагент, agy разговор не копирует; целиком и до задачи субагенту — копирует (проба 23 дек. 2026, agy 1.6.1)
+            if (r.helped && r.kept) throw new Unable("до этого сообщения в разговоре работал субагент, а такой разговор Gemini по месту не режет: откатить или скопировать можно до задачи субагенту, а скопировать — ещё и весь разговор");
             if (r.silent) throw new Unable("ход перед этим сообщением кончился без слов модели, а agy режет память только по её ответу: этот ход ушёл бы тоже — откатите к сообщению, которым он начат");
             return { gone: r.gone, ...(r.kept ? { kept: r.kept } : {}), ...(r.text ? { text: r.text } : {}) } satisfies Cut;
           }
