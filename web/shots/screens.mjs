@@ -207,6 +207,7 @@ export const SCREENS = [
   ["workshop-people", "/workshop/arena/people"],
   ["workshop-numbers", "/workshop/arena/numbers"],
   ["workshop-setup", "/workshop/arena/setup"],
+  ["workshop-projects", "/workshop/arena", async (p) => { await p.locator(".sh-proj").click(); await p.locator(".sh-pick").first().waitFor(); }],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
   // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
   ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
@@ -253,6 +254,8 @@ export const SCREENS = [
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
   ["docs-wait", "/docs/sb/page/wait", inRecord("sb-card")],
+  ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
+  ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],
   ["settings-fleet", "/settings/fleet"],
   ["settings-device", "/settings/device"],

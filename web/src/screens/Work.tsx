@@ -121,7 +121,7 @@ const Head = memo(function Head({ q, setQ, field, found, filters, filter, pickFi
         onKeyDown={(e) => { if (e.key === "Enter") openFirst(); if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }}
         rightSection={found === undefined ? undefined : <><span className="n">{found}</span><ActionIcon size="xs" variant="subtle" aria-label="Очистить поиск" onMouseDown={(e) => e.preventDefault()} onClick={() => setQ("")}><IconX size={13} /></ActionIcon></>} rightSectionWidth={found === undefined ? undefined : 56} />
       <Menu position="bottom-end" withinPortal>
-        <Menu.Target><Button size="compact-sm" variant="default" leftSection={<IconFilter size={14} />} aria-label="Фильтр списка">{filter.name}</Button></Menu.Target>
+        <Menu.Target><Button size="compact-sm" variant="default" leftSection={<IconFilter size={14} />} aria-label="Фильтр списка" data-use="tap:filter">{filter.name}</Button></Menu.Target>
         <Menu.Dropdown>
           {filters.map((f) => <Menu.Item key={f.id} onClick={() => pickFilter(f.id)} leftSection={f.id === filter.id ? <IconCheck size={14} /> : <span style={{ width: 14, display: "inline-block" }} />}>{f.name}</Menu.Item>)}
           <Menu.Divider />

@@ -15,6 +15,7 @@ import { KEY, LAMP, NAV, REST } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
 import { HOST, Steps, StepUrl } from "./Page.tsx";
 import { PushBar } from "./PushBar.tsx";
+import { UseBar } from "./UseBar.tsx";
 
 /** После G — по клавише, а не по символу: раскладка любая. */
 const GO: Record<string, string> = { KeyW: "/work", KeyD: "/docs", KeyF: "/fleet", KeyM: "/workshop", KeyT: "/settings", KeyA: "/archive", KeyS: "/spend", KeyO: "/observe" };
@@ -105,6 +106,7 @@ export function Shell() {
         {/* остановленное соединение само не вернётся: о нём уже сказала строка о новой версии */}
         {link !== "open" && link !== "stopped" && you && <OfflineBar />}
         {link === "open" && <PushBar />}
+        <UseBar />
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
         <div id={HOST} className="pagehost" />

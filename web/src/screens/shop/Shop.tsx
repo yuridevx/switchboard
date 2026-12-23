@@ -2,14 +2,15 @@
 import { bookHistory, peopleList, type Project, shopPath, sitesFresh, workshopPause, type WsBoard } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { act } from "../../api.ts";
-import { Failed, NONE, useCall } from "../../common.tsx";
+import { Failed, NONE, useCall, useMyPrefs } from "../../common.tsx";
 import { humanOf, useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
+import { byHand } from "../../lib/work.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
@@ -36,20 +37,32 @@ export function Workshop() {
   return <Screen key={project} project={project} tab={tab ?? ""} projects={projects} />;
 }
 
-/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. Доски читает та же общая копия, что у списка «Работы». */
-function Projects({ projects, project, tab, word }: { projects: Project[]; project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict }) {
-  const boards = useProjectBoards(projects);
-  return <>{projects.map((p) => (p.id === project ? <Pick key={p.id} p={p} tab={tab} on boards={boards.get(p.id)} word={word} /> : <Other key={p.id} p={p} tab={tab} boards={boards.get(p.id)} />))}</>;
+const tickets = (boards: WsBoard[] = []) => boards.some((b) => b.tickets.length > 0);
+/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. С тикетами на досках — первыми, внутри обеих половин порядок тот, что
+ *  человек поставил на «Работе». Доски — та же общая копия, что у её списка; читаются до нажатия, и в открытом меню строки не переставляются. */
+function Projects({ projects, project, tab, word, children }: { projects: Project[]; project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict; children?: ReactNode }) {
+  const { boards, ready } = useProjectBoards(projects), hand = useMyPrefs().values.projects as string[] | undefined, [list, setList] = useState<Project[]>(NONE), full = (p: Project) => tickets(boards.get(p.id));
+  const lay = () => { const all = [...projects].sort(byHand(hand ?? NONE)); setList(ready ? [...all.filter(full), ...all.filter((p) => !full(p))] : all); };
+  return (
+    <Menu position="bottom-start" offset={4} width={300} onOpen={lay}>
+      <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
+      <Menu.Dropdown className="sh-menu">
+        {list.map((p) => { const at = { p, tab, boards: boards.get(p.id), bare: ready && !full(p) }; return p.id === project ? <Pick key={p.id} {...at} on word={word} /> : <Other key={p.id} {...at} />; })}
+        {children}
+      </Menu.Dropdown>
+    </Menu>
+  );
 }
-function Pick({ p, tab, on, boards, word }: { p: Project; tab: string; on?: boolean; boards?: WsBoard[]; word?: Verdict }) {
+type At = { p: Project; tab: string; boards?: WsBoard[]; /** тикетов на досках нет */ bare: boolean };
+function Pick({ p, tab, on, boards, bare, word }: At & { on?: boolean; word?: Verdict }) {
   const go = useNavigate(), asks = humanOf(boards).length;
-  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
+  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on} data-bare={bare || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
 }
 /** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
-function Other({ p, tab, boards = NONE }: { p: Project; tab: string; boards?: WsBoard[] }) {
-  const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
+function Other({ boards = NONE, ...at }: At) {
+  const own = useFleet(useShallow((f) => Object.values(f.sessions).filter((s) => s.spec.project === at.p.id).map((s) => s.callsign))), f = useFleet(useMemo(() => seatsIn([...new Set([...own, ...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? []))])]), [own, boards]));
   const word = useMemo(() => { const s = shopOf(boards, f, Date.now()); return s.items.size ? verdict(s, own.some((c) => f.sessions[c] && AT_WORK.has(stIn(f, f.sessions[c])))) : undefined; }, [boards, f, own]);
-  return <Pick p={p} tab={tab} boards={boards} word={word} />;
+  return <Pick {...at} boards={boards} word={word} />;
 }
 
 /** Место прокрутки у каждого шага истории: новый раздел открывается сверху, «Назад» возвращает туда, откуда ушли. */
@@ -85,10 +98,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
       <Peek s={s}>
         <div className="page shop">
           <header className={`sh-head${paused ? " paused" : ""}`}>
-            <Menu position="bottom-start" offset={4} width={300}>
-              <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
-              <Menu.Dropdown><Projects projects={projects} project={project} tab={tab} word={word} />{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Menu.Dropdown>
-            </Menu>
+            <Projects projects={projects} project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
             {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}

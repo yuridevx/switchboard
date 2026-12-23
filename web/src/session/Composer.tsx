@@ -178,7 +178,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         </FileButton>
         {speech() && (
           <Tooltip position="bottom" label={on ? "Закончить разговор голосом" : "Говорить голосом"}>
-            <ActionIcon className="mic" data-voice={voice.state} variant={on ? "filled" : "subtle"} size="lg" aria-label="Разговор голосом" aria-pressed={on} disabled={dead} onClick={voice.toggle}>
+            <ActionIcon className="mic" data-use="tap:voice" data-voice={voice.state} variant={on ? "filled" : "subtle"} size="lg" aria-label="Разговор голосом" aria-pressed={on} disabled={dead} onClick={voice.toggle}>
               {voice.state === "speaking" ? <IconVolume size={18} /> : <IconMicrophone size={18} />}
             </ActionIcon>
           </Tooltip>
