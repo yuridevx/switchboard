@@ -82,7 +82,7 @@ async function pointOf(store: { url: string }, o: { spec: Record<string, unknown
   }));
 }
 /** Постоянный номер сессии, которую переносят или копируют с другой машины. */
-const MOVED = "s-0a1b2c3d-0000-4000-8000-000000000007";
+const MOVED = "s-0a1b2c3d-0000-4000-8000-000000000007", TOP = "s-0a1b2c3d-0000-4000-8000-000000000001";
 
 const G1 = "g1@example.com";
 const GEMINI = { key: "gemini", model: "gemini-4-neon-high" };
@@ -365,7 +365,7 @@ describe("открытие из точки архива", () => {
     st = await stand({ modules: [chat(), points(), persist()] });
     const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Направление** — убрать дубли\n";
     const files = await pointOf(store, {
-      spec: { name: "docs", cwd: "~/docs", parent: "lead@server", memory: true, pieces: ["team/kit/base"], ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
+      spec: { name: "docs", cwd: "~/docs", under: TOP, at: 12.5, parent: "lead@server", memory: true, pieces: ["team/kit/base"], ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
       section: { "host-persist": { rest, gave: ["sid-x"], spent: 5, seen: 7 }, "host-chat": { unread: ["~yuri@example.com"] } },
       input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "прежнее вложение", opts: { attach: "memory" } }]],
     });
@@ -409,10 +409,10 @@ describe("открытие из точки архива", () => {
     expect(s.rec.talk).toBe("t-old");
     expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude" }]);
     expect(recordsOf(st, "t-old")[0]).not.toHaveProperty("from");
-    // родитель остался на прежней машине; очередь, отдых и сводка непрерывного режима приехали с сессией
-    expect(s.rec.spec.parent).toBeUndefined();
+    // место в дереве прежнее: под той же верхней и между теми же соседями; очередь, отдых и сводка непрерывного режима приехали с сессией
+    expect(s.rec.spec).toMatchObject({ under: TOP, at: 12.5 });
     // точка прежней сборки несёт ключи, которых в договоре больше нет: документ поднят без них
-    expect(Object.keys(s.rec.spec).filter((k) => ["memory", "pieces"].includes(k))).toEqual([]);
+    expect(Object.keys(s.rec.spec).filter((k) => ["memory", "pieces", "parent"].includes(k))).toEqual([]);
     expect(st.kernel.disk.section<{ rest: unknown }>("host-persist", MOVED).get()!.rest).toEqual(rest);
     expect(readFileSync(join(st.home, "persist", `${MOVED}.md`), "utf8")).toBe(sheet);
     // первым ходом — текст режима со здешним путём сводки и одно уведомление о переезде, затем само сообщение
@@ -638,8 +638,8 @@ describe("открытие из точки архива", () => {
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "site-twin" }, source: { talk: T, point: "p0", move: true } }, PULT)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("уже на этой машине") });
     expect([...st.kernel.sessions.keys()].sort()).toEqual(["site-copy@laptop", CS]);
   });
-  // чьё: приёмка code-triage 23 дек. — родителя ставит ядро, просившая его не называла
-  it("откат к точке просит другая сессия — сессия возвращена к точке, родителя у неё не появилось", async () => {
+  // чьё: приёмка code-triage 23 дек. — место открытой сессией ставит ядро, просившая его не называла
+  it("откат к точке просит другая сессия — сессия возвращена к точке и стоит, где стояла", async () => {
     st = await stand({ modules: [chat(), points()] });
     const { s } = await st.open("site");
     await st.open("boss");
@@ -648,7 +648,7 @@ describe("открытие из точки архива", () => {
     await until(() => s.state === "stopped", "остановлена");
     st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1, talk: s.rec.talk!, seq: 2 }, files: [{ path: `${s.rec.sessionId}.jsonl`, size: 0, blocks: [] }] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, "boss@laptop")).toMatchObject({ ok: true, result: { callsign: CS } });
-    expect([st.kernel.sessions.get(CS), s.rec.spec.parent]).toEqual([s, undefined]);
+    expect([st.kernel.sessions.get(CS), s.rec.spec.under]).toEqual([s, undefined]);
   });
   it("откат с другой моделью или папкой — отказ словом: та же сессия, её документ правит session.update", async () => {
     st = await stand({ modules: [chat(), points()] });

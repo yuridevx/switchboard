@@ -78,7 +78,7 @@ export async function probeStart(fleet, device, from = Date.now() - 60_000) {
     const name = `deploy-probe-${tag}`, callsign = `${name}@${machine}`;
     await onMachine(call, machine, `const d=${dirOf(name)};fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,"wait.mjs"),${JSON.stringify(WAIT)});`);
     const cwd = (await onMachine(call, machine, `process.stdout.write(${dirOf(name)})`)).trim();
-    await call("session.open", { to: "@" + machine, spec: { name, cwd, ...MODEL, parent: null, project: PROJECT, title: "code · проба выкладки: ход и фон" }, prompt: PROMPT });
+    await call("session.open", { to: "@" + machine, spec: { name, cwd, ...MODEL, project: PROJECT, title: "code · проба выкладки: ход и фон" }, prompt: PROMPT });
     probes.push({ machine, name, callsign });
   }
   // ход дошёл до своей команды: обе работы начались — это говорят их файлы на машине — и ход занят. Историю разговора здесь не спрашивают:

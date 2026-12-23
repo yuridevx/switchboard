@@ -2,7 +2,7 @@
 import { fail, ok, type Frame, type Reply } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { serialOf, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -81,23 +81,23 @@ describe("проект сессии", () => {
     expect(st.kernel.sessions.get(KID)!.rec.spec.project).toBe("pmwhtprlq");
     await st.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st.dir } }, PULT);
     expect(st.kernel.sessions.get("solo@laptop")!.rec.spec.project).toBeUndefined();
-    // родитель на другой машине — проект из его документа: полная строка картины флота
-    st.services.handlers["fleet.list"] = (f) => ({ machines: [], people: [], sessions: (f as { machine?: string }).machine === "server" ? [{ callsign: "lead@server", state: "idle", spec: { name: "lead", cwd: "~", project: "q7k2" }, by: PULT, since: 1 }] : [] });
+    // открывшая на другой машине — проект и номер верхней из её полной строки в картине флота
+    const LEAD = { callsign: "lead@server", serial: serialOf("lead@server"), state: "idle", spec: { name: "lead", cwd: "~", project: "q7k2" }, by: PULT, since: 1 };
+    st.services.handlers["fleet.list"] = (f) => ({ machines: [], people: [], sessions: (f as { machine?: string }).machine === "server" ? [LEAD] : [] });
     await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir } }, "lead@server");
-    expect(st.kernel.sessions.get("far@laptop")!.rec.spec).toMatchObject({ project: "q7k2", parent: "lead@server" });
+    expect(st.kernel.sessions.get("far@laptop")!.rec.spec).toMatchObject({ project: "q7k2", under: LEAD.serial });
   });
 
   // чьё: слово пользователя 8 дек. — «опен сессии можно делать без парента»
-  it("сессия открывает сессию с parent: null — родителя в документе нет, проект открывшей, задача пришла сообщением; parent: \"\" — отказ со словами про null", async () => {
+  it("сессия открывает сессию с under: null — она в корне, проект открывшей, задача пришла сообщением; under: \"\" — отказ", async () => {
     st = await stand({ modules: [chat()] });
     st.services.handlers["people.list"] = () => PROJECTS;
     await st.open("boss", { project: "pmwhtprlq" });
-    const empty = await st.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st.dir, parent: "" } }, BOSS);
+    const empty = await st.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st.dir }, place: { under: "" } }, BOSS);
     expect(empty).toMatchObject({ ok: false, error: "bad_input" });
-    expect(JSON.stringify(empty)).toContain("parent: null");
-    expect((await st.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st.dir, parent: null }, prompt: "веди дизайн" }, BOSS)).ok).toBe(true);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st.dir }, place: { under: null }, prompt: "веди дизайн" }, BOSS)).ok).toBe(true);
     const spec = st.kernel.sessions.get("solo@laptop")!.rec.spec;
-    expect("parent" in spec).toBe(false);
+    expect("under" in spec).toBe(false);
     expect(spec.project).toBe("pmwhtprlq");
     await until(() => st!.proc("solo@laptop").inputs.length === 1, "задача у сессии");
     expect(got(st, "solo@laptop")[0]).toMatch(/^<fleet from="boss@laptop" kind="message">/);
@@ -112,7 +112,7 @@ describe("дочь открывают сразу с поручением", () =>
     st.services.handlers["board.do"] = post;
     await st.open("boss", { project: "site" });
   };
-  const open = (spec: Record<string, unknown>, from = BOSS, prompt = "Проверь трафик\nи логи") => st!.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st!.dir, ...spec }, prompt }, from);
+  const open = (spec: Record<string, unknown>, from = BOSS, prompt = "Проверь трафик\nи логи", place?: { under: null }) => st!.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st!.dir, ...spec }, prompt, ...(place ? { place } : {}) }, from);
 
   // чьё: договор поручения, раздел «Дочь»
   it("дочь в проекте открывшей: задача — тикет сразу у неё, номер в ответе; сообщением она не приходит", async () => {
@@ -130,15 +130,15 @@ describe("дочь открывают сразу с поручением", () =>
   });
 
   it.each([
-    ["без родителя", { parent: null }, BOSS],
+    ["в корень проекта", { place: { under: null } }, BOSS],
     ["в чужой проект", { project: "docs" }, BOSS],
     ["вне проектов", { project: null }, BOSS],
     ["открыл человек", { project: "site" }, PULT],
   ] as const)("%s — задача приходит сообщением, поручения и номера в ответе нет", async (_what, spec, from) => {
     await opened();
-    const { project, ...rest } = spec as { project?: string | null; parent?: null };
+    const { project, place } = spec as { project?: string | null; place?: { under: null } };
     if (project === null) await st!.request("session.update", { to: BOSS, patch: { project: null } }, PULT);
-    const r = await open({ ...rest, ...(project ? { project } : {}) }, from);
+    const r = await open(project ? { project } : {}, from, undefined, place);
     expect(r).toMatchObject({ ok: true, result: { callsign: KID } });
     expect(r.result).not.toHaveProperty("ticket");
     await until(() => got(st!, KID).length === 1, "задача у сессии");
