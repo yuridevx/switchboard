@@ -203,7 +203,7 @@ export const defineHandlers: Bound[] = [
     // забытую паузу заметить некому: молчат и сроки, и числа, и стуки — поэтому час называет та, что её ставит. У человека она на виду
     if ((i.in === undefined) !== (i.or === undefined) || (i.on && mine && i.in === undefined)) throw new Refusal("bad_input", "паузе нужен срок: in — через сколько тебя разбудить (1h), or — что ты тогда сделаешь; сама пауза стоит, пока её не снимут");
     const till = i.on && i.in !== undefined ? Date.now() + termMs(i.in) : undefined;
-    if (till !== undefined) await pauseTill(p, till, mine ? { by: addr, serial: (await sessionsOf(p.w, ctx.fleet)).find((s) => s.callsign === addr)?.serial ?? addr, or: i.or! } : { by: person, or: i.or! });
+    if (till !== undefined) await pauseTill(p, { at: till, text: i.or!, who: mine ? (await sessionsOf(p.w, ctx.fleet)).find((s) => s.callsign === addr)?.serial ?? addr : person });
     if (!i.on) await pauseOver(p);
     const changed = i.on
       ? await p.d.all("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING RETURNING one", Date.now(), addr)

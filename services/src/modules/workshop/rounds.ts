@@ -3,13 +3,13 @@ import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf,
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
-import { applied, asking, cut, full, holderName, idOf, LINE, NAME, ours, parse, paused, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
+import { applied, asking, cut, full, holderName, idOf, LINE, NAME, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { lacks, ran } from "./links.ts";
 import { nudge } from "./stand.ts";
 import { standings } from "./standing.ts";
 import { change, closing } from "./ticket.ts";
-import { type Knock, knocked, pauseDue, rouse, tick } from "./wake.ts";
+import { type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
@@ -21,16 +21,22 @@ const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
 const CHECK = "workshop.check";
 const checkTimers = (project: string) => `${NAME}/${project}/check/`;
 
-/** Срок паузы: кто её поставил и что собирался сделать в этот час. serial — номер сессии; человек — без него. */
+/** Час паузы: о нём говорят той, что его назвала. Сам срок — в записях мастерской. */
 const PAUSE = "workshop.pause";
 const pauseTimer = (project: string) => `${NAME}/${project}/pause`;
-export const pauseTill = (p: Place, at: number, of: { by: string; serial?: string; or: string }) => set(p.env, p.fleet, { id: pauseTimer(p.project), kind: PAUSE, at, input: { project: p.project, ...of } });
-export const pauseOver = (p: Place) => drop(p.env, p.fleet, { id: pauseTimer(p.project) });
+export async function pauseTill(p: Place, t: PauseTerm): Promise<void> {
+  await p.d.run("INSERT INTO pauseterm (one, at, text, who) VALUES (1, ?1, ?2, ?3) ON CONFLICT (one) DO UPDATE SET at = ?1, text = ?2, who = ?3", t.at, t.text, t.who);
+  await set(p.env, p.fleet, { id: pauseTimer(p.project), kind: PAUSE, at: t.at, input: { project: p.project } });
+}
+export async function pauseOver(p: Place): Promise<void> {
+  await p.d.run("DELETE FROM pauseterm");
+  await drop(p.env, p.fleet, { id: pauseTimer(p.project) });
+}
 // час паузы пришёл: слышит поставивший, один раз; саму паузу система не снимает — она могла поставить её ради работы, которая ещё идёт
 on(PAUSE, async (env, fleet, input, w) => {
-  const { project, ...of } = input as { project: string; by: string; serial?: string; or: string }, p = placeOf(env, w, fleet, project);
-  const def = (await paused(p.d)) && (await quietly(env, w, fleet, project, "срок паузы не дошёл"))?.def;
-  if (def) await pauseDue(shopOf(p, def), of);
+  const { project } = input as { project: string }, p = placeOf(env, w, fleet, project), term = await p.d.first<PauseTerm>("SELECT at, text, who FROM pauseterm");
+  const def = term && (await quietly(env, w, fleet, project, "срок паузы не дошёл"))?.def;
+  if (def) await pauseDue(shopOf(p, def), term);
 });
 
 /** Правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием */
