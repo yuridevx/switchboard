@@ -193,13 +193,13 @@ describe("архив: место точки в разговоре флота", (
     const d = records(s.env, s.fleet, "archive", [], "laptop");
     const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
     const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
-    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, ends: 0, specs: 0, bases: 0, places: 1, serials: 1 });
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, dying: 0, ends: 0, specs: 0, bases: 0, places: 1, serials: 1 });
   });
 });
 
 // чьё: замер 22 дек. — у памяти сессии сотни блоков, а от точки к точке меняется пара; строка на блок каждой точки дала бы миллионы записей в сутки
 describe("архив: блоки линии — отрезками", () => {
-  it("неизменный блок пишется один раз на всю линию; вернувшийся — новым отрезком; точка убрана — уходят ссылки, которых нет ни в одной другой, а блоки на месте", async () => {
+  it("неизменный блок пишется один раз на всю линию; вернувшийся — новым отрезком; точка убрана — уходят только блоки, которых нет ни в одной другой", async () => {
     const s = await stand();
     const text = (n: string) => `блок ${n}\n`, hash = (n: string) => sha256hex(text(n));
     const put = async (sid: string, point: string, blocks: string[]) => {
@@ -217,30 +217,11 @@ describe("архив: блоки линии — отрезками", () => {
     expect(await put("s2", "p1", ["Б", "х3"])).toBe(0);
     for (const point of ["p1", "p2", "p3"]) expect((await s.ask("points.delete", { sid: "s1", point })).ok).toBe(true);
     // х2 не держит никто; х1 — в последней точке, х3 — у соседней сессии
+    expect(await there()).toBe("А Б х1 х3");
     expect(await refs()).toBe(5);
     expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
+    expect(await there()).toBe("Б х3");
     expect((await s.ask("points.delete", { sid: "s2" })).ok).toBe(true);
-    expect([await there(), await refs()]).toEqual(["А Б х1 х2 х3", 0]);
-  });
-});
-
-// чьё: решение по кандидату 23 дек. 2026 (pmx6r0757-w809): стирание блока встречалось с записью точки, которая на него ссылается, и точка
-// оставалась битой — на дев-флоте 3 из 7634. Архив блоков не стирает
-describe("архив: блоки не стираются", () => {
-  const blocksOf = async (s: Stand, sid: string) => ((await s.ask("points.get", { sid })).result as { files: { blocks: { hash: string }[] }[] }).files.flatMap((f) => f.blocks.map((b) => b.hash));
-  const lying = async (s: Stand, hash: string) => (await s.env.FILES.get(blockKey(s.fleet, "laptop", hash)))?.text();
-
-  it("убрали последнюю точку с блоком — блок на месте; новая точка на нём пишется без загрузки, и её блок читается", async () => {
-    const s = await stand();
-    await save(s, "s1", "p1");
-    const [hash] = await blocksOf(s, "s1"), text = await lying(s, hash!);
-    expect(await sha256hex(text!)).toBe(hash);
-    expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
-    expect(await s.ask("points.get", { sid: "s1" })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await lying(s, hash!)).toBe(text);
-    const put = { sid: "s2", callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000002", point: "p1", files: [{ path: "projects/site/s2.jsonl", blocks: [hash], size: text!.length }] };
-    expect((await s.ask("points.put", put, "klaptop")).result).toEqual({ upload: {}, done: true });
-    expect(await blocksOf(s, "s2")).toEqual([hash]);
-    expect(await lying(s, hash!)).toBe(text);
+    expect([await there(), await refs()]).toEqual(["", 0]);
   });
 });
