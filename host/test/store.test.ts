@@ -92,4 +92,16 @@ describe("хранилище Host", () => {
     st = await stand({ home, holders });
     expect([st.kernel.sessions.size, p.alive]).toEqual([0, false]);
   });
+
+  // чьё: замечание приёмки w846 — запись убранной лежит, пока архив не подтвердит память: чужие процессы под неё не снимаются
+  it("4б · рядом с процессом убранной сессии жив незнакомый: старт отказан, не тронут ни один", async () => {
+    const holders = new FakeHolders(), p = await holders.addProcess("site@laptop"), alien = await holders.addProcess("alien@laptop");
+    const first = await stand({ sessions: [{ callsign: "site@laptop", stopped: true }] });
+    await first.request("session.remove", { to: "site@laptop" }, "pult~yuri@example.com");
+    const { home } = first;
+    await first.kernel.shutdown("подмена");
+    st = await stand({ home, holders, refused: true });
+    expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
+    expect([p.alive, alien.alive]).toEqual([true, true]);
+  });
 });
