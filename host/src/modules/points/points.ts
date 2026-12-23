@@ -355,7 +355,8 @@ export function make(): Module {
     const origin = got.session.callsign;
     // перенос ведёт тот же харнес: его память едет файлами. Другой харнес — отказ до того, как прежнюю машину попросят отпустить сессию
     if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
-    if (src.move && !src.point && machineOf(origin) !== host.machine) {
+    // машины сессии во флоте больше нет — отпускать её некому: поднимается копия последней точки. Машина во флоте, но молчит — её ждут
+    if (src.move && !src.point && !got.gone && machineOf(origin) !== host.machine) {
       const moved = await move(origin, named, spec, ctx);
       // сессию там убрали: поднимается копия её последней точки
       if (moved) return moved;
