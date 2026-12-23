@@ -76,7 +76,7 @@ export interface SessionApi {
    *  машины: не поднялась — это не уход */
   start(memory?: string, moving?: true): Promise<void>;
   /** строки сессии в базе Host — из них она встаёт на другой машине: запись, разделы по хозяевам, принятый ввод по порядку */
-  rows(): { session: { view?: { msg?: string } }; section: Record<string, unknown>; input: unknown[] };
+  rows(): { session: { view?: { msg?: string }; /** идущий ход */ turn?: { from?: string; since: number } }; section: Record<string, unknown>; input: unknown[] };
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */

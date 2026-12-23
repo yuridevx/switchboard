@@ -40,7 +40,7 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
  *  ввода: второй раз ему они не отдаются. */
 type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string };
 /** Кто держит ввод: каждый отпускает только своё. */
-type Holder = "rewind" | "move";
+type Holder = "rewind" | "move" | "away";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -942,8 +942,9 @@ export class Session {
     this.state = state;
     this.rec.state = state;
     this.rec.error = state === "failed" ? error : undefined;
-    // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним
-    if (state === "stopped" || state === "failed") this.drop(this.messages());
+    // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним. Сессию отпускают на другую машину — очередь её и
+    // уходит в снимок, а не вышел перенос, ждёт здесь следующего процесса
+    if (state === "stopped" || state === "failed") this.moving ? this.regain() : this.drop(this.messages());
     if (!isBusy(state)) this.rec.service = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
@@ -1071,6 +1072,28 @@ export class Session {
    *  просьба к процессу: его снимает ход или тот, кто положил. */
   private messages(): string[] {
     return [...this.waiting].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
+  }
+
+  /** Сессию отпускают: очередь — снова у ядра, и новое процессу не отдаётся. Отданное заранее он после прерванного хода взял бы новым ходом, и тот
+   *  оборвался бы вместе с процессом. Не ответил за ступень или взял — как есть. */
+  private async recall(): Promise<void> {
+    this.pause("away", true);
+    const given = [...this.waiting].filter(([id, w]) => !w.opts?.attach && !this.ours(id, w));
+    await waitOr(this.k.clock, Promise.all(given.map(async ([id, w]) => {
+      if ((await this.call("cancelAsyncMessage", [id]).catch(() => false)) === false || !this.waiting.has(id)) return;
+      w.given = undefined;
+      this.run?.handed.delete(id);
+      this.k.disk.putInput(this.rec.serial, id, w);
+    })), STEP_MS, () => undefined);
+  }
+
+  /** Процесс снят по просьбе и назвал всё, что взял: отданное ему и не взятое снова ничьё. */
+  private regain(): void {
+    for (const [id, w] of this.waiting) {
+      if (!w.given) continue;
+      w.given = undefined;
+      this.k.disk.putInput(this.rec.serial, id, w);
+    }
   }
 
   /** Вид разговора, который ход ещё не взял, снят с очереди — и с сообщения, которое успело его подобрать. */
@@ -1341,6 +1364,7 @@ export class Session {
    *  или поднимается — запрос ничего не ждёт. */
   async start(by?: string, moving = false): Promise<void> {
     this.moving = moving;
+    this.pause("away", false);
     const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     await this.risen(was, failed);
@@ -1349,6 +1373,7 @@ export class Session {
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
   async stop(moving = false): Promise<void> {
     this.moving = moving;
+    if (moving) await this.recall();
     this.post({ t: "stop" });
     if (!(await this.when(() => !this.rec.stopped || !this.run, MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
     this.sound();
