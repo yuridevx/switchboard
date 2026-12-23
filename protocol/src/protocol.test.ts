@@ -78,12 +78,12 @@ describe("protocol", () => {
     expect(serviceOf(".fleet")).toBe("fleet");
     for (const a of ["site@laptop", "@laptop", "~a@b.c", "pult~a@b.c", ".keeper@laptop", "prefs", 5]) expect(serviceOf(a)).toBeNull();
   });
-  it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
+  it("кадр changed: хозяин — платформа; what — только объявленный вид, у вида названо, кому он идёт", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: память проекта, ключи, правила переписывания
-    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // шлют службы: память проекта, ключи, правила переписывания, мастерская проекта
+    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" }, "workshop/bot": { kind: "workshop", name: "bot" } };
+    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite"), changedWhat("workshop", "bot")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
@@ -91,6 +91,9 @@ describe("protocol", () => {
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
     for (const bad of ["names", "repos", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
+    // машинам — то, что перечитывает Host; присутствие и мастерская — вести открытым страницам
+    const sentTo = (to: string) => Object.entries(CHANGED).flatMap(([k, v]) => (v.to === to ? [k] : []));
+    expect([sentTo("host"), sentTo("page")]).toEqual([["keys", "rewrite", "limits", "memory", "book"], ["presence", "workshop"]]);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
     for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);
