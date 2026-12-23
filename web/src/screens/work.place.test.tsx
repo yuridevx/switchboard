@@ -13,7 +13,7 @@ const dragged = vi.hoisted(() => ({ drop: null as null | ((d: Drop) => void) }))
 vi.mock("../lib/drag.ts", () => ({
   useRowDrag: (o: { onDrop: (d: Drop) => void }) => {
     dragged.drop = o.onDrop;
-    return { dragging: null, line: null, over: null, span: null, onPointerDown: () => () => {} };
+    return { dragging: null, line: null, over: null, onPointerDown: () => () => {} };
   },
 }));
 vi.hoisted(() => {

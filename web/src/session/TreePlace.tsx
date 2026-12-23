@@ -1,6 +1,6 @@
 // Место сессии в дереве: поставить и вернуть, на строку выше или ниже, ветку в другой проект, завести и убрать папку. Место держит документ сессии — его же
 // меняют сами сессии своим инструментом. Страница называет верхнюю или соседа, число места считает машина.
-import { aboveOf, type Branch, byPlace, CLAUDE, machineOf, overOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit, treeOf } from "@sb/protocol";
+import { aboveOf, branchOf, CLAUDE, machineOf, overOf, peersOf, type Place as Spot, sessionOpen, sessionRemove, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { Button, Group, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
@@ -17,14 +17,11 @@ const fail = (message: string) => void notifications.show({ message, color: "red
 
 /** Соседи по порядку вместе с ней самой: под той же верхней, в том же проекте. */
 function matesOf(rows: SessionRow[], s: SessionRow): SessionRow[] {
-  const up = overOf(rows), top = up(s);
-  return rows.filter((x) => x.spec.project === s.spec.project && up(x) === top).sort(byPlace);
+  const own = rows.filter((x) => x.spec.project === s.spec.project);
+  return peersOf(own, overOf(own)(s));
 }
 /** Все под сессией, на любую глубину: верхние раньше нижних. */
-export function belowOf(rows: SessionRow[], s: SessionRow): SessionRow[] {
-  const find = (list: Array<Branch<SessionRow>>): SessionRow[] | undefined => { for (const b of list) { const got = b.s === s ? b.all : find(b.kids); if (got) return got; } return undefined; };
-  return find(treeOf(rows)) ?? [];
-}
+export const belowOf = (rows: SessionRow[], s: SessionRow): SessionRow[] => branchOf(rows, s.callsign)?.all ?? [];
 
 /** Просьба о месте. Машина называет применённое: слова place в ответе нет — она на прежней сборке и поле молча отбросила. */
 async function put(to: string, place: Spot, patch: SpecEdit = {}, failed?: (e: unknown) => boolean): Promise<boolean> {

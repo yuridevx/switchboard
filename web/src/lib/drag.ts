@@ -1,5 +1,4 @@
 // Перетаскивание строк списка мышью и пальцем: палец — после удержания, Esc отменяет, у края список прокручивается сам, место показывает линия.
-// Группы могут стоять колонками: строка падает в ту, над которой указатель.
 // Строки помечены data-drag-id и data-drag-group, группы — data-drop-group: на заголовках внутри списка или на самом списке, когда группа одна.
 import { useEffect, useRef, useState } from "react";
 import { dropTarget } from "./work.ts";
@@ -13,8 +12,6 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
   const [dragging, setDragging] = useState<string | null>(null);
   const [line, setLine] = useState<number | null>(null);
   const [over, setOver] = useState<{ into?: string; before: string | null } | null>(null);
-  /** где линия по ширине: края группы, в которую падает строка */
-  const [span, setSpan] = useState<{ left: number; width: number } | null>(null);
   const live = useRef<{ id: string; target: ReturnType<typeof dropTarget>; stop: () => void } | null>(null);
   const onDrop = useRef(o.onDrop);
   onDrop.current = o.onDrop;
@@ -34,27 +31,21 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     const hold = touch ? setTimeout(() => begin(), HOLD_MS) : null;
 
     const measure = () => {
-      const boxRect = box.getBoundingClientRect();
-      const top = boxRect.top - box.scrollTop;
+      const top = box.getBoundingClientRect().top - box.scrollTop;
       const rows = [...box.querySelectorAll<HTMLElement>("[data-drag-id]")].map((el) => {
         const r = el.getBoundingClientRect();
         return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom };
       }).filter((r) => r.id !== id);
       // группа одна — её несёт сам список: он тоже в счёт
-      const all = [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
+      const groups = [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
         const r = el.getBoundingClientRect();
-        return { group: el.dataset.dropGroup!, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        return { group: el.dataset.dropGroup!, top: r.top, bottom: r.bottom };
       });
-      // колонки: в счёт идут группы под указателем по ширине; указатель между колонками — все
-      const under = all.filter((g) => x >= g.left && x <= g.right);
-      const groups = under.length ? under : all;
       const t = dropTarget(rows, groups, y, o.nest);
       setOver((was) => (was?.into === t?.into && was?.before === t?.before ? was : t));
       if (rest.id !== t?.into) rest = { id: t?.into, at: performance.now() };
       else if (rest.id && rest.at && performance.now() - rest.at > REST_MS) (onRest.current?.(rest.id), (rest.at = 0));
       if (o.ghost?.current) o.ghost.current.style.transform = `translate(${x + 12}px, ${y + 10}px)`;
-      const g = t && groups.find((q) => q.group === t.group);
-      setSpan(g ? { left: g.left - boxRect.left, width: g.right - g.left } : null);
       live.current && (live.current.target = t);
       setLine(t && !t.into ? t.lineY - top : null);
     };
@@ -111,7 +102,6 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
       setDragging(null);
       setLine(null);
       setOver(null);
-      setSpan(null);
     }
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", up);
@@ -120,5 +110,5 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     window.addEventListener("touchmove", noScroll, { passive: false });
   };
 
-  return { dragging, line, over, span, onPointerDown };
+  return { dragging, line, over, onPointerDown };
 }

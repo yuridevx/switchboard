@@ -50,6 +50,16 @@ export function aboveOf<T extends Seated>(rows: T[], s: T): T[] {
   for (let x = up(s); x && x !== s && !out.includes(x); x = up(x)) out.unshift(x);
   return out;
 }
+/** Ветка сессии: она сама и те, кто под ней. */
+export function branchOf<T extends Seated>(rows: T[], callsign: string): Branch<T> | undefined {
+  const find = (list: Branch<T>[]): Branch<T> | undefined => { for (const b of list) { const got = b.s.callsign === callsign ? b : find(b.kids); if (got) return got; } return undefined; };
+  return find(treeOf(rows));
+}
+/** Кто стоит прямо под верхней, по порядку; без верхней — кто в корне. rows — сессии одного проекта. */
+export function peersOf<T extends Seated>(rows: T[], top: T | undefined): T[] {
+  const up = overOf(rows);
+  return rows.filter((s) => up(s) === top).sort(byPlace);
+}
 /** Число последнего места: час, а у соседа часы спешили — больше, чем у него. */
 export const atLast = (peers: Seated[], now: number): number => Math.max(now, ...peers.map((s) => atOf(s) + 1));
 /** Число места перед соседом: среднее между ним и тем, кто выше. peers — будущие соседи без самой сессии. */
