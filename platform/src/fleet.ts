@@ -214,6 +214,11 @@ export class FleetObject extends DurableObject<Env> {
     // корневую переносят — строк с её номером две, а она одна: живая
     const roots = new Set([...this.roots().values()].map((serial) => bySerial(all, serial)));
     const sessions = rows.map((s) => ({ ...(full ? s : { ...brief(s, over(s)?.callsign), ...(roots.has(s) ? { root: true as const } : {}) }), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
+    // искали сессии — машины только их, а люди не о том: у поиска они были третью ответа, который читает модель
+    if (project || state || q || under) {
+      const on = new Set(rows.map((s) => machineOf(s.callsign)));
+      return { machines: machines.filter((m) => on.has(m.name)), sessions, people: [] };
+    }
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),

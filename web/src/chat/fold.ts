@@ -33,7 +33,7 @@ export type Row =
   | { k: "sum"; key: string; icon?: string; stats: string; text: string };
 /** Своё сообщение: sending — уходит; waking — ждёт, пока проснётся компьютер; queued — ждёт в очереди сессии; sent — принято; cancelled — снято с очереди; lost — не ушло. */
 export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
-type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
+type Draft<T = Row> = T extends Row ? Omit<T, "key"> & { key?: string } : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
 export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
 /** Модель субагента: из его ответов; до первого ответа — из запроса, если названа. */
@@ -69,6 +69,8 @@ type Work = {
   queued: Map<string, Extract<Row, { k: "me" | "in" }>>;
   /** вызовы, у которых итога ещё нет: номер → вызов субагента, под которым он идёт */
   going: Map<string, string | undefined>;
+  /** чего сессия ещё не взяла — своё отправленное и очередь ввода: место таких строк — конец ленты, под всем, что уже сказано */
+  waiting: Row[];
   /** строки, поставленные страницей */
   mine: Array<Extract<Row, { k: "me" }>>;
   /** аккаунт последнего ответа основного разговора */
@@ -87,7 +89,8 @@ const writing = (w: Work) => !!w.gist && !w.gist.row;
 
 const NO_STATS = "контекст сжат";
 
-/** Ключ строки — от её записи: страница раньше и дочитанная история не сдвигают раскрытое; у строки живого куска — свой счётчик. */
+/** Ключ строки — от её записи: страница раньше и дочитанная история не сдвигают раскрытое; у строки живого куска — свой счётчик, у ждущего
+ *  сообщения — его номер. */
 const push = (w: Work, r: Draft, list: Row[] = w.v.rows): Row => {
   const row = { key: w.at !== undefined ? `${w.at}:${w.sub++}` : `l${++w.n}`, ...r };
   list.push(row);
@@ -107,9 +110,10 @@ function message(w: Work, m: { id?: string; from?: string; text: string; at?: nu
   const files = m.files?.length ? { files: m.files } : {};
   // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
   const at = !state && w.at !== undefined ? { seq: w.at } : {};
-  if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
+  const list = state === "queued" ? w.waiting : w.v.rows, key = state ? { key: `m${m.id}` } : {};
+  if (isHuman(m.from) || !m.from) return push(w, { ...key, k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) }, list);
   const ticket = m.tag?.ticket;
-  return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ticket ? { ticket } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}), ...(m.quiet ? { quiet: true } : {}) });
+  return push(w, { ...key, k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ticket ? { ticket } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}), ...(m.quiet ? { quiet: true } : {}) }, list);
 }
 
 /** Ход просьбы о сути взял чужое сообщение — это обычный ход (gistOf договора): его ответы, которые ждали конца, встают в ленту на свои места. */
@@ -298,7 +302,12 @@ function typing(w: Work, e: Chunk<"delta">) {
   }
   const last = live.row.parts.at(-1);
   if (last && last.k === e.part && last.live) last.text += e.text;
-  else live.row.parts.push({ k: e.part, text: e.text, live: true });
+  else {
+    // часть началась — прежняя кончилась: слова ответа пошли, и о размышлении больше не говорится как об идущем
+    if (last && last.k !== "tool") last.live = false;
+    live.row.parts.push({ k: e.part, text: e.text, live: true });
+  }
+  if (!e.under && e.part === "text") w.v.thinking = null;
 }
 
 /** Фоновая работа или субагент: начало, ход и конец — один кусок; конец — один раз на работу. */
@@ -333,11 +342,16 @@ function task(w: Work, e: Chunk<"task">) {
   else push(w, line);
 }
 
-/** Сообщение в очереди ввода: ждёт хода или снято. Ход его взял — строка стоит на месте записи входящего. */
+/** Сообщение в очереди ввода: ждёт хода — в конце ленты, снято — там, где сняли. Ход его взял — строка стоит на месте записи входящего. */
 function queue(w: Work, e: Chunk<"queue">) {
   if (w.taken.has(e.id)) return;
   const row = w.queued.get(e.id);
-  if (row) return void (row.state = e.status);
+  if (row) {
+    row.state = e.status;
+    const at = w.waiting.indexOf(row);
+    if (e.status === "cancelled" && at >= 0) w.v.rows.push(...w.waiting.splice(at, 1));
+    return;
+  }
   if (e.text === undefined) return;
   w.queued.set(e.id, message(w, { ...e, text: e.text }, e.status) as Extract<Row, { k: "me" | "in" }>);
 }
@@ -389,7 +403,7 @@ const LIVE: { [T in Live["t"]]: (w: Work, e: Chunk<T>) => void } = {
 
 /** Своя строка страницы: сообщение уходит, принято или не ушло. */
 function local(w: Work, e: Local) {
-  const row = push(w, { k: "me", uuid: e.id ?? e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) });
+  const row = push(w, { key: `m${e.id ?? e.local}`, k: "me", uuid: e.id ?? e.local, text: e.text, ...(e.files?.length ? { files: e.files } : {}), ...(e.voice ? { voice: e.voice } : {}), state: e.state, ...(e.state === "lost" && e.why ? { why: e.why } : {}) }, w.waiting);
   w.mine.push(row as Extract<Row, { k: "me" }>);
 }
 
@@ -406,7 +420,7 @@ export function fold(events: readonly Event[], turn = true): View {
   let place = 0;
   const w: Work = {
     v: { rows: [], tools: {}, tasks: {}, hint: "", compacting: false, thinking: null, open: false },
-    sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), mine: [], steps: 0, ctx: 0,
+    sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), waiting: [], mine: [], steps: 0, ctx: 0,
     taken: new Set(records.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : []))),
   };
   for (const e of events) {
@@ -422,6 +436,7 @@ export function fold(events: readonly Event[], turn = true): View {
     }
   }
   settle(w, !turn);
+  w.v.rows.push(...w.waiting);
   ends(w.v.rows, records);
   return w.v;
 }

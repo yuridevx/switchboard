@@ -112,6 +112,17 @@ test("своё сообщение — одна строка, что бы ни п
   }
 });
 
+test("ответ потерялся, а сессия сообщение взяла: повтор идёт с тем же номером, строка о неушедшем уходит сама", async () => {
+  wire.state.on.message = () => { throw { error: "offline" }; };
+  const t = await talk();
+  await act(async () => void t.now.send("почини"));
+  await act(async () => t.now.again(t.now.items.at(-1)!.key));
+  const [first, second] = wire.asked("message").map((x) => x.uuid);
+  expect([typeof first, second]).toEqual(["string", first]);
+  await act(async () => wire.feed(word(1, first as string, "почини")));
+  expect(t.texts()).toEqual(["почини"]);
+});
+
 test("отказ отправки остаётся строкой с причиной; «Ещё раз» отправляет то же слово, и строка одна", async () => {
   wire.state.on.message = () => { throw { error: "stopped" }; };
   render(<TalkPage callsign={C} />);

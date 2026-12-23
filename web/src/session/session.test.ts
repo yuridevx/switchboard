@@ -24,7 +24,7 @@ describe("лента: живой ответ", () => {
   it("печать: текст растёт с пометкой «идёт»; запись ответа встаёт на её место без пометки", () => {
     const live = feed(say("Привет", T), delta("think", "Думаю"), delta("text", "Пишу "), delta("text", "ответ"));
     const r = live.rows.at(-1)!;
-    expect(r).toMatchObject({ k: "reply", parts: [{ k: "think", text: "Думаю", live: true }, { k: "text", text: "Пишу ответ", live: true }] });
+    expect(r).toMatchObject({ k: "reply", parts: [{ k: "think", text: "Думаю", live: false }, { k: "text", text: "Пишу ответ", live: true }] });
     const done = feed(say("Привет", T), delta("text", "Пишу ответ"), reply([text("Пишу ответ целиком")], T));
     expect(done.rows).toHaveLength(2);
     expect(done.rows.at(-1)).toMatchObject({ k: "reply", key: "2:0", parts: [{ k: "text", text: "Пишу ответ целиком" }] });

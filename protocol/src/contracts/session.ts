@@ -197,8 +197,6 @@ export const SessionRow = z.object({
   /** ход кончен, а фоновая работа сессии — команда или субагент — ещё идёт. Внутри хода признака нет: о нём говорит состояние, а команд
    *  в ходе десятки, и строка уходила бы на каждой. Прежняя сборка Host признака не шлёт */
   background: z.literal(true).optional(),
-  /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
-  modulesFailed: z.array(z.string()).min(1).optional(),
   /** действия над разговором (методы session.call), которых харнес сессии не умеет: действие → причина словами из записи его движка.
    *  Вызов такого действия — отказ not_supported с теми же словами; страница кнопку не даёт нажать и называет причину. Умеет всё — поля нет */
   unable: z.record(z.string(), z.string()).optional(),
@@ -437,11 +435,12 @@ export const siteCheck = request("site.check", {
 
 /** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
  *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
- *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. */
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. talk — номер разговора: тот же позывной
+ *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
-  output: z.object({ seq: z.number(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
+  output: z.object({ seq: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
