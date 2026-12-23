@@ -10,7 +10,7 @@
 // В коробке своих поддоменов нет — рамке страницы записи грузиться неоткуда: проверка идёт на живом флоте.
 import path from "node:path";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
-import { check, Failed, HARNESS } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
 /** Пишущая сессия: аккаунты Claude и модель, которой память писать можно. */
@@ -34,16 +34,18 @@ await check(async (t) => {
   await t.step("сессия на памяти проекта кладёт в запись секцию, которая ждёт слова, — реестр памяти у службы называет её", async () => {
     writer = await t.session({ name: "memory-screen", project: PROJECT, tags: [TAG], ...WRITER });
     const dir = String((await told("start")).dir).replaceAll("\\", "/");
-    // одна команда — один коммит: ждущие секции прошлых прогонов убраны, новая предложена заменой закреплённой. Скрипт — base64: кавычек оболочке не достаётся
+    // правка одна — и коммит один: ждущие секции прошлых прогонов убраны, новая предложена заменой закреплённой. Файл кладёт проверка, а не
+    // модель: настоящая ошибалась, переписывая длинную команду (дев-флот, 22 дек.), а запись копии Host судит в конце хода — любого
     const put = `
-      const fs = require("fs"), file = ${JSON.stringify(`${dir}/${FOLDER}/memory/${RECORD}.md`)};
+      const file = ${JSON.stringify(`${dir}/${FOLDER}/memory/${RECORD}.md`)};
       const head = "---\\nname: ${RECORD}\\ndescription: Запись живой проверки экрана: её секцию закрепляет «Да» с устройства\\ntype: fact\\ntags: [${TAG}]\\n---\\nЗапись живой проверки флота.\\n";
       const was = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : head;
       const all = was.split(/\\n(?=## )/), kept = [all[0], ...all.slice(1).filter((s) => s.startsWith("## \\u{1F512}"))];
       const held = /^## \\u{1F512}[^\\n]*\\{#([\\w-]+)/mu.exec(kept.join("\\n"));
-      fs.mkdirSync(require("path").dirname(file), { recursive: true });
+      fs.mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
       fs.writeFileSync(file, kept.join("\\n").trimEnd() + "\\n\\n## \\u{1F7E1} Стенд ${t.tag} {#${section}" + (held ? " instead=" + held[1] : "") + "}\\n\\nСтенд проверки ${t.tag} ждёт слова.\\n");`;
-    await writer.turn(script(HARNESS.claude.command(`node -e "eval(Buffer.from('${Buffer.from(put).toString("base64")}','base64').toString())"`), say("записано")));
+    await t.node(writer.machine, put);
+    await writer.turn(script(say("записано")));
     // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
     const sent = await told("write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);

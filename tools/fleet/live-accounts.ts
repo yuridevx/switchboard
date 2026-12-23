@@ -79,7 +79,13 @@ await check(async (t: any) => {
   await stepRest("ход без входа: сессия ответила на аккаунте, который выбрала машина; кэш разговора часовой", async () => {
     // слова хода свои у каждого прогона: ответ, целиком взятый из кэша соседнего прогона, в кэш ничего не пишет и срока не называет
     first = await open("acc", { key: CLAUDE, model: cheap }, `${PROMPT} Прогон ${t.tag}.`);
-    const row = await settled(first, "аккаунт и срок кэша", (r) => r.account && r.cache);
+    let row = await settled(first, "аккаунт и срок кэша", (r) => r.account && r.cache);
+    // и всё же раз на сотню прогонов первый ответ прочитан из кэша целиком (дев-флот, 22 дек.: 23 135 токенов из 23 137) — срок назовёт следующий ход
+    if (row.cache.size - row.cache.read < 10) {
+      const was = row.cache.size;
+      await first.turn(`Ещё раз, одним словом: ok. Прогон ${t.tag}.`);
+      row = await settled(first, "срок кэша второго хода", (r) => r.account && r.cache?.size > was);
+    }
     if (!real.includes(row.account)) throw new Failed("аккаунт в строке: " + row.account);
     if (row.answers) throw new Failed(`ответила ${row.answers}, а в документе ${row.spec.model}`);
     const left = Math.round((row.cache.until - Date.now()) / 60_000);
