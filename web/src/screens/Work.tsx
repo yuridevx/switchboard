@@ -9,7 +9,7 @@ import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefOb
 import { useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
-import { NONE, ownerOf, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
+import { NONE, ownerOf, Undo, useCall, useMyPrefs, useNow, useWide } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
@@ -152,6 +152,8 @@ export function Work() {
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
+  // время в строках идёт и тогда, когда флот молчит
+  useNow(true, 30_000);
   const { sessions, machines, you } = useFleet(), me = you?.person ?? "", admin = !!you?.admin;
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
