@@ -134,8 +134,6 @@ function owners(mods: Module[]) {
  *  Модуль ядра называет свои имена без ядра: к ядру он обращается только в обработчиках. */
 export const checkModules = (modules: Module[]): string[] => owners([coreModule(undefined as never), ...modules]).why;
 
-/** Опции query(), которые держит ядро: процесс, разговор, решения; хуки — на ход модуль подписан точками, харнесу их даёт движок. */
-const CORE_OPTIONS = new Set(["mcpServers", "mcpServersDelivery", "prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
 export class Kernel {
   readonly sessions = new Map<string, Session>();
   readonly mods: Module[];
@@ -316,7 +314,6 @@ export class Kernel {
     let servers: Record<string, unknown> = {};
     const settings: Record<string, unknown> = {};
     const options: Record<string, unknown> = {};
-    const append: string[] = [];
     const proxy: { window?: number } = {};
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
@@ -351,10 +348,10 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, settings: st, append: text, points, defaults, window, ...rest } = part;
+      const { env: e, settings: st, points, defaults, window, ...rest } = part;
       // отпечаток набора запуска: что модули дали процессу и чего на ходу ему не сменить. Вклада ядра в нём нет: режим и настройки документа
       // ядро применяет живому процессу само, а чего харнес на ходу не умеет — перезапуском после хода. Модели тоже нет: её меняет на ходу
-      // хозяин пары. Нет окружения самого Host (оно своё у каждой сборки) и добавки к системному промпту: её изменения модуль доносит сам
+      // хозяин пары. Нет и окружения самого Host: оно своё у каждой сборки
       if (m !== this.core) {
         const { model: _model, ...options } = rest;
         const own = Object.entries({ env: e, settings: st, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
@@ -363,18 +360,12 @@ export class Kernel {
       }
       if (window) claim("окно", proxy, { window }, m.name);
       if (defaults) lower.push(defaults);
-      const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
-      if (core) return void conflicts.push(`${m.name}: опция ${core} — её держит ядро`);
       claim("env", env, e, m.name);
       claim("settings", settings, st, m.name);
       claim("опция", options, rest, m.name);
-      if (text) append.push(text);
       if (points) subs.push({ m, p: points });
     });
-    for (const d of lower) {
-      for (const [k, v] of Object.entries(d.env ?? {})) if (!(k in env)) env[k] = v;
-      for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
-    }
+    for (const d of lower) for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
     // секреты запуска подписывает посредник: секрет сессии — по её постоянному номеру, остальные называет движок харнеса. Host их не хранит.
     // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
     let door = "";
@@ -388,7 +379,7 @@ export class Kernel {
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers, ...(append.length ? { append: append.join("\n\n") } : {}), proxy: door, secrets,
+      env: this.env(env), servers, append: fleetPrompt(s.callsign), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -436,8 +427,8 @@ export class Kernel {
     };
   }
 
-  /** Вклад самого ядра: промпт и режим из документа. Модель — у хозяина пары «провайдер · модель»; сервер инструментов флота встаёт при сборке запуска. */
-  corePart(s: SessionApi): QueryPart {
+  /** Вклад самого ядра: режим и настройки из документа, опции движка Claude Code. Модель — у хозяина пары «провайдер · модель»; сервер инструментов флота встаёт при сборке запуска. */
+  corePart(s: SessionApi): QueryPart & Record<string, unknown> {
     const { effort, mode, fast, style, thinking } = s.spec;
     const settings = { ...(fast !== undefined ? { fastMode: fast } : {}), ...(style ? { outputStyle: style } : {}), ...(thinking !== undefined ? { alwaysThinkingEnabled: thinking } : {}) };
     return {
@@ -446,7 +437,6 @@ export class Kernel {
       permissionMode: MODES[mode ?? "all"],
       ...(effort ? { effort } : {}),
       ...(Object.keys(settings).length ? { settings } : {}),
-      append: fleetPrompt(s.callsign),
     };
   }
 
@@ -955,7 +945,7 @@ export class Kernel {
       if (!o.stopped) parts = await this.parts(s, READ_MS);
       if (parts?.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
-      this.disk.dropSession(rec.serial);
+      this.gone(rec, () => this.disk.dropSession(rec.serial));
       throw e;
     } finally {
       this.opening.delete(callsign);
@@ -1048,10 +1038,18 @@ export class Kernel {
     this.core.after(s, op);
   }
 
+  /** Сессии больше нет — одно место на уборку по просьбе, доведённую стартом и отказ в открытии: строки уходят, и модули убирают своё. Своё по ней
+   *  получает и выключенный в ней модуль: сессии уже нет, выключать его негде. */
+  private gone({ callsign, serial }: CoreRecord, drop: () => void): void {
+    const own = this.disk.sections(serial);
+    drop();
+    for (const m of this.mods) void this.guard(m, "on.removed", undefined, () => m.on?.removed?.(callsign, serial, own[m.name]));
+  }
+
   /** Процесса у сессии нет — уходят строки базы, а разговоры харнеса, которые она вела, встают в список на удаление с диска (слово пользователя
    *  22 дек.: «удалять с диска») вместе со строками: архив мог последней точки не принять, и дописать её будет не из чего. */
   private erase(rec: CoreRecord, why?: string): void {
-    this.removed.add(rec);
+    this.gone(rec, () => this.removed.add(rec));
     this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
@@ -1060,11 +1058,9 @@ export class Kernel {
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
-    this.erase(s.rec);
     this.sessions.delete(s.callsign);
+    this.erase(s.rec);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
-    // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    for (const m of this.mods) void this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
