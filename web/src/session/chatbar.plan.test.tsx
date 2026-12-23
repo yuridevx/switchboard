@@ -35,7 +35,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.keyDown(await typed("site@laptop", "И подвал тоже"), { key: "Enter" });
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
-    expect(sent(spy)[0]).toEqual({ to: "site@laptop", text: "И подвал тоже" });
+    expect(sent(spy)[0]).toEqual({ to: "site@laptop", text: "И подвал тоже", uuid: expect.any(String) });
     await waitFor(() => expect(screen.getAllByText("в очереди").length).toBeGreaterThan(0));
   });
 
@@ -45,7 +45,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     await typed("site@laptop", "Стоп, сначала подвал");
     fireEvent.click(screen.getByRole("button", { name: "Отправить сейчас" }));
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
-    expect(sent(spy)[0]).toEqual({ to: "site@laptop", text: "Стоп, сначала подвал", priority: "now" });
+    expect(sent(spy)[0]).toEqual({ to: "site@laptop", text: "Стоп, сначала подвал", uuid: expect.any(String), priority: "now" });
     // подделка флота отвечает как Host: занятая сессия — queued, и сразу «ход взял»; пометки «в очереди» не остаётся
     await waitFor(() => expect(screen.getByText("Стоп, сначала подвал")).toBeTruthy());
     await waitFor(() => expect(screen.queryByText("в очереди")).toBeNull());
@@ -116,7 +116,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     for (const name of ["Отправить сейчас", "Отправить следующим", "Прервать ход"]) expect(screen.queryByRole("button", { name })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Отправить" }));
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
-    expect(sent(spy)[0]).toEqual({ to: "docs@laptop", text: "Допиши раздел" });
+    expect(sent(spy)[0]).toEqual({ to: "docs@laptop", text: "Допиши раздел", uuid: expect.any(String) });
   });
 
   it("ряд под полем ввода — значки: режим, модель, усилие, контекст и час кэша; настройки «Поля под вводом» нет; на телефоне значения меняются здесь же", async () => {

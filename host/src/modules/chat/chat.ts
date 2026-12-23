@@ -84,10 +84,10 @@ export function make(): Module {
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[]; uuid?: string } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
-    const uuid = randomUUID();
+    const uuid = o.uuid ?? randomUUID();
     const attrs = o.ticket ? { ticket: o.ticket } : {};
     if (kind === "task") merge(s, { asker: from });
     return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
@@ -107,6 +107,14 @@ export function make(): Module {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
     return { queued: waits, uuid };
+  }
+
+  /** Отправитель повторил сообщение с его номером: ответ на прежнее до него не дошёл. Ответ тот же, второго сообщения нет. Номер чужого — отказ. */
+  function again(s: SessionApi, from: string, uuid?: string): { queued: boolean; uuid: string } | undefined {
+    const was = uuid === undefined ? undefined : s.got(uuid);
+    if (!was) return undefined;
+    if ((personOf(was.from) ?? was.from) !== (personOf(from) ?? from)) throw new Refusal("not_owner", `${s.callsign}: номер ${uuid} уже у сообщения от ${was.from}`);
+    return { queued: was.waits && s.state !== "idle", uuid: uuid! };
   }
 
   /** Кто дал задачу: последний писавший, иначе открывший. */
@@ -236,23 +244,28 @@ export function make(): Module {
       return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
-      async message({ to, text, files: attached, priority = "next", voice }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice }, ctx: Ctx) {
+      async message({ to, text, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
         const command = MODEL_COMMAND.exec(text.trim());
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
         const from = ctx.from;
+        const was = again(s, from, uuid);
+        if (was) return was;
         if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
+        // пока вставали файлы, пришёл повтор и лёг первым
+        const now = attached?.length ? again(s, from, uuid) : undefined;
+        if (now) return now;
         // от сессии или службы — тегом: вид ставит эта машина, у инструмента поля вида нет
-        if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files });
+        if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files, uuid });
         const person = personOf(from)!;
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
         merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
         // сказано голосом — тегом: сессия знает, что ответ слушают; молчание до первого слова ответа уйдёт строкой журнала
-        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
+        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, uuid ?? randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
         if (voice) voiced.set(to, { id: r.uuid, at: host.clock.now(), cut: priority === "now" });
         s.sync();
         return r;
