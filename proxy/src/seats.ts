@@ -79,7 +79,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
   }
 
   /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал. Годных нет — место «ждёт» и отказ no_account.
-   *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, место прежнее. */
+   *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, сменился только час ожидания. */
   function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false): Decision | undefined {
     const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
     const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
@@ -93,7 +93,11 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     }
     const to = pick.account;
     if (!to) {
-      if (wake) return undefined;
+      if (wake) {
+        // ждёт дальше, но до другого часа: Host узнаёт его без причины — о самом ожидании сессии уже сказано
+        if (seat && seat.wait !== pick.wait) all.set(s.serial, { ...seat, wait: pick.wait }), say({ serial: s.serial, wait: pick.wait ?? 0 });
+        return undefined;
+      }
       const why = none(s, ladder, rungs, pick);
       // кадр — на перемену: программа модели повторяет отказанный вызов сама, и каждый повтор то же место не шлёт заново
       if (!seat?.waiting || seat.wait !== pick.wait) {

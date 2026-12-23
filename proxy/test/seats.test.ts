@@ -34,6 +34,22 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
   });
 
+  // чьё: код — карточка сессии называет час, до которого она ждёт; находка чтением 23 дек.: сдвинутый час до неё не доходил
+  it("час сброса сдвинулся, пока сессия ждёт: Host получает новый час один раз и без причины; будит сессию он же", async () => {
+    const [opens, later] = [T0 + HOUR, T0 + 2 * HOUR];
+    const { s, host, secret } = await model([rung(A, { until: opens })]);
+    expect((await ask(s, secret)).status).toBe(429);
+    await until(() => frames(host, "proxy.seat").length === 1, "место «ждёт»");
+    fleetOf(s, [rung(A, { until: later })]);
+    await changed(s, host, "keys");
+    await until(() => frames(host, "proxy.seat").length === 2, "новый час");
+    // та же лестница ещё раз — кадра нет: следующим приходит уже место
+    await changed(s, host, "keys");
+    s.clock.advance(2 * HOUR);
+    await until(() => frames(host, "proxy.seat").length === 3, "место после ожидания");
+    expect(frames(host, "proxy.seat").slice(1)).toEqual([{ serial: S1, wait: later }, { serial: S1, account: A, why: "аккаунт открылся" }]);
+  });
+
   // чьё: стоп совета о сборке 105 (16 дек.) — ожидание сброса не переживало перезапуск посредника: он получал прежний аккаунт без
   // признака ожидания и возвращал его действующим — Host писал «Продолжай» раньше сброса
   it("посредник перезапущен посреди ожидания сброса: по снимку Host сессия ждёт у нового экземпляра до того же часа — в ответе час, а не аккаунт; в час сброса он сажает её кадром", async () => {

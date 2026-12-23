@@ -24,15 +24,25 @@ export const RETRY_MS = 3_600_000;
 
 /** shift — сдвиг первого обхода, свой у машины: посредники флота стартуют разом, а пробовать аккаунт должна одна. */
 export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; keys: Keys; send: Channel["send"]; clock: Timer; now(): number; log: Logger; shift: number }) {
-  /** идущие пробы: на аккаунт — одна; у пробы Claude — номер её разового запуска */
+  /** идущие пробы Claude: на аккаунт — одна, номер её разового запуска */
   const going = new Map<string, string>();
+  /** идущие запросы квоты Antigravity */
+  const asking = new Map<string, Promise<void>>();
   let round: unknown;
   let stopped = false;
 
-  /** Окна аккаунта Antigravity: имя окна — как у Google, доля — потраченное. */
-  async function quota(name: string): Promise<void> {
-    if (going.has(name) || stopped) return;
-    going.set(name, "");
+  /** Окна аккаунта Antigravity: запрос на аккаунт — один. Пришёл второй, пока первый идёт, — ждёт его же ответа: отказанный вызов выбирает
+   *  следующий аккаунт по лестнице, где закрытие уже названо. */
+  function quota(name: string): Promise<void> {
+    const own = asking.get(name);
+    if (own || stopped) return own ?? Promise.resolve();
+    const p = windows(name).finally(() => asking.delete(name));
+    asking.set(name, p);
+    return p;
+  }
+
+  /** Имя окна — как у Google, доля — потраченное. */
+  async function windows(name: string): Promise<void> {
     try {
       const key = await o.keys.take(name), t = o.now();
       type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
@@ -56,8 +66,6 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       await o.ladder.report(name, fresh, { ok: true });
     } catch (e) {
       o.log.warn("probe", { account: name, why: `квота ${name}: ${say(e)}` });
-    } finally {
-      going.delete(name);
     }
   }
 
