@@ -14,6 +14,9 @@ export type Place =
   | { kind: "definition" }
   | { kind: "other" };
 
+/** Запись «Направление» — одна на папку, узнаётся по пути: её каждая сессия получает целиком, мимо тегов. Путь — от корня папки или репозитория. */
+export const isDirection = (path: string): boolean => /(^|\/)memory\/direction\.md$/.test(path);
+
 export function layout(path: string): Place {
   const parts = path.split("/").filter(Boolean), [top, name, ...rest] = parts;
   if (parts.length === 1) return top === "CLAUDE.md" ? { kind: "instructions" } : top === "workshop.json" ? { kind: "definition" } : { kind: "other" };

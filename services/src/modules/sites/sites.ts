@@ -267,7 +267,7 @@ async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
  *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
-const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## Часть {#part}\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## Без имени\n\n`код`\n";
 let drawnAs: Promise<string> | undefined;
 const drawing = (): Promise<string> =>
   (drawnAs ??= sha256hex(recordPage(PROBE, "probe").html + KIT_LINE).then((h) => h.slice(0, 16)));

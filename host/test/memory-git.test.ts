@@ -40,7 +40,8 @@ const { base, remote, commit, sh } = world([["seed", "начало", {
   "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
   "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
   "site/CLAUDE.md": "Инструкции проекта\n",
-  "site/memory/ports.md": record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799"),
+  "site/memory/ports.md": record("ports", ["ui"], "## Порт стенда {#port}\nпорт 8799"),
+  "site/memory/direction.md": record("direction", ["db"], "Сайт — для мастерских, а не для магазина."),
   "site/memory/base.md": record("base", ["db"], "База на машине db1."),
   "other/memory/secret.md": record("secret", [], "Чужой проект."),
 }]]);
@@ -105,8 +106,9 @@ describe("память сессии: она целиком — вложение�
     // из чего память собрана — в строке журнала о том, что она встала во ввод: живая проверка читает её, а не пересказ модели
     expect(told("start")).toMatchObject([{ instructions: ["fleet/CLAUDE.md", "site/CLAUDE.md"], records: expect.any(Number) }]);
     expect(told("start")[0]!.records).toBeGreaterThan(0);
-    // закреплённое и индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
-    expect(text).toContain("### Порт стенда (запись site/memory/ports.md)\nпорт 8799");
+    // направление — целиком и мимо тегов; индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
+    expect(text).toContain("## Направление (запись site/memory/direction.md)\nСайт — для мастерских, а не для магазина.\n");
+    expect(text).not.toContain("порт 8799");
     expect(text).toContain("- fleet/memory/queue.md — queue: о чём queue");
     expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
     expect(text).not.toContain("base");
@@ -219,7 +221,7 @@ describe("скилы памяти", () => {
     expect(text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Скил изменён: report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)\n- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)\n</fleet>\n${END}`);
   });
 
-  it("«память изменилась» со скилами у Claude Code: новый и изменённый — строкой на ближайшем шаге", async () => {
+  it("«память изменилась» со скилами у Claude Code: новый и изменённый — строкой на ближайшем шаге; изменённые инструкции — новым текстом", async () => {
     await fleet();
     await open(CLAUDE);
     await said("привет");
@@ -230,6 +232,9 @@ describe("скилы памяти", () => {
     await st!.turn(CS);
     await change(2, { "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр и число.\n" });
     expect((await said("и ещё?"))[0]!.text).toContain("- Скил изменён: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)");
+    await st!.turn(CS);
+    await change(3, { "site/CLAUDE.md": "Другие инструкции\n" });
+    expect((await said("правила?"))[0]!.text).toContain("\n- Инструкции изменены (файл site/CLAUDE.md):\nДругие инструкции\n</fleet>");
   });
 });
 
@@ -429,7 +434,7 @@ describe("после сжатия и когда ветка ушла вперёд
     await until(() => told("changed").filter((l) => l.at === tip).length === 2, "правка дошла до обеих сессий");
   });
 
-  // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись
+  // чьё: код — раздача уступает и экрану: после записи коммит раздаётся каждой копии, а экран перечитывает запись
   it("раздача правок ветки уступает чтению экрана: ответ экрану раньше, чем раздача дошла до последней копии", async () => {
     await fleet();
     const names = ["site", "s1", "s2", "s3", "s4", "s5"];
@@ -564,9 +569,33 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(content.map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
     expect(told("start")).toHaveLength(1);
   });
+
+  // чьё: слепой архитектор дизайна «Направление» 24 дек. — иначе сессия, пережившая выкладку, до сжатия живёт с правилами прежней памяти
+  it("подмена Host, а целое собрано прежней сборкой из других разделов: процессу — целое вместо разницы, один раз и без хода", async () => {
+    const old = await fleet();
+    await open(CLAUDE);
+    await said("привет");
+    await old.turn(CS);
+    old.kernel.disk.section("host-memory", session().rec.serial).update((g: any) => ({ ...g, full: JSON.stringify(JSON.parse(g.full).with(3, ["instructions", "records", "skills"])) }));
+    await old.kernel.shutdown("подмена");
+    push({ "site/memory/direction.md": record("direction", [], "Сайт — для мастерских.") });
+    await fleet({ home: old.home, holders: old.holders });
+    await until(() => told("parts").length === 1, "целое ушло");
+    expect(session().state).toBe("idle");
+    const content = await said("что нового?");
+    expect(content.map((c) => c.text.split("\n")[1])).toEqual(["# Память проекта «site»", undefined]);
+    expect(content[0]!.text).toContain("## Направление (запись site/memory/direction.md)\nСайт — для мастерских.");
+    await st!.turn(CS);
+    // дальше — разницей
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length === 1, "разница");
+    expect((await said("ещё")).map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
+    expect(told("parts")).toHaveLength(1);
+  });
 });
 
-// чьё: закреплённая секция «Память приходит сообщением на новом шаге» — целиком в начале разговора, после очистки и сжатия; находка
+// чьё: слово владельца «Память приходит сообщением на новом шаге» — целиком в начале разговора, после очистки и сжатия; находка
 // pmx6r0757-w584 — с 12 дек. 98 повторов у 76 сессий, у sbdev около 155 тысяч знаков каждый
 describe("новый процесс прежнего разговора: память целиком в нём уже есть", () => {
   const heads = (content: Array<{ text: string }>) => content.map((c) => c.text.split("\n")[1]);
@@ -740,7 +769,6 @@ describe("ключ, проект и копия", () => {
       await until(() => proc.inputs.length === 1, `сообщение у ${name}`);
       expect(JSON.stringify(proc.inputs[0])).not.toContain("Память проекта");
       expect(st!.stored("host-memory").sessions?.[`${name}@laptop`]).toBeUndefined();
-      expect(await st!.request("memory.word", { to: `${name}@laptop` }, `${name}@laptop`)).toMatchObject({ ok: false, error: "no_memory" });
     }
     expect(existsSync(join(st!.home, "memory", "copies"))).toBe(false);
   });
@@ -801,7 +829,7 @@ describe("ключ, проект и копия", () => {
     await until(() => session().state === "idle", "сессия поднята");
     // разговор прежний, память в нём — перед первым же сообщением
     expect((st!.sdk.of(CS).at(-1)!.options as { resume?: string }).resume).toBe(talk);
-    expect((await said("порт?")).map((c) => c.text).join("\n")).toContain("порт 8799");
+    expect((await said("порт?")).map((c) => c.text.split("\n")[1])).toEqual(["# Память проекта «site»", undefined]);
   });
 
   // чьё: опыт в коробке 23 дек. 2026 — флот висел дольше предела вклада, и после перезагрузки машины все её сессии с памятью встали в failed

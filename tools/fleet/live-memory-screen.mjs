@@ -1,12 +1,8 @@
-// Живая проверка «Память проекта: запись на экране и „Да“ с устройства»: node tools/fleet/live-memory-screen.mjs [флот] [устройство] [машина]
-// Поток между частями — шов с настоящим сайтом записей (свой поддомен), Claude Code и GitHub. Сессия на памяти проекта кладёт в запись
-// секцию, которая ждёт слова; экран «Документы» читает реестр памяти у службы (та — у машины проекта) и открывает запись страницей
-// с сайта записей в рамке. Человек говорит секции «Да» в её выноске на странице: слово идёт службе памяти, машина делает коммит от его
-// имени. Экран узнаёт о коммите кадром «изменилось» и перечитывает рамку: секция на странице закреплена без ручного обновления.
-// Следом человек говорит той же секции «Снять»: она снова рабочая — тем же путём, коммитом от его имени.
-// Запись у проверки одна на все прогоны: прогон оставляет её без закреплённого, следующий начинает её текст заново — память проверок
-// не растёт. Прогон, который упал между «Да» и «Снять», оставил закреплённую секцию: убрать её сессия не вправе — следующий прогон
-// предлагает ей замену (instead), «Да» закрепляет новую и убирает старую тем же коммитом.
+// Живая проверка «Память проекта: запись на экране»: node tools/fleet/live-memory-screen.mjs [флот] [устройство] [машина]
+// Поток между частями — шов с настоящим сайтом записей (свой поддомен), Claude Code и GitHub. Сессия на памяти проекта кладёт запись;
+// экран «Документы» читает реестр памяти у службы (та — у машины проекта) и открывает запись страницей с сайта записей в рамке. Сессия
+// правит запись: экран узнаёт о коммите кадром «изменилось» и перечитывает рамку сам.
+// Запись у проверки одна на все прогоны, и каждый начинает её текст заново: память проверок не растёт.
 // В коробке своих поддоменов нет — рамке страницы записи грузиться неоткуда: проверка идёт на живом флоте.
 import path from "node:path";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
@@ -18,10 +14,11 @@ const WRITER = { key: "claude", model: "claude-opus-5-5" };
 const RECORD = "screen-check";
 
 await check(async (t) => {
-  const section = `stand-${t.tag}`, part = `${RECORD}#${section}`;
-  let page, writer;
+  const section = `stand-${t.tag}`;
+  let page, writer, file;
   const shot = (name) => page.screenshot({ path: path.join(t.shots(), name + ".png") });
-  const frame = () => page.frameLocator('iframe[name="sb-doc"]');
+  /** Секция записи на странице в рамке — с этими словами. */
+  const shown = (words) => page.frameLocator('iframe[name="sb-doc"]').locator(`section[data-block][id="${section}"]`, { hasText: words }).isVisible();
   // предупреждение памяти о сессии — сбой её операции: строки, которую ждём, после него не будет. Шаг красный сразу, с его текстом
   const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () => {
     const lines = (await t.journal({ session: writer.callsign })).filter((l) => l.msg === "memory");
@@ -29,62 +26,40 @@ await check(async (t) => {
     if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
     return got;
   });
-  const inBook = async () => (await t.must("memory.book", { project: PROJECT })).parts.find((p) => p.id === part);
-
-  await t.step("сессия на памяти проекта кладёт в запись секцию, которая ждёт слова, — реестр памяти у службы называет её", async () => {
-    writer = await t.session({ name: "memory-screen", project: PROJECT, tags: [TAG], ...WRITER });
-    const dir = String((await told("start")).dir).replaceAll("\\", "/");
-    // правка одна — и коммит один: ждущие секции прошлых прогонов убраны, новая предложена заменой закреплённой. Файл кладёт проверка, а не
-    // модель: настоящая ошибалась, переписывая длинную команду (дев-флот, 22 дек.), а запись копии Host судит в конце хода — любого
-    const put = `
-      const file = ${JSON.stringify(`${dir}/${FOLDER}/memory/${RECORD}.md`)};
-      const head = "---\\nname: ${RECORD}\\ndescription: Запись живой проверки экрана: её секцию закрепляет «Да» с устройства\\ntype: fact\\ntags: [${TAG}]\\n---\\nЗапись живой проверки флота.\\n";
-      const was = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : head;
-      const all = was.split(/\\n(?=## )/), kept = [all[0], ...all.slice(1).filter((s) => s.startsWith("## \\u{1F512}"))];
-      const held = /^## \\u{1F512}[^\\n]*\\{#([\\w-]+)/mu.exec(kept.join("\\n"));
-      fs.mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-      fs.writeFileSync(file, kept.join("\\n").trimEnd() + "\\n\\n## \\u{1F7E1} Стенд ${t.tag} {#${section}" + (held ? " instead=" + held[1] : "") + "}\\n\\nСтенд проверки ${t.tag} ждёт слова.\\n");`;
-    await t.node(writer.machine, put);
+  const known = new Set();
+  /** Запись с этими словами — в копию сессии; ответ — коммит, который приняла ветка. Файл кладёт проверка, а не модель: настоящая ошибалась,
+   *  переписывая длинную команду (дев-флот, 22 дек.), а запись копии Host судит в конце хода — любого. */
+  const put = async (words) => {
+    const text = `---\nname: ${RECORD}\ndescription: Запись живой проверки экрана\ntype: fact\ntags: [${TAG}]\n---\nЗапись живой проверки флота.\n\n## Стенд ${t.tag} {#${section}}\n\n${words}\n`;
+    await t.node(writer.machine, `fs.mkdirSync(${JSON.stringify(path.posix.dirname(file))}, { recursive: true }); fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)});`);
     await writer.turn(script(say("записано")));
     // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
-    const sent = await told("write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
+    const sent = await told("write", (l) => !known.has(l.commit) && ["sent", "refused", "conflict"].includes(l.state));
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
-    // дальше пишущая сессия не нужна, и её останавливаем: на замечания проверки записи настоящая модель отвечает новыми правками секции —
-    // страница перечитывается под рукой, и нажатие «Да» не находит выноску (полный список 16 дек.: три коммита сессии за шаг, нажатие ждало 176 с)
-    await t.must("session.stop", { to: writer.callsign });
-    const got = await t.wait(`секция ${part} в реестре памяти`, inBook);
-    if (got.state !== "ask") throw new Failed(`секция ${part} в реестре — ${got.state}, а не ждёт слова`);
-    return `${writer.callsign} · коммит ${String(sent.commit).slice(0, 7)}`;
+    known.add(sent.commit);
+    return sent.commit;
+  };
+  const hashOf = async () => (await t.must("memory.book", { project: PROJECT })).docs.find((d) => d.id === RECORD)?.hash;
+
+  await t.step("сессия на памяти проекта кладёт запись — реестр памяти у службы называет её коммит", async () => {
+    writer = await t.session({ name: "memory-screen", project: PROJECT, tags: [TAG], ...WRITER });
+    file = `${String((await told("start")).dir).replaceAll("\\", "/")}/${FOLDER}/memory/${RECORD}.md`;
+    const commit = await put(`Стенд проверки ${t.tag}.`);
+    await t.wait(`коммит записи ${RECORD} в реестре памяти`, async () => (await hashOf()) === commit);
+    return `${writer.callsign} · коммит ${commit.slice(0, 7)}`;
   });
 
-  await t.step("экран «Документы» открывает запись из git страницей: секция на странице ждёт слова", async () => {
+  await t.step("экран «Документы» открывает запись из git страницей", async () => {
     page = await t.page({ console: true });
     await page.goto(`${t.base}/#/docs/${PROJECT}/page/${RECORD}`);
-    await t.wait("секция записи на странице в рамке", () => frame().locator(`section[data-part="${section}"][data-part-state="ask"]`).isVisible());
+    await t.wait("секция записи на странице в рамке", () => shown(`Стенд проверки ${t.tag}.`));
     await shot("1-record");
   });
 
-  await t.step("«Да» секции в её выноске — коммит от имени человека; страница перечитана сама: секция закреплена", async () => {
-    const people = (await t.must("people.list", {})).people;
-    await frame().locator(`.sb-st[data-for="${section}"]`).click();
-    await frame().locator('.sb-pop button[data-word="yes"]').click();
-    const said = await t.wait(`строка «закрепил» секции ${part} в журнале записи`, async () => (await t.must("memory.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "yes" && e.part === part));
-    if (!people.some((p) => p.person === said.who)) throw new Failed(`слово в журнале записи — от ${said.who}, а не от человека флота`);
-    await t.wait("секция на странице закреплена без ручного обновления", () => frame().locator(`section[data-part="${section}"][data-part-state="ok"]`).isVisible());
-    await shot("2-fixed");
-    if ((await inBook())?.state === "ask") throw new Failed("после «Да» секция в реестре всё ещё ждёт слова");
-    return `коммит ${said.id.slice(0, 7)} · ${said.who} · 1 из 1`;
-  });
-
-  await t.step("«Снять» у закреплённой секции — коммит от имени человека: секция снова рабочая, в реестре её нет", async () => {
-    const people = (await t.must("people.list", {})).people;
-    await frame().locator(`.sb-st[data-for="${section}"]`).click();
-    await frame().locator('.sb-pop button[data-word="drop"]').click();
-    const said = await t.wait(`строка «снял» секции ${part} в журнале записи`, async () => (await t.must("memory.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "drop" && e.part === part));
-    if (!people.some((p) => p.person === said.who)) throw new Failed(`слово в журнале записи — от ${said.who}, а не от человека флота`);
-    await t.wait("секции со знаком на странице больше нет", async () => !(await frame().locator(`section[data-part="${section}"]`).count()));
-    await shot("3-dropped");
-    if (await inBook()) throw new Failed("после «Снять» секция всё ещё стоит в реестре частью");
-    return `коммит ${said.id.slice(0, 7)} · ${said.who} · 1 из 1`;
+  await t.step("сессия поправила запись — страница перечитана сама: на ней новые слова", async () => {
+    const commit = await put(`Стенд ${t.tag} переехал.`);
+    await t.wait("новые слова секции без ручного обновления", () => shown(`Стенд ${t.tag} переехал.`));
+    await shot("2-edited");
+    return `коммит ${commit.slice(0, 7)} · 1 из 1`;
   });
 });

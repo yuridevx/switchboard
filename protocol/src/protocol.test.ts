@@ -2,8 +2,7 @@ import { type AddressInfo, createServer, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
-import { LogEntry } from "./contracts/memory.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
 import { applyFrame, CALL_REPLY, type SdkMethod, type SessionRow, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -57,9 +56,7 @@ describe("protocol", () => {
     const protocol: KeyRow["protocol"] = "claud";
     // @ts-expect-error признак замечания — перечень
     const sign: Note["sign"] = "шум";
-    // состояние части и состояние документа — один перечень: присваиваются в обе стороны
-    const part: MemoryPart["state"] = "ask", doc: MemoryDoc["state"] = "ask";
-    expect([protocol, sign, part, doc].length).toBe(4);
+    expect([protocol, sign].length).toBe(2);
     expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
     expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
   });
@@ -551,14 +548,6 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
-  });
-});
-
-describe("журнал документов: слова строки", () => {
-  const row = (what: string) => ({ id: "log-1", at: 1, doc: "d", who: "~a@b.c", what, text: "т" });
-  it("строка каждого слова журнала проходит схему; «no» прежних версий — нет", () => {
-    for (const what of ["drew", "offer", "yes", "drop", "check", "gone"]) expect(LogEntry.safeParse(row(what)).success, what).toBe(true);
-    expect(LogEntry.safeParse(row("no")).success).toBe(false);
   });
 });
 
