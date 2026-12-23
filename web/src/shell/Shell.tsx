@@ -2,13 +2,13 @@
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useNow, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
 import { useFleet, waitsYou } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
-import { Screen } from "./Busy.tsx";
+import { Loading, Screen } from "./Busy.tsx";
 import { Bar, FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
 import { KEY, LAMP, NAV, REST } from "./nav.ts";
@@ -110,7 +110,8 @@ export function Shell() {
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
         <div id={HOST} className="pagehost" />
-        <Screen><Boundary name={[...NAV, ...REST].find(([to]) => to === path)?.[1] ?? NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Screen>
+        {/* граница загрузки одна и стоит всегда: кусок нового раздела ещё едет — на экране прежний, а не пустое место */}
+        <Screen><Suspense fallback={<Loading />}><Boundary name={[...NAV, ...REST].find(([to]) => to === path)?.[1] ?? NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Suspense></Screen>
         <Steps />
         <StepUrl />
       </main>

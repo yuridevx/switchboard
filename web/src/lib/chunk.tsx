@@ -4,11 +4,14 @@ import { lazy, type ComponentType } from "react";
 
 type Load<P> = () => Promise<{ default: ComponentType<P> }>;
 
+const screens: Load<object>[] = [];
 /** Экран: куска нет — страница перечитывает себя. Один раз на сборку: счёт ведёт скрипт в index.html. */
-export const lazyScreen = (load: Load<object>) => lazy(() => load().catch((e: unknown) => {
+export const lazyScreen = (load: Load<object>) => (screens.push(load), lazy(() => load().catch((e: unknown) => {
   dispatchEvent(new Event("sb:reload"));
   throw e;
-}));
+})));
+/** Загрузить куски экранов заранее. Не вышло — скажет переход на экран. */
+export const readAhead = () => void Promise.allSettled(screens.map((load) => load()));
 
 /** Часть открытого экрана: куска нет — на её месте plain. Строку «Вышла новая версия» ставит shell/link.ts. */
 export const lazyPart = <P,>(load: Load<P>, plain: ComponentType<P>) => lazy(() => load().catch(() => ({ default: plain })));
