@@ -3,9 +3,10 @@
 // поведения держится.
 import { describe, expect, it } from "vitest";
 import { fail, ok, type Reply, type WsBoard } from "@sb/protocol";
-import { act, apply, as, DEF, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
+import { act, apply, as, DEF, github, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { carried, outside } from "../../test/workshop.ts";
+import { settle } from "./workshop/contract.ts";
 
 const HOUR = 60 * MIN;
 type Answer = Stand["state"]["answer"];
@@ -53,6 +54,48 @@ describe("мастерская: проверка не дала ответа", ()
     answers(s, "shell.run", (f) => ok(f, { state: "done", code: 0, out: "держит\n" }));
     await fire(s.env, s.fleet, outside(s), t0 + 40 * MIN + 1);
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
+  });
+});
+
+// чьё: тикет pmx6r0757-w1098 — условие «сделано» считали четыре места, каждое своё
+describe("мастерская: «сделано» — когда ничего не осталось", () => {
+  const CHECKS = { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" }, landed: { title: "код в стволе", at: "@laptop", run: "bash tools/landed.sh {id}", for: "60s" } };
+  const book = (s: Stand) => settle(s.env, outside(s), s.fleet, "site", ".book", { link: "number:deaths", line: () => "число в цели", fact: () => "число в цели", source: "book" });
+  const world = async () => {
+    const { s } = await shop({ ...NUMBERED, checks: CHECKS }), now = { code: 1 };
+    await apply(s);
+    answers(s, "shell.run", (f) => ok(f, { state: now.code ? "failed" : "done", code: now.code, out: "вывод\n" }));
+    return { s, now };
+  };
+
+  it("книга: число в цели, а проверка из ссылок «да» не сказала — тикет открыт; сказала — закрывает книга", async () => {
+    const { s, now } = await world(), id = await take(s, "coder@laptop", "Смертей много", ["number:deaths", "check:held"]), t0 = Date.now();
+    expect(await book(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    expect([await book(s), (await ticket(s, id)).state]).toEqual([[], "taken"]);
+    now.code = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 2);
+    // проверка ответила «да», а закрывает число: его держит книга
+    expect((await ticket(s, id)).state).toBe("taken");
+    expect(await book(s)).toEqual([id]);
+  });
+
+  it("строка «слит»: проверка с расписанием против — тикет ещё ждёт её, закрыть не зовёт; проверку без расписания спросит само «сделано»", async () => {
+    const { s } = await world(), held = await take(s, "coder@laptop", "Смертей много", ["team/site#21", "check:held"]), landed = await take(s, "coder@laptop", "Дверь", ["team/site#21", "check:landed"]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 10 * MIN + 1);
+    await github(s, 21, true);
+    expect((await ticket(s, held)).lines.at(-1)!.text).toMatch(/слит.* — тикет ещё ждёт check:held — нет: вывод$/);
+    expect((await ticket(s, landed)).lines.at(-1)!.text).toMatch(/тикет можно закрыть: сделано$/);
+  });
+
+  it("число и проверка без расписания вместе не ложатся: пост, дописать и слияние — отказ с двумя выходами", async () => {
+    const { s } = await world(), no = { ok: false, error: "bad_input", why: expect.stringMatching(/закрывает книга.*every/) }, pair = ["number:deaths", "check:landed"];
+    expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дело", links: pair })).toMatchObject(no);
+    const a = await take(s, "coder@laptop", "Число", [pair[0]!]), b = await take(s, "coder@laptop", "Код", [pair[1]!]);
+    expect(await act(s, "coder@laptop", { do: "add", ticket: a, links: [pair[1]!] })).toMatchObject(no);
+    expect(await act(s, "coder@laptop", { do: "merge", ticket: b, into: a, line: "одно дело" })).toMatchObject(no);
+    // одну ссылку сменить на другую можно
+    expect(await act(s, "coder@laptop", { do: "add", ticket: a, links: [pair[1]!], unlink: [pair[0]!] })).toMatchObject({ ok: true });
   });
 });
 

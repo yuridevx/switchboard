@@ -1,10 +1,11 @@
 // Что приходит мастерской от соседей по службам и снаружи: пост службы, число книги, запрос на слияние, событие на адрес роли, работа автора.
-import { errFields, HUMAN, kindOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
+import { errFields, HUMAN, kindOf, linkOf, Refusal, roleOf, roleSessions, workFits, WORKSHOP_FILE, WorkshopDef, WS_TITLE_MAX } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projects } from "../../project.ts";
 import type { PrEvent } from "../github/contract.ts";
-import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored, waiting } from "./base.ts";
+import { applied, boardIn, cut, db, holderName, idOf, LINE, NAME, placeOf, quietly, sessionsOf, shop, type Shop, shopIn, shopOf, type Stored } from "./base.ts";
+import { lacks } from "./links.ts";
 import { change, closing, type Fresh, keyed, linked, spread } from "./ticket.ts";
 import { put, rouse, toHolder } from "./wake.ts";
 
@@ -28,14 +29,14 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: (id: string) => string; fact: (id: string) => string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
   const p = placeOf(env, w, fleet, project), tied = await p.d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", o.link);
   if (!tied.length) return [];
-  const { def } = await applied(env, fleet, project), sh = shopOf(p, def), waits = await waiting(p.d, project, def, tied), closed: string[] = [];
+  const { def } = await applied(env, fleet, project), sh = shopOf(p, def), closed: string[] = [];
+  // дело закрыто, когда больше ничего не хватает: открытый кусок, запрос, проверка без «да», другое число вне цели тикет держат. Срок закрыть не мешает
+  const left = await lacks(sh, tied, (l) => linkOf(l).kind === "number" && !o.held?.includes(l));
   // тронут — слова роли или человека в хронологии: своя строка либо пояснение к действию («взял — смотрю арену», «отдал — …»).
   // Держатель и голая строка «взял» работой не считаются
   const touched = new Set((await p.d.all<{ n: number }>(`SELECT DISTINCT n FROM lines WHERE n IN (SELECT value FROM json_each(?)) AND by NOT LIKE '.%' AND sys <> ${LINE.took}`, JSON.stringify(tied.map((t) => t.n)))).map((l) => l.n));
   for (const t of tied) {
-    // дело закрыто, когда у каждого куска исход: тикет, который ждёт открытого тикета, запроса или проверки, факт соседа не
-    // закрывает; правило ожидания то же, что у доски. Срок закрыть не мешает
-    if (waits.get(t.n)!.waits.length || (JSON.parse(t.links) as string[]).some((l) => o.held?.includes(l))) continue;
+    if (left.get(t.n)!.length) continue;
     const id = idOf(project, t.n), done = !t.by.startsWith(".") || touched.has(t.n);
     const how = done ? closing("done", o.line(id), o.fact(id), "number") : closing("false", `число вернулось само, в тикете нет ни одной строки — ${o.line(id)}`);
     // тикет сменился, пока шёл проход: закроет следующий

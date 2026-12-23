@@ -60,6 +60,30 @@ export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platfor
   return facts;
 }
 
+/** Чего тикету не хватает до «сделано»: число книги, ожидание (waiting) или проверка без «да». */
+export type Lack = { kind: "number" | "wait" | "check"; link: string; text: string };
+/** Условие «сделано» — одно держателю, книге, проверке и строке о ссылке: у каждого из тикетов названо, чего не хватает. met — что зовущий уже
+ *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
+export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
+  const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
+  const said = new Map((tickets.length ? await d.all<{ n: number; name: string; word: string; text: string }>("SELECT n, name, word, text FROM answers WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(tickets.map((t) => t.n))) : []).map((a) => [`${a.n} ${a.name}`, a]));
+  return new Map(tickets.map((t) => {
+    const held = waits.get(t.n)!.waits.map((text): Lack => ({ kind: "wait", link: text.split(" ")[0]!, text })), of = new Map(held.map((x) => [x.link, x]));
+    return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
+      const { kind, name } = linkOf(link), a = said.get(`${t.n} ${name}`), wait = of.get(link);
+      if (met(link, t.n)) return [];
+      if (wait) return [wait];
+      if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
+      return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];
+    })];
+  }));
+}
+/** Число закрывает книга, а проверку без расписания спрашивает держатель своим «сделано»: вместе тикет не закрыл бы никто. */
+export function closable(def: WorkshopDef, links: string[]): void {
+  const number = numberOf(def, links), check = checksOf(links).find((c) => def.checks[c] && !def.checks[c].every);
+  if (number && check) throw new Refusal("bad_input", `${number} и check:${check} вместе тикет не закроют: число закрывает книга метрик, а проверку без расписания спрашивает держатель. Оставь одну ссылку либо дай проверке расписание (every) в определении`);
+}
+
 /** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
  *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
  *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
@@ -78,7 +102,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   if (number) throw book();
   const waits: string[] = [];
   // ответа проверки «сделано» не ждёт: держатель спрашивает её сам, этим же действием
-  for (const l of (await waiting(d, project, def, [t])).get(t.n)!.waits.filter((l) => linkOf(l).kind !== "check")) {
+  for (const { link: l } of (await lacks({ d, project, def }, [t], (l) => linkOf(l).kind === "check")).get(t.n)!) {
     const pr = prOf(l), at = pr?.split("#");
     // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
     const is = at ? await prOutcome(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return { why: e.why ?? e.word }; throw e; }) : null;
