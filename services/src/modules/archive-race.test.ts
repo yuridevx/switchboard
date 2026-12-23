@@ -1,11 +1,14 @@
 // Запись точки и стирание её блока — разом. Свойство: у каждой точки архива все её блоки лежат в хранилище; запись, которой блока не хватило,
 // отказывает, а не ссылается на пустое место.
 // чьё: находка совета прода 66 (Gemini Neon), 23 дек. 2026 — точка ссылалась на стёртый блок, и следующие точки считали его лежащим.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256hex } from "@sb/protocol";
-import { blockKey } from "./archive/archive.ts";
+import { blockKey, erasing } from "./archive/archive.ts";
 import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
+
+beforeEach(() => void (erasing.on = true));
+afterEach(() => void (erasing.on = false));
 
 const SHARED = "общее начало разговора\n", OWN = "своё продолжение\n";
 const key = async (s: Stand, text: string) => blockKey(s.fleet, "laptop", await sha256hex(text));
@@ -231,11 +234,15 @@ it.each([["всю запись", {}], ["одну точку", { point: "p1" }]])
   expect([(await s.ask("points.get", { sid: "one" })).ok, await stored(s, SHARED), await stored(s, OWN)]).toEqual([false, false, false]);
 });
 
-it("две точки в одну миллисекунду: последняя — одна и та же в списке, у подъёма и у удаления", async () => {
+// чьё: стоп совета прода 67 (GPT Astra), 23 дек. 2026 — час точке ставит служба: у прежней он впереди, и удаление с expect снимало свежую
+it.each([["в одну миллисекунду", 0], ["часы службы ушли назад на 10 секунд", 10_000]])("две точки, %s: последняя — по имени, и одна и та же в списке, у подъёма, у разговора и у удаления", async (_how, back) => {
   const s = await stand();
   await lie(s, "p1", SHARED);
   await lie(s, "p2", OWN);
-  await base(s).run("UPDATE points SET at = 1800000000000");
+  await base(s).run("UPDATE points SET at = 1800000000000 - (point = 'p2') * ?", back);
+  await base(s).run("INSERT INTO places (sid, point, talk, seq) VALUES ('one', 'p1', 't-1', 1), ('one', 'p2', 't-2', 2)");
+  expect((await s.ask("points.list", {})).result).toMatchObject({ sessions: [{ talk: "t-2" }] });
+  expect(((await s.ask("points.list", { sid: "one" })).result as { points: { until?: number }[] }).points.map((p) => p.until === undefined)).toEqual([true, false]);
   expect([await names(s), (await s.ask("points.get", { sid: "one" })).result]).toMatchObject([["p2", "p1"], { point: { point: "p2" } }]);
   expect(await s.ask("points.delete", { sid: "one", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
   expect((await s.ask("points.delete", { sid: "one", expect: "p2" })).ok).toBe(true);
@@ -254,4 +261,35 @@ it("пока считали сроки, убрали остающиеся точ
   expect([await names(s), await stored(s, SHARED)]).toEqual([["p1"], true]);
   await lie(s, "p4", OWN);
   expect([await names(s), await stored(s, SHARED)]).toEqual([["p4"], false]);
+});
+
+// чьё: решение code-chief и находка совета (Gemini Neon), 23 дек. 2026 — первая выкладка блоков не стирает; строка «стирается» без самого стирания
+// отказывала бы новым точкам вечно
+describe("стирание выключено", () => {
+  beforeEach(() => void (erasing.on = false));
+  const dying = async (s: Stand) => (await base(s).all("SELECT hash FROM dying")).length;
+
+  it("точку, запись и просроченное убрали — ссылок нет, блоки лежат, стираемым не назван ни один; новая точка на те же блоки пишется сразу, без загрузки", async () => {
+    const s = await stand();
+    await lie(s, "p1", SHARED);
+    await lie(s, "p2", OWN);
+    expect((await s.ask("points.delete", { sid: "one", point: "p1" })).ok).toBe(true);
+    expect((await s.ask("points.delete", { sid: "one", expect: "p2" })).ok).toBe(true);
+    expect([(await s.ask("points.get", { sid: "one" })).ok, (await base(s).all("SELECT hash FROM refs")).length, await dying(s)]).toEqual([false, 0, 0]);
+    expect([await stored(s, SHARED), await stored(s, OWN)]).toEqual([true, true]);
+    expect(await ask(s, "two", [SHARED, OWN])).toMatchObject({ result: { done: true } });
+    expect(await broken(s, ["two"])).toEqual([]);
+  });
+
+  it("строка «стирается» осталась от прежней сборки: свежую ещё ждут — её стирание может идти; старше десяти минут — снята, блок цел, повтор точки проходит", async () => {
+    const s = await stand();
+    await save(s, "other", [OWN]);
+    await lay(s, SHARED);
+    await base(s).run("INSERT INTO dying (hash, by, since) VALUES (?, 'e-gone', ?)", await sha256hex(SHARED), Date.now());
+    for (let i = 0; i < 2; i++) expect(await ask(s, "one", [SHARED])).toMatchObject({ ok: false, error: "blocks_missing" });
+    await base(s).run("UPDATE dying SET since = since - 600001");
+    expect(await ask(s, "one", [SHARED])).toMatchObject({ ok: false, error: "blocks_missing" });
+    expect([await dying(s), await stored(s, SHARED)]).toEqual([0, true]);
+    expect(await ask(s, "one", [SHARED])).toMatchObject({ result: { done: true } });
+  });
 });

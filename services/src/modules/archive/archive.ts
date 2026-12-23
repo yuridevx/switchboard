@@ -48,8 +48,10 @@ type SessionRow = { sid: string; callsign: string; cwd: string | null; project: 
 /** files — раскладка точки, у большой памяти сотни КБ: читается только у одной точки. */
 type PointRow = { sid: string; point: string; at: number; label: string | null; bytes: number | null };
 
-/** Порядок точек линии, последняя первой; двое в одну миллисекунду — по имени. Им же порядок стоит на странице: «последняя» у всех одна. */
-const NEWEST = "ORDER BY at DESC, point DESC";
+/** Порядок точек — по имени, последняя первой: имена в линии только растут, а час ставит тот Worker, который принял точку, и часы у них свои. Им же
+ *  порядок стоит в списке, у подъёма, удаления и сроков: «последняя» у всех одна. */
+const NEWEST = "ORDER BY point DESC";
+const byName = (a: { point: string }, b: { point: string }) => (a.point < b.point ? -1 : 1);
 
 const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string; serial?: string | null } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
@@ -85,7 +87,7 @@ const weekOf = (t: number) => Math.floor((Math.floor(t / DAY) + 3) / 7);
 
 /** Срок каждой точки сессии: null — без срока. Чистая функция над точками одной сессии. */
 export function expiries(points: { point: string; at: number }[]): Map<string, number | null> {
-  const sorted = [...points].sort((a, b) => a.at - b.at || (a.point < b.point ? -1 : 1));
+  const sorted = [...points].sort(byName);
   const lastBy = (group: (at: number) => number) => {
     const last = new Map<number, string>();
     for (const p of sorted) last.set(group(p.at), p.point);
@@ -102,6 +104,10 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
 /** Конец отрезка, на котором блок стоит в линии: точка, в которой его уже нет; стоит до сих пор — позже любой точки. */
 const TILL = "coalesce((SELECT till FROM ends e WHERE e.hash = refs.hash AND e.sid = refs.sid AND e.point = refs.point), '~')";
 
+/** Стирать ли блоки из хранилища. Выключено на первую выкладку (решение code-chief, 23 дек. 2026): точки и ссылки редеют, блоки лежат, как в сборке 134.
+ *  Вернуть — true; накопленное за это время уберёт разовая сверка хранилища с архивом. Включают его тесты: код стирания они держат рабочим. */
+export const erasing = { on: false };
+
 /** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блок объявляется
  *  стираемым той же пачкой, что снимает последнюю ссылку, а стирается после неё: сбой хранилища оставит лишний блок, а не битую точку.
  *  stop — на чём стояло решение удалить: запрос вернул строку — за это время архив сменился, не убрано ничего, ответ — эта строка. */
@@ -113,14 +119,14 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
     ...["points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those}`, ...args]),
     ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
     // на отрезке блока точек не осталось — ссылка мертва
-    [`INSERT INTO dying (hash, by, since) SELECT DISTINCT hash, ?2, ?3 FROM refs WHERE ${dead} ON CONFLICT (hash) DO UPDATE SET by = excluded.by, since = excluded.since, done = NULL`, sid, by, now],
+    ...(erasing.on ? [[`INSERT INTO dying (hash, by, since) SELECT DISTINCT hash, ?2, ?3 FROM refs WHERE ${dead} ON CONFLICT (hash) DO UPDATE SET by = excluded.by, since = excluded.since, done = NULL`, sid, by, now] as Op] : []),
     [`DELETE FROM refs WHERE ${dead}`, sid],
     ["DELETE FROM ends WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.hash = ends.hash AND r.sid = ?1 AND r.point = ends.point)", sid],
     // блок держит другая линия — он живёт
     ["DELETE FROM dying WHERE done IS NULL AND EXISTS (SELECT 1 FROM refs WHERE refs.hash = dying.hash)"],
     ["DELETE FROM dying WHERE done < ?", now - ERASED_MS],
-    // брошенное чужое берёт одно стирание: у следующего оно уже свежее
-    ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS],
+    // брошенное чужое берёт одно стирание: у следующего оно уже свежее. Стирать некому — брошенный блок снова просто лежит: иначе точку на него не записать
+    erasing.on ? ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS] : ["DELETE FROM dying WHERE done IS NULL AND since < ?", now - ERASE_MS],
     ["SELECT hash FROM dying WHERE done IS NULL AND by = ?", by],
   ];
   const got = stop ? await d.batchUnless(stop, ops) : { rows: await d.batch(ops) };
@@ -290,7 +296,7 @@ export const archive: Module = {
         const here = hits.filter((h) => !i.machine || h.machine === i.machine);
         if (i.sid && !here.length) throw new Refusal("not_found", `сессии ${i.sid} в архиве машины ${i.machine} нет`);
         const lines = await Promise.all(here.map(lineOf));
-        return { sessions: await withDoc(ctx, lines.map((l) => l.session)), points: lines.flatMap((l) => l.points).sort((a, b) => b.at - a.at), cut: false };
+        return { sessions: await withDoc(ctx, lines.map((l) => l.session)), points: lines.flatMap((l) => l.points).sort((a, b) => byName(b, a)), cut: false };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
         const d = db(ctx.env, ctx.fleet, m);
