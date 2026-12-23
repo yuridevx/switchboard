@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { NAV, REST } from "./nav.ts";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -57,16 +58,16 @@ describe("эталоны левого меню", () => {
     expect(lit()).toEqual(["Работа"]);
   });
 
-  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Документы, Флот, Ещё; «Флот» ведёт в /fleet, в «Ещё» строки «Флот» нет", async () => {
-    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»)
+  it("эталон нижнего меню · на телефоне шесть кнопок: Работа, Новая, Документы, Мастерская, Флот, Ещё; в «Ещё» их строк нет", async () => {
+    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»); «Мастерская» — page/d-shop, 23 дек.
     shell("/more");
-    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
-    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
-    expect([3, 4].map((i) => bar[i].getAttribute("href"))).toEqual(["/fleet", "/more"]);
+    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(6); return el; });
+    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Мастерская", "Флот", "Ещё"]);
+    expect([3, 4, 5].map((i) => bar[i].getAttribute("href"))).toEqual(["/workshop", "/fleet", "/more"]);
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
-    expect(more).toContain("Мастерская");
-    expect(more).not.toContain("Флот");
-    fireEvent.click(bar[3]);
+    expect(more).toContain("Настройки");
+    expect(more.filter((x) => x === "Флот" || x === "Мастерская")).toEqual([]);
+    fireEvent.click(bar[4]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
     expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
   });
@@ -110,6 +111,20 @@ describe("клавиши оболочки", () => {
     expect(at()).toBe("/work/docs@laptop");
   });
 
+  // чьё: page/d-shop, 23 дек. — «общий „Найти“ знает открытые тикеты»; те же копии досок, что у «Работы»
+  it("слово находит открытый тикет — по названию и по номеру; ввод открывает его страницу, закрытых в поиске нет", async () => {
+    const { state, setRow } = apiModule.mock!, docs = state.sessions["docs@laptop"];
+    setRow("docs@laptop", { spec: { ...docs.spec, project: "arena" } });
+    shell("/find");
+    const field = await screen.findByRole("textbox", { name: "Найти" }), found = () => screen.queryAllByRole("option").map((el) => el.textContent);
+    fireEvent.change(field, { target: { value: "двери арены" } });
+    await waitFor(() => expect(found()).toEqual(["Бот стоит у двери ареныТикет w52 · Арена · Проблемы"]));
+    fireEvent.change(field, { target: { value: "arena-w49" } });
+    expect(found()).toEqual([]);
+    fireEvent.change(field, { target: { value: "arena-w52" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(at()).toBe("/workshop/arena/t/arena-w52");
+  });
   it("поиск открывается на русской раскладке и из поля сообщения: набранное — в черновике; с вложением — нет", async () => {
     shell("/work/docs@laptop");
     const field = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");

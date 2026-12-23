@@ -6,7 +6,7 @@ import { back, day, duration, lasts, num, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import type { Shop } from "./model.ts";
 import { goalWord, type Points, Sign, Spark, valueWord } from "./Spark.tsx";
-import { nameOf } from "./words.ts";
+import { dueWord, nameOf } from "./words.ts";
 
 /** Во сколько раз значение хуже цели: у «≤» и «=» — значение к порогу, у «≥» — порог к значению. */
 const worse = (n: BookNumber) => { const { sign, at: g } = goalOf(n.goal), v = n.value!; return sign === "≥" || sign === ">" ? (g + 1) / (Math.max(0, v) + 1) : (Math.abs(v) + 1) / (Math.abs(g) + 1); };
@@ -16,11 +16,13 @@ const trend = (n: BookNumber, p: Array<[number, number]> = []) => { if (p.length
 /** Цель «не меньше нуля» у счёта выполнена всегда: числом её не повторяют. */
 const empty = (n: BookNumber) => { const { sign, at } = goalOf(n.goal); return (sign === "≥" || sign === ">") && at === 0; };
 
+/** Тикет числа ждёт сам — меры, часа, другого тикета: «никто не взял» о нём было бы неправдой. */
+const waiting = (n: BookNumber, s: Shop) => { const x = n.holder ? undefined : s.items.get(n.ticket ?? ""); return x?.fate === "wait" && !x.down ? x : undefined; };
 /** Что с плохим числом делают: тикет и кто его ведёт. */
 function Fix({ n, s }: { n: BookNumber; s: Shop }) {
-  const x = n.ticket ? s.items.get(n.ticket) : undefined;
+  const x = n.ticket ? s.items.get(n.ticket) : undefined, wait = waiting(n, s);
   if (!n.ticket) return <span className="nm-fix none">тикета нет</span>;
-  return <Link className={`nm-fix ${x?.fate ?? ""}`} to={ticketPath(n.ticket)} data-ticket={n.ticket}><i className={`tmk ${x?.fate ?? "wait"}`} />{n.holder ? `ведёт ${nameOf(n.holder)}` : x?.since ? `тикет есть, никто не берёт ${lasts(x.since, s.now)}` : "тикет есть, никто не взял"}</Link>;
+  return <Link className={`nm-fix ${x?.fate ?? ""}`} to={ticketPath(n.ticket)} data-ticket={n.ticket}><i className={`tmk ${x?.fate ?? "wait"}`} />{n.holder ? `ведёт ${nameOf(n.holder)}` : wait ? <span className="trunc">тикет {wait.t.waits?.length ? s.why(wait) : `ждёт до ${dueWord(wait.at ?? wait.t.term!.at, s.now)}`}</span> : x?.since ? `тикет есть, никто не берёт ${lasts(x.since, s.now)}` : "тикет есть, никто не взял"}</Link>;
 }
 const Value = ({ n }: { n: BookNumber }) => <><b>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b><span>цель {goalWord(n)}</span></>;
 function Bad({ n, points, s }: { n: BookNumber; points: Points; s: Shop }) {
@@ -29,7 +31,8 @@ function Bad({ n, points, s }: { n: BookNumber; points: Points; s: Shop }) {
     <article className={`nm-card${n.out ? " out" : ""}`} data-number={n.name}>
       <h4 title={n.title}><Link to={`?n=${n.name}`}><span className="clamp2">{n.title}</span></Link></h4>
       <div className="nm-val"><Value n={n} />{t && <em className={t === "лучше" ? "up" : "down"}>{t}</em>}</div>
-      <Spark n={n} points={points} w={260} h={34} />
+      {/* истории нет ни у одного числа — места под график тоже нет */}
+      {Object.keys(points).length > 0 && <Spark n={n} points={points} w={260} h={34} />}
       {n.out && <Fix n={n} s={s} />}
     </article>
   );
@@ -73,13 +76,13 @@ export function Numbers({ numbers, points, now, s, def }: { numbers: BookNumber[
   const [q] = useSearchParams(), one = numbers.find((n) => n.name === q.get("n"));
   if (!numbers.length) return <p className="bd-none">Чисел нет</p>;
   const main = numbers.filter((n) => n.main), rest = numbers.filter((n) => !n.main), dumb = rest.filter((n) => n.value === undefined || late(n, now)), live = rest.filter((n) => !dumb.includes(n)), bad = live.filter((n) => n.out).sort((a, b) => worse(b) - worse(a)), good = live.filter((n) => !n.out);
-  const has = bad.filter((n) => n.ticket), busy = has.filter((n) => n.holder).length, cards = [...main, ...bad].slice(0, CARDS), more = bad.filter((n) => !cards.includes(n));
+  const has = bad.filter((n) => n.ticket), busy = has.filter((n) => n.holder).length, wait = has.filter((n) => waiting(n, s)).length, idle = has.length - busy - wait, cards = [...main, ...bad].slice(0, CARDS), more = bad.filter((n) => !cards.includes(n));
   return (
     <div className="nums">
       {one && <One key={one.name} n={one} points={points} now={now} s={s} def={def} />}
       <header className="nm-head">
         <div className="nm-bar" role="img" aria-label={`вне цели ${bad.length}, в цели ${good.length}, молчат ${dumb.length}`}><i className="bad" style={{ flex: bad.length }} /><i className="good" style={{ flex: good.length }} /><i style={{ flex: dumb.length }} /></div>
-        <p><span className="nm-n"><b className="off">{bad.length}</b> вне цели</span>{bad.length > 0 && <span className="nm-more">{has.length ? `тикет есть у ${has.length === bad.length ? "всех" : has.length}: ${[busy && `ведут ${busy}`, has.length > busy && `никто не взял ${has.length - busy}`].filter(Boolean).join(", ")}` : "тикетов нет"}{has.length > 0 && has.length < bad.length && ` · без тикета\u00a0${bad.length - has.length}`}</span>}<span className="nm-n"><b className="ok">{good.length}</b> в цели</span>{dumb.length > 0 && <span className="nm-n"><b>{dumb.length}</b> молчат</span>}</p>
+        <p><span className="nm-n"><b className="off">{bad.length}</b> вне цели</span>{bad.length > 0 && <span className="nm-more">{has.length ? `тикет есть у ${has.length === bad.length ? "всех" : has.length}: ${[busy && `ведут ${busy}`, wait && `ждут ${wait}`, idle && `никто не взял ${idle}`].filter(Boolean).join(", ")}` : "тикетов нет"}{has.length > 0 && has.length < bad.length && ` · без тикета\u00a0${bad.length - has.length}`}</span>}<span className="nm-n"><b className="ok">{good.length}</b> в цели</span>{dumb.length > 0 && <span className="nm-n"><b>{dumb.length}</b> молчат</span>}</p>
       </header>
       {cards.length > 0 && <div className="nm-grid">{cards.map((n) => <Bad key={n.name} n={n} points={points} s={s} />)}</div>}
       {more.length > 0 && <section><h3>Ещё вне цели <b>{more.length}</b></h3><List list={more} points={points} /></section>}

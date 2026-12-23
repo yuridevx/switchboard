@@ -159,6 +159,6 @@ export function Before({ project, tab, def }: { project: string; tab: string; de
   const onBoards = useCall(boardGet, { project }), onPanel = useCall(panelGet, tab === "boards" ? null : { project }, { refetch: 15_000 }), onBook = useCall(bookGet, { project }), boards = onBoards.data?.boards;
   if (onBoards.error) return <Failed error={onBoards.error} retry={() => void onBoards.refetch()} />;
   if (!boards) return null;
-  if (tab !== "boards") return onPanel.data && onBook.data && <Overview boards={boards} workers={onPanel.data.workers} numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
-  return <div className="wboards">{[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} titles={titlesOf(boards)} />)}</div>;
+  if (tab !== "boards") return onPanel.data && onBook.data && <div className="workshop"><Overview boards={boards} workers={onPanel.data.workers} numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} /></div>;
+  return <div className="workshop wboards">{[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} titles={titlesOf(boards)} />)}</div>;
 }

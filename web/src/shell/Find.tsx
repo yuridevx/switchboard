@@ -1,11 +1,13 @@
-// Разделы оболочки страницами: «Найти» (сессии, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
+// Разделы оболочки страницами: «Найти» (сессии, тикеты, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
 import { hasWords, peopleList } from "@sb/protocol";
 import { Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, useCall } from "../common.tsx";
+import { useProjectBoards } from "../lib/boards.ts";
 import { stIn, wordOf } from "../lib/state.tsx";
+import { ticketPath } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
@@ -27,6 +29,11 @@ export function Find() {
   const scheme = useScheme();
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
+  // открытые тикеты — из тех же копий досок, что у «Работы»; кадр картины их заново не складывает
+  const boards = useProjectBoards(projects.data?.projects), tickets: Found[] = useMemo(() => {
+    const names = Object.fromEntries((projects.data?.projects ?? []).map((p) => [p.id, p.name]));
+    return [...boards].flatMap(([p, list]) => list.flatMap((b) => b.tickets.map((t) => ({ id: "t:" + t.id, label: t.title, about: `Тикет ${t.id.split("-").at(-1)} · ${names[p] ?? p} · ${b.title}`, words: [t.id], run: () => go(ticketPath(t.id), { replace: true }) }))));
+  }, [boards, projects.data, go]);
   const items: Found[] = useMemo(() => {
     const names = Object.fromEntries((projects.data?.projects ?? []).map((p) => [p.id, p.name]));
     const to = (path: string) => () => go(path, { replace: true });
@@ -42,6 +49,7 @@ export function Find() {
           run: to(`/work/${s.callsign}`),
         };
       }),
+      ...tickets,
       ...Object.values(machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
@@ -54,12 +62,12 @@ export function Find() {
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: scheme.word, words: ["тема"], run: scheme.flip },
     ];
-  }, [sessions, machines, you, scheme.word, scheme.flip, projects.data, go]);
+  }, [sessions, machines, you, scheme.word, scheme.flip, projects.data, tickets, go]);
   const found = findIn(items, q).slice(0, 30);
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (
     <RoutePage title="Найти">
-      <TextInput autoFocus aria-label="Найти" leftSection={<IconSearch size={18} />} placeholder="Сессия, папка, проект, машина или действие" value={q}
+      <TextInput autoFocus aria-label="Найти" leftSection={<IconSearch size={18} />} placeholder="Сессия, тикет, папка, проект, машина или действие" value={q}
         onChange={(e) => (setQ(e.currentTarget.value), setAt(0))}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") (e.preventDefault(), setAt(Math.min(pick + 1, found.length - 1)));
@@ -84,7 +92,7 @@ export function More() {
   const scheme = useScheme();
   return (
     <RoutePage title="Ещё">
-      {NAV.filter(([to]) => to !== "/work" && to !== "/docs" && to !== "/fleet").map(([to, word, I]) => <NavLink key={to} to={to} className="row morerow"><I size={20} stroke={1.6} /><span>{word}</span></NavLink>)}
+      {NAV.filter(([to]) => to !== "/work" && to !== "/docs" && to !== "/fleet" && to !== "/workshop").map(([to, word, I]) => <NavLink key={to} to={to} className="row morerow"><I size={20} stroke={1.6} /><span>{word}</span></NavLink>)}
       <NavLink to="/find" className="row morerow"><IconSearch size={20} stroke={1.6} /><span>Найти</span></NavLink>
       <button type="button" className="row morerow" onClick={scheme.flip}><scheme.Icon size={20} stroke={1.6} /><span>{scheme.word}</span></button>
       <div className="row morerow" style={{ cursor: "default" }}><span className={`lamp ${LAMP[picture.link]}`} style={{ marginTop: 0, justifySelf: "center" }} /><span>{personWord(picture.you?.person ?? "")} · {linkWord(picture.link)}</span></div>

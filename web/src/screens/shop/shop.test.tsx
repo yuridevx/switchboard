@@ -114,6 +114,11 @@ describe("«Сессии»", () => {
     seat("coder-2", { state: "busy" });
     await waitFor(() => expect(within(line("coder-2")).getByRole("img", { name: "работает" })).toBeTruthy());
   });
+  it("по имени — «coder» раньше «coder-2», а «-10» после «-2»", async () => {
+    for (const x of ["probe-10", "probe-2", "probe"]) seat(x, { human: "~a@b.c" });
+    open("/workshop/arena/people");
+    await waitFor(() => expect(lines().filter((x) => x.startsWith("probe"))).toEqual(["probe", "probe-2", "probe-10"]));
+  });
   // чьё: приёмка общих файлов 23 дек. — кадров о чужих сессиях на рабочем флоте несколько в секунду
   it("шестьдесят перемен у чужой сессии — ни одной перерисовки; у своей — есть", async () => {
     let shown = 0;
@@ -161,6 +166,15 @@ describe("«Числа»", () => {
     expect((await card("idle-share")).querySelector(".nm-val b")!.textContent).toBe("9 %✓");
     expect(text(".nm-fix.none")).toEqual(["тикета нет", "тикета нет"]);
   });
+  // чьё: взгляд на рабочий флот 23 дек. — у poe2-act двенадцать таких тикетов ждали меры, а страница говорила «никто не взял»
+  it("тикет числа ждёт сам — сказано, чего ждёт, и в «никто не взял» он не считается", async () => {
+    const waits: Record<string, object> = { "arena-w61": { waits: ["acme/site#209"] }, "arena-w57": { waits: undefined, term: { at: new Date(2026, 11, 10, 14, 30).getTime(), or: "снять замер" } } };
+    served((def, r) => (def === "book.get" ? { ...r, numbers: r.numbers.map((x: any) => (x.name === "crowd-deaths" ? { ...x, ticket: "arena-w57", holder: undefined } : x)) } : def !== "board.get" || !r.boards ? r : { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (waits[t.id] ? { ...t, state: "free", holder: undefined, due: undefined, ...waits[t.id] } : t)) })) }));
+    open("/workshop/arena/numbers");
+    const says = async (name: string) => (await card(name)).querySelector(".nm-fix")!.textContent;
+    expect([await says("windows-play"), await says("crowd-deaths")]).toEqual(["тикет ждёт запрос на слияние #209", "тикет ждёт до 14:30"]);
+    expect(text(".nm-more")).toEqual(["тикет есть у 3: ждут 3 · без тикета\u00a02"]);
+  });
   it("снимок старше двух тактов — мера молчит: старое значение свежим не показано; снимка не было — так и сказано", async () => {
     book((r) => ({ ...r, numbers: r.numbers.map((x: any) => (x.name === "crowd-attack" ? { ...x, at: r.now - 61 * 60_000 } : x.name === "fix-kept" ? { ...x, value: undefined, at: undefined } : x)) }));
     open("/workshop/arena/numbers");
@@ -179,7 +193,7 @@ describe("«Числа»", () => {
     served((def, r) => { if (def === "book.history") throw new CallError("analytics_unavailable", "история молчит"); return r; });
     open("/workshop/arena/numbers");
     await card("crowd-deaths");
-    expect([all("svg.spark").length, all(".nm-card").length, screen.queryAllByRole("alert").length]).toEqual([0, 6, 0]);
+    expect([all(".nm-card .spark").length, all(".nm-card").length, screen.queryAllByRole("alert").length]).toEqual([0, 6, 0]);
   });
   it("книга не прочиталась — причина и «Повторить»; «Устройство» при этом целое, баз на нём нет", async () => {
     served((def, r) => { if (def === "book.get") throw new CallError("timeout", "книга молчит"); return r; });
