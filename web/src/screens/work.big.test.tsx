@@ -101,6 +101,9 @@ describe("«Работа»: большой проект", () => {
     for (const [c, o] of [["lead", { unread: [] }], ["talk", { state: "busy", doing: "пишет", last: Date.now() }], ["job-9", { state: "waiting", ask: { id: "q", kind: "question", text: "Куда?", at: 1, to: me } }], ["own-dock", { state: "idle", doing: undefined }]] as const) {
       change(c, o);
       expect(rows()).toEqual(place);
+      // знаки приходят и уходят во второй строке: в первой — только имя, значок модели и время
+      expect([...row("lead")!.children].map((x) => x.className.split(" ")[0])).toEqual(["lamp", "t", "when", "sub"]);
+      expect(project().querySelector(".row .when :is(.qmark, .newdot, .stuck, .held, .lamps)")).toBeNull();
     }
     expect(row("job-9")!.querySelector(".qmark")).toBeTruthy();
     // ход у держателя кончился: его тикет встал — на строке сменился знак
@@ -121,9 +124,11 @@ describe("«Работа»: большой проект", () => {
     await ready();
     const sub = (c: string) => row(c)!.querySelector(".sub")!.textContent, me = useFleet.getState().you!.person;
     expect(sub("own-dock")).toBe("сводит правку в общую ветку · own-dock@server");
-    expect(sub("arch")).toBe("делю модуль остатков, жду ответа по весам · arch@server");
-    expect(sub("duty")).toBe("сдала смену, жду утреннего расписания машин · duty@server");
+    expect(sub("arch")).toBe("делю модуль остатков, жду ответа по весам · 9 мин · arch@server");
+    expect(sub("duty")).toBe("сдала смену, жду утреннего расписания машин · 11 ч · duty@serverстоп 2");
     expect(sub("sage")).toBe("sage@server");
+    // возраст фразы «сейчас» — отдельно от слов: они обрезаются, он виден всегда; у слов о ходе его нет
+    expect(["arch", "own-dock"].map((c) => row(c)!.querySelector(".sub > .aged")?.textContent)).toEqual([" · 9 мин", undefined]);
     expect(sub("lead")).toBe("Приёмка быстрее на треть: 41 паллета в час против 31.\nсканер dock больше не читает дважды · lead@server");
     change("lead", { unread: [] });
     expect(sub("lead")).toBe("lead@server");
@@ -197,7 +202,7 @@ describe("закрепление", () => {
 describe("«Вид списка»: одна вещь — один выключатель", () => {
   /** Чем каждая вещь видна в списке. */
   const SEEN: Array<[label: string, sign: string, on: boolean]> = [
-    ["Позывной", ".row .sub .mono", true], ["Чем занята", ".row .sub.deed", true], ["Тикет", ".row .stuck, .row .held", true], ["Время", ".row .ago", true],
+    ["Позывной", ".row .sub .mono", true], ["Чем занята", ".row .sub > .said", true], ["Тикет", ".row .stuck, .row .held", true], ["Время", ".row .ago", true],
     ["Дочерние под родителем", ".kidsbtn", true], ["Вопросы вам", ".asks", true], ["Счёт по занятости", ".pcount", false], ["Карта сессий", ".pmap", false],
   ];
   const seen = () => SEEN.map(([, sign]) => !!project().querySelector(sign));
@@ -224,6 +229,16 @@ describe("«Вид списка»: одна вещь — один выключа
     expect(project().querySelector(".row .ago")).toBeNull();
     expect(screen.getByRole("button", { name: "Свернуть дочерние: stock-arch@server" })).toBeTruthy();
     expect(project().querySelector(".psum")).toBeNull();
+  });
+  it("всё, что устройство помнит от прежнего списка, — доска, группы по машинам, складки — чтению не мешает: список встаёт, свёрнутое и раскрытое на месте", async () => {
+    for (const [k, v] of [["work.view", "board"], ["work.group", "machine"], ["work.spaces", false], ["work.nested", false], ["work.row", { call: true, doing: true, when: true }], ["work.closed", ["@server", "site", "stock/~waits", "+stock/~free", "stock-arch@server", "+stock/stock-delo"]]] as const) setLocal(k, v as never);
+    work();
+    await ready();
+    expect([...document.querySelectorAll('[aria-label="Работа"] [data-drop-group]')].map((x) => x.getAttribute("data-drop-group"))).toEqual(expect.arrayContaining(["stock", "site", "infra"]));
+    expect(document.querySelectorAll('[data-drop-group="site"] [data-call]')).toHaveLength(0);
+    expect(folders()).toEqual(["delo 11", "job 17", "judge 15", "own 32"]);
+    expect(rows().slice(0, 11)).toEqual(Array.from({ length: 11 }, (_, i) => `delo-${i + 2}`));
+    expect(rows().slice(11, 14)).toEqual(["own-dock", "arch", "critic"]);
   });
 });
 

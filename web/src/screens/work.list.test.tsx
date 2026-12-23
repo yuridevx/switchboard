@@ -73,7 +73,7 @@ describe("«Работа» — экран", () => {
     fireEvent.click(list().getByRole("button", { name: "Свернуть дочерние: site@laptop" }));
     for (const hidden of ["Стили шапки на 390", "Снимки шапки до и после", "Сравнение снимков по пикселям"]) expect(list().queryByText(hidden)).toBeNull();
     expect(getLocal<string[]>("work.closed", [])).toEqual(["site@laptop"]);
-    expect([...parent().querySelectorAll(".when .lamps .lamp")].map((l) => l.className).sort()).toEqual(["lamp busy", "lamp waiting"]);
+    expect([...parent().querySelectorAll(".marks .lamps .lamp")].map((l) => l.className).sort()).toEqual(["lamp busy", "lamp waiting"]);
     expect(parent().classList.contains("sel")).toBe(true);
     fireEvent.click(list().getByRole("button", { name: "Показать дочерние: site@laptop" }));
     expect(list().getByText("Стили шапки на 390")).toBeTruthy();
