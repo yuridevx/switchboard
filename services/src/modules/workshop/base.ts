@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -60,8 +60,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
 ];
 export const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
-/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
-export const paused = async (d: Db): Promise<boolean> => !!(await d.first("SELECT one FROM paused"));
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. Ответ — с какого часа и чья. */
+export const paused = (d: Db): Promise<WsPause | null> => d.first<WsPause>("SELECT at, by FROM paused");
 
 /** Записи проекта и мир вокруг на одно действие. after — что идёт следом за записью: у запроса — после ответа, у срока и события — сразу. */
 export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string; after: (work: Promise<unknown>) => unknown };
