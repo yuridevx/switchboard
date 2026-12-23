@@ -1445,7 +1445,7 @@ describe("движок agy: точки хода хуками agy", () => {
     void s.restart(PULT).catch(() => {});
     await say("тут?", 2);
     await until(() => st!.talk().filter((r) => r.kind === "end").length === 1, "прежний ход кончился");
-    expect([st!.holders.spawns.length, st!.agy(CS), s.rec.after?.op, s.rec.tasks]).toEqual([1, agy, "restart", ["bg"]]);
+    expect([st!.holders.spawns.length, st!.agy(CS), s.rec.after?.restart && "restart", s.rec.tasks]).toEqual([1, agy, "restart", ["bg"]]);
     expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "тут?" }]);
     agy.result("bg", "фон готов");
     agy.say("здесь");
