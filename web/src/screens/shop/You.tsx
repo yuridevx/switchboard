@@ -36,7 +36,7 @@ export function You({ list, now, home }: { list: Item[]; now: number; home: stri
         ) : all.slice(0, show).map((x) => (
           <div key={x.t.id} className="you-card">
             <Link to={ticketPath(x.t.id)} className="clamp2" title={x.t.title}>{x.t.title}</Link>
-            <span className="you-foot"><small title={last(x) ?? cost(x, now)}>{(!x.t.term && last(x)) || cost(x, now)}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : isQuestion(x.t) ? "Ответить" : "Открыть"}</button></span>
+            <span className="you-foot"><small className={last(x) && x.t.term ? "both" : undefined} title={[last(x), cost(x, now)].filter(Boolean).join("\n")}>{last(x) && x.t.term ? <><span className="trunc">{last(x)}</span><span className="trunc">{cost(x, now)}</span></> : last(x) ?? cost(x, now)}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : isQuestion(x.t) ? "Ответить" : "Открыть"}</button></span>
           </div>
         ))}
         {!at && all.length > show && <Link to={`${home}/boards?b=human`} className="you-more">все {all.length}</Link>}
