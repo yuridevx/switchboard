@@ -7,7 +7,7 @@ describe("соединение JSON-RPC движка", () => {
   // процесс получил их вторым разом. Сколько бы шагов ни стояло в очереди, готовность — за ними
   it("«готов» — когда ядро разобрало всё, что движок отдал до этого; процесс вышел — готовность не висит", async () => {
     let leave = () => {};
-    const hold = { stdin: { write() {}, end() {} }, exited: new Promise<void>((r) => (leave = r)) };
+    const hold = { stdin: { write() {}, end() {} }, exited: new Promise((r) => (leave = () => r({ code: 0, signal: null, stderr: "" }))) };
     const conn = connect(hold as never, "стенд", { answered: () => false, answer() {}, mark() {} }, { note() {}, ask: async () => null, orphan() {}, edge: () => undefined, busy: () => false, gone() {} });
     const seen: string[] = [];
     const read = (async () => { for await (const step of conn.steps()) seen.push(step.conversation ?? "шаг"); })();
