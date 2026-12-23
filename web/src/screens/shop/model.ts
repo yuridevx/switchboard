@@ -51,9 +51,9 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   for (const x of items.values()) if (x.t.root) x.root = items.get(x.t.root);
   const open = [...items.values()].filter((x) => x.t.state !== "closed"), asks = open.filter((x) => x.fate === "you").sort((a, b) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || (a.since ?? Infinity) - (b.since ?? Infinity) || a.t.since - b.t.since);
   const deeds = open.flatMap((it): Line[] => { const all = (it.t.pieces?.all ?? []).flatMap((p) => items.get(p) ?? []); return all.length ? [{ id: it.t.id, title: it.t.title, deed: it, done: all.filter((x) => x.fate === "done").sort((a, b) => a.at! - b.at!), open: all.filter((x) => x.t.state !== "closed") }] : []; });
-  // чей срок ближе, выше; без срока — ниже; всё сделано, осталось закрыть — последними
-  const over = (d: Line) => !d.open.length && d.deed!.at === undefined;
-  deeds.sort((a, b) => Number(over(a)) - Number(over(b)) || (a.deed!.at ?? Infinity) - (b.deed!.at ?? Infinity) || a.open.length - b.open.length || a.deed!.t.since - b.deed!.t.since);
+  // что в руках сейчас — выше; дальше — чей срок ближе; без срока — ниже; всё сделано, осталось закрыть — последними
+  const over = (d: Line) => !d.open.length && d.deed!.at === undefined, hands = (d: Line) => d.open.filter((x) => x.fate === "work").length;
+  deeds.sort((a, b) => Number(over(a)) - Number(over(b)) || hands(b) - hands(a) || (a.deed!.at ?? Infinity) - (b.deed!.at ?? Infinity) || a.open.length - b.open.length || a.deed!.t.since - b.deed!.t.since);
   const boardLines = boards.filter((b) => b.owner !== "human").map((b): Line => ({ id: b.name, title: b.title, board: b, done: (b.ended ?? []).flatMap((t) => { const x = items.get(t.id)!; return x.fate === "done" ? [x] : []; }), open: b.tickets.map((t) => items.get(t.id)!) }));
   /** Каждый стоящий и ждущий — за одной причиной: той, на которой кончается его цепочка. За чем стоит больше — выше; ждущие своего часа — после очередей.
    *  Сколько ждёт за тикетом во всём проекте, говорит служба: он бывает за двумя корнями сразу, а назван у него один. */
