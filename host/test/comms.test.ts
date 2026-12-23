@@ -83,7 +83,7 @@ describe("проект сессии", () => {
     expect(st.kernel.sessions.get("solo@laptop")!.rec.spec.project).toBeUndefined();
     // открывшая на другой машине — проект и номер верхней из её полной строки в картине флота
     const LEAD = { callsign: "lead@server", serial: serialOf("lead@server"), state: "idle", spec: { name: "lead", cwd: "~", project: "q7k2" }, by: PULT, since: 1 };
-    st.services.handlers["fleet.list"] = (f) => ({ machines: [], people: [], sessions: (f as { machine?: string }).machine === "server" ? [LEAD] : [] });
+    st.services.handlers["fleet.list"] = (f) => ({ machines: [], people: [], sessions: (f as { q?: string }).q === LEAD.callsign ? [LEAD] : [] });
     await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir } }, "lead@server");
     expect(st.kernel.sessions.get("far@laptop")!.rec.spec).toMatchObject({ project: "q7k2", under: LEAD.serial });
   });

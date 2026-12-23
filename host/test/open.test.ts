@@ -268,7 +268,6 @@ describe("копия своей памятью харнеса", () => {
     expect(st.sdk.queries).toHaveLength(0);
   });
 
-  // устав: «система ловит, агент чинит» — без запасных режимов; дизайн «Gemini во флоте», сценарий «памяти харнеса нет»
   it("памяти разговора на машине нет и модуля точек в Host нет — отказ no_memory; ничего не открыто", async () => {
     st = await stand({ modules: [chat()] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } }, PULT)).toMatchObject({ ok: false, error: "no_memory" });
@@ -590,6 +589,21 @@ describe("открытие из точки архива", () => {
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
     expect(asked).toEqual([]);
     expect(st.kernel.sessions.get("docs@laptop")!.rec.serial).not.toBe(MOVED);
+  });
+
+  // устав: «система ловит, агент чинит» — без запасных режимов; дизайн «Gemini во флоте», сценарий «памяти харнеса нет»
+  // чьё: тикет pmx6r0757-w863 и договор места — рядом с исходной встаёт копия, чья исходная во флоте есть; до ушедшей машины картина не достаёт
+  it("копия сессии с машины, которой во флоте больше нет: картина флота отвечает отказом, а копия открывается — в корне", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 7 }, files, gone: true });
+    st.services.handlers["fleet.list"] = (f) => {
+      if ((f as { machine?: string }).machine) throw { word: "forbidden", message: "до машины server вы не достаёте" };
+      return { machines: [], people: [], sessions: [] };
+    };
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "docs@server" } }, PULT)).toMatchObject({ ok: true, result: { callsign: "copy@laptop" } });
+    expect(st.kernel.sessions.get("copy@laptop")!.rec.spec.under).toBeUndefined();
   });
 
   // устав: «система ловит, агент чинит» — без запасных режимов; дизайн «Gemini во флоте», сценарий «памяти харнеса нет»

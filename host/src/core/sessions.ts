@@ -47,11 +47,12 @@ export function coreModule(k: Kernel): CoreModule {
     if (!k.holders.counts()) throw new Refusal("not_supported", `предел памяти сессии (ram) на ${k.machine} не поставить: счёта памяти у программ здесь нет — он есть на Linux, у службы systemd`);
   }
 
-  /** Строка сессии: своей — из записи ядра, чужой — с картины флота. */
+  /** Строка сессии: своей — из записи ядра, чужой — с картины флота. Ищут позывным, а не машиной: на машину, которой во флоте уже нет, картина
+   *  отвечает отказом, а строки просто нет. */
   async function rowOf(callsign: string): Promise<SessionRow | undefined> {
     const here = k.sessions.get(callsign);
     if (here) return here.row();
-    const { sessions } = await within(k.call(fleetList, { machine: machineOf(callsign)!, full: true }), READ_MS, `строка ${callsign} не прочитана: флот не ответил за ${READ_MS / 1000} с`, k.clock);
+    const { sessions } = await within(k.call(fleetList, { q: callsign, full: true }), READ_MS, `строка ${callsign} не прочитана: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     return (sessions as SessionRow[]).find((x) => x.callsign === callsign);
   }
 
