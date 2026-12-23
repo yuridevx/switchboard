@@ -242,8 +242,10 @@ type Reread = { silent?: true; helped?: true; at?: string; gone: number; user: b
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
- *  closed — разговоры, которые закрыла очистка: их поздние события — не записи нового. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
-type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string; closed?: string[] };
+ *  closed — разговоры, которые закрыла очистка: их поздние события — не записи нового; commands — команды, которые agy объявил: называет он их
+ *  с первым ходом и после смены настроек, новому Host сам не повторит. Без неё новый Host конца фоновой работы не узнал бы: ядро считало бы её идущей. */
+type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolean; prompt?: string; closed?: string[]; commands?: Command[] };
+type Command = { name: string; about?: string };
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
@@ -313,8 +315,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let joined = busy;
       /** срок запросов движка к живому agy: очистка, перечитывание */
       const limit = { ms: RPC_MS, timer: a.clock };
-      /** команды, которые agy объявил в этом разговоре (приходят с первым ходом и после смены настроек) */
-      let commands: Array<{ name: string; about?: string }> = [];
+      /** может ли agy сжать разговор по просьбе: команду сжатия он объявил */
+      const compacts = () => !!kept.commands?.some((c) => c.name === "compact");
       /** занятость окна контекста, как её последней назвал agy */
       let filled: { used: number; size: number } | undefined;
       /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько ходов уйдёт;
@@ -492,7 +494,7 @@ export function agyEngine(a: AgyOpts): Engine {
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
-          if (u.sessionUpdate === "available_commands_update") commands = ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : []));
+          if (u.sessionUpdate === "available_commands_update") conn.emit(remember({ commands: ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : [])) }));
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
           else if (u.sessionUpdate === "agent_message_chunk") conn.emit({ live: chunk("text", String(u.content?.text ?? ""), u.messageId) });
           else if (u.sessionUpdate === "agent_thought_chunk") conn.emit({ live: chunk("think", String(u.content?.text ?? ""), u.messageId) });
@@ -594,7 +596,7 @@ export function agyEngine(a: AgyOpts): Engine {
        *  Отметку сжатия ставит то же событие хука, что и при сжатии по порогу (compacted).
        *  Команду включает флаг опыта бэкенда agy: не объявлена — текст ушёл бы модели обычным сообщением, поэтому приказ не исполняется. */
       function compact(m: Input): void {
-        if (!commands.some((c) => c.name === "compact")) return conn.emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: `${NO_COMPACT} — разговор не сжат` }] });
+        if (!compacts()) return conn.emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: `${NO_COMPACT} — разговор не сжат` }] });
         busy = true;
         const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
         conn.emit({ ...keep, taken: [m.id], state: "busy" });
@@ -705,7 +707,7 @@ export function agyEngine(a: AgyOpts): Engine {
         },
         // действия живого разговора; чего agy не умеет (ABLE), сюда не приходит
         async act(method) {
-          if (method === "commands") return formed(method, commands);
+          if (method === "commands") return formed(method, kept.commands ?? []);
           if (method === "contextUsage") return filledOf("agy", filled);
           await this.interrupt();
           return formed("interrupt", {});
@@ -786,7 +788,7 @@ export function agyEngine(a: AgyOpts): Engine {
           await moded(t.mode as Mode);
           return true;
         },
-        barred: (order) => (order === "compact" && !commands.some((c) => c.name === "compact") ? NO_COMPACT : undefined),
+        barred: (order) => (order === "compact" && !compacts() ? NO_COMPACT : undefined),
       };
       void hold.exited.then(serve({ sid: () => sid, hook: wire.hook }));
       return wire;
