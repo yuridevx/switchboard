@@ -68,8 +68,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       ask.to = human;
       s.sync();
     }
-    // кнопки — только там, где одно нажатие и есть весь ответ: у нескольких вопросов, формы и входа на сервер их нет, отвечают в сессии
-    const options = (qs?.length ?? 1) > 1 ? [] : (ask.options ?? []).map((o) => o.label);
+    // кнопки — только там, где одно нажатие и есть весь ответ: у нескольких вопросов, выбора нескольких, формы и входа на сервер их нет, отвечают в сессии
+    const options = (qs?.length ?? 1) > 1 || ask.multi ? [] : (ask.options ?? []).map((o) => o.label);
     const title = ask.kind === "question" ? "спрашивает" : ask.kind === "form" || ask.kind === "url" ? `ждёт: ${KIND_WORDS[ask.kind]}` : "просит разрешения";
     await host().call(reachSend, { to: human, title: `${s.callsign} ${title}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, ...(options.length ? { options } : {}) });
   }

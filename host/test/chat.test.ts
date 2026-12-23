@@ -203,6 +203,17 @@ describe("chat", () => {
     expect(await asked).toMatchObject({ behavior: "deny", message: expect.stringContaining("не надо") });
   });
 
+  // чьё: код — «кнопки — только там, где одно нажатие и есть весь ответ»: у выбора нескольких первое нажатие стало бы всем ответом
+  it("выбор нескольких: человека зовут без кнопок, варианты — в строке сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    void proc.ask("AskUserQuestion", { questions: [{ question: "Что проверить?", multiSelect: true, options: [{ label: "тесты" }, { label: "линтер" }] }] }, "q-9");
+    await until(() => st!.services.of("reach.send").length === 1, "reach.send");
+    expect(st.services.of("reach.send")[0]).toMatchObject({ kind: "ask", ask: "q-9", text: "Что проверить?" });
+    expect(st.services.of("reach.send")[0]).not.toHaveProperty("options");
+    expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ ask: { id: "q-9", multi: true, options: [{ label: "тесты" }, { label: "линтер" }] } });
+  });
+
   it("конец хода: один reach.send тому, кто дал задачу", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

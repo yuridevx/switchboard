@@ -90,7 +90,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
-    // право запроса на машину сверх «достаёт» считает объект флота (gate): пометка ownerOnly договора и вид машины. Спрашиваем его только там,
+    // право запроса целиком считает объект флота (gate); «достаёт» уже сверено выше по его же списку, остаётся пометка ownerOnly договора и вид машины. Спрашиваем его только там,
     // где он может отказать: вид машин пришёл тем же ответом «кто пришёл», и обычный запрос сессии или машине обходится без второго обращения
     if (who && to !== undefined && (def.ownerOnly || who.scripts?.includes(machineOf(to)!))) {
       const no = await within(platform.gate(fleet, who.person, def.name, machineOf(to)!), CALL_MS, "платформа не сверила право запроса");
