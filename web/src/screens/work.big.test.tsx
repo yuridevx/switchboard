@@ -164,7 +164,7 @@ describe("меню строки", () => {
     expect(at()).toBe("/work/stock-critic@server");
     for (const w of [/^Поставить под/, /^Выше/, /^Ниже/, /^Новая сессия под ней/, /^Новая папка под ней/, /^Переименовать/]) expect([w, !!word(w)]).toEqual([w, true]);
     // она в корне, не папка и тикетов не держит
-    for (const w of [/^В корень проекта/, /^Убрать папку/, /тикет/i]) expect([w, !!word(w)]).toEqual([w, false]);
+    for (const w of [/^На верхний уровень проекта/, /^Убрать папку/, /тикет/i]) expect([w, !!word(w)]).toEqual([w, false]);
   });
   it("тикет в руках открывается отсюда: один — его страница, несколько — доски проекта", async () => {
     work("/work/stock-critic@server");

@@ -47,7 +47,7 @@ export async function putAt(c: string, place: Spot, how = "на новом ме�
     void put(c, mate && overOf(now)(mate) === over ? { before: mate.callsign } : { under: over?.callsign ?? null });
   };
   notifications.hide(id);
-  notifications.show({ id, autoClose: 6000, message: <Undo label={`${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "в корне проекта"}`} onUndo={() => (notifications.hide(id), back())} /> });
+  notifications.show({ id, autoClose: 6000, message: <Undo label={`${nameOfRow(s)} — ${top === was.top ? how : top ? `под: ${nameOfRow(top)}` : "на верхнем уровне проекта"}`} onUndo={() => (notifications.hide(id), back())} /> });
 }
 /** На строку выше или ниже среди соседей, которых видно: спрятанный фильтром шагом не считается. */
 export function shift(c: string, d: -1 | 1, seen: (s: SessionRow) => boolean = () => true): void {
@@ -81,7 +81,7 @@ export async function newFolder(project: string, title: string, top?: string): P
 /** Убрать папку: стоящих под ней ставит в корень само дерево — верхней у них больше нет. */
 export function dropFolder(s: SessionRow): void {
   const rows = rowsNow(), up = overOf(rows), kids = rows.filter((x) => up(x)?.callsign === s.callsign).length;
-  confirmDanger({ title: `Убрать папку «${nameOfRow(s)}»?`, confirm: "Убрать", body: kids ? `Сессии под ней (${kids}) встанут в корень проекта.` : undefined, onConfirm: () => act(sessionRemove, { to: s.callsign }) });
+  confirmDanger({ title: `Убрать папку «${nameOfRow(s)}»?`, confirm: "Убрать", body: kids ? `Сессии под ней (${kids}) встанут на верхний уровень проекта.` : undefined, onConfirm: () => act(sessionRemove, { to: s.callsign }) });
 }
 
 /** Место сессии: под кем она стоит и какая по счёту. */
@@ -95,7 +95,7 @@ function PlaceForm({ s, onClose }: { s: SessionRow; onClose: () => void }) {
   const fit = rows.filter((x) => x.spec.project === s.spec.project && x.callsign !== s.callsign).map((x) => [...aboveOf(rows, x), x]).filter((path) => !path.includes(s));
   return (
     <Stack gap="sm">
-      <Select label="Стоит под" placeholder="в корне проекта" searchable clearable value={top} onChange={setTop}
+      <Select label="Стоит под" placeholder="на верхнем уровне проекта" searchable clearable value={top} onChange={setTop}
         data={fit.map((path) => ({ value: path.at(-1)!.callsign, label: path.map(nameOfRow).join(" › ") })).sort((a, b) => a.label.localeCompare(b.label, "ru"))} />
       <Group>
         <Button disabled={top === now} onClick={() => (onClose(), void putAt(s.callsign, { under: top }))}>Поставить</Button>

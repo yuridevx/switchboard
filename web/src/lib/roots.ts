@@ -1,5 +1,5 @@
-// Корневая сессия проекта: кто она, записано у проекта. В списке она — сам заголовок проекта, поэтому в дереве её строки нет: кто стоит под ней, стоит в
-// корне проекта, раньше остальных.
+// Корневая сессия проекта: кто она, записано у проекта. В списке она — сам заголовок проекта, поэтому в дереве её строки нет: кто стоит под ней, стоит на
+// верхнем уровне проекта, раньше остальных.
 import { byPlace, bySerial, type OutputOf, peopleList, type Project, type SessionRow } from "@sb/protocol";
 import { useMemo } from "react";
 import { useCall } from "../common.tsx";
@@ -21,7 +21,7 @@ export const rootsNow = (): Roots => rootsOf(reads.getQueryData<OutputOf<typeof 
 export const rootOf = (rows: SessionRow[], project?: Project): SessionRow | undefined => bySerial(rows, project?.root);
 /** Строки дерева: без корневых. */
 export const seated = (rows: SessionRow[], roots: Roots): SessionRow[] => (roots.size ? rows.filter((s) => !s.serial || !roots.has(s.serial)) : rows);
-/** Порядок соседей: в корне проекта те, кто под корневой, — раньше тех, кто стоит в нём сам; под остальными — по месту. */
+/** Порядок соседей: на верхнем уровне проекта те, кто под корневой, — раньше тех, кто стоит в нём сам; под остальными — по месту. */
 export const bySeat = (roots: Roots) => (a: SessionRow, b: SessionRow): number => {
   const first = (s: SessionRow) => Number(!!s.spec.under && roots.has(s.spec.under));
   return first(b) - first(a) || byPlace(a, b);
