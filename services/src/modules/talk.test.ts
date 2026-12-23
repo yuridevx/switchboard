@@ -113,7 +113,7 @@ describe("история разговоров: записи в ClickHouse", () =
   // чьё: устав — отказ словом, машина шлёт пачку снова; в пачке куски двух таблиц, и одна вставка могла пройти до отказа другой
   it("в пачке разговор и журнал: одна таблица приняла, другая отказала — машине отказ; та же пачка снова — строк в обеих ровно по одной", async () => {
     const s = stand(undefined, { env: CH });
-    const { talk, log } = clickhouse(s), take = s.state.net!;
+    const { talk, log } = clickhouse(s), take = s.state.net;
     const files = [
       { file: FILE, pos: 0, lines: turn("t-1", 1, "раз").map((r) => JSON.stringify(r)) },
       { file: "host-2026-12-02.jsonl", pos: 512, lines: [1, 2].map((n) => JSON.stringify({ t: T + n, level: "info", part: "host", msg: "launch" })) },
