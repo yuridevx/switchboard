@@ -57,7 +57,7 @@ async function store(body?: () => Buffer) {
 }
 
 describe("точки: ветки, повтор, сверка", () => {
-  it("точка называет ту, от которой продолжена; сбой — причина в строке, удача её снимает", async () => {
+  it("сбой точки — причина в строке, удача её снимает", async () => {
     const url = await store();
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site");
@@ -72,11 +72,9 @@ describe("точки: ветки, повтор, сверка", () => {
       return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/b/${h}`])), done: false };
     };
     st.services.handlers["points.put"] = good;
-    const first = (await st.request("points.save", { to: "site@laptop" })).result as { point: string };
-    expect(puts[0].base).toBeUndefined();
+    expect((await st.request("points.save", { to: "site@laptop" })).ok).toBe(true);
     appendFileSync(file, line(2));
     await st.request("points.save", { to: "site@laptop" });
-    expect(puts.at(-1).base).toBe(first.point);
 
     appendFileSync(file, line(3));
     st.services.handlers["points.put"] = () => {
@@ -91,7 +89,7 @@ describe("точки: ветки, повтор, сверка", () => {
     expect(after.archiveError).toBeUndefined();
   });
 
-  it("открытие из архива называет архиву сессию и того, кто его начал; первая точка копии продолжает точку, с которой поднята", async () => {
+  it("открытие из архива называет архиву сессию и того, кто его начал", async () => {
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
     const hash = (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
     const url = await store(() => gzipSync(Buffer.from(text)));
@@ -99,18 +97,11 @@ describe("точки: ветки, повтор, сверка", () => {
     const gets: any[] = [];
     st.services.handlers["points.get"] = (f) => {
       gets.push(f);
-      return { session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1 }, files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${url}/b/${hash}` }] }] };
+      return { session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, bytes: 0 }, files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${url}/b/${hash}` }] }] };
     };
     const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } }, PULT);
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });
     expect(gets[0]).toMatchObject({ session: "docs@server", by: PULT });
     expect(gets[0].move).toBeUndefined();
-
-    const copy = st.kernel.sessions.get("docs-copy@laptop")!;
-    writeFileSync(join(memoryDir(copy.rec.cwd), `${copy.rec.sessionId}.jsonl`), text);
-    const puts: any[] = [];
-    st.services.handlers["points.put"] = (f) => (puts.push(f), { upload: {}, done: true });
-    expect((await st.request("points.save", { to: "docs-copy@laptop" })).ok).toBe(true);
-    expect(puts[0].base).toBe("sid-old/p1");
   });
 });

@@ -82,7 +82,7 @@ describe("архив: запись точки", () => {
     const links = upload(await ask(s, "one", "p2", ["а", "б"]));
     await lay(s, links, ["б"]);
     const real = s.env.FILES;
-    s.env.FILES = new Proxy(real, { get: (t, p) => (p === "head" ? async (k: string) => (await remove({ ...s, env: { ...s.env, FILES: real } } as Stand, { sid: "one" }), t.head(k)) : (Reflect.get(t, p) as () => unknown).bind(t)) });
+    s.env.FILES = new Proxy(real, { get: (t, p) => (p === "head" ? async (k: string) => (await remove({ ...s, env: { ...s.env, FILES: real } }, { sid: "one" }), t.head(k)) : (Reflect.get(t, p) as () => unknown).bind(t)) });
     const got = await ask(s, "one", "p2", ["а", "б"], { commit: true });
     s.env.FILES = real;
     expect(got).toMatchObject({ ok: false });
@@ -173,7 +173,7 @@ describe("архив: взять память", () => {
       expect(got.session).toMatchObject({ sid: "s2", talk: "t-a", seq: 9, spec, serial: A });
       expect([got.files.map((x) => x.path), await read(s, got)]).toEqual([["projects/site/s2.jsonl"], ["б"]]);
       const [why] = Object.values(f);
-      expect(await s.ask("points.get", f, "koleg1")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining(why!) });
+      expect(await s.ask("points.get", f, "koleg1")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining(why) });
     }
     at(3_000_000);
     await save(s, "s1", "p2", ["а"], { talk: "t-a", seq: 12 });

@@ -15,8 +15,6 @@ export class Removed {
   private owing = true;
   private cleaning = false;
   private stay = new Map<string, string>();
-  /** разговоры убранных, чью последнюю точку подъём уже дождался: файлы убранной не меняются, и второй раз их не сверяют */
-  private safe = new Set<string>();
   /** сколько сессий открывается на памяти с диска: пока они есть, новое удаление не начинается; wiping — идущее: чей разговор и когда кончится */
   private laying = 0;
   private wiping: { id: string; done: Promise<unknown> } | undefined;
@@ -82,7 +80,6 @@ export class Removed {
 
   /** Убранную сессию подняли, и разговор снова ведёт живая: в списке на удаление его больше нет, и дописывать за убранную нечего. */
   taken(id: string): void {
-    this.safe.delete(id);
     const r = this.holding(id);
     if (r) this.without(r.session.serial, id);
   }
@@ -184,22 +181,14 @@ export class Removed {
     for (const r of this.k.disk.removedAll()) if (talk ? r.session.talk === talk : r.session.callsign === session && !r.later) await this.last(r);
   }
 
-  /** На файлы разговора id сейчас лягут другие, из точки архива: чей он последний — той сначала дописывается её точка. Кого подняли, решает не
-   *  имя: копию давней просят и по имени, которое теперь носит другая. */
-  async spared(id: string): Promise<void> {
-    const r = this.holding(id);
-    if (r) await this.last(r, id);
-  }
-
-  /** Последняя точка убранной сессии — в архив; id — только если кончила она на этом разговоре. Архив не принял — отказ. */
-  private async last(r: RemovedRow, id = r.session.sessionId): Promise<void> {
-    const { callsign, sessionId } = r.session, talk = r.talks.find((t) => t.id === id);
-    if (!talk || id !== sessionId || this.safe.has(id)) return;
+  /** Последняя точка убранной сессии — в архив. Архив не принял — отказ. */
+  private async last(r: RemovedRow): Promise<void> {
+    const { callsign, sessionId: id } = r.session, talk = r.talks.find((t) => t.id === id);
+    if (!talk) return;
     await this.kept(r, talk).catch((e: unknown) => {
       // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
       if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
       this.k.log.warn("memory_drop", { callsign, word: "memory_broken", why: `память разговора ${id} на диске не читается: ${e.why} — подъём идёт из последней точки архива` });
     });
-    this.safe.add(id);
   }
 }

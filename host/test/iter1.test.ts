@@ -367,12 +367,12 @@ describe("points", () => {
     st.services.handlers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), {});
     const got: any[] = [];
     st.services.handlers["points.get"] = (f) => {
-      got.push(f.point);
-      return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p9", last: 1 }, files: [{ path: "session.json", size: 5, blocks: [{ hash: "0".repeat(64), url: `${gone.url}/b` }] }] };
+      got.push(f);
+      return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p9", last: 1, bytes: 0 }, files: [{ path: "session.json", size: 5, blocks: [{ hash: "0".repeat(64), url: `${gone.url}/b` }] }] };
     };
     const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: false, error: "missing" });
-    expect(got).toEqual([undefined, "p9"]);
+    expect(got).toHaveLength(2);
     expect(asked).toEqual(["save docs@server move=true", "start docs@server"]);
     expect(st.kernel.sessions.size).toBe(0);
   });

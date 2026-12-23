@@ -85,7 +85,7 @@ async function scene(h: keyof typeof HARNESS) {
   put(join(st.home, "codex", "delete.js"), `const fs = require("fs"); for (const f of fs.readdirSync("sessions/2026/12/16")) if (f.includes(process.argv[3])) fs.rmSync("sessions/2026/12/16/" + f)`);
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
   st.services.handlers["points.get"] = () => ({
-    session: { sid: id, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1, spec: point.spec }, point: { point: point.point, at: 1, talk: "t-old", seq: 1 },
+    session: { sid: id, machine: "laptop", callsign: CS, cwd: st!.dir, serial: point.serial, point: point.point, last: 1, bytes: 0, talk: "t-old", seq: 1, spec: point.spec },
     files: point.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: url(hash) })) })),
   });
   const memory = st.kernel.engine(s.rec.spec).memory, real = memory.drop.bind(memory);

@@ -1602,7 +1602,7 @@ describe("движок agy: точки хода хуками agy", () => {
 
 describe("движок agy: память в архив", () => {
   // чьё: факты — 11 дек. точка падала на исчезнувшем -shm; 22 дек. вывод шагов agy дал у одной сессии 14 тысяч файлов и 1,4 ГБ рядом с базой в 0,4 ГБ
-  it("база разговора едет копией средством SQLite — с записанным в журнал и без хвоста чужой записи; вывода шагов нет, файл разговора есть; возврат к точке кладёт базу без журнала прежней", async () => {
+  it("база разговора едет копией средством SQLite — с записанным в журнал и без хвоста чужой записи; вывода шагов нет, файл разговора есть; подъём кладёт базу без журнала прежней", async () => {
     const kept = new Map<string, Buffer>();
     const store = createServer((req, res) => {
       const parts: Buffer[] = [];
@@ -1634,7 +1634,7 @@ describe("движок agy: память в архив", () => {
       // разговор пошёл дальше точки, и прежняя программа ушла, не сведя журнал
       live.exec("insert into steps values (2, 'после точки')");
       agy.end();
-      expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+      expect((await st!.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
       // программа убита: файлов она больше не держит (Windows открытый не удалит), а база и журнал лежат, как были
       const base = readFileSync(file), wal = readFileSync(`${file}-wal`);
       live.close();
@@ -1642,10 +1642,10 @@ describe("движок agy: память в архив", () => {
       writeFileSync(`${file}-wal`, wal);
       expect(statSync(`${file}-wal`).size).toBeGreaterThan(0);
       st!.services.handlers["points.get"] = () => ({
-        session: { sid, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1, spec: point.spec }, point: { point: point.point, at: 1 },
+        session: { sid, machine: "laptop", callsign: CS, cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: point.point, last: 1, bytes: 0, spec: point.spec },
         files: point.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: url(hash) })) })),
       });
-      expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: point.point } }, PULT)).toMatchObject({ ok: true });
+      expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
       const back = new DatabaseSync(file, { readOnly: true });
       expect(back.prepare("select text from steps").all().map((r) => r.text)).toEqual(["раз"]);
       back.close();

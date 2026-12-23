@@ -340,15 +340,6 @@ describe("копия и переезд", () => {
     expect(st!.kernel.sessions.has(at("kid"))).toBe(false);
   });
 
-  it("откат на месте с названным местом — отказ: та же сессия стоит, где стояла", async () => {
-    st = await stand({ modules: [chat(), points()] });
-    away();
-    for (const n of ["lead", "a"]) await st.open(n, {}, PULT);
-    st.services.handlers["points.get"] = () => ({ session: { sid: one("a").rec.sessionId, machine: "laptop", callsign: at("a"), cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, spec: { name: "a", cwd: st!.dir } }, files: [] });
-    expect(await st.request("session.open", { to: "@laptop", spec: {}, place: { under: at("lead") }, source: { session: at("a"), point: "p1" } }, PULT)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("после отката") });
-    expect(under("a")).toBeNull();
-  });
-
   it("копия, которую открыла сессия, стоит под открывшей, как любая дочь, а не рядом с исходной", async () => {
     await fleet("lead", "a", "boss");
     await move("a", { under: at("lead") });
