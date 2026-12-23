@@ -70,6 +70,17 @@ export class FakeCodex extends FakeHeld {
   private outputs = new Map<string, string>();
   private ranIn = new Map<string, string | undefined>();
 
+  /** Увидит ли первый ход треда инструменты сервера, который поднимается ms: ход ждёт не дольше отсрочки из настроек треда, без неё — секунду,
+   *  и до конца хода набор не меняется (опыт 23 дек. 2026 на Codex 0.179.0). */
+  sees(ms: number): boolean {
+    const opened = this.requests.findLast((r) => ["thread/start", "thread/resume", "thread/fork"].includes(r.method));
+    return ms <= (opened?.params.config.mcp_optional_startup_grace_ms ?? 1000);
+  }
+  /** Сервер инструментов поднялся или отказал — через ms от начала. */
+  toolServer(status: "ready" | "failed", ms: number, error: string | null = null): void {
+    this.note("mcpServer/startupStatus/updated", { threadId: this.sid, name: "fleet", environmentId: null, status, durationMs: ms, error, failureReason: null });
+  }
+
   /** Папка данных Codex — CODEX_HOME окружения процесса. */
   get dir(): string {
     return String(this.env.CODEX_HOME);
