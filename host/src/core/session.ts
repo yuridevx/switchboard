@@ -865,8 +865,8 @@ export class Session {
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
-      const halt = (this.rec.halt = { why: "system", by: `@${k.machine}`, text: `процесс ${this.harness} вышел, ${words(x)}` } satisfies Halt);
-      k.log.info("session_os_stop", { callsign, ...haltFields(halt) });
+      const halt = (this.rec.halt = { why: "system", by: `@${k.machine}` } satisfies Halt);
+      k.log.info("session_os_stop", { callsign, ...haltFields(halt), exit: words(x) });
       this.breaks("остановка ОС", works);
       // ход в записи сейчас закроется, а до следующей загрузки надо помнить, что оборвано было продолжение
       if (this.again) this.rec.broken!.again = true;
@@ -1699,8 +1699,9 @@ export class Session {
   private endless(): void {
     if (!this.rec.turn) return;
     // ход велели прервать, и процесс умер за этим: причина конца — просьба, по ней его и прочтут на другом компьютере
-    const why = this.rec.broken?.human === "stopped" ? undefined : this.rec.broken?.why;
-    this.cut(why ? { why: "died", by: `@${this.k.machine}`, text: why } : undefined);
+    const { broken, halt } = this.rec, why = broken?.human === "stopped" ? undefined : broken?.why;
+    // компьютер выключается — у хода та же причина, что у сессии
+    this.cut(!why ? undefined : halt?.why === "system" ? halt : { why: "died", by: `@${this.k.machine}`, text: why });
     this.rec.turn = undefined;
   }
 
