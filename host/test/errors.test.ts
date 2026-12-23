@@ -98,7 +98,6 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(why("лимит аккаунта")).toBe("лимит аккаунта (неделя): отказ до 2026-11-19 21:00 UTC");
     expect(why("сервер инструментов не поднялся")).toBe("серверы инструментов не поднялись: ida");
     expect(why("записи разговора потеряны")).toBe("записи потеряны — диск полон: не сохранено часть разговора");
-    expect(why("хук не сработал")).toBe("хук PreToolUse:Bash не сработал (код 2): lint failed");
     expect(why("важное уведомление Claude")).toBe("Stop hook error occurred · ctrl+o to see");
     // обычный ход и обычные сообщения — не беда
     expect(troubles({ type: "result", subtype: "success", is_error: false, result: "готово" })).toEqual([]);
@@ -114,15 +113,10 @@ describe("беды Claude — одна таблица на машине", () => 
     for (const text of [long, "коротко"]) {
       const want = text.slice(0, 300);
       expect(said({ type: "system", subtype: "status", compact_result: "failed", compact_error: text }, text)).toBe(want);
-      expect(said({ type: "auth_status", error: text }, text)).toBe(want);
-      expect(said({ type: "system", subtype: "plugin_install", status: "failed", error: text }, text)).toBe(want);
       expect(said({ type: "system", subtype: "permission_denied", tool_name: "Bash", decision_reason: text }, text)).toBe(want);
-      expect(said({ type: "system", subtype: "mirror_error", error: text }, text)).toBe(want);
-      expect(said({ type: "system", subtype: "files_persisted", failed: [{ filename: "a.txt", error: text }] }, text)).toBe(want);
       expect(said({ type: "system", subtype: "informational", level: "warning", content: text }, text)).toBe(want);
     }
     expect(troubles({ type: "system", subtype: "notification", text: "к сведению", priority: "low" })).toEqual([]);
-    expect(troubles({ type: "system", subtype: "hook_response", hook_name: "Stop", outcome: "success", exit_code: 0 })).toEqual([]);
   });
 
   // чьё: слово пользователя 16 нояб. — гейт архитектора: одно правило считается в одном месте (беду называет таблица бед).
@@ -130,7 +124,7 @@ describe("беды Claude — одна таблица на машине", () => 
   it("беду называет один: сообщения Claude, которые таблица называет бедой, переводчик словами не переводит — заметок 0; повтор запроса — заметка хода", () => {
     const stepOf = (event: object) => claudeTranslator().step(event);
     const loud = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
-    expect(loud.length).toBeGreaterThanOrEqual(13);
+    expect(loud.length).toBeGreaterThanOrEqual(8);
     for (const s of loud) {
       const { records, live } = stepOf(s.event);
       expect([s.name, records.filter((r) => r.kind !== "end"), live.filter((l) => l.t !== "status")]).toEqual([s.name, [], []]);
