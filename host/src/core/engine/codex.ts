@@ -176,7 +176,7 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
-type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
+type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** номер запроса, которым начат ход: отказ на него приходит и новому Host */ prompt?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
 /** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
 type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string>; /** счёт его треда на последнем вызове */ counted?: number };
 
@@ -354,13 +354,13 @@ export function codexEngine(a: CodexOpts): Engine {
           line("прерывание хода не принято", e);
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(reply.last ? { last: reply.last } : {}), ...(reply.said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(reply.last ? { last: reply.last } : {}), ...(reply.said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(conn.prompt() ? { prompt: conn.prompt() } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
-        conn.dropAsks();
         const step = reply.end(interrupted ? "interrupted" : stop, why ?? "Codex остановил ход с ошибкой");
         turnId = undefined;
         head = undefined;
+        conn.turned();
         conn.emit({ ...step, keep: keep() });
         interrupted = false;
         busy = false;
@@ -369,18 +369,12 @@ export function codexEngine(a: CodexOpts): Engine {
         for (const id of [...called]) if (!running.has(id)) called.delete(id);
         streamed.clear();
         patches.clear();
-        conn.nudge();
       }
 
       const conn = connect(hold, "codex", o, {
         busy: () => busy,
         edge: () => (reply.empty && ![...subs.values()].some((x) => x.parts.length) ? {} : undefined),
-        // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
-        // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
-        gone() {
-          if (busy && interrupted) finish("interrupted");
-          if (subs.size) conn.emit({ live: [...subs.keys()].map((id) => ({ t: "task", id, end: "gone" })) }), subs.clear();
-        },
+        words: () => reply.out(),
         note(method, p) {
           if (p?.threadId !== undefined && p.threadId !== sid) {
             const sub = subs.get(p.threadId);
@@ -482,7 +476,13 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           throw new Error(`${method}: Host этого не умеет`);
         },
-        orphan: () => {},
+        prompt: kept?.v === 1 && busy ? kept.prompt : undefined,
+        done: (r) => {
+          turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
+          conn.nudge();
+          stop();
+        },
+        fail: (why) => finish("error", why),
       });
 
       /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. */
@@ -509,16 +509,9 @@ export function codexEngine(a: CodexOpts): Engine {
         }
         busy = true;
         head = m.id;
-        conn.emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
         // пересказ рассуждения Codex отдаёт только по просьбе: по умолчанию у всех моделей каталога его нет
-        conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
-          done: (r) => {
-            turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
-            conn.nudge();
-            stop();
-          },
-          fail: (e) => finish("error", e.message),
-        }, m.id);
+        conn.turn("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, m.id);
+        conn.emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
       }
 
       const ask = (method: string, params: Record<string, unknown>) => conn.call(method, params, limit);
@@ -546,8 +539,8 @@ export function codexEngine(a: CodexOpts): Engine {
       function compact(m: Input): void {
         busy = true;
         head = m.id;
+        conn.turn("thread/compact/start", { threadId: sid }, m.id);
         conn.emit({ taken: [m.id], state: "busy", keep: keep() });
-        conn.now("thread/compact/start", { threadId: sid }, { done: () => {}, fail: (e) => finish("error", e.message) }, m.id);
       }
 
       const opened = (async (): Promise<boolean> => {
