@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
+import { Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { waitOr, type Clock } from "../clock.ts";
@@ -225,7 +225,14 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
   };
 }
 
-export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Engine {
+/** Модель Anthropic, которой эта версия Claude Code не знает: она вышла позже. Такую он отдаёт в приветствии своей — имя для показа у неё то же, что
+ *  и имя. Модели других провайдеров он не знает никогда. */
+export const strange = (init: { models?: Array<{ value: string; displayName: string }> } | undefined, model: string): boolean =>
+  model.startsWith("claude-") && !!init?.models?.some((m) => m.value === model && m.displayName === model);
+
+export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log: Pick<Logger, "warn">): Engine {
+  /** о каких незнакомых моделях уже сказано: строка — о машине, а не о сессии, и одна на модель */
+  const told = new Set<string>();
   return {
     harness: "claude",
     version,
@@ -458,7 +465,14 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
             yield await settled(taken(got.r.value));
           }
         })(),
-        ready: () => q.initializationResult().then(() => true, () => false),
+        ready: () => q.initializationResult().then((init: unknown) => {
+          const model = o.model && procModel(o.model, o.window);
+          if (model && !told.has(model) && strange(init as Parameters<typeof strange>[0], model)) {
+            told.add(model);
+            log.warn("engine.model", { word: "model_unknown", model, why: `Claude Code ${version} не знает модель ${model}: она вышла позже него. Окно ему называет флот, а цену, предел ответа и усилие он берёт общие — нужен новый выпуск` });
+          }
+          return true;
+        }, () => false),
         interrupt: () => q.interrupt(),
         // процесс с живой фоновой работой по закрытию ввода не выходит: ждёт её конца. Прерывание перед закрытием — и он снимает её и выходит сам
         close: () => {
