@@ -3,9 +3,7 @@
 import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
 import type { MemoryFile, Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
-import type { CoreRecord, RemovedRow } from "./store.ts";
-
-type Talk = RemovedRow["talks"][number];
+import type { CoreRecord, Old, RemovedRow } from "./store.ts";
 
 /** Сколько удаление памяти и подъём ждут, пока архив примет последнюю точку убранной сессии: память бывает в сотни мегабайт. */
 const KEPT_MS = 10 * 60_000;
@@ -19,7 +17,6 @@ export class Removed {
   /** сколько сессий открывается на памяти с диска; идущее удаление памяти. Разом они не идут: копия Codex стоит на файлах исходного разговора */
   private laying = 0;
   private wiping: Promise<unknown> | undefined;
-
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -42,7 +39,7 @@ export class Removed {
   add(rec: CoreRecord): void {
     const { disk } = this.k, { serial } = rec, { key } = rec.spec;
     // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
-    const own: Talk[] = [...(rec.old ?? []), { id: rec.sessionId, key }].reverse().map((o) => ({ id: o.id, key: o.key }));
+    const own: Old[] = [...(rec.old ?? []), { id: rec.sessionId, key }].reverse();
     const rows = { session: rec, section: disk.sections(serial), input: disk.inputs(serial) };
     disk.tx(() => {
       disk.dropSession(serial);
@@ -62,7 +59,7 @@ export class Removed {
   }
 
   /** Разговор ушёл из записи, more — встали в её конец. Не осталось ни одного — нет и записи. */
-  private without(serial: string, id: string, more: Talk[] = []): void {
+  private without(serial: string, id: string, more: Old[] = []): void {
     this.k.disk.removed(serial).update((r) => {
       const talks = [...(r?.talks ?? []).filter((t) => t.id !== id), ...more];
       return r && talks.length ? { ...r, talks } : undefined;
@@ -91,10 +88,9 @@ export class Removed {
     const list = this.k.disk.removedAll().flatMap((r) => r.talks.map((t) => ({ serial: r.session.serial, id: t.id })));
     for (const { serial, id } of list) {
       if (this.k.shutting) break;
-      const r = this.k.disk.removed(serial).get(), talk = r?.talks.find((t) => t.id === id);
+      const r = this.k.disk.removed(serial).get(), talk = r?.talks.find((t) => t.id === id), callsign = r?.session.callsign;
       // ушёл раньше своей очереди — вместе с разговором, который на нём стоял, — либо его снова ведёт живая сессия
       if (!r || !talk) continue;
-      const { callsign } = r.session;
       try {
         const under = await this.wipe(r, talk);
         if (!under) continue;
@@ -115,7 +111,7 @@ export class Removed {
 
   /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия (ведёт этот разговор
    *  или она его копия) либо на памяти с диска сейчас открывают. */
-  private async wipe(r: RemovedRow, { id, key }: Talk): Promise<string[] | undefined> {
+  private async wipe(r: RemovedRow, { id, key }: Old): Promise<string[] | undefined> {
     const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
     if (busy()) return undefined;
     const { talk, seq } = r.session;
@@ -133,8 +129,8 @@ export class Removed {
   }
 
   /** Все файлы разговора — в точках архива; нет — отказ с причиной. */
-  private async kept(r: RemovedRow, { id, key }: Talk): Promise<void> {
-    const m = this.k.keptOwner;
+  private async kept(r: RemovedRow, { id, key }: Old): Promise<void> {
+    const m = this.k.sole("kept");
     let got: { root: string; files: MemoryFile[] };
     try {
       got = this.k.engine({ key }).memory.files(id, true);

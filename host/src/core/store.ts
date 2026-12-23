@@ -108,7 +108,7 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
  *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. */
-export type RemovedRow = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Array<{ id: string; key?: string }> };
+export type RemovedRow = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
