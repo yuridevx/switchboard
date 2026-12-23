@@ -5,7 +5,7 @@
 // идут его. Состояние папки и её пути считаются от корня папки — раскладка и проверка ядра о репозитории не знают.
 // Состояния пакет не держит: всё лежит в git. Операции одного клона вызывающий ведёт по очереди — они делят его ссылки.
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fixed, inRoot, keyOf, layout, placed, type Entry, type Section } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
@@ -127,14 +127,24 @@ async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][
   return files.map((list) => list.map((path) => ({ path, text: got[n++]! })));
 }
 
+/** Временные файлы программы модели: запись она пишет рядом, под именем «имя.md.tmp.‹процесс›.‹хэш›», и тут же переименовывает. Для git их нет
+ *  ни в одной копии клона: файл, исчезнувший посреди git add, рвал бы запись памяти, а забытый — ушёл бы в ветку. */
+const TEMP = "*.tmp.[0-9]*.[0-9a-f]*\n";
+
 /** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях.
  *  Ветка стоит до конца опций: она значение опции --branch, и git читает её именем ветки, что бы в строке ни стояло.
  *  Ответ — создан ли клон этим вызовом: свежий клон уже несёт нынешнюю ветку, получать её следом (fetch) незачем. */
 export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
-  if (existsSync(join(r.clone, ".git"))) return false;
-  await mkdir(dirname(r.clone), { recursive: true });
-  await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, END, r.url, r.clone]);
-  return true;
+  const had = existsSync(join(r.clone, ".git")), exclude = join(r.clone, ".git/info/exclude");
+  if (!had) {
+    await mkdir(dirname(r.clone), { recursive: true });
+    await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, END, r.url, r.clone]);
+  }
+  if ((await readFile(exclude, "utf8").catch(() => "")) !== TEMP) {
+    await mkdir(dirname(exclude), { recursive: true });
+    await writeFile(exclude, TEMP);
+  }
+  return !had;
 }
 
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */
