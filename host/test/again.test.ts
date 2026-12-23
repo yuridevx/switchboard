@@ -44,8 +44,8 @@ async function cloud() {
     "fleet.list": () => ({ machines: [], people: [], sessions: [...rows.values()] }),
   });
   /** Компьютер под именем laptop; своя папка данных — новый. */
-  const computer = async (o: { modules?: Module[]; start?: boolean; home?: string } = {}): Promise<Stand> => {
-    const st = await stand({ modules: o.modules ?? [chat(), machine(), points()], start: false, ...(o.home ? { home: o.home } : {}) });
+  const computer = async (o: { modules?: Module[]; start?: boolean; home?: string; machine?: string } = {}): Promise<Stand> => {
+    const st = await stand({ modules: o.modules ?? [chat(), machine(), points()], start: false, ...(o.home ? { home: o.home } : {}), ...(o.machine ? { machine: o.machine } : {}) });
     stands.push(st);
     wire(st);
     if (o.start !== false) await st.kernel.start();
@@ -278,3 +278,71 @@ describe("новый компьютер под прежним именем", () 
   });
 });
 
+describe("перенос занятой сессии", () => {
+  const MOVED_CS = "site@server";
+  /** Сессия site@laptop посреди хода, в очереди два сообщения: первое отдано процессу и не взято, оба — слова человека. Рядом — машина server,
+   *  её просьбы к прежней машине идут настоящему Host. */
+  async function busy(queue = ["первое из очереди", "второе из очереди"]) {
+    const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
+    await send(was, "большая работа");
+    await was.settle(CS);
+    remember(was, CS, "большая работа");
+    proc.send({ type: "assistant", uuid: "a1", user_message_uuids: [proc.inputs.at(-1)!.uuid], message: { role: "assistant", content: [{ type: "text", text: "начинаю" }] } });
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy" && !!s.rec.turn, "ход идёт");
+    const ids: string[] = [];
+    for (const text of queue) ids.push(await send(was, text));
+    const now = await c.computer({ machine: "server" });
+    for (const type of ["points.save", "session.start", "session.remove"]) now.services.handlers[type] = async (f: any) => {
+      const r = await was.request(type, { to: f.to, ...(f.move ? { move: true } : {}) }, PULT);
+      if (!r.ok) throw { word: r.error, message: r.why };
+      return r.result;
+    };
+    const move = () => now.request("session.open", { to: "@server", spec: {}, source: { session: CS, move: true } }, PULT);
+    return { c, was, now, s, ids, move };
+  }
+
+  // чьё: договор «Машины и места» — «запись сессии с очередью ввода»; находка чтением кода 23 дек.: остановка перед снимком очередь стирала
+  it("очередь приехала целиком, по порядку и по разу; прежняя машина сессию убрала", async () => {
+    const { was, now, ids, move } = await busy(), { calls } = was.sdk.last(CS)!;
+    expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
+    // отданное процессу заранее отозвано до прерывания: иначе он начал бы с него новый ход, и тот оборвался бы
+    const order = calls.map((x) => x.name), back = order.indexOf("cancelAsyncMessage");
+    expect(back).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("interrupt")).toBeGreaterThan(back);
+    await until(() => heard(now, MOVED_CS).includes("первое из очереди"), "очередь дошла");
+    const got = () => now.proc(MOVED_CS).inputs.map((i) => i.uuid).filter((id): id is string => typeof id === "string" && ids.includes(id));
+    await now.turn(MOVED_CS);
+    await until(() => got().length === 2, "второе дошло");
+    expect(heard(now, MOVED_CS).split("первое из очереди")).toHaveLength(2);
+    expect(heard(now, MOVED_CS).split("второе из очереди")).toHaveLength(2);
+    expect(got()).toEqual(ids);
+    expect(was.kernel.sessions.has(CS)).toBe(false);
+  });
+
+  it("очередь пуста — оборванный ход начинает уведомление о переезде", async () => {
+    const { now, move } = await busy([]);
+    expect(await move()).toMatchObject({ ok: true });
+    await until(() => heard(now, MOVED_CS).includes(NOTICE), "уведомление");
+    // сообщением, а не вложением: само начинает ход
+    expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
+  });
+
+  it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
+    const { was, now, s, ids, move } = await busy();
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p0", at: 1 }, files: [] }; };
+    expect(await move()).toMatchObject({ ok: false, error: "no_memory" });
+    await until(() => heard(was).includes("первое из очереди"), "очередь у прежней");
+    expect(was.proc(CS).inputs.map((i) => i.uuid)).toContain(ids[0]);
+    expect(now.kernel.sessions.size).toBe(0);
+  });
+
+  it("обычная остановка очередь стирает, как раньше; сообщение отпущенной сессии — отказ stopped", async () => {
+    const { was, s } = await busy();
+    expect((await was.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect(was.kernel.disk.inputs(s.rec.serial)).toHaveLength(0);
+    const again = await busy();
+    expect((await again.was.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(true);
+    expect(await again.was.request("message", { to: CS, text: "успею?" }, PULT)).toMatchObject({ ok: false, error: "stopped" });
+  });
+});
