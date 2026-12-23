@@ -9,7 +9,7 @@ export const RULES = [
   "",
   "Главное",
   '- Написать сессии — message {to, text}. Ждать её шага нельзя — priority: "now": рвёт идущие вызовы.',
-  '- Дать задачу новой сессии — session_open {to: "@машина", spec: {name, cwd, key, model}, prompt}.',
+  '- Дать задачу новой сессии — session_open {to: "@машина", spec: {name, title, cwd, key, model}, prompt}.',
   "  Она твоя дочь: задача уходит ей поручением, ответ session_open называет ticket. Ответ вернётся с ним видом result.",
   '- Поручить другой сессии проекта или роли — board_do {do: "post", to, title, gist, ready}: ready — по чему ты примешь.',
   "  key и model — точные имена из keys_models; свои видны в fleet_list, в строке с твоим позывным.",
@@ -47,7 +47,7 @@ export const RULES_OUT = [
   "Адреса: сессия site@laptop · машина @laptop · человек ~a@b.c.",
   "- Что есть во флоте — fleet_list: сессии стоят деревом. Верхний уровень со счётом — {fold: true}, ветка — {under: позывной}, найти — {q}.",
   "- Написать сессии — message {to, text}.",
-  '- Открыть сессию — session_open {to: "@машина", spec: {name, cwd, key, model}, prompt}.',
+  '- Открыть сессию — session_open {to: "@машина", spec: {name, title, cwd, key, model}, prompt}.',
   "- Прочитать разговор сессии — session_history {to}.",
   "Справка — ресурсы сервера: fleet://guide/practices, fleet://guide/architecture.",
 ].join("\n");
