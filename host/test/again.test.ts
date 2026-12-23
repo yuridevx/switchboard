@@ -352,7 +352,7 @@ describe("перенос занятой сессии", () => {
 
   it("перенос не вышел, а ход им прерван — прежняя машина говорит об этом сессии, и ход продолжается", async () => {
     const { was, now, s, move } = await busy([]);
-    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p", at: 1 }, files: [] }; };
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p", last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, files: [] }; };
     expect(await move()).toMatchObject({ ok: false });
     await until(() => heard(was).includes("перенос не вышел"), "весть у прежней");
     expect(heard(was)).not.toContain(NOTICE);
@@ -361,7 +361,7 @@ describe("перенос занятой сессии", () => {
 
   it("перенос не вышел — на прежней машине сессия запущена снова, и очередь её ждёт", async () => {
     const { was, now, s, ids, move } = await busy();
-    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, points: 1, last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, point: { point: "p0", at: 1 }, files: [] }; };
+    now.services.handlers["points.get"] = (f: any) => { if (f.point) throw { word: "offline", message: "архив молчит" }; return { session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p0", last: 1, cwd: s.rec.cwd, spec: s.rec.spec }, files: [] }; };
     expect(await move()).toMatchObject({ ok: false, error: "no_memory" });
     await until(() => heard(was).includes("первое из очереди"), "очередь у прежней");
     expect(was.proc(CS).inputs.map((i) => i.uuid)).toContain(ids[0]);

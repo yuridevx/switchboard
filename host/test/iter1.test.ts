@@ -368,7 +368,7 @@ describe("points", () => {
     const got: any[] = [];
     st.services.handlers["points.get"] = (f) => {
       got.push(f.point);
-      return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1 }, point: { point: "p9", at: 1 }, files: [{ path: "session.json", size: 5, blocks: [{ hash: "0".repeat(64), url: `${gone.url}/b` }] }] };
+      return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p9", last: 1 }, files: [{ path: "session.json", size: 5, blocks: [{ hash: "0".repeat(64), url: `${gone.url}/b` }] }] };
     };
     const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: false, error: "missing" });

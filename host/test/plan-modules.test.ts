@@ -55,7 +55,7 @@ describe("план v2: точки", () => {
     await until(() => s0.services.of("points.put").length === 1, "первая точка");
     const put = s0.services.of("points.put")[0] as any;
     expect(put.files.map((f: { path: string }) => f.path)).toEqual(["session.json"]);
-    s0.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: s0.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [] });
+    s0.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: s0.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1 }, files: [] });
     expect(await s0.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "no_memory" });
     expect(s0.kernel.sessions.size).toBe(1);
     expect(s.state).toBe("idle");
@@ -109,7 +109,7 @@ describe("план v2: точки", () => {
   it("открытие из точки: сессия этого разговора идёт на машине — отказ running, процесс не тронут", async () => {
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site");
-    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } })).toMatchObject({ ok: false, error: "running" });
     expect(s.state).toBe("idle");
     expect(st.holders.spawns).toHaveLength(1);
@@ -121,7 +121,7 @@ describe("план v2: точки", () => {
     const asked: string[] = [];
     st.services.handlers["points.save"] = () => { asked.push("save"); throw { word: "offline", why: "машина server не на связи" }; };
     st.services.handlers["session.start"] = () => (asked.push("start"), {});
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p9", last: 1, talk: "t-old", seq: 6, spec: { name: "docs", cwd: st!.dir } }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("заново под тем же именем") });
     expect(asked).toEqual(["save"]);
     expect(st.kernel.sessions.size).toBe(0);

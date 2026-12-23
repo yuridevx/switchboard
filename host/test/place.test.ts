@@ -342,7 +342,7 @@ describe("копия и переезд", () => {
     st = await stand({ modules: [chat(), points()] });
     away();
     for (const n of ["lead", "a"]) await st.open(n, {}, PULT);
-    st.services.handlers["points.get"] = () => ({ session: { sid: one("a").rec.sessionId, machine: "laptop", callsign: at("a"), cwd: st!.dir, points: 1, last: 1, spec: { name: "a", cwd: st!.dir } }, point: { point: "p1", at: 1 }, files: [] });
+    st.services.handlers["points.get"] = () => ({ session: { sid: one("a").rec.sessionId, machine: "laptop", callsign: at("a"), cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1, spec: { name: "a", cwd: st!.dir } }, files: [] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, place: { under: at("lead") }, source: { session: at("a"), point: "p1" } }, PULT)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("после отката") });
     expect(under("a")).toBeNull();
   });

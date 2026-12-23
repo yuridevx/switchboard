@@ -99,7 +99,7 @@ describe("точки: ветки, повтор, сверка", () => {
     const gets: any[] = [];
     st.services.handlers["points.get"] = (f) => {
       gets.push(f);
-      return { session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${url}/b/${hash}` }] }] };
+      return { session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, serial: "s-00000000-0000-4000-8000-0000000000aa", point: "p1", last: 1 }, files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${url}/b/${hash}` }] }] };
     };
     const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } }, PULT);
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });
