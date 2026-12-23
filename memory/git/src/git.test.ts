@@ -495,6 +495,18 @@ it.skipIf(process.platform === "win32")("команда, не ответивша
   await dead;
 });
 
+// чьё: чтение совета 23 дек. 2026 (pmx6r0757-w952) — ответа ждали до закрытия вывода, а его держит потомок: очередь клона встала бы навсегда
+it.skipIf(process.platform !== "linux").each([["git ждёт хук", "sleep 600"], ["git уже вышел", "exit 0"]])("потомок ушёл в свою группу и держит вывод · %s: к пределу — отказ, потомка не ждут", async (_name, rest) => {
+  const file = join(root, "pid"), hook = join(a.clone, ".git/hooks/pre-push");
+  execFileSync("mkfifo", [file]);
+  writeFileSync(hook, `#!/bin/sh\nsetsid sh -c 'echo $$ > "${file}"; exec sleep 600' &\n${rest}\n`);
+  chmodSync(hook, 0o755);
+  const pushing = runner({ cwd: a.dir, env: ENV, limit: 1000 })(["push", "origin", "HEAD:refs/heads/late"]), pid = Number(await readFile(file, "utf8"));
+  await expect(pushing).rejects.toThrow("git push: не ответил за 1 с");
+  // потомок жив: отказ пришёл не от его конца
+  expect(process.kill(pid, "SIGKILL")).toBe(true);
+});
+
 // чьё: сверка закреплённого 12 дек. — секция «очередь по силам человека»: «да» карточке из четырёх секций шло за один
 it("«закрепил за неделю» считает секции, а не коммиты: «да» записи с четырьмя ждущими секциями — 4; правка без слова и слово без закрепления счёт не меняют", async () => {
   const since = Date.now() - 60_000, CARD = "memory/code/card.md";
