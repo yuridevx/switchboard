@@ -117,7 +117,7 @@ export function Docs() {
   const spot = map !== undefined && !pageId && !tag ? areaOf(at, map) : undefined, area = !!spot && spot === at;
   // колонка «О ней» — у областей, у записей карты и у фич проекта, который карту ещё не назвал: о них есть что сказать; у остальных справа разговор, как был
   const known = area || (!!row && !row.shared && (row.kind === FEATURE || (map !== undefined && !!areaOf(row.place, map)))), named = row?.title ?? ctx.titleOf(at), told = row ? <About row={row} /> : <AboutArea at={at} />;
-  const say = known && <Say key={addr} to={root ?? chat} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
+  const say = known && <Say key={addr} to={root ?? chat} at={`${pick}/${addr}`} ask={`Сказать о «${named}»`} head={head} pick={<SessionPick value="" project={pick} onPick={setPicked} />} />;
   // телефон: глубже корня документов; over — место над открытым: у записи — её место, у места — то, что выше
   const deep = !!pageId || !!tag || !!at, over = row ? row.place : at ? pathUp(at).at(-2) : undefined;
   // над записью и местом на телефоне одна строка: путь вверх, структура и, если пришли из ленты, возврат в работу

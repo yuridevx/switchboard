@@ -4,10 +4,11 @@ import { Textarea } from "@mantine/core";
 import { IconArrowUp } from "@tabler/icons-react";
 import { type ReactNode, useState } from "react";
 import { act } from "../../api.ts";
+import { useLocal } from "../../lib/local.ts";
 
-/** ask — слова поля; head — о чём сказано: имя и адрес места или записи, первой строкой, как у комментария. */
-export function Say({ to, ask, head, pick }: { to?: string; ask: string; head: string; /** говорить некому — выбрать сессию */ pick?: ReactNode }) {
-  const [text, set] = useState(""), [busy, setBusy] = useState(false);
+/** at — о чём слово: у каждого места и записи своё недописанное, оно ждёт возвращения; ask — слова поля; head — о чём сказано: имя и адрес места или записи, первой строкой, как у комментария. */
+export function Say({ to, at, ask, head, pick }: { to?: string; at: string; ask: string; head: string; /** говорить некому — выбрать сессию */ pick?: ReactNode }) {
+  const [text, set] = useLocal(`say.${at}`, ""), [busy, setBusy] = useState(false);
   if (!to) return pick ? <div className="ab-say">{pick}</div> : null;
   const send = async () => {
     if (!text.trim() || busy) return;

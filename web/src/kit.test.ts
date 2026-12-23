@@ -273,6 +273,8 @@ describe("панель сайта: документ в рамке пульта",
     vi.stubGlobal("ResizeObserver", class { run: () => void; constructor(run: () => void) { this.run = run; } observe() { this.run(); } });
     const s = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc" });
     expect(s.told("size")).toEqual([{ sb: "size", h: expect.any(Number) }]);
+    // «во всё окно» в рамке, которая растёт за страницей, росло бы без конца
+    expect(s.$("body").style.minHeight).toBe("0");
     s.host({ sb: "c" });
     s.click(s.$("#urgent"));
     expect(s.told("see")).toEqual([{ sb: "see", top: expect.any(Number), bottom: expect.any(Number) }]);

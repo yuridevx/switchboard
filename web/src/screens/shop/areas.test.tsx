@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
+import { shopOf } from "./model.ts";
+import { atlasOf, spotOf } from "./useMap.ts";
 import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
@@ -48,6 +50,11 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("move/doors");
     expect(document.querySelector(".rr-is > a")!.getAttribute("href")).toBe("/docs/arena/page/move");
+  });
+  it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
+    const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [] }, spot = spotOf(def, book);
+    expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
+    expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
   });
   it("строка ведёт на страницу области; справа — куда она идёт, а не сказано — пусто", async () => {
     open("/workshop/arena");
