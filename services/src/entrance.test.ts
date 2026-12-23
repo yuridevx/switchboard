@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CALL_MS, fail, MAX_FRAME, type ObsRow, type Reply } from "@sb/protocol";
 import type { Env } from "./env.ts";
 import { env, newFleet, stand } from "../test/stand.ts";
+import { RECORDS_MS } from "./records.ts";
 
 describe("вход служб", () => {
   it("не кадр и кадр без id — 400 bad_frame", async () => {
@@ -213,6 +214,27 @@ describe("вход: предел ответа", () => {
     }
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
     expect(rows.map((x) => [x.type, x.word])).toEqual([["message", "timeout"]]);
+  });
+});
+
+describe("вход: предел записей", () => {
+  // чьё: факт — дев-флот, 23 дек. 2026 (pmx6r0757-w1013): настройки человека и архив молчали по минуте-две, спросивший уходил раньше отказа, и в журнале
+  // не оставалось ни строки; слово пользователя 2 нояб. — «у всех операций должен быть лимит»
+  it("записи модуля молчат — отказ timeout через тридцать секунд называет, чьи; соседний модуль отвечает", async () => {
+    const s = stand(), real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/prefs`).toString();
+    let asked = 0;
+    s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const got = s.ask("prefs.get", {});
+      await vi.waitFor(() => expect(asked).toBe(1));
+      expect(await s.ask("points.list", {})).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(RECORDS_MS);
+      expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining(`записи ${s.fleet}/prefs не ответили за 30 с`) });
+    } finally {
+      vi.useRealTimers();
+      s.env.RECORDS = real;
+    }
   });
 });
 
