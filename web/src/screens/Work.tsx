@@ -12,6 +12,7 @@ import { act } from "../api.ts";
 import { NONE, ownerOf, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
+import { humanOf } from "../lib/boards.ts";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { type St, stateOf } from "../lib/state.tsx";
@@ -27,7 +28,7 @@ import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
 import { Peek, useRowPeek } from "./WorkPeek.tsx";
 import { type ProjectActs, ProjectHead } from "./WorkProject.tsx";
 import { alike, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
-import { humanOf, useBoards, useView } from "./WorkTop.tsx";
+import { useBoards, useView } from "./WorkTop.tsx";
 
 /** Проект списка со своим деревом: root — его корневая, она в заголовке; rows — остальные. */
 type Block = { id: string; name: string; root?: SessionRow; rows: SessionRow[]; shut: boolean; nodes: Array<Branch<SessionRow>> };
