@@ -2,7 +2,7 @@
 import { IconFlagFilled } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { StateMark, stIn } from "../../lib/state.tsx";
-import { lasts } from "../../lib/time.ts";
+import { back, lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
@@ -25,7 +25,7 @@ export function TicketRow({ x, s }: { x: Item; s: Shop }) {
       <i className={`tmk ${fate}`} />
       <span className="tr-text"><span className="tr-name trunc">{t.urgent && <IconFlagFilled className="flagged" size={13} aria-label="срочно" />}{t.title}{!!t.count && t.count > 1 && <small> ×{t.count}</small>}</span>{why && <span className={`tr-why trunc${hot ? " hot" : ""}`}>{why}</span>}</span>
       <Who holder={t.holder} />
-      <span className="tr-when">{closed ? `${lasts(at!, s.now)} назад` : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
+      <span className="tr-when">{closed ? back(at!, s.now) : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
     </Link>
   );
 }
