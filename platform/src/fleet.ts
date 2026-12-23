@@ -213,8 +213,9 @@ export class FleetObject extends DurableObject<Env> {
     const rows = fold ? branches.map((b) => b.s).filter((s) => fits(s) || below.get(s)!.length) : branches.flatMap((b) => [b.s, ...b.all]).filter(fits);
     const count = (list: SessionRow[]) => ({ sessions: list.length, busy: list.filter((s) => s.state === "busy").length, waiting: list.filter((s) => s.state === "waiting").length });
     // картину читает модель: по умолчанию — короткая строка, чтобы найти сессию и написать ей; документ, вопрос целиком и начало ответа — по full
-    const roots = this.roots();
-    const sessions = rows.map((s) => ({ ...(full ? s : { ...brief(s, over(s)?.callsign), ...(s.serial && roots.get(s.spec?.project ?? "") === s.serial ? { root: true as const } : {}) }), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
+    // корневую переносят — строк с её номером две, а она одна: живая
+    const roots = new Set([...this.roots().values()].map((serial) => bySerial(all, serial)));
+    const sessions = rows.map((s) => ({ ...(full ? s : { ...brief(s, over(s)?.callsign), ...(roots.has(s) ? { root: true as const } : {}) }), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),

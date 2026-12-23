@@ -24,9 +24,10 @@ async function fleet() {
   };
   const put = (s: SessionRow) => lay(s.callsign, s), gone = (callsign: string) => lay(callsign, null);
   const hello = async (m: string, ...sessions: SessionRow[]) => (hosts[m]!.send({ type: "machine.hello", build: 1, sessions }), lay(`mark@${m}`, row(`mark@${m}`)));
+  const marked = async () => ((await ask(t.fleet, t.yuri, { type: "fleet.list", project: "site" })).result as { sessions: Array<{ callsign: string; root?: true }> }).sessions.filter((s) => s.root).map((s) => s.callsign);
   const root = async (project = "site") => ((await ask(t.fleet, t.yuri, { type: "people.list" })).result as { projects: Array<{ id: string; root?: string }> }).projects.find((p) => p.id === project)?.root;
   const set = (callsign: string, extra: object = {}, key = t.yuri) => ask(t.fleet, key, { type: "project.set", project: "site", root: callsign, ...extra });
-  return { ...t, py, hello, put, gone, root, set };
+  return { ...t, py, hello, put, gone, root, marked, set };
 }
 
 // чьё: слова владельца 23 дек. («у проекта должна всегда быть 1 постоянная живая рутовая сессия») и договор page/d-project-root, часть Б
@@ -40,8 +41,7 @@ describe("корневая становится сама", () => {
     await f.py.next((x) => x.type === "changed" && x.from === ".fleet");
     await f.put(one("two@server", 2));
     expect(await f.root()).toBe(S(1));
-    const { sessions } = (await ask(f.fleet, f.yuri, { type: "fleet.list", project: "site" })).result as { sessions: Array<{ callsign: string; root?: true }> };
-    expect(sessions.map((s) => [s.callsign, s.root])).toEqual([["lead@laptop", true], ["two@server", undefined]]);
+    expect(await f.marked()).toEqual(["lead@laptop"]);
   });
 
   it("папка в счёт не идёт и корневой не становится; её запустили — стала", async () => {
@@ -108,12 +108,25 @@ describe("корневая есть, пока её строка стоит в п
       await f.put(one("a@laptop", 1, { state }));
       expect(await f.root()).toBe(S(1));
     }
+    // перенос: прежняя остановлена, новая живая — помечена новая
     await f.put(one("a@server", 1));
-    expect(await f.root()).toBe(S(1));
+    expect([await f.root(), await f.marked()]).toEqual([S(1), ["a@server"]]);
     await f.gone("a@laptop");
-    expect(await f.root()).toBe(S(1));
-    const { sessions } = (await ask(f.fleet, f.yuri, { type: "fleet.list", project: "site" })).result as { sessions: Array<{ callsign: string; root?: true }> };
-    expect(sessions.filter((s) => s.root).map((s) => s.callsign)).toEqual(["a@server"]);
+    expect([await f.root(), await f.marked()]).toEqual([S(1), ["a@server"]]);
+  });
+
+  // чьё: замечание code-triage 23 дек. — снимок стирает строки машины и кладёт заново
+  it("машина переподключилась и назвала сессии заново — корневая та же, в каком бы порядке строки ни пришли", async () => {
+    const f = await fleet(), a = one("a@laptop", 1), b = one("b@laptop", 2);
+    await f.hello("laptop", a, b);
+    await f.set("b@laptop");
+    for (const order of [[a, b], [b, a]]) {
+      await f.hello("laptop", ...order);
+      expect([await f.root(), await f.marked()]).toEqual([S(2), ["b@laptop"]]);
+    }
+    // без назначения переподключение никого корневой не делает
+    await f.hello("laptop", one("c@laptop", 3, {}, "infra"), one("d@laptop", 4, {}, "infra"), a, b);
+    expect(await f.root("infra")).toBeUndefined();
   });
 
   it("единственную переносят, а корневой не было: две строки с одним номером — одна сессия", async () => {
