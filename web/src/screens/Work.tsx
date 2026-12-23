@@ -87,7 +87,7 @@ function Lamp({ s }: { s: SessionRow }) {
 type On = { open: (c: string) => void; pin: (c: string) => void; fold: (id: string, self?: boolean) => void; grab: (c: string, e: PointerEvent) => void; go: (to: string) => void; order: () => void; rename: (id: string, name: string) => void };
 type LineProps = {
   s: SessionRow; group: string; depth: number; on: On; parts: RowParts; selected: boolean; dragging: boolean; /** строку можно взять и перенести */ free: boolean;
-  /** слова строки: позывной, дело, как давно, почему в «Моих», чья */ call: string; deed?: string; when: string; why: string; owner?: string;
+  /** слова строки: позывной, дело и его возраст, как давно, почему в «Моих», чья */ call: string; deed?: string; aged?: string; when: string; why: string; owner?: string;
   /** под строкой есть дочерние; lit — свёрнуты, и светятся эти */ kids?: true; folded: boolean; lit?: SessionRow[]; /** знак тех, кто под свёрнутой строкой */ mark: "ask" | "new" | null; /** тикеты в руках: они стоят */ stuck?: WsRow[]; /** остальные */ holds?: WsRow[];
   /** закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */ pin: "on" | "off" | null;
 };
@@ -130,7 +130,7 @@ const Grp = memo(function Grp({ id, word, level, n, shut, on, lit, mark = null, 
   );
 }, alike);
 /** Строка списка. Кадр об одной сессии рисует заново одну её: у остальных слова те же. */
-const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, free, call, deed, when, why, owner, kids, folded, lit, mark, stuck, holds, pin }: LineProps) {
+const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragging, free, call, deed, aged, when, why, owner, kids, folded, lit, mark, stuck, holds, pin }: LineProps) {
   const c = s.callsign;
   return (
     <div className={`rowwrap${dragging ? " dragging" : ""}`} data-drag-id={c} data-drag-group={group} onPointerDown={free ? (e) => on.grab(c, e) : undefined}>
@@ -141,7 +141,7 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
           {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
         </button>
       )}
-      <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} pin={pin && <ActionIcon size="xs" variant="subtle" className={`pinbtn${pin === "on" ? " on" : ""}`} title={pin === "on" ? "Открепить" : "Закрепить"} aria-label={pin === "on" ? "Открепить" : "Закрепить"} onClick={(e) => (e.stopPropagation(), on.pin(c))}>
+      <SessionLine s={s} depth={d} call={call} deed={deed} aged={aged} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} pin={pin && <ActionIcon size="xs" variant="subtle" className={`pinbtn${pin === "on" ? " on" : ""}`} title={pin === "on" ? "Открепить" : "Закрепить"} aria-label={pin === "on" ? "Открепить" : "Закрепить"} onClick={(e) => (e.stopPropagation(), on.pin(c))}>
         {pin === "on" ? <IconPinFilled size={13} /> : <IconPin size={13} />}
       </ActionIcon>} sub={<>
         {owner && <> <span className="chip">{owner}</span></>}
@@ -309,11 +309,11 @@ export function Work() {
                   {head && <Grp id={head.id} word={head.word} level={level} n={head.held.length} shut={head.shut} on={on} lit={head.shut ? litOf(head.held) : undefined} mark={head.shut ? heldMark(head.held, me) : null}
                     plusTip="Новая сессия в папке" plusName={head.prefix} plus={newPath({ project: b.id, name: head.prefix + "-" })} />}
                   {rows.map(({ s, depth, kids, folded }) => {
-                    const c = s.callsign, pinned = pins.includes(c), mine = view.ticket ? hands.get(c) : undefined;
+                    const c = s.callsign, pinned = pins.includes(c), mine = view.ticket ? hands.get(c) : undefined, deed = deedOf(s, me);
                     // строка папки стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
                     return (
                       <Line key={c} s={s} group={b.id} depth={depth + level + 1} on={on} parts={view} selected={c === held} dragging={drag.dragging === c} free={!asked}
-                        call={shortCall(c, b.start)} deed={deedOf(s, me)} when={ago(s.last ?? s.since)} why={whyMine(picture, s, pins)} owner={isMine(picture, s) ? undefined : personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}
+                        call={shortCall(c, b.start)} deed={deed.text} aged={deed.at ? ago(deed.at) : undefined} when={ago(s.last ?? s.since)} why={whyMine(picture, s, pins)} owner={isMine(picture, s) ? undefined : personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}
                         kids={kids} folded={!!folded} lit={folded && litOf(folded)} mark={folded ? heldMark(folded, me) : null} stuck={mine?.stuck} holds={mine?.holds} pin={pinned ? "on" : wide ? "off" : null} />
                     );
                   })}

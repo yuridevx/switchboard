@@ -38,12 +38,12 @@ const waitWord = ({ waits, term }: WsRow) => {
   return `ждёт ${kind === "check" ? "проверки" : kind === "pr" ? `запроса ${name.slice(name.indexOf("#"))}` : "другого тикета"}`;
 };
 /** Подпись сессии — имя и под ним это: чего ждёт, почему упала, до какого часа стоит, чем кончила — пока человек этого не прочёл, — а в остальное
- *  время её собственная фраза «сейчас»; фразы нет — чем занят ход. */
-export function deedOf(s: SessionRow, me: string): string | undefined {
-  if (s.ask) return askWord(s.ask);
-  if (s.state === "failed" && !s.wait) return s.error ?? "сбой";
+ *  время её собственная фраза «сейчас» с возрастом: её пишет сама сессия, и она могла устареть; фразы нет — чем занят ход. */
+export function deedOf(s: SessionRow, me: string): { text?: string; at?: number } {
+  if (s.ask) return { text: askWord(s.ask) };
+  if (s.state === "failed" && !s.wait) return { text: s.error ?? "сбой" };
   const phase = phaseOf(s), done = !phase && s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
-  return phase === "limit" || phase === "rest" ? phaseWord(s) : done || (s.now?.text ?? phaseWord(s));
+  return done ? { text: done } : s.now && phase !== "limit" && phase !== "rest" ? s.now : { text: phaseWord(s) };
 }
 
 /** Тикеты в руках — знаком на строке: вставший — «стоп», остальные — тикетом. Один открывает его, несколько — доски проекта. */

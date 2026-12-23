@@ -69,17 +69,27 @@ export const Mark = ({ mark }: { mark: "ask" | "new" | null }) => (mark === "ask
 /** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, when, parts = ROW_PARTS, pin }: { /** закрепление: своё место в конце первой строки */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, aged, when, parts = ROW_PARTS, pin }: { /** закрепление: своё место в конце первой строки */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** возраст этих слов: виден, даже когда они обрезаны */ aged?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useOut(s.callsign);
-  const mark = rowMark(s, me);
+  const mark = rowMark(s, me), two = parts.call || parts.doing;
+  // знаки приходят и уходят с занятостью: они стоят в конце второй строки, и имя от них не сдвигается
+  const marks = <span className="marks">{lamps}<Mark mark={mark} /></span>;
+  const said = offline ? "нет связи" : parts.doing ? (deed ?? s.doing ?? (s.state === "failed" ? s.error ?? "сбой" : "")) : "";
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="t trunc">{s.title ?? s.spec.name}</div>
-      <span className="when">{lamps}<ModelIcon model={s.spec.model} /><Mark mark={mark} />{(pin || parts.when) && <span className="tail">{parts.when && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}{pin}</span>}</span>
-      {deed && parts.doing && !offline ? <div className="sub deed"><span className="trunc">{deed}</span>{(parts.call || sub) && <span className="trunc"> · {parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && ownerWord(s, me)}{sub}</span>}</div>
-        : (parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && (depth ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
+      <span className="when">{!two && marks}<ModelIcon model={s.spec.model} />{(pin || parts.when) && <span className="tail">{parts.when && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}{pin}</span>}</span>
+      {two && (
+        <div className="sub">
+          {said && <span className="trunc said">{said}</span>}
+          {said && aged && !offline && <span className="aged"> · {aged}</span>}
+          {(parts.call || sub) && <span className="trunc who">{said && " · "}{parts.call && <><span className="mono">{call ?? s.callsign}</span>{depth ? "" : treeWord(s)}{ownerWord(s, me)}</>}{sub}</span>}
+          {s.archiveError && !offline ? <span className="trunc who"> · точка не сохранилась</span> : null}
+          {marks}
+        </div>
+      )}
     </div>
   );
 }
