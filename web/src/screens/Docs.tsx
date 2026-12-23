@@ -51,7 +51,7 @@ export function Docs() {
   const siteName = pick ? docsSite(pick) : "";
   // чтения документов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
   // память есть у проекта, чья запись называет папку в git
-  const mem = pick && words && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
+  const mem = pick && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
   const { rows, said, refs } = book, has = rows.length > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
@@ -111,8 +111,8 @@ export function Docs() {
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
-  // есть ли у проекта папка памяти, говорит список проектов: без него экран молчит
-  if (!people.data || !pick || !words) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
+  // есть ли у проекта папка памяти, говорит список проектов, что ждёт слова — реестр записей: без них экран молчит
+  if (!people.data || !pick || !words || (mem && !book.loaded)) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) ?? view : undefined;
