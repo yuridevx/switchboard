@@ -3,7 +3,7 @@ import {
   type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -83,13 +83,13 @@ export function createMock(o: MockOptions = {}) {
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
-    laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
-    server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
-    "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "Windows 11", keeper: true },
-    hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
+    laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "win32", keeper: true },
+    server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "linux", keeper: true },
+    "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "win32", keeper: true },
+    hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "linux", keeper: true },
     // машина для скриптов: один Keeper, Host на ней нет — сборки Host и SDK у строки нет
     mac: { name: "mac", owner: ME, online: true, since: T - 4 * HOUR, os: "darwin", keeper: true, kind: "scripts" },
-    base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
+    base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "linux", keeper: false },
   };
 
   /** Аккаунт новой сессии машины — вида её провайдера, с принятым входом: выключенный канал не берётся, «первым» — раньше остальных.
@@ -106,6 +106,7 @@ export function createMock(o: MockOptions = {}) {
   /* ===== Сессии ===== */
   const M = "claude-fable-5-2";
   // вопрос адресован тому, кто дал задачу; видели его те, кто смотрел сессию
+  const buttons = (kind: "permission" | "plan") => Object.values(ACTION_WORD[kind]).map((label) => ({ label }));
   const ask = (a: Omit<Ask, "id" | "at">, minAgo: number): Ask => ({ id: uid("q"), at: T - minAgo * MIN, to: ME, seen: [MY_ADDR, "phone" + ME], ...a });
   // context — доля занятого контекста: в строку идёт числом токенов по последнему ответу модели; кэш у строки по умолчанию холодный
   /** окно модели сессии по каталогу её провайдера: встаёт, когда каталоги мока собраны */
@@ -150,17 +151,17 @@ export function createMock(o: MockOptions = {}) {
     ] } }, 5) }));
   // «активно всё»: идёт ход с тремя субагентами и фоновой командой, и тут же ждёт разрешения
   add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71,
-    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Команда: grep -rn *", blocked: "/etc/services.d", notes: "Папка вне проекта", options: buttons("permission") }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
-  const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "muse-spark-1.3", result: "Сверил: 260 адресов, расхождение одно — поправил." });
+  const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "grok-4.5", result: "Сверил: 260 адресов, расхождение одно — поправил." });
   // сломанный провайдер — полоса отказа наверху; показу большого проекта она мешает
-  if (!o.stock) cipher.spec.key = "meta-down";
+  if (!o.stock) cipher.spec.key = "xai-down";
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
   add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN,
-    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 3) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Команда: rm -rf dist *", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: buttons("permission") }, 3) }));
   add(row("api@server", "waiting", "infra", { title: "Предел запросов на входе", mode: "plan", last: T - 22 * MIN,
-    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 22) }));
+    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: buttons("plan") }, 22) }));
   add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
   add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
   add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
@@ -241,18 +242,14 @@ export function createMock(o: MockOptions = {}) {
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
     reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000)]);
   emit("lead@laptop", [...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай помощнику.", T - 4 * MIN), reply([text("Отдал поиск помощнику `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN)]);
-  // родитель дал дочерней сессии задачу; до этого она сдала итог прошлого хода и спросила, какую ветку брать
-  // у родителя в ленте — все виды входящего от флота: вопрос, на который она ответила, итог, сообщение соседа, весть, обращение и вопрос, который ещё ждёт
+  // родитель дал дочерней сессии задачу; до этого она сдала итог прошлого хода
+  // у родителя в ленте — все виды входящего от флота: итог, сообщение соседа, весть, вернувшееся поручение, побудка
   emit("lead@laptop", [
-    peer("wing@laptop", "Трогать ли тесты старого клиента?\n· оставить — пока идут оба клиента\n· удалить — вместе со старым клиентом", T - 9 * MIN, "question", { ask: "q6" }),
-    reply([text("Тесты старого клиента пока нужны: по ним сверяем обёртку."), use("ans-q6", "mcp__fleet__answer", "other", { to: "wing@laptop", ask: "q6", answer: "оставить" })], T - 9 * MIN + 20_000),
-    got("ans-q6", "{}", T - 9 * MIN + 21_000),
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
     peer("coder-2@server", "arena-w66 «Снять запись боя с псом для разбора» — вернулось тебе: запись снята, 4 минуты.", T - 5.15 * MIN, "result", { ticket: "arena-w66" }),
     peer(".workshop", "— новый на доске «События»: site-w12 «Место на диске» · срочный", T - 5.1 * MIN, "wake"),
-    peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
   ]);
   emit("wing@laptop", [peer("lead@laptop", "Найди все оставшиеся вызовы payments/legacy после правки обёртки и пришли список файлов.", T - 3 * MIN, "task")]);
   emit("survey@laptop", [say("Перенеси сайт на новую сборку. Перед началом спроси, что нужно решить.", T - 9 * MIN), reply([text("Собрал четыре решения, без которых перенос не начать.")], T - 5 * MIN)]);
@@ -268,10 +265,11 @@ export function createMock(o: MockOptions = {}) {
     started("bg-audit", "tail -f /var/log/auth.log", T - 7 * MIN, { bg: true }),
   ]);
   // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
-  const REJECTED = "вызов модели отклонён (400): Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
+  const REJECTED = "вызов модели отклонён (400): xai rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
   emit("cipher@server", [
     trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
+    // модели Meta из флота ушли, а прошлые разговоры с ними читаются и называют модель
     reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),
     trouble("warn", "call", REJECTED, T - 9 * MIN), trouble("warn", "call", REJECTED, T - 9 * MIN),
     trouble("warn", "sdk.notification", "Stop hook error occurred · ctrl+o to see", T - 9 * MIN),
@@ -371,7 +369,7 @@ export function createMock(o: MockOptions = {}) {
       W("gpt-5.5", 400_000), W("gpt-5.5-mini", 400_000), W("gpt-5.5-codex", 400_000), W("o5", 200_000), W("gemini-3.5-pro", 1_000_000), W("gemini-3.5-flash", 1_000_000),
       W("grok-5", 256_000), W("grok-5-fast", 256_000), W("llama-5-405b", 128_000), W("llama-5-70b", 128_000), W("mistral-large-4", 128_000), W("codestral-3", 256_000),
     ] },
-    "meta-muse": { models: [W("muse-spark-1.3", 256_000), W("muse-spark-mini", 128_000)] },
+    xai: { models: [W("grok-4.5", 256_000), W("grok-4.5-mini", 128_000)] },
     // каталог Antigravity — модели агента agy; уровень у agy — сама модель: строки одной линии — её уровни
     [GEMINI]: { models: ([
       ["gemini-4-neon-low", "Gemini 4 Neon", "low"], ["gemini-4-neon-medium", "Gemini 4 Neon", "medium"], ["gemini-4-neon-high", "Gemini 4 Neon", "high"], ["gemini-4-neon-xhigh", "Gemini 4 Neon", "xhigh"],
@@ -469,15 +467,14 @@ export function createMock(o: MockOptions = {}) {
     ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } }, proxy: PROXY })),
     ...cAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: CHATGPT, at: T - (9 + i * 5) * DAY, tail: "…" + (i ? "tm" : "yu") + "Ox", channels: { codex: { mode: "auto" } }, proxy: PROXY })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
-    { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
+    { name: "xai", protocol: "openai", base: "https://api.xai.example/v1", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
-    ...(o.stock ? [] : [{ name: "meta-down", protocol: "meta" as const, at: T - DAY, tail: "…0b1e" }]),
+    ...(o.stock ? [] : [{ name: "xai-down", protocol: "openai" as const, at: T - DAY, tail: "…0b1e" }]),
   ];
   /** История флота (ClickHouse): что система сделала с аккаунтами сама. */
   const moves: LogRow[] = ([
     ["account.moved", "laptop", 14 * MIN, "docs@laptop", "ops@example.com", "docs: work → ops · неделя work выбрана, вызов перешёл"],
     ["account.moved", "anya-pc", 47 * MIN, "forms@anya-pc", "anya@example.com", "forms → anya · кэш остыл, выбран заново"],
-    ["account.full", "server", 2 * HOUR + 5 * MIN, undefined, "yuri@example.com", "yuri полон: 31 вызов разом, новые сессии идут на ops"],
     ["account.closed", "laptop", 3 * HOUR + 10 * MIN, undefined, "work@example.com", "work: окно Fable закрыто до сброса"],
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
@@ -536,8 +533,8 @@ export function createMock(o: MockOptions = {}) {
     delta({ sessions: [{ callsign: c, row: patch === null ? null : sessions[c] }] });
   };
   /** Входящее от флота во ввод сессии, как у машины: отправитель — родитель адресата, значит задача; остальные виды называет отправитель. */
-  const fromFleet = (c: string, from: string, body: string, kind: Kind, attrs: { ask?: string } = {}): Rec => {
-    const rec = peer(from, body, now(), kind, attrs);
+  const fromFleet = (c: string, from: string, body: string, kind: Kind): Rec => {
+    const rec = peer(from, body, now(), kind);
     emit(c, [rec]);
     return rec;
   };
@@ -668,7 +665,7 @@ export function createMock(o: MockOptions = {}) {
   const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { number?: boolean; prompt?: string }): { callsign: string } => {
     if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
-    const open = (way: "own" | "memory", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
+    const open = (way: "own" | "memory" | "history", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
     const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
     if (here && !source.point) {
       if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
@@ -711,7 +708,7 @@ export function createMock(o: MockOptions = {}) {
       talks.set(c, talk(was.callsign));
       talks.delete(was.callsign);
       emit(c, [open("memory", {})]);
-    } else emit(c, [open("memory", { from: pt.talk, upto: pt.seq })]);
+    } else emit(c, [open(was && was.callsign !== c && machineOf(was.callsign) === m ? "history" : "memory", { from: pt.talk, upto: pt.seq })]);
     // прежняя машина убирает сессию у себя, и та продолжается здесь со своим номером; не на связи — сессия остаётся на ней, её уберёт человек
     if (gone) (setRow(was.callsign, null), setRow(c, { serial: was.serial }));
     if (source.move) Object.assign(src, { machine: m, callsign: c, serial: sessions[c]!.serial });
@@ -813,7 +810,7 @@ export function createMock(o: MockOptions = {}) {
         if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
       }
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
-      const gone = (["parent", "project", "style", "title", "effort", "persist"] as const).filter((key) => patch[key] === null);
+      const gone = (["parent", "project", "style", "title", "effort", "persist", "ram"] as const).filter((key) => patch[key] === null);
       const mode = persistPatch(s, patch.persist as number | null | undefined, now());
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота
@@ -915,7 +912,10 @@ export function createMock(o: MockOptions = {}) {
     message: (f) => {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
-      const uuid = uid("m");
+      const uuid = String(f.uuid ?? uid("m"));
+      // повтор с номером, который у сессии уже есть, второго сообщения не даёт — как у Host
+      if (queue.get(c)?.some((q) => q.uuid === uuid)) return { queued: true, uuid };
+      if (talk(c).some((r) => r.kind === "in" && r.id === uuid)) return { queued: false, uuid };
       // файлы человека Host кладёт в папку сессии; в записи — имя, хэш и размер
       const files = (f.files ?? []) as Array<{ name: string; hash: string; size: number }>;
       // от сессии — с тегом вида: отправитель — родитель адресата, значит задача; человек пишет без тега
@@ -944,7 +944,7 @@ export function createMock(o: MockOptions = {}) {
     notice: (f) => {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
-      const rec = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind, f.ask ? { ask: String(f.ask) } : {});
+      const rec = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind);
       return { queued: s.state !== "idle", uuid: (rec as Extract<Rec, { kind: "in" }>).id };
     },
     /** История — запрос службы: машина сессии для чтения не нужна. Отрезок — limit записей с конца; before и after — места; после места читается от него вперёд.
@@ -1021,8 +1021,6 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
 
-    "shell.info": (f) => ({ os: machines[mach(f)].os, shells: ["bash", "node"], home: "/home/yuri" }),
-    "shell.run": (f) => (mach(f), { run: "r" + newId().slice(0, 5), state: "done", code: 0, out: "ok", started: now() - 800, ended: now() }),
     "machine.dirs": (f) => {
       mach(f);
       const path = f.path ?? "~/projects";
@@ -1043,21 +1041,19 @@ export function createMock(o: MockOptions = {}) {
       }, 1500 * (i + 1)));
       return { told, rev: ++rev };
     },
-    "ledger.add": () => ({}),
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
-    "reach.send": () => ({ online: true, devices: [] }),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
       if (f.value === null) delete prefs[f.name];
       else prefs[f.name] = f.value;
       return {};
     },
-    "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),
+    "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet/installations/new", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),
     "analytics.state": () => (analyticsDown ? { on: true, ok: false, error: "ClickHouse не ответил за 10 с", machines: [] } : { on: true, ok: true, ms: 180, machines: [{ machine: "server", rows: 18_420, last: now() - 4 * 60_000 }, { machine: "laptop", rows: 9_310, last: now() - 3 * HOUR }, { machine: "anya-pc", rows: 0 }] }),
     "analytics.query": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
-      const days = Math.max(1, Math.round((Date.parse(f.until) - Date.parse(f.since)) / DAY) + 1);
+      const days = Math.max(1, Math.round((Date.parse(f.until) - Date.parse(f.since)) / DAY));
       const mk = (key: string, w: number, i: number) => ({ key, calls: Math.round(w * (120 + i * 17)), input: Math.round(w * 2.1e6), output: Math.round(w * 4.2e5), cacheRead: Math.round(w * 2.6e7), cacheWrite: Math.round(w * 3.1e6), cost: Math.round(w * 38.4 * 100) / 100 });
       const KEYS: Record<string, Array<[string, number]>> = {
         model: [["claude-fable-5-2", 4.2], ["claude-sonnet-5-5", 1.6], ["claude-opus-5-5", 0.9], ["glm-abliterated", 0.3]],
@@ -1065,17 +1061,10 @@ export function createMock(o: MockOptions = {}) {
         session: [["ingest@server", 1.4], ["site@laptop", 1.2], ["lead@laptop", 0.9], ["nightcheck@server", 0.8], ["landing@anya-pc", 0.7], ["deploy@server", 0.5], ["docs@laptop", 0.4]],
         person: [["~yuri@example.com", 5.6], ["~anya@example.com", 1.2], ["~oleg@example.com", 0.2]],
         project: [["infra", 3.0], ["site", 2.8], ["research", 1.2]],
+        account: [["yuri@example.com", 4.1], ["anya@example.com", 2.9]],
       };
       if (f.by === "day") {
-        return { rows: Array.from({ length: days }, (_, i) => {
-          const r = mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i);
-          const cut = f.split ? KEYS[f.split as string] : undefined;
-          if (!cut) return r;
-          const sum = cut.reduce((a, [, w]) => a + w, 0);
-          // доли слоёв немного гуляют по дням
-          const raw = cut.map(([k, w], j) => [k, w * (0.7 + ((i * 5 + j * 3) % 7) / 10)] as const), rawSum = raw.reduce((a, [, w]) => a + w, 0);
-          return { ...r, parts: Object.fromEntries(raw.map(([k, w]) => [k, Math.round((r.cost * w * sum) / (rawSum * sum) * 100) / 100])) };
-        }) };
+        return { rows: Array.from({ length: days }, (_, i) => mk(new Date(Date.parse(f.since) + i * DAY).toISOString().slice(0, 10), 0.5 + ((i * 37) % 11) / 9, i)) };
       }
       return { rows: KEYS[f.by].map(([k, w], i) => mk(k, (w * days) / 7, i)) };
     },
@@ -1145,7 +1134,7 @@ export function createMock(o: MockOptions = {}) {
   // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
   if (o.hired) {
     const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });
-    const { "session.open": open, message } = H;
+    const { "session.open": open, message, "message.cancel": cancel } = H;
     Object.assign(H, hire.handlers, {
       "session.open": (f: Frame) => {
         const name = hire.asleep(String(f.to));
@@ -1159,8 +1148,13 @@ export function createMock(o: MockOptions = {}) {
       message: (f: Frame) => {
         const name = hire.asleep(String(f.to));
         if (!name) return message!(f);
-        hire.wake(name, () => void message!(f));
-        return { queued: true, uuid: uid("m") };
+        hire.wake(name, () => void message!(f), undefined, { id: String(f.uuid), text: String(f.text) });
+        // номера в ответе нет: письмо приняла служба, а не сессия
+        return { queued: true };
+      },
+      "message.cancel": (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        return name ? { cancelled: hire.unsay(name, String(f.uuid)) } : cancel!(f);
       },
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });

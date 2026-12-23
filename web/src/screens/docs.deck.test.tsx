@@ -5,8 +5,8 @@
 // проекта вглубь; карточка называется именем документа.
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
-import { message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { CallError, message, projectBook, projectSay, type MemoryPart, type OutputOf } from "@sb/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,7 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
+import { reads } from "../reads.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Shell } from "../shell/Shell.tsx";
 import { Docs } from "./Docs.tsx";
@@ -51,7 +52,7 @@ function device({ phone = false, still = false }) {
 
 /** Секции документа, что ждут слова, — как их отдаёт реестр. */
 const asksOf = async (doc: string) => (await book()).parts.filter((p) => p.doc === doc && p.state === "ask");
-const yesOf = (ps: MemoryPart[]) => ps.map((p) => ({ record: p.doc, ...(p.whole ? { whole: true } : { section: p.name }), word: "yes" }));
+const yesOf = (ps: MemoryPart[]) => ps.map((p) => ({ record: p.doc, section: p.name, word: "yes" }));
 
 /** Открыть разбор «Ждёт слова» на карточке документа id: она открывается своей плиткой. У рамки карточки — подставное окно страницы. */
 async function open(id: string, to = docs) {
@@ -90,14 +91,14 @@ describe("эталоны «Разбор карточками» — слово о
     expect(called(spy, message)).toEqual([]);
   });
 
-  it("эталон 44 · клавиша F на документе целиком: слово памяти «да» документу, на виду другая карточка; раскладка — любая", async () => {
+  it("эталон 44 · клавиша F: слово памяти «да» секции документа, на виду другая карточка; раскладка — любая", async () => {
     // чьё: слово пользователя 1 дек.
     const spy = vi.spyOn(apiModule.api, "call");
     await open("etalon-32");
     // русская раскладка: буква на клавише F — «а»
     key("KeyF", "а");
     await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
-    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: [{ record: "etalon-32", whole: true, word: "yes" }] });
+    expect(called(spy, projectSay)[0]).toEqual({ project: "bot", says: [{ record: "etalon-32", section: "et-etalon-32", word: "yes" }] });
     await waitFor(() => expect(shown()).not.toBe("etalon-32"));
     expect(called(spy, message)).toEqual([]);
   });
@@ -163,6 +164,24 @@ describe("эталоны «Разбор карточками» — слово о
     expect(called(spy, projectSay)).toEqual([]);
   });
 
+  // чьё: факт — 23 дек. 2026: база отказала участнику, комментарий остался в ней, а карточка говорила «у агента»
+  it.each([
+    ["база комментариев отказала", "site.db"],
+    ["сессия сообщение не приняла", "message"],
+  ])("%s: карточка говорит «не отправлено», а не «у агента»", async (_what, type) => {
+    const charter = (await book()).docs.find((d) => d.id === "charter")!, real = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: { name: string }, input: never) =>
+      def.name === type ? Promise.reject(new CallError("forbidden", "база сайта — не ваша")) : real(def as never, input)) as never);
+    const c = await open("charter");
+    dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Баг", null, "перерисуй", 1] } } }));
+    await waitFor(() => expect(spy.mock.calls.some(([d]) => (d as { name: string }).name === type)).toBe(true));
+    // сказано о карточке целиком: разбор уходит дальше, плитка возвращает к ней
+    await c.post({ sb: "notes", new: true });
+    fireEvent.click(tile("charter")!);
+    await card("charter");
+    await waitFor(() => expect(one(".dkhead .schip")!.textContent).toBe("не отправлено"));
+  });
+
   it("эталон 48 · новая версия документа возвращает секцию «у агента» в разбор: плитка снова ждёт слова", async () => {
     // чьё: дизайн «Разбор карточками», принят 1 дек.
     const charter = (await book()).docs.find((d) => d.id === "charter")!;
@@ -185,6 +204,29 @@ describe("эталоны «Разбор карточками» — слово о
     expect(tile("charter")!.classList.contains("work")).toBe(false);
     expect(JSON.parse(localStorage.getItem("sb2.ui.docs.sent.bot")!)["bug-place"]).toBe(rev);
   });
+});
+
+it("пока человек пишет комментарий, новая версия документа карточку не перезагружает и на другую не уводит; кончил — встаёт новая", async () => {
+  // чьё: тикет pmx6r0757-w805
+  docs("/docs/bot/page/wait");
+  const id = await waitFor(() => { expect(shown()).toBeTruthy(); return shown()!; });
+  const c = await card(id), doc = id.split(":")[0], real = apiModule.api.call.bind(apiModule.api);
+  await c.post({ sb: "write", on: true });
+  // новая версия документа — и новый порядок: до него в колоде встали другие
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
+    const r: unknown = await real(def, input);
+    if ((def as unknown) !== projectBook) return r;
+    const all = r as OutputOf<typeof projectBook>;
+    return { ...all, docs: all.docs.map((d) => (d.id === doc ? { ...d, hash: "новый" } : d)) };
+  }) as never);
+  void reads.invalidateQueries();
+  await waitFor(() => expect(reads.getQueriesData<OutputOf<typeof projectBook>>({ queryKey: [projectBook.name] }).some(([, x]) => x?.docs.some((d) => d.hash === "новый"))).toBe(true));
+  await act(async () => {});
+  expect(one('iframe[name="sb-card"]')).toBe(c.frame);
+  expect(shown()).toBe(id);
+  await c.post({ sb: "write", on: false });
+  await waitFor(() => expect(one('iframe[name="sb-card"]')).not.toBe(c.frame));
+  expect(shown()).toBe(id);
 });
 
 describe("эталоны «Разбор карточками» — жест вбок", () => {

@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -68,10 +68,12 @@ export function make(): Module {
   const seatOf = (s: SessionApi) => s.store<Seat>();
   const onAccount = (s: SessionApi) => isAccount(s.spec.key);
   const bySerial = (serial: string | undefined) => (serial ? host.sessions().find((x) => x.serial === serial) : undefined);
-  /** Пара документа сессии из её записи: сначала нынешняя, потом прежние. */
+  /** Пара документа сессии из её записи: сначала нынешняя, потом прежние. Записанная видом API, которого в договоре больше нет, не известна:
+   *  её спросят у служб, и они откажут словом. В снимок посреднику такая не идёт — он не принял бы снимок целиком, со всеми сессиями машины. */
   const known = (s: SessionApi): Pair | undefined => {
     const st = seatOf(s).get(), id = idOf(s.spec);
-    return st?.pair && idOf(st.pair) === id ? st.pair : st?.pairs?.[id];
+    const pair = st?.pair && idOf(st.pair) === id ? st.pair : st?.pairs?.[id];
+    return Protocol.safeParse(pair?.protocol).success ? pair : undefined;
   };
   /** Новая пара в записи: прежняя остаётся рядом под своим именем. */
   const paired = (x: Seat | undefined, pair: Pair): Pick<Seat, "pair" | "pairs"> => {
@@ -388,10 +390,10 @@ export function make(): Module {
       };
     },
     proxied(s) {
-      const st = seatOf(s).get(), pair = known(s);
+      const st = seatOf(s).get(), pair = known(s), told = cacheOfSession(s)?.at ?? 0;
       if (!st || !pair) return undefined;
       // ожидание сброса — вместе с местом: посредник после своего перезапуска о нём не знает
-      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: st.seat } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
+      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: { ...st.seat, ...(told > st.seat.at ? { touched: told } : {}) } } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
     },
     row(s) {
       const st = seatOf(s).get();

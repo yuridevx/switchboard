@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsList, pointsSave, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -23,11 +23,15 @@ function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
+  const os = useFleet((f) => f.machines[machine]?.os);
   const later = s.later ?? [];
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
       <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
+      {/* предел держит группа ОС: на Windows машина его не ставит. Не число — ноль: его откажет договор, а пустое снимает предел */}
+      {os === "linux" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
+        onSave={(gb) => patchDoc(s, { ram: gb.trim() ? Number(gb.replace(",", ".")) || 0 : null })} />}
       <Select label={<>Проект <AfterTurn on={later.includes("project")} /></>} clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       {/* настройки самого Claude Code: у Codex и Antigravity их нет, машина на них отказывает */}
       {harnessOf(s.spec.key) === CLAUDE && <>

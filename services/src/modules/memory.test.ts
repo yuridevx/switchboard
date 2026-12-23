@@ -71,6 +71,16 @@ describe("память проекта: события из сигнала о к�
     expect((await ticket(s, open[0]!.id)).machine).toBe("1. Порт стенда — нарушено: стенд слушает 9000; в коде 8799 (файл site/memory/plan.md, секция port)");
   });
 
+  // чьё: слово code-chief 23 дек. — о правке убранной сессии «кто-то живой обязан узнать»
+  it("правка убранной сессии в ветку не ушла: тикет на доске событий и побудка её хозяйке; машина, папка и файлы — в части для машин", async () => {
+    const s = await fleet();
+    expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy-unsent-1", files: ["site/memory/plan.md"] }, "klaptop")).toMatchObject({ ok: true });
+    const open = await board(s);
+    expect(open).toMatchObject([{ key: `memory/unsent/${AUTHOR}`, count: 1 }]);
+    expect(wakes(s).map((w) => w.to)).toEqual(["lead"]);
+    expect((await ticket(s, open[0]!.id)).machine).toMatch(/машина laptop, копия \/data\/copy-unsent-1\nФайлы: site\/memory\/plan\.md/);
+  });
+
   // чьё: слово пользователя 12 дек. — «ключ события от причины, а не один на наблюдателя»: закрепление одного дизайна легло строкой в тикет другого
   it("эталон 4а · события двух записей — два тикета, и в одном коммите, и в разных; повтор о той же записи — строка в её тикете", async () => {
     const s = await fleet();

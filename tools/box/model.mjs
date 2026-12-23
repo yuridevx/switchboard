@@ -1,9 +1,9 @@
 // Поддельная модель коробки: сервер с API сообщений Anthropic. Не понимает просьб — исполняет сценарий хода (tools/fleet/turn.mjs):
 // на каждый запрос — один шаг сценария: вызов инструмента с названными полями или ответ текстом. Сценария нет — отвечает «ок».
 // Состояния нет: сценарий — в последнем сообщении человека с ним, сделанные шаги — ответы модели после него в том же разговоре.
-// Языков три: Anthropic (/v1/messages), OpenAI Responses (/v1/responses) и Meta — тот же Responses и канал версии Muse. Сценарий хода один:
+// Два языка провайдеров: Anthropic (/v1/messages) и OpenAI Responses (/v1/responses). Сценарий хода один:
 // запрос чужого языка приводится к виду Anthropic, ответ — обратно, как его ждёт перевод Host.
-// Четвёртый язык — Antigravity: API Cloud Code, которым ходит agy (/v1internal:‹запрос›) — вызов модели потоком, каталог, квота и обмен входа (/token).
+// Третий язык — Antigravity: API Cloud Code, которым ходит agy (/v1internal:‹запрос›) — вызов модели потоком, каталог, квота и обмен входа (/token).
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
@@ -449,8 +449,6 @@ export function serve(port, log = () => {}) {
         return void res.writeHead(no.status, { ...no.headers, "content-type": "application/json", "request-id": "req_box_" + Date.now().toString(36) }).end(JSON.stringify({ type: "error", error: { type: no.type, message: no.message } }));
       }
       if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
-      // канал версии Muse: его спрашивает Host перед вызовом ключа Meta — у сервера из адреса ключа
-      if (req.method === "GET" && url.pathname === "/muse-code/channels/muse-stable") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ channel: "muse-stable", version: "1.4.14-R1.0" }));
       if (req.method === "POST" && url.pathname === "/v1/responses") {
         const b = replyResponses(res, body);
         return void log(`${body.model} · язык Responses · элементов ${body.input?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`);

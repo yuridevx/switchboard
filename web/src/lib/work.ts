@@ -11,7 +11,7 @@ export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, {
 export const NO_PROJECT = "";
 
 /** Подходит ли сессия под фильтр. Закреплённые входят в «Мои», даже если открыл их другой. */
-export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): boolean {
+export function matches(p: Pick<Picture, "sessions" | "you">, s: SessionRow, f: Filter, pins: string[]): boolean {
   if (f.who === "mine" && !isMine(p, s) && !pins.includes(s.callsign)) return false;
   if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
@@ -22,17 +22,20 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
 /** Порядок имён: 2 раньше 10. Один на модуль: сортировка идёт на каждый кадр картины. */
 const names = new Intl.Collator("ru", { numeric: true });
 /** Строки списка: закреплённые выше, затем свой порядок, затем позывной. Занятость строку не двигает. */
-export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): SessionRow[] {
+export function rowsOf(p: Pick<Picture, "sessions" | "you">, f: Filter, pins: string[], order: string[]): SessionRow[] {
   const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6;
   return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || names.compare(a.callsign, b.callsign));
 }
 
 type Rows = { project: string; name: string; rows: SessionRow[] };
+/** В чьей группе стоит сессия: проект — тот, что в её документе. Во флоте его уже нет — «Без проекта»: документ удаление не правит. names — имена
+ *  проектов флота; список ещё не прочитан — как в документе. */
+export const homeOf = (s: SessionRow, names?: Record<string, string>): string => { const id = s.spec.project ?? NO_PROJECT; return names && !(id in names) ? NO_PROJECT : id; };
 /** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
-export function groupsOf(rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Rows[] {
+export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] {
   const by = new Map<string, SessionRow[]>(), rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
-  for (const s of rows) { const id = s.spec.project ?? NO_PROJECT; by.set(id, [...(by.get(id) ?? []), s]); }
-  return [...by].map(([project, list]) => ({ project, name: names[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
+  for (const s of rows) { const id = homeOf(s, names); by.set(id, [...(by.get(id) ?? []), s]); }
+  return [...by].map(([project, list]) => ({ project, name: names?.[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
 }
 
 /** Переставить: moved встаёт перед before; before null — в конец. */
@@ -70,7 +73,7 @@ export const parentOf = (s: SessionRow): string | undefined => (s.spec.parent &&
 
 /** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
  * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
-export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
+export function treeOf(rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
   const here = new Set(rows.map((s) => s.callsign));
   const up = (s: SessionRow) => {
     const u = parentOf(s);

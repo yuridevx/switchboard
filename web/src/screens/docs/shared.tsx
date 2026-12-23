@@ -1,10 +1,9 @@
 // «Документы» — общее для экрана и его страниц: строка части документа и слово человека о ней.
-// Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да», «нет», «снять» — не
-// уходит сразу: оно копится в изменениях рабочей сессии (words) и применяется разом. Говорит он его у элемента страницы
-// документа; здесь — то же слово в строках пульта: в закреплённом места и в списках. Слова состояний части — из договора.
-import { HELD_WORD, PART_WORD, under, type EntityState, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+// Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да» или «снять» — применяется сразу;
+// говорит он его у элемента страницы документа, в разборе и замком в шапке записи. Слова состояний части — из договора.
+import { HELD_WORD, PART_WORD, under, type EntityState, type KindDef, type MemoryDoc, type MemoryPart, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /** Порядок состояний в списках: сначала то, что требует внимания. */
 export const ORDER: EntityState[] = ["ask", "bad", "work", "none", "ok"];
@@ -34,19 +33,19 @@ export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, pa
 /** Обзор — страница, которую пульт собирает сам из реестра документов: что ждёт слова, журнал, карта мест, документы на ревью.
  *  Своего содержания у обзора нет, в реестре документов его нет, закрепить в нём нечего: ни замка, ни версий, ни вида для
  *  агента. В структуре обзор стоит рядом с документами своего места и есть в каждом проекте. */
-export type ListSpec = { view: "list"; state?: PartState[]; kind?: string; thumbs?: boolean };
+export type ListSpec = { view: "list"; kind?: string; thumbs?: boolean };
 export type Overview = MemoryDoc & { spec: ListSpec | { view: "map" } | { view: "log" } | { view: "session" } };
 export const OVERVIEW = "~overview";
 export function overviewsOf(rows: MemoryDoc[], kinds: KindDef[], places: PlaceDef[]): Overview[] {
   const one = (id: string, place: string, title: string, about: string, spec: Overview["spec"]): Overview => ({ id, place, kind: OVERVIEW, title, about, state: "ok", spec });
   return [
-    one("wait", "", "Ждёт слова", "Всё, что ждёт вашего слова, по местам", { view: "list", state: ["ask"] }),
+    one("wait", "", "Ждёт слова", "Всё, что ждёт вашего слова, по местам", { view: "list" }),
     one("log", "", "Журнал", "Кто, когда и каким словом закрепил, снял или перерисовал", { view: "log" }),
     one("map", "", "Карта проекта", "Места проекта на два уровня с погружением", { view: "map" }),
     one("session", "", "Сессия", "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель", { view: "session" }),
     // у места первого уровня — документы вида «сотнями», которые ждут слова: их проходят подряд
     ...kinds.filter((k) => k.many).flatMap((k) => places.filter((g) => !g.path.includes("/") && rows.some((r) => r.kind === k.name && r.state === "ask" && under(g.path, r.place)))
-      .map((g) => one(`review-${k.name}-${g.path}`, g.path, `${k.title} на ревью`, `${k.title} места «${g.title}», которые ждут слова`, { view: "list", state: ["ask"], kind: k.name, thumbs: true }))),
+      .map((g) => one(`review-${k.name}-${g.path}`, g.path, `${k.title} на ревью`, `${k.title} места «${g.title}», которые ждут слова`, { view: "list", kind: k.name, thumbs: true }))),
   ];
 }
 /** Значок в структуре: документ — страница-картинка, обзор — список. */
@@ -86,8 +85,8 @@ export type DocsCtx = {
   tagDefs: TagDef[];
   /** связи: на что ссылаются записи */
   refs: Ref[];
-  /** журнал проекта: что рисовали, предлагали и закрепляли */
-  log: LogEntry[];
+  /** комментарий к документу ещё не дошёл до рабочей сессии */
+  unsent: (doc: string) => boolean;
   /** слово человека о секции или о документе целиком — применяется сразу */
   say: (says: Said[]) => void;
   toPlace: (place: string) => void;
@@ -111,7 +110,7 @@ export type DocsCtx = {
 const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
-export type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null; /** комментарий добавлен */ new?: boolean } | null;
+export type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null; /** комментарий добавлен */ new?: boolean; /** комментарий пишут — или кончили */ on?: boolean } | null;
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
@@ -124,27 +123,39 @@ export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
     if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
   }
 }
+/** Что стоит в рамке. Пока человек пишет на странице комментарий, рамка держит прежнюю версию: новая перезагрузила бы её и стёрла набранное.
+ *  Комментарий ушёл или пузырь закрыли — встаёт нынешняя. of — чья рамка: другой документ или карточка встают сразу. */
+export function useStill<T>(frame: React.RefObject<HTMLIFrameElement | null>, of: string | undefined, src: T): T {
+  const [held, hold] = useState<{ of: string | undefined; src: T } | null>(null);
+  const shown = held && held.of === of ? held.src : src, now = useRef({ of, src: shown });
+  now.current = { of, src: shown };
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const m = e.data as FromPage;
+      if (m?.sb === "write" && frame.current && e.source === frame.current.contentWindow) hold(m.on ? now.current : null);
+    };
+    addEventListener("message", on);
+    return () => { removeEventListener("message", on); hold(null); };
+  }, [frame, of]);
+  return shown;
+}
 export const DocsProvider = Ctx.Provider;
 export const useDocs = (): DocsCtx => useContext(Ctx)!;
 
-const stop = (run: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); run(); };
-
-
 /** Часть документа строкой пульта. Закреплённая — с замком в цвет состояния, словом состояния и тем, чем держится;
  *  у неблагополучной — что видит проверка. Предложенная — жёлтая, с тем, кто предложил. where — её документ. */
-export function Line({ s, open, where }: { s: MemoryPart; open?: () => void; where?: { title: string; go: () => void } }) {
-  const whole = !!s.whole && s.state !== "ask";
+export function Line({ s, open, where }: { s: MemoryPart; open: () => void; where: string }) {
   return (
-    <div className={`gline ${s.state}${open ? " link" : ""}`} data-part={s.id} role={open ? "button" : "listitem"} tabIndex={open ? 0 : undefined} onClick={open} onKeyDown={open && onKey(open)}>
+    <div className={`gline ${s.state}`} data-part={s.id} role="button" tabIndex={0} onClick={open} onKeyDown={onKey(open)}>
       <span className="gmark">{s.state === "ask" ? <i className="tmark ask" /> : <span className="tlock" />}</span>
       <div className="gbody">
         <p className="gtext">{s.title}</p>
         <div className="gmeta">
-          <b>{whole ? "закреплён целиком" : PART_WORD[s.state]}</b>
-          {s.held && !whole && <span>{HELD_WORD[s.held]}</span>}
+          <b>{PART_WORD[s.state]}</b>
+          {s.held && <span>{HELD_WORD[s.held]}</span>}
           {s.state === "ask" && s.src && <span className="mono">{s.src.who}</span>}
           {s.note && s.state !== "ok" && s.state !== "ask" && <span>{s.note}</span>}
-          {where && <button type="button" className="gwhere" onClick={stop(where.go)}>{where.title}</button>}
+          <span className="gwhere">{where}</span>
         </div>
       </div>
     </div>

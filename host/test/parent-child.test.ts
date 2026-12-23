@@ -77,7 +77,7 @@ describe("родитель и дочь", () => {
   });
 });
 
-// чьё: дизайн поручения (docs/designs/errand/contract.md), слово владельца 22 дек.
+// чьё: дизайн поручения (page/d-errand), слово владельца 22 дек.
 describe("поручение: ввод с номером тикета", () => {
   const TICKET = "site-w12";
   const notice = (kind: "task" | "result", text: string, from: string, to = KID) => st!.request("notice", { to, kind, text, ticket: TICKET }, from);

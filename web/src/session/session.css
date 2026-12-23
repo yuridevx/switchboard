@@ -3,7 +3,6 @@
 .me.gone { text-decoration: line-through; }
 .me-from { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .me-file { display: flex; align-items: center; gap: 5px; font-size: 12.5px; margin-top: 4px; color: var(--muted); }
-.peer.via-service { border-left-color: var(--st-waiting); }
 
 /* Живой ответ: каретка в конце идущего текста; без мигания, если человек просил меньше движения */
 .live .md > :last-child::after { content: "▍"; color: var(--st-busy); margin-left: 2px; }
@@ -20,7 +19,7 @@
 /* действия у сообщения и у ответа — по наведению; наведения нет — на виду всегда */
 @media (hover: hover) {
   .byhover { opacity: 0; }
-  :is(.reply, .me, .peer, .pcard):hover .byhover, .byhover:focus-visible { opacity: 1; }
+  :is(.reply, .me, .pcard):hover .byhover, .byhover:focus-visible { opacity: 1; }
   /* пустой строки в сообщении скрытые кнопки не держат: ряд из них одних стоит под ним */
   .me { position: relative; }
   .me > .me-note:has(> .byhover):not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
@@ -137,13 +136,10 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .pcard-head svg { color: var(--pk, var(--muted)); }
 .pcard-from { color: inherit; text-decoration: none; }
 .pcard-at { margin-left: auto; font-variant-numeric: tabular-nums; }
-.pcard-plain { white-space: pre-line; }
 .pcard-act { padding: 2px; margin: -2px -2px -2px 0; display: inline-flex; color: var(--muted); border-radius: 4px; }
 .pcard-head .pcard-act svg { color: inherit; }
-.pcard-answer { display: flex; gap: 5px; align-items: center; font-size: 12.5px; color: var(--st-idle); }
 .pk-task { --pk: var(--st-busy); }
 .pk-result { --pk: var(--st-idle); }
-.pk-question { --pk: var(--st-waiting); }
 .pk-news, .pk-wake { --pk: var(--mantine-color-text); }
 .peer-clamp { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .think-body .md { white-space: normal; }
@@ -207,8 +203,9 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docval:has(> .w.word) { width: auto; flex: none; max-width: none; }
   /* провайдер модели остаётся и в узком ряду: по нему видно, чья это модель */
   .docval .w, .cacheclock .w { display: none; }
-  .docval .mp-word { max-width: 96px; }
+  .docval .mp-word { max-width: 120px; }
 }
+@container dock (max-width: 540px) { .docval .mp-word { max-width: 96px; } }
 /* совсем узкая колонка (до 460: разговор рядом с другим экраном, телефон): без отступа, значения слева, действия справа. Не поместились в одну
    строку — действия встают второй: на телефоне так всегда. Место — имени модели: провайдера и числа кусочков здесь нет; число у кольца
    контекста уходит в подсказку — долю показывает дуга. Уже 28 точек значок не бывает: в меньший пальцем не попасть. */

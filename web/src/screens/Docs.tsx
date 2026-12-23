@@ -9,13 +9,13 @@
 // Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах; документы, которых сотни, — в месте;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
-// «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
+// «снять»: слово применяется сразу.
 import { docsSite, type KindDef, peopleList, projectSay, siteGet, workDictionary } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
-import { Failed, useCall, useWide } from "../common.tsx";
+import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
@@ -39,11 +39,11 @@ export function Docs() {
   const you = useFleet((f) => f.you);
   const have = useMemo(() => (people.data?.projects ?? []).filter((x) => you?.admin || (!!you && x.members.includes(you.person))), [people.data, you]);
   const [last, setLast] = useLocal("docs.project", "");
-  const pick = project ?? (have.find((x) => x.id === last) ?? have[0])?.id;
+  const pick = project ?? (have.find((x) => x.id === last) ?? have.find((x) => x.repo) ?? have[0])?.id;
   useEffect(() => {
     if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
     if (project && project !== last) setLast(project);
-  }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project, pick, go, wide, last, setLast]);
   // словарь проекта — виды, места, теги и готовые просьбы — отдаёт мастерская проекта; определения нет — словарь пуст
   const dict = useCall(workDictionary, pick ? { project: pick } : null);
   const words = dict.data;
@@ -60,7 +60,7 @@ export function Docs() {
   const sessions = useFleet((f) => f.sessions);
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
-  useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (from) setPicked(from); }, [from, setPicked]);
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
@@ -74,25 +74,24 @@ export function Docs() {
   const space = useRef<HTMLDivElement>(null);
   const left = useSplit({ key: "docs.w.tree", initial: 0.17, min: 190, rest: 660, ratio: true, cssVar: "--ttree", label: "Ширина структуры" }, wide && tree, space);
   const right = useSplit({ key: "docs.w.chat", initial: 0.26, min: 320, rest: 540, right: true, ratio: true, cssVar: "--tchat", label: "Ширина рабочей сессии" }, wide, space);
-  const page = usePage();
+  const { bind, tell } = usePage();
 
-  const log = journal.log;
-  const talks = useMemo(() => Object.keys(sessions), [sessions]);
+  const talks = useSame(Object.keys(sessions));
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
-  const ctx = useMemo<DocsCtx>(() => {
+  const known = useMemo<Omit<DocsCtx, "unsent">>(() => {
     const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
     // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
     const bare = [...new Set(rows.flatMap((r) => pathUp(r.place)))].filter((p) => !named.some((g) => g.path === p)).sort();
     const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: words?.tags ?? [], talks,
+      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, kinds, tagDefs: words?.tags ?? [], talks,
       // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
       // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
         if (!(await act(projectSay, { project: pick ?? "", says }))) return;
-        page.tell({ sb: "fresh" });
+        tell({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toAddr: (addr) => go(docsPath(pick ?? "", addr)),
@@ -101,12 +100,13 @@ export function Docs() {
       toTalk: (session) => { if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
-      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? e.kind),
+      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
     };
-  }, [pick, rows, said, refs, log, words, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pick, rows, said, refs, words, talks, chat, name, site.data, base, go, tell, setPicked]);
 
-  useNotes(has ? siteName : null, chat, rows, ctx.pathOf, page.tell);
+  const unsent = useNotes(has ? siteName : null, chat, rows, known.pathOf, tell);
+  const ctx = useMemo<DocsCtx>(() => ({ ...known, unsent }), [known, unsent]);
   useDrawn(pick, journal, rows, said, chat, ctx.toPage);
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
@@ -125,8 +125,8 @@ export function Docs() {
     : !mem ? <div className="hole">У проекта нет папки памяти.</div>
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
-    : view ? <OverviewPage key={view.id} v={view} bind={page.bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={page.bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
+    : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
     : <Place key={at} at={at} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (

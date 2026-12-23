@@ -2,7 +2,7 @@
 // Источник свойств — закрытый список веток восстановления и «система ловит» из устава; «чьё: код» помечено у теста.
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Ready, Refusal, machineDirs, sessionStop } from "@sb/protocol";
+import { Ready, Refusal, machineDirs } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { FakeHolders, serialOf, stand, until, type Stand } from "../stand/index.ts";
@@ -150,6 +150,16 @@ describe("план v2: процесс сессии", () => {
   }
   const killed = (n: number) => st!.holders.ops.filter((o) => o.op === "kill" && o.id === CS).length === n;
   const why = () => logged("launch").map((l) => l.why);
+
+  // чьё: факт 22 дек. 2026, дев-флот — проба выкладки приняла неудачное открытие за снятый живой процесс и остановила выкладку
+  it("харнес отказал запуску: вторая попытка — «вышел сам», а не «снят Host»; после неё сессия стоит с его словами", async () => {
+    st = await stand();
+    st.holders.agyFailNew = "Unknown model ID";
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, key: "gemini", model: "gemini-4-neon-high" } }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { failed: expect.stringContaining("Unknown model ID") } });
+    await until(() => st!.kernel.sessions.get(CS)?.state === "failed", "вторая попытка кончилась");
+    expect(why()).toEqual(["open", "died"]);
+  });
 
   // договор session.stop: «Остановить процесс сессии»; остановка отменяет и подъём после сбоя
   it("стоп, пока молчащий процесс снимают: новый не поднят, запоздалое «готов» сессию не оживляет, открытие отвечает «остановили»", async () => {
@@ -471,17 +481,6 @@ describe("план v2: стоп и старт сессии", () => {
 });
 
 describe("план v2: связь и остановка Host", () => {
-  // устав: «прямой запрос … не прошёл — отказ словом»
-  it("запрос через соединение ждал ответа, соединение оборвалось — отказ offline сразу", async () => {
-    st = await stand();
-    const waiting = st.kernel.call(sessionStop, { to: "docs@server" });
-    await until(() => st!.link.of("session.stop").length === 1, "запрос ушёл");
-    st.link.drop();
-    await expect(waiting).rejects.toMatchObject({ word: "offline" });
-    // и запрос, пришедший уже без соединения, — тоже сразу
-    await expect(st.kernel.call(sessionStop, { to: "docs@server" })).rejects.toMatchObject({ word: "offline" });
-  });
-
   // чьё: код; устав: «система ловит» — останавливает, пишет причину
   it("соединение закрыто без права переподключения — штатная остановка: link_stopped, выход 0, процессы живы", async () => {
     st = await stand();
@@ -493,34 +492,16 @@ describe("план v2: связь и остановка Host", () => {
     expect(proc.alive).toBe(true);
   });
 
-  // устав: «прямой запрос … не прошёл — отказ словом»; остановка модуля, ждущего ответа флота, укладывается в срок
-  it("Host вытеснен при идущем запросе модуля — запрос получает offline сразу, остановка штатная: выход 0", async () => {
-    let asked: Promise<unknown> | undefined;
-    const waits: Module = { name: "waits", stop: async () => void (await asked?.catch(() => {})) };
+  it("обрыв во время остановки: принятое заново соединение модули не будит, выход 0", async () => {
+    let linked = 0, release = () => {};
+    const waits: Module = { name: "waits", on: { linked: () => void linked++ }, stop: () => new Promise<void>((r) => (release = r)) };
     st = await stand({ modules: [waits] });
-    asked = st.kernel.call(sessionStop, { to: "docs@server" });
-    await until(() => st!.link.of("session.stop").length === 1, "запрос ушёл");
-    st.link.stop();
-    await expect(asked).rejects.toMatchObject({ word: "offline" });
-    await until(() => st!.exits.length === 1, "выход");
-    expect(st.exits).toEqual([0]);
-    expect(logged("shutdown_late")).toHaveLength(0);
-  });
-
-  it("обрыв во время остановки: ждущий запрос получает offline, выход 0; принятое заново соединение модули не будит", async () => {
-    let asked: Promise<unknown> | undefined;
-    let linked = 0;
-    const waits: Module = { name: "waits", on: { linked: () => void linked++ }, stop: async () => void (await asked?.catch(() => {})) };
-    st = await stand({ modules: [waits] });
-    asked = st.kernel.call(sessionStop, { to: "docs@server" });
-    await until(() => st!.link.of("session.stop").length === 1, "запрос ушёл");
     const was = linked;
     void st.kernel.shutdown("SIGTERM");
     st.link.open();
     expect(linked).toBe(was);
     st.link.drop();
-    await expect(asked).rejects.toMatchObject({ word: "offline" });
-    await until(() => st!.exits.length === 1, "выход");
+    await until(() => (release(), st!.exits.length === 1), "выход");
     expect(st.exits).toEqual([0]);
   });
 

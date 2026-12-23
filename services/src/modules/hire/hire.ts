@@ -4,7 +4,7 @@
 import { env as bound } from "cloudflare:workers";
 import {
   awake, canReach, contract, errFields, fail, type Frame, HIRE, type HireDriver, type HireKeep, type HireOrder, hireGet, hireOrder, hireRelease, hireSet, invite, keeperState, kindOf, machineOf,
-  machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
+  machineSleep, message, messageCancel, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
 import { ask, asleep, knock, onAsleep } from "../../machine.ts";
@@ -331,8 +331,8 @@ on(NAME, async (env, fleet, _input, w) => {
       if (list) await quiet(c, o, m, !!own?.alive, now);
     })());
   }
-  // кого-то ждут, а компьютер ещё встаёт — следующий такт раньше минуты
-  if (orders.some((o) => o.state === "up" && waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
+  // кого-то ждут, а компьютер ещё встаёт или поднят этим тактом — следующий раньше минуты
+  if (orders.some((o) => waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
   // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
   for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
   if (!defs.size) await drop(env, fleet, { id: NAME });
@@ -363,6 +363,15 @@ onAsleep(async (w, fleet, f) => {
   if (def?.wakes && o.state === "asleep") {
     const price = (await driversOf(c)).get(o.driver)?.sizes[o.size]?.price ?? 0, now = Date.now(), over = overWord(await d.all<Over>(OVER, ...overOf(o, price, now)));
     if (over) return no("over_limit", over);
+  }
+  // письмо ждёт подъёма здесь, здесь его и снимают — правилом Host: отменяет автор, тот же человек с любого устройства или та же сессия
+  if (def?.name === messageCancel.name) {
+    const all = (await d.all<{ id: number; frame: string }>("SELECT id, frame FROM waiting WHERE name = ? AND sent IS NULL", name)).map((x) => ({ id: x.id, frame: JSON.parse(x.frame) as Frame }));
+    const letter = all.find((x) => x.frame.type === message.name && x.frame.to === f.to && x.frame.uuid === f.uuid), who = (a = "") => personOf(a) ?? a;
+    if (letter && who(letter.frame.from) !== who(f.from)) return no("not_owner", `${f.to}: сообщение ${f.uuid} отправил ${letter.frame.from} — отменяет он`);
+    const gone = !!letter && (await d.all("DELETE FROM waiting WHERE id = ? AND sent IS NULL RETURNING id", letter.id)).length > 0;
+    if (gone) await changed(c, NAME);
+    return ok(id, { cancelled: gone });
   }
   if (!def?.wakes) return no("asleep", `компьютер ${name} ${o.state === "up" ? "ещё встаёт" : "спит"}: его поднимет сообщение сессии или session_open`);
   const open = def.name === sessionOpen.name, callsign = def.target === "machine" ? opensAs(f) : f.to, known = queued.some((q) => opensAs(q) === callsign) || rows.some((s) => s.callsign === callsign);

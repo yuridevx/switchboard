@@ -5,11 +5,19 @@ import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { serviceEvent } from "../workshop/contract.ts";
 import { refuse, renewed } from "./login.ts";
-import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
+import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, markOf, marksOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
 
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
 const FIVE = WINDOWS.other.five;
+/** Дрожь часа сброса: ChatGPT называет один и тот же час с разницей в секунды, до двадцати трёх, от ответа к ответу. */
+const JITTER_MS = 60_000;
+/** Час сброса окна сменился: у окна другой срок. Нетронутое окно своего часа не имеет — Gemini называет его «сейчас и ещё пять часов», у каждого ответа
+ *  новый, — поэтому у нуля после нуля смена одна: прежний час прошёл. */
+const moved = (w: Seen | undefined, l: { used: number; resets?: number; at: number }): boolean => {
+  const was = w?.resets ?? 0;
+  return Math.abs((l.resets ?? 0) - was) > JITTER_MS && ((w?.used ?? 0) + l.used > 0 || l.at >= was);
+};
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 export async function ladder(d: Db, who: Pick<Who, "foreign">): Promise<Ladder> {
@@ -21,14 +29,14 @@ export async function seenAll(d: Db, foreign?: true): Promise<{ rows: Stored[]; 
   const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>(`${WINDOWS_OF} ORDER BY name, win`),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
-    d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
+    marksOf(d), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
     d.all<Zero>("SELECT name, win, at FROM zeros"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
     const kind = kindOf(s.provider);
     if (!kind || (foreign && !egress(s).proxy)) continue;
-    const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
+    const o = optsOf(s), tail = tailOf(s), mark = markOf(dead, s), ok = !mark;
     accounts[s.name] = {
       ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => {
@@ -54,8 +62,8 @@ export const ladderHandlers: Bound[] = [
     // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
     // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
     // отметка новой версии остаётся
-    const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
-    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
+    const marks = await marksOf(d);
+    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && markOf(marks, x))) {
       try {
         const tail = tailOf(s);
         await renewed(ctx, s);
@@ -94,7 +102,7 @@ export const ladderHandlers: Bound[] = [
       i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
     ]), ...limits.filter((l) => l.used === 0).map((l): Op => {
       // нетронутым окно стало сейчас, если до этого из него тратили или оно было прошлым; простой на нуле час не двигает — запас тает и у простаивающего
-      const w = was.find((x) => x.win === l.name), began = !!w && l.at >= w.at && (w.used > 0 || (w.resets ?? 0) !== (l.resets ?? 0));
+      const w = was.find((x) => x.win === l.name), began = !!w && l.at >= w.at && (w.used > 0 || moved(w, l));
       return [`INSERT INTO zeros (name, win, at) VALUES (?, ?, ?) ON CONFLICT (name, win) DO ${began ? "UPDATE SET at = excluded.at" : "NOTHING"}`, i.name, l.name, l.at];
     })]);
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
@@ -108,11 +116,11 @@ export const ladderHandlers: Bound[] = [
     // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
     const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));
     // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
-    const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
+    const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && moved(w, l); });
     if (reopened || died || back) await told(ctx);
     else if (shifted) await changed(ctx, NAME);
     // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
-    const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0) || !!w.over !== !!l.over)); });
+    const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || moved(w, l) || !!w.over !== !!l.over)); });
     if (news.length) {
       // строка истории — работой после ответа: отчёт лимитов от машины базу истории не ждёт
       ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true } : {}) } })))

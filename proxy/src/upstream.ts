@@ -1,5 +1,5 @@
 // Запрос к провайдеру: ровно те заголовки, что дали, в их порядке. Без decode тело ответа идёт как есть, со сжатием провайдера —
-// так прокси отдаёт его claude байт в байт; с decode — распаковано (перевод Muse читает поток сам). Fetch так не умеет: он сжимает и распаковывает сам.
+// так прокси отдаёт его claude байт в байт; с decode — распаковано (перевод Responses читает поток сам). Fetch так не умеет: он сжимает и распаковывает сам.
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import tls from "node:tls";
@@ -58,7 +58,7 @@ export function send(url: string, o: { method: string; headers: Record<string, s
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === "http:" ? http : https;
-    // как у reqwest Muse CLI: сжатие, хост и длина — последними
+    // сжатие, хост и длина — последними
     const headers = { ...o.headers, ...(o.decode ? { "accept-encoding": "gzip,deflate,br" } : {}), host: u.host, ...(o.body ? { "content-length": String(o.body.length) } : {}) };
     const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agentOf(u.protocol as Scheme, o.proxy), ...({ call: o.signal } satisfies Calling) }, (res) => {
       res.setTimeout(IDLE_MS, () => res.destroy(new Error(`провайдер молчит ${IDLE_MS / 1000} с`)));

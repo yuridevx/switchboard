@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -7,6 +7,7 @@ import { notifications } from "@mantine/notifications";
 import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
@@ -18,10 +19,10 @@ import { lampOf, useFleet, useOut } from "./store/fleet.ts";
 export const CTX_FULL = 85;
 
 export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт ответа", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
-export const MODES = [["all", "разрешено всё"], ["ask", "спрашивать"], ["plan", "только план"], ["edits", "правки без вопросов"], ["auto", "решает Claude"]] as const;
+export const MODES = Object.entries(MODE_LABEL) as Array<[Mode, string]>;
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
-export const PART: Record<string, string> = { services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
+export const PART: Record<string, string> = { web: "страница", services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
 /** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
@@ -36,11 +37,12 @@ export const UNDO_MS = 5000;
 export function later(o: { key: string; label: string; run: () => unknown; ms?: number }) {
   const id = "later:" + o.key;
   const done = () => (notifications.hide(id), usePending.getState().put(o.key, null));
-  const timer = setTimeout(() => (done(), void o.run()), o.ms ?? UNDO_MS);
+  // отменить уже нельзя, а действие ещё идёт: пометка стоит до его конца — второй раз его не нажмут
+  const timer = setTimeout(() => (notifications.hide(id), void Promise.resolve(o.run()).finally(done)), o.ms ?? UNDO_MS);
   usePending.getState().put(o.key, o.label);
   notifications.show({
     id, autoClose: false, withCloseButton: false,
-    message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
+    message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
   });
 }
 
@@ -109,19 +111,23 @@ export function useSessionCall<M extends SdkMethod>(to: string | null, method: M
   return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: to !== null, retry: false, refetchInterval: refetch });
 }
 
-/** Нынешнее время, пока оно на экране нужно: раз в секунду. */
-export function useNow(on = true): number {
-  const [now, setNow] = useState(Date.now());
+/** Нынешнее время, пока оно на экране нужно: рисует заново раз в секунду или в every мс. */
+export function useNow(on = true, every = 1000): number {
+  const [, tick] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => tick((n) => n + 1), every);
     return () => clearInterval(t);
-  }, [on]);
-  return now;
+  }, [on, every]);
+  return Date.now();
 }
 
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
 export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="с новым процессом" title="с новым процессом" /> : <span className="after-turn">с новым процессом</span>);
+/** Пустой список: один на всех, иначе «нет значения» каждый показ — новый список. */
+export const NONE: never[] = [];
+/** Прежний список, пока в нём те же значения: собранное на показе само по себе изменением не считается. */
+export const useSame = <T,>(list: T[]): T[] => useShallow((x: T[]) => x)(list);
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();
@@ -136,7 +142,7 @@ export function useMyPrefs() {
 
 /** Закреплённое человеком — список номеров под своим именем настройки. same — под какими ещё номерами он мог закрепить то же самое. */
 export function usePins(name: string) {
-  const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? [];
+  const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? NONE;
   return { pins, toggle: (id: string, same = [id]) => prefs.save(name, same.some((p) => pins.includes(p)) ? pins.filter((p) => !same.includes(p)) : [...pins, id]) };
 }
 

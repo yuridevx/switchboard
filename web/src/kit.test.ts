@@ -127,6 +127,29 @@ describe("панель сайта: комментарии", () => {
     expect(again.$(".sb-go").hidden).toBe(true);
   });
 
+  it("пишут комментарий — пульт знает: поле открыто → {sb: write, on: true}; закрыли — false; отправили — false, когда слова уже в базе", async () => {
+    // чьё: тикет pmx6r0757-w805 — по этому слову пульт держит прежнюю версию страницы
+    const s = await site({ comments: true }, DOC, {}, { frame: "sb-doc", parts: PARTS });
+    const on = () => s.told("write").map((m) => m.on), write = () => (s.key("KeyC", "c"), s.click(s.$("#step3")), s.$(".sb-pop textarea"));
+    s.key("Escape", "Escape");
+    expect(on()).toEqual([]);
+    s.key("Escape", "Escape", write());
+    expect(on()).toEqual([true, false]);
+    const text = write();
+    text.value = "нет";
+    s.key("Enter", "Enter", text);
+    // слова ещё пишутся: перезагрузка рамки сейчас оборвала бы запрос
+    expect(on()).toEqual([true, false, true]);
+    await s.settle();
+    expect(s.base.comments.map((c) => c.text)).toEqual(["нет"]);
+    expect(s.msgs.filter((m) => m.sb === "write" || m.sb === "notes").slice(-2)).toEqual([expect.objectContaining({ sb: "notes" }), { sb: "write", on: false }]);
+    // открыли другой комментарий, пока пишут: слово «кончил» — тоже
+    const second = write();
+    expect(second.isConnected).toBe(true);
+    s.click(s.$(".sb-pin"));
+    expect(on().at(-1)).toBe(false);
+  });
+
   it("ответ сессии виден в метке; черновик удаляется, отправленный — нет", async () => {
     const s = await site({ comments: true, marks: true }, PAGE, { comments: [
       { id: 1, block: "order", el: "#step3", label: "Шаг 3", quote: "Шаг 3", text: "Раньше шага 2", ticket: "site-1", reply: "Поменял местами" },

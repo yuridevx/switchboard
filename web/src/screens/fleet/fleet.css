@@ -21,7 +21,7 @@
 .rs-sum-one > b i { margin-left: 1px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .rs-blind { font-size: 11px; font-weight: 600; color: var(--st-waiting); }
 /* строка ресурса */
-.rs-res { display: grid; grid-template-columns: 26px 112px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.rs-res { display: grid; grid-template-columns: 26px 138px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rs-res:last-child { border-bottom: 0; }
 .rs-kindicon { justify-content: center; }
 .rs-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
@@ -30,7 +30,7 @@
 .rs-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 82px; }
 .rs-bars { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 /* полоса: слово, индикатор окна, процент, до сброса, пять часов (у окна Fable — «беречь»), рычаг канала */
-.rs-bar { display: grid; grid-template-columns: 96px minmax(120px, 1fr) 46px 86px 214px auto; align-items: center; gap: 2px 12px; min-height: 26px; }
+.rs-bar { display: grid; grid-template-columns: 96px minmax(120px, 1fr) 46px 98px 214px auto; align-items: center; gap: 2px 12px; min-height: 26px; }
 .rs-word { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .rs-pct { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .rs-pct i { margin-left: 1px; font-size: 11px; font-style: normal; font-weight: 500; color: var(--muted); }
@@ -87,7 +87,7 @@
 .uselever.order button { width: auto; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
 /* проекты: строка на проект; плашка «Все» и плашка на пул; тёмная — дано проекту; справа — сколько сессий проекта идёт сейчас */
 .cp-routes { display: flex; flex-direction: column; }
-.cp-route { display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+.cp-route { display: grid; grid-template-columns: minmax(130px, 240px) minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
 .cp-route:last-child { border-bottom: 0; }
 .cp-proj { padding-top: 3px; font-size: 13px; font-weight: 600; }
 .cp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -173,6 +173,8 @@
 .cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
 .cal-info > b { font-weight: 600; } .cal-info-when { color: var(--muted); font-variant-numeric: tabular-nums; }
 .cal-info .mantine-TextInput-root { width: 190px; }
+/* пояснение нажатого — у нижнего края экрана: календарь длиннее его, и под ним оно открывалось бы невидимым */
+.cal-info.on { position: sticky; bottom: 0; z-index: 7; background: var(--surface); border-top: 1px solid var(--line); padding: 8px 6px; }
 .cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
 .cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-legend .gl-win { position: relative; display: inline-block; width: 30px; height: 12px; cursor: default; }
@@ -191,7 +193,7 @@
 .line.move { gap: 10px; font-size: 13px; padding: 4px 0; }
 .move-at { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .move-kind { flex: none; display: inline-flex; color: var(--muted); }
-.move-kind.full, .move-kind.closed { color: var(--st-waiting); }
+.move-kind.closed { color: var(--st-waiting); }
 .move-kind.use { color: var(--mantine-color-text); }
 .move-kind.token { color: var(--st-failed); }
 .move-m { flex: none; font-size: 11.5px; }

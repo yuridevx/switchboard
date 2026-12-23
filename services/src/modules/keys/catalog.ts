@@ -4,7 +4,7 @@ import { type Bound, handle } from "../../env.ts";
 import { catalogBy } from "../workshop/contract.ts";
 import { current, ownGpt } from "./login.ts";
 import { inTime, out, type Out, OUT_MS } from "./out.ts";
-import { db, egress, isOff, keyOf, kindOf, NAME, NOT_MODEL, SELECT, type Stored } from "./store.ts";
+import { db, egress, isOff, keyOf, kindOf, markOf, marksOf, NAME, NOT_MODEL, SELECT, type Stored } from "./store.ts";
 
 const ANTHROPIC = "https://api.anthropic.com";
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
@@ -150,8 +150,10 @@ async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
   const accounts = all.filter((a) => !isOff(a));
   if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
   if (name === CHATGPT) return chatgptCatalog(ctx, name, accounts[0]!.base);
+  // чей вход провайдер уже не принял, того спрашивают, только когда других нет: каталог бывает открыт и такому входу
+  const marks = await marksOf(d), alive = accounts.filter((a) => !markOf(marks, a));
   let why = "";
-  for (const a of accounts) {
+  for (const a of alive.length ? alive : accounts) {
     const r = name === CLAUDE
       ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, { name: a.name, ...egress(a) })
       // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»

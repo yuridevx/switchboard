@@ -21,6 +21,7 @@ export class FakeQuery {
   private buf: unknown[] = [];
   private wake: (() => void) | null = null;
   private ended = false;
+  private broke: Error | undefined;
   private init: Promise<Record<string, unknown>>;
   private initOk!: (r: Record<string, unknown>) => void;
   private initFail!: (e: Error) => void;
@@ -42,11 +43,14 @@ export class FakeQuery {
       const proc = spawn({ command: "claude", args: ["--output-format", "stream-json"], cwd: this.options.cwd, env: this.options.env ?? {}, signal: new AbortController().signal });
       this.proc = proc;
       proc.stdout.on("data", lineReader((x) => this.fromProc(x)));
-      proc.stdout.on("end", () => this.end());
-      proc.on("exit", () => this.end());
+      // как настоящий SDK: процесс вышел с кодом не 0 — поток сообщений кончается ошибкой
+      proc.on("exit", (code) => {
+        if (code && !this.closed) this.broke = new Error(`Claude Code process exited with code ${code}`);
+        this.end();
+      });
       proc.on("error", () => this.end());
       const o = this.options as { sessionId?: string; resume?: string };
-      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}), session: o.sessionId ?? o.resume });
+      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}), session: o.sessionId ?? o.resume, ...(this.options.perTaskStopAffordance ? { stops: true } : {}) });
     }
     void (async () => {
       for await (const m of p.prompt) {
@@ -126,6 +130,7 @@ export class FakeQuery {
         // ядро попросило следующее: взятое оно уже разобрало
         signal();
       }
+      if (this.broke) throw this.broke;
       if (this.ended) return;
       await new Promise<void>((r) => (this.wake = r));
       this.wake = null;

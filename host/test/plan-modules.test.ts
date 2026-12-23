@@ -91,6 +91,20 @@ describe("план v2: точки", () => {
     await until(() => s.state === "stopped", "stopped");
   });
 
+  // чьё: код — договор: «interrupt — прервать идущий ход перед точкой»; конец хода — его итог: «свободна» при живом фоновом субагенте не придёт
+  it("points.save interrupt с живым фоновым субагентом: ход прерван, точка сразу, субагент идёт дальше", async () => {
+    st = await stand({ modules: [points()] });
+    const { s, proc } = await st.open("site");
+    talk(s);
+    accept();
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    proc.background = proc.helper = true;
+    const t0 = st.clock.now();
+    expect((await st.request("points.save", { to: CS, interrupt: true })).result).toMatchObject({ point: expect.stringMatching(/^p/) });
+    expect([proc.interrupts, proc.helper, st.clock.now() - t0]).toEqual([1, true, 0]);
+  });
+
   // чьё: код — «остановите её перед откатом» (points.ts, bringUp)
   it("открытие из точки: сессия этого разговора идёт на машине — отказ running, процесс не тронут", async () => {
     st = await stand({ modules: [points()] });
@@ -105,8 +119,8 @@ describe("план v2: точки", () => {
   it("перенос: прежняя машина не на связи — отказ offline с тем, что делать; здесь ничего не встало, прежнюю запускать не просили", async () => {
     st = await stand({ modules: [points()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => (asked.push("save"), { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина server не на связи" });
-    st.link.answers["session.start"] = (f) => (asked.push("start"), { type: "reply", id: f.id!, ok: true, result: {} });
+    st.services.handlers["points.save"] = () => { asked.push("save"); throw { word: "offline", why: "машина server не на связи" }; };
+    st.services.handlers["session.start"] = () => (asked.push("start"), {});
     st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("заново под тем же именем") });
     expect(asked).toEqual(["save"]);
@@ -171,7 +185,7 @@ describe("план v2: точки сами", () => {
     await st.turn(CS);
     await until(() => puts() === 1, "точка при открытии");
     writeFileSync(fileOf(s), line(1));
-    const memory = (st.kernel as any).engineOf(s).memory, files = memory.files;
+    const memory = (st.kernel as any).engine(s.rec.spec).memory, files = memory.files;
     memory.files = (...x: unknown[]) => { memory.files = files; throw new Error(`ENOENT: ${x[0]}`); };
     await st.clock.due(SAVE_MS);
     await until(() => puts() === 2, "снимок после сбоя счёта");

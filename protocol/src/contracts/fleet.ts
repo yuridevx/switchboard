@@ -184,7 +184,7 @@ export const roster = frame("roster", {
     sessions: z.array(SessionRow),
   }),
 });
-/** Изменения картины: строка машины, строка сессии (null — убрана). */
+/** Изменения картины: строка машины, строка сессии (null — убрана); gone — машины убраны из флота вместе со своими сессиями. */
 export const rosterDelta = frame("roster.delta", {
   owner: "fleet",
   payload: z.object({

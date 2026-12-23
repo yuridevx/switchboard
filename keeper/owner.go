@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 
 const (
 	greetWait = wire.WireHoldGreetMs * time.Millisecond // подключение к держателю и его приветствие
+	greetStep = 250 * time.Millisecond                  // один ход ожидания приветствия
 	holdWrite = wire.WireHoldWriteMs * time.Millisecond // запись держателю
 )
 
@@ -125,14 +127,20 @@ type held struct {
 // attach — подключиться хозяином по записи о процессе: ключ с номером протокола, приветствие за срок; приветствие называет тот же процесс и
 // тот же запуск держателя, что и запись. Кадры держателя читает watch.
 func attach(rec wire.WireProcRecord) (*held, error) {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", rec.Port), greetWait)
+	c, err := dialHold(rec.Port)
 	if err != nil {
 		return nil, err
 	}
 	c.SetDeadline(time.Now().Add(greetWait))
 	key, _ := json.Marshal(wire.WireHoldKey{Proto: wire.WireHoldProto, Key: rec.Key})
 	hold.WriteFrame(c, wire.WireHoldFrameKey, key)
-	t, b, err := hold.ReadFrame(c)
+	first, err := greeted(c)
+	var t byte
+	var b []byte
+	if err == nil {
+		c.SetDeadline(time.Now().Add(greetWait))
+		t, b, err = hold.ReadFrame(io.MultiReader(bytes.NewReader([]byte{first}), c))
+	}
 	var g wire.WireHoldGreet
 	switch {
 	case err != nil && os.IsTimeout(err):
@@ -149,6 +157,23 @@ func attach(rec wire.WireProcRecord) (*held, error) {
 	}
 	c.SetDeadline(time.Time{})
 	return &held{c: c, pid: int(g.Pid), greet: g, done: make(chan struct{})}, nil
+}
+
+// dialHold — соединение с держателем: шов эталонов, где встаёт сам Keeper.
+var dialHold = func(port int64) (net.Conn, error) {
+	return net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), greetWait)
+}
+
+// greeted — первый байт ответа держателя. Срок считается ходами Keeper, а не часами: он судит держателя, а не остановку машины. Go отвечает
+// «срок вышел» и тогда, когда ответ уже лежит в сокете, поэтому остановка любой длины стоит одного хода, следующий ответ читает.
+func greeted(c net.Conn) (byte, error) {
+	var one [1]byte
+	for left := greetWait / greetStep; ; left-- {
+		c.SetReadDeadline(time.Now().Add(greetStep))
+		if _, err := io.ReadFull(c, one[:]); err == nil || left == 1 || !os.IsTimeout(err) {
+			return one[0], err
+		}
+	}
 }
 
 // watch — кадры держателя до выхода или обрыва. seen — курсор: кусок с номером не больше него уже обработан прежним Keeper. Кусок новее

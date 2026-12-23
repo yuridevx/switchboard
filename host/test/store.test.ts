@@ -81,4 +81,27 @@ describe("хранилище Host", () => {
     expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
     expect(proc.alive).toBe(true);
   });
+
+  // чьё: факт — случайный опыт w830, 23 дек.: Host упал между уборкой единственной сессии и уходом её держателя, новый не вставал
+  it("4а · единственную сессию убрали, а держатель ещё жив — база не пуста: Host стартует и снимает процесс без хозяина", async () => {
+    const holders = new FakeHolders(), p = await holders.addProcess("site@laptop");
+    const first = await stand({ sessions: [{ callsign: "site@laptop", stopped: true }] });
+    await first.request("session.remove", { to: "site@laptop" }, "pult~yuri@example.com");
+    const { home } = first;
+    await first.kernel.shutdown("подмена");
+    st = await stand({ home, holders });
+    expect([st.kernel.sessions.size, p.alive]).toEqual([0, false]);
+  });
+
+  // чьё: замечание приёмки w846 — запись убранной лежит, пока архив не подтвердит память: чужие процессы под неё не снимаются
+  it("4б · рядом с процессом убранной сессии жив незнакомый: старт отказан, не тронут ни один", async () => {
+    const holders = new FakeHolders(), p = await holders.addProcess("site@laptop"), alien = await holders.addProcess("alien@laptop");
+    const first = await stand({ sessions: [{ callsign: "site@laptop", stopped: true }] });
+    await first.request("session.remove", { to: "site@laptop" }, "pult~yuri@example.com");
+    const { home } = first;
+    await first.kernel.shutdown("подмена");
+    st = await stand({ home, holders, refused: true });
+    expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
+    expect([p.alive, alien.alive]).toEqual([true, true]);
+  });
 });

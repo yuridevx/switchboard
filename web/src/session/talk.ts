@@ -1,13 +1,14 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, copiedFrom, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
+import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
 export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
@@ -27,10 +28,12 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
 /** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
 const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
 
+const fell = (why: string) => `компьютер не встал: ${why}`;
+
 /** Лента без своих строк страницы, о которых эти события уже сказали. */
 const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
   const said = new Set(add.map(told).filter(Boolean));
-  return list.filter((e) => !(isLocal(e) && e.id && said.has(e.id)));
+  return list.filter((e) => !(isLocal(e) && (said.has(e.local) || (e.id && said.has(e.id)))));
 };
 
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
@@ -92,12 +95,16 @@ export type Older = "idle" | "loading" | { failed: string };
 type Past = { talk: string; events: FeedEvent[] };
 const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e) && isRecord(e));
 
-let localSeq = 0;
+let asideSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
+/** Пауза перед новой просьбой о подписке, мс. */
+const AGAIN_MS = 1000;
 
-export function useTalk(callsign: string): Talk {
+/** down — почему не встал заказанный компьютер сессии, каким часом страница это узнала и у кого он заказан. */
+export function useTalk(callsign: string, down?: { why: string; at: number; driver: string }): Talk {
+  const { why, at, driver } = down ?? {};
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -116,12 +123,38 @@ export function useTalk(callsign: string): Talk {
   const list = useRef<Event[]>([]);
   const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
-  const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority }>());
+  const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority; voice?: Voice }>());
+  /** чей разговор в ленте */
+  const whose = useRef("");
   /** прочитать недостающее прошлое открытого разговора */
   const missing = useRef(() => {});
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
   /** подписка на ленту стоит: своё сообщение уходит после неё — иначе его записи прошли бы мимо страницы */
   const watching = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
+   *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
+  const loadMore = useCallback((far?: boolean) => {
+    if (paging.current) return;
+    const to = jump.current, top = behindRef.current[0];
+    const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
+    if (!to && first === undefined) return;
+    const mine = turn.current;
+    paging.current = true;
+    setOlder("loading");
+    const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
+    const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
+    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
+      if (mine !== turn.current) return;
+      const page = placed(r.records, r.troubles);
+      if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
+      else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
+      else change((l) => [...page, ...l]);
+      jump.current = r.cut ? undefined : copiedFrom(firstRecord(to || top ? behindRef.current[0].events : list.current));
+      setMore(r.cut || !!jump.current);
+      done("idle");
+    }, (e) => done({ failed: sayError(e) }));
+  }, [callsign, change]);
 
   useEffect(() => {
     let alive = true;
@@ -131,11 +164,16 @@ export function useTalk(callsign: string): Talk {
     let owed: number | undefined;
     /** недостающее прошлое уже читается */
     let asking = false;
+    /** соединение зрителя стоит; подписка на ленту на нём не удалась — новых записей не будет, пока не удастся */
+    let up = false, deaf = false;
     /** сколько чтений истории и подписок впереди: идут по одному, кадры ленты ждут их конца */
     let busy = 0;
     let line: Promise<void> = Promise.resolve();
     const waiting: Frame[] = [];
-    change(() => []);
+    // машина ушла или вернулась — лента того же разговора собирается заново, а свои строки остаются: о неушедшем и ждущем больше сказать некому
+    const own = whose.current === callsign;
+    whose.current = callsign;
+    change((l) => (own ? l.filter(isLocal) : []));
     setAsides([]);
     setLoading(true);
     setError(null);
@@ -164,7 +202,8 @@ export function useTalk(callsign: string): Talk {
       let top = last ?? (asking && online ? Infinity : 0);
       for (const e of list.current) if (!isLocal(e) && isRecord(e)) (at = e.seq === at + 1 ? e.seq : at), (top = Math.max(top, e.seq));
       owed = at < top ? at : undefined;
-      if (owed === undefined) setError(null);
+      // подписки на ленту нет — слова о ней: прошлое прочитано, а новых записей не будет
+      if (owed === undefined && !deaf) setError(null);
       return at;
     };
     /** История после места after: 0 — первый отрезок, с конца разговора; иначе — до конца разговора. Ответ — место, до которого лента идёт подряд.
@@ -198,8 +237,15 @@ export function useTalk(callsign: string): Talk {
       // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
       if (!alive) return;
       const from = last;
-      const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
+      const r = await within(api.call(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) }), READ_MS, "лента не ответила").catch((e: unknown) => {
+        if (!alive) return;
+        // без подписки лента молчала бы при живой картине: об этом — слова на месте ленты. Ответа не было — запрос ушёл в мёртвое соединение
+        // браузера, просим снова, пока стоит соединение зрителя; оборвалось и оно — попросит его возвращение
+        (deaf = true), setError(e);
+        if (!(e instanceof Refusal) || NO_REPLY.has(e.word)) setTimeout(() => alive && up && deaf && void rejoin(), AGAIN_MS);
+      });
       if (!r || !alive) return;
+      deaf = false;
       const here = owed === undefined || owed === from;
       if (r.gap && again && here) {
         const at = await read(from ?? 0);
@@ -229,7 +275,7 @@ export function useTalk(callsign: string): Talk {
       else if (at !== undefined && online) await sync(() => ((last = at), watch()));
       asking = false;
     };
-    missing.current = () => void reread();
+    missing.current = () => void (deaf ? rejoin() : reread());
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места: записи после него отдаст
      *  машина, а чего у неё нет — история. Пришла запись, а прошлое прочитано не всё — страница просит его снова. */
     const take = (f: Frame): void => {
@@ -249,6 +295,8 @@ export function useTalk(callsign: string): Talk {
         while (alive && !busy && waiting.length) take(waiting.shift()!);
       }));
     };
+    /** Подписка заново; удалась — за ней и недостающее прошлое: иначе слова об отказе стояли бы над живой лентой. */
+    const rejoin = (): Promise<void> => sync(() => watch()).then(() => (deaf ? undefined : reread()));
     const onFrame = (f: Frame) => {
       if (!alive || f.type !== "session.events" || f.callsign !== callsign) return;
       if (busy) waiting.push(f);
@@ -269,85 +317,82 @@ export function useTalk(callsign: string): Talk {
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
       // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
       onState: (s) => {
-        if (s !== "open") return;
+        up = s === "open";
+        if (!up) return;
         const lacking = owed !== undefined;
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
       },
     });
+    // картина ожила — своим ли ходом или кнопкой «Сейчас» — оживает и лента: у её соединения своя пауза, до которой она молчала бы без слов
+    const wake = () => link.wake?.(), offs = [onWake(wake), useFleet.subscribe((f, was) => void (f.link === "open" && was.link !== "open" && wake()))];
     return () => {
       alive = false;
+      offs.forEach((off) => off());
       subscribed();
       link.close();
       quietly(sessionUnwatch, { to: callsign });
     };
-  }, [callsign, online, change]);
+  }, [callsign, online, change, loadMore]);
 
-  /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
-   *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
-  const loadMore = useCallback((far?: boolean) => {
-    if (paging.current) return;
-    const to = jump.current, top = behindRef.current[0];
-    const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
-    if (!to && first === undefined) return;
-    const mine = turn.current;
-    paging.current = true;
-    setOlder("loading");
-    const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
-    const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
-    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
-      if (mine !== turn.current) return;
-      const page = placed(r.records, r.troubles);
-      if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
-      else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
-      else change((l) => [...page, ...l]);
-      jump.current = r.cut ? undefined : copiedFrom(firstRecord(to || top ? behindRef.current[0].events : list.current));
-      setMore(r.cut || !!jump.current);
-      done("idle");
-    }, (e) => done({ failed: sayError(e) }));
-  }, [callsign, change]);
-
-  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice) => {
-    const local = `local-${++localSeq}`;
-    sent.current.set(local, { text, files, priority });
+  /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт. Машина прежней
+   *  сборки ответит своим номером — строка берёт его из ответа */
+  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice, local: string = crypto.randomUUID()) => {
+    sent.current.set(local, { text, files, priority, voice });
     const patch = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === local ? { ...e, ...p } : e)));
     change((l) => [...l, { local, text, state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) }]);
     try {
       await watching.current;
-      const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
+      const r = await api.call(message, { to: callsign, text, uuid: local, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
+      // принято без номера — компьютер сессии спит, и письмо ждёт у службы: не проснётся — его слать снова
+      if (r.queued && !r.uuid) return patch(useFleet.getState().machines[machineOfCall(callsign)]?.online ? { state: "queued" } : { state: "waking", since: Date.now() }), true;
       sent.current.delete(local);
       const state = r.queued ? "queued" : "sent";
       if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
       else patch({ state });
       return true;
     } catch (err) {
-      patch({ state: "lost", why: sayError(err) });
+      // служба отказывает невставшему словами для сессии; человеку — причина, и поднимет его «Отправить ещё раз»
+      patch({ state: "lost", why: why && err instanceof Refusal && err.word === "asleep" ? fell(why) : sayError(err) });
       return false;
     }
-  }, [callsign, change]);
+  }, [callsign, change, why]);
 
+  // компьютер проснулся — письмо идёт сессии, дальше о нём скажет она; не встал — письмо снято вместе с просьбой о подъёме
+  const woken = useCallback((to: (e: Local) => Partial<Local> | undefined) => {
+    if (list.current.some((e) => isLocal(e) && e.state === "waking")) change((l) => l.map((e) => (isLocal(e) && e.state === "waking" ? { ...e, ...to(e) } : e)));
+  }, [change]);
+  useEffect(() => { if (online) woken(() => ({ state: "queued" })); }, [online, woken]);
+  useEffect(() => { if (why && at) woken((e) => (at > e.since! ? { state: "lost", why: fell(why) } : undefined)); }, [why, at, woken]);
+
+  const drop = useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const cancel = useCallback(async (id: string) => {
     try {
       const r = await api.call(messageCancel, { to: callsign, uuid: id });
       if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
       // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
-      const was = list.current.find((e) => (isLocal(e) ? e.id === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as { text?: string } | undefined;
+      const was = list.current.find((e) => (isLocal(e) ? (e.id ?? e.local) === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
+      // письмо спящему сняла служба: машина о нём не знала и не скажет
+      if (was && "local" in was && !was.id) drop(id);
       return was?.text || null;
     } catch (err) {
       notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });
       return null;
     }
-  }, [callsign]);
+  }, [callsign, drop]);
 
-  const drop =useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const resend = useCallback((id: string) => {
-    const was = sent.current.get(id);
-    if (!was) return;
-    drop(id);
-    void send(was.text, was.files, was.priority);
-  }, [drop, send]);
+    const was = sent.current.get(id), put = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === id ? { ...e, ...p } : e)));
+    // второе нажатие приходит раньше, чем строка перерисуется: просьба одна
+    if (!was || !list.current.some((e) => isLocal(e) && e.local === id && e.state === "lost")) return;
+    const go = () => (drop(id), void send(was.text, was.files, was.priority, was.voice, id));
+    if (!driver) return go();
+    // компьютер не встал, и сама служба его больше не поднимает: сначала он заказан снова под своим именем — размер, срок и сессии прежние
+    put({ state: "sending", why: undefined });
+    api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => put({ state: "lost", why: sayError(e) }));
+  }, [callsign, change, drop, send, driver]);
 
   const aside = useCallback((q: string) => {
-    const id = `aside-${++localSeq}`;
+    const id = `aside-${++asideSeq}`;
     setAsides((a) => [...a, { id, q, state: "wait" }]);
     const settle = (patch: Partial<Aside>) => setAsides((a) => a.map((x) => (x.id === id ? { ...x, ...patch } : x)));
     callSession(api, callsign, "sideQuestion", [q]).then(

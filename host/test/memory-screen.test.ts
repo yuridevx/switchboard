@@ -4,7 +4,7 @@
 // Стенд — настоящее ядро и модули, поддельные службы; git — настоящий, удалённый репозиторий — папка (memory-world.ts). Сессий у проекта нет:
 // машина отвечает и без них.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git»; форма ответов — чьё: код.
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,8 +69,6 @@ async function ask<T = any>(st: Stand, type: string, fields: Record<string, unkn
   return r.result as T;
 }
 const say = (st: Stand, says: Record<string, unknown>[], from = SERVICE) => ask<{ commit: string }>(st, "memory.say", { by: YURI, name: "Юрий", says }, from);
-/** Временных копий слова на машине не осталось. */
-const noCopies = (st: Stand) => !existsSync(join(st.home, "memory", "says")) || readdirSync(join(st.home, "memory", "says")).length === 0;
 
 describe("машина читает память проекта из клона", () => {
   it("реестр называет записи папки проекта и общей папки флота, секции со знаком — с состояниями, ссылки записей", async () => {
@@ -178,18 +176,13 @@ describe("машина читает память проекта из клона"
     const refused = expect(slow).rejects.toMatchObject({ word: "bad_pattern" });
     await st.clock.due(2_000);
     await refused;
-    expect((await ask(st, "memory.grep", { pattern: "синий", mode: "docs" })).found).toEqual([{ doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "синий" })).found).toEqual([{ doc: "plan" }]);
   });
 
-  it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
+  it("поиск по тексту записей: записи, где есть совпавшая строка, — папки проекта и общей; регистр не важен; негодный шаблон — отказ словом", async () => {
     const st = await machine();
-    const lines = await ask(st, "memory.grep", { pattern: "ПОРТ 44|синий|только ci" });
-    expect(lines.found).toEqual([
-      { doc: "queue", place: "", title: "Запись queue", hits: 1, lines: [[7, "На флот выкладывает только CI."]], shared: true },
-      { doc: "ports", place: "", title: "Запись ports", hits: 1, lines: [[15, "порт 443"]] },
-      { doc: "plan", place: "ui", title: "Запись plan", hits: 1, lines: [[10, "синий"]] },
-    ]);
-    expect((await ask(st, "memory.grep", { pattern: "порт", mode: "docs" })).found).toEqual([{ doc: "ports", place: "", title: "Запись ports", hits: 6 }, { doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "ПОРТ 44|^синий$|только ci" })).found).toEqual([{ doc: "queue", shared: true }, { doc: "ports" }, { doc: "plan" }]);
+    expect((await ask(st, "memory.grep", { pattern: "порт" })).found).toEqual([{ doc: "ports" }, { doc: "plan" }]);
     await expect(ask(st, "memory.grep", { pattern: "(" })).rejects.toMatchObject({ word: "bad_pattern" });
   });
 
@@ -240,7 +233,6 @@ describe("слово человека с устройства — коммит �
     // реестр следом: секция закреплена словом этого человека
     const part = (await ask(st, "memory.book")).parts.find((p: any) => p.id === "plan#color");
     expect(part).toMatchObject({ state: "none", src: { who: YURI, words: "да: запись plan, «Цвет»" } });
-    expect(noCopies(st)).toBe(true);
   });
 
   it("«да» записи без секции — все её ждущие секции разом, один коммит", async () => {
@@ -277,7 +269,6 @@ describe("слово человека с устройства — коммит �
     const parts = (await ask(st, "memory.book")).parts.filter((p: any) => p.doc === "ports");
     expect(parts.map((p: any) => [p.id, p.state])).toEqual([["ports#port-env", "ask"]]);
     expect((await ask(st, "memory.log", { record: "ports" })).log[0]).toMatchObject({ what: "drop", who: YURI, part: "ports#port", text: "Порт стенда" });
-    expect(noCopies(st)).toBe(true);
   });
 
   it("слово о записи целиком: «да» закрепляет её (fixed: whole в шапке), «снять» отпускает — по коммиту от имени человека; повтор и слово о секции вместе с «целиком» — отказ", async () => {
@@ -318,6 +309,5 @@ describe("слово человека с устройства — коммит �
     await expect(say(st, [{ record: "ports", section: "port", word: "yes" }])).rejects.toMatchObject({ word: "no_part" });
     await expect(say(st, [{ record: "nope", word: "yes" }])).rejects.toMatchObject({ word: "no_doc" });
     expect(tip()).toBe(was);
-    expect(noCopies(st)).toBe(true);
   });
 });

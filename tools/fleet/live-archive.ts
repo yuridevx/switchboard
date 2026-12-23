@@ -67,4 +67,17 @@ await check(async (t) => {
     await t.wait("прежняя машина убрала сессию", async () => !(await mover.row()));
     return `${mover.callsign} → ${moved.callsign} · разговор ${first.talk}, места ${last.seq} → ${tail.at(-1).seq}`;
   });
+  // сколько раз сообщение принято, видно по истории разговоров: без неё (коробка Windows) шага нет, свойство держат тесты Host
+  if (!t.lacks("clickhouse")) await t.step("перенос посреди хода: сообщение из очереди принято на новой машине один раз и отвечено", async () => {
+    const mover = await t.session({ name: "mvq" }), word = "queued-" + t.tag;
+    await mover.hold();
+    const queued = await mover.send(turn(say(word)));
+    const cwd = `${await t.tmp(t.second)}/moved-queue-${t.tag}`;
+    const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
+    const moved = t.own(r.callsign, cwd), answer = await moved.ended(queued);
+    if (!answer.has(word)) throw new Failed(answer.quote);
+    const taken = (await moved.records()).filter((x) => x.kind === "in" && x.id === queued).length;
+    if (taken !== 1) throw new Failed(`сообщение из очереди в разговоре ${taken} раз`);
+    return `${mover.callsign} → ${moved.callsign} · ход оборван, очередь приехала`;
+  });
 });

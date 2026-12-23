@@ -17,12 +17,18 @@ const closed = (ago, ticket, outcome, more = {}) => ev(ago, "close", ticket, "cl
 
 const PROJECT = "p";
 const DAY = { hours: "24" }, B = { board: "b" };
-/** Сессии вне ролей: стоит, недавняя, с делом, с человеком, работник роли, убранная, с фоновой работой, посреди хода. */
+/** Сессии вне ролей: стоит, недавняя, с делом, с человеком, работник роли, убранная, с фоновой работой, посреди хода. С поручением: дали (kid),
+ *  передали (third), вернулось поручившей (lead), передача не дошла — осталось у прежней (keep); вернувшая своё (done) стоит без дела. */
 const SESSIONS = [
   ...talk(30 * HOUR, "idle@m"), ...talk(HOUR, "fresh@m"), ...talk(30 * HOUR, "holder@m"), ...talk(30 * HOUR, "human@m"), ...talk(30 * HOUR, "worker@m"),
   ...talk(30 * HOUR, "gone@m"), ...talk(30 * HOUR, "busy@m"), ...talk(30 * HOUR, "turn@m", "in"),
   ev(31 * HOUR, "take", "t1", "taken", { by: "holder@m" }), host(31 * HOUR, "update", "", "human@m", { keys: ["human"] }),
   host(20 * HOUR, "remove", "", "gone@m"), host(30 * HOUR, "tasks", "began", "busy@m"),
+  ...["kid", "third", "lead", "keep", "done"].flatMap((s) => talk(30 * HOUR, s + "@m")),
+  ev(33 * HOUR, "post", "t2", "taken", { by: "far@m", to: "kid@m" }), ev(32 * HOUR, "add", "t2", "taken", { by: "far@m" }),
+  ev(33 * HOUR, "post", "t3", "taken", { by: "far@m", to: "done@m" }), ev(32 * HOUR, "pass", "t3", "taken", { by: "done@m", to: "third@m" }),
+  ev(33 * HOUR, "post", "t4", "taken", { by: "lead@m", to: "done@m" }), ev(32 * HOUR, "back", "t4", "taken", { by: "done@m", to: "lead@m" }),
+  ev(33 * HOUR, "post", "t5", "taken", { by: "far@m", to: "keep@m" }), ev(32 * HOUR, "pass", "t5", "taken", { by: "keep@m", to: "lost@m" }), ev(31 * HOUR, "undelivered", "t5", "taken", { by: ".workshop", to: "keep@m" }),
 ];
 /** «Сделано» каждым путём, без факта, «снято» и закрытие старше срока. */
 const DONE = [
@@ -34,7 +40,7 @@ const FIXES = [1, 2, 3].map((n) => closed(n * MIN, "t" + n, "done", { check: "la
 
 /** Случай: мера, её параметры, строки истории и значение; null — «рано». */
 export const CASES = [
-  ["idle-sessions", { hours: "24", human: "no", workers: "['worker@m']" }, SESSIONS, 1],
+  ["idle-sessions", { hours: "24", human: "no", workers: "['worker@m']" }, SESSIONS, 2],
   ["idle-sessions", { hours: "24", human: "yes", workers: "['worker@m']" }, SESSIONS, 1],
   ["urgent-free", B, [
     ev(9 * MIN, "post", "t1", "free", { urgent: true }), ev(9 * MIN, "post", "t2", "free"), ev(9 * MIN, "post", "t3", "free", { urgent: true, board: "other" }),

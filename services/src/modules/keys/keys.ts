@@ -7,13 +7,14 @@ import type { Module } from "../../env.ts";
 import { catalogHandlers } from "./catalog.ts";
 import { ladderHandlers } from "./ladder.ts";
 import { listHandlers } from "./list.ts";
-import { poolsHandlers } from "./pools.ts";
+import { gone, poolsHandlers } from "./pools.ts";
 import { setHandlers } from "./set.ts";
 import { valueHandlers } from "./value.ts";
 import { NAME } from "./store.ts";
 
 export const keys: Module = {
   name: NAME,
+  gone,
   handlers: [
     ...listHandlers, // keys.list, keys.remove
     ...setHandlers, // keys.set

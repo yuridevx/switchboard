@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { quietly } from "./api.ts";
 import { Boundary } from "./common.tsx";
-import { errorText, eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
+import { errorText, eventText, isNotice, reporter, rootErrors, toFleet } from "./lib/report.ts";
 
 // провод страницы в этом тесте не нужен: считаем, что ушло бы флоту молча
 vi.mock("./api.ts", async (real) => ({ ...(await real<typeof import("./api.ts")>()), api: {}, quietly: vi.fn() }));
@@ -40,6 +40,11 @@ describe("отчёты об ошибках", () => {
     reporter((msg, stack) => void got.push([msg, stack]))("я".repeat(500), "s".repeat(5000));
     expect(got[0][0]).toMatch(/^я{380} · #\/ · вкладка · /);
     expect(got[0][1]!.length).toBe(4000);
+  });
+  // чьё: факт — дев-флот 23 дек.: замечание браузера о замере размеров стояло красным среди ошибок страницы
+  it("замечание браузера о замере размеров — не ошибка страницы", () => {
+    expect(isNotice("ResizeObserver loop completed with undelivered notifications.")).toBe(true);
+    expect(isNotice("Script error.")).toBe(false);
   });
   it("текст ошибки: с ошибкой — её имя и текст; «Script error.» без ошибки — с файлом и строкой; пустое — «ошибка без текста»", () => {
     expect(errorText("Uncaught", { name: "TypeError", message: "x is undefined" })).toBe("TypeError: x is undefined");

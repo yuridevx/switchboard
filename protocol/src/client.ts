@@ -1,13 +1,14 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
 import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
+import { whyOf } from "./log.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
-  /** запрос: кадр с id → ответ */
-  call(f: Frame): Promise<Reply>;
+  /** запрос: кадр с id → ответ. as — от имени какой своей сессии просит машина: вход служб судит и доставляет от неё */
+  call(f: Frame, as?: string): Promise<Reply>;
   /** соединение: role page — картина флота; watch — лента сессий машины */
-  /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); onPause — сколько мс до следующей попытки подключиться */
+  /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); у closed — что решил сам клиент: open — сокет не открылся, ping — замолчал; onPause — сколько мс до следующей попытки подключиться */
   open(role: "page" | "watch", opts: { machine?: string; onFrame: (f: Frame) => void; onState?: (s: LinkState, why?: string) => void; onPause?: (ms: number) => void }): Link;
 }
 
@@ -15,6 +16,8 @@ export type LinkState = "connecting" | "open" | "closed" | "stopped";
 export interface Link {
   /** кадр в открытое соединение; соединения нет — кадр не уходит, ответ false: что с ним делать, решает вызывающий */
   send(f: Frame): boolean;
+  /** проверить сейчас: стоит — спросить ping, ждёт паузы — подключиться. Повод знает хозяин: сеть вернулась, компьютер проснулся */
+  wake?(): void;
   close(): void;
 }
 
@@ -30,7 +33,7 @@ export class CallError extends Refusal {
 
 export interface Api {
   /** вызвать запрос договора; отказ — исключение CallError со словом */
-  call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { trace?: string }): Promise<OutputOf<D>>;
+  call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { trace?: string; as?: string }): Promise<OutputOf<D>>;
   transport: Transport;
 }
 
@@ -39,7 +42,7 @@ export function createApi(transport: Transport): Api {
     transport,
     async call(def, input, opts) {
       const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace: opts?.trace ?? newId("t") };
-      const r = await transport.call(f);
+      const r = await transport.call(f, opts?.as);
       if (!r.ok) throw new CallError(r.error ?? "module_failed", r.why, r.trace ?? f.trace, r.spans);
       return r.result as never;
     },
@@ -69,10 +72,29 @@ export function socketLink(o: {
     if (ping) clearInterval(ping);
     ping = null;
   };
-  // обрыв: соединение отпущено, «нет связи», новое — после паузы
-  const lost = () => {
+  /** Соединение мёртвое, закрытия от сети не будет: отпустить и подключиться снова. */
+  const drop = (s: SocketLike, why: string) => {
+    ws = null;
+    s.close(4000, why);
+    lost(why);
+  };
+  /** Такт соединения. Пока сокет открывается — предел открытия: сеть, замолчавшая посреди подключения, закрытия не пришлёт, второй такт без него —
+   *  обрыв. Открыт — живость: за прошлый такт pong не пришёл — до relay наши пакеты не доходят. */
+  const beat = (s: SocketLike) => {
+    let waits = 0;
     stopPing();
-    o.onState?.("closed");
+    ping = setInterval(() => {
+      if (s.readyState === 0) return void (++waits === 2 && drop(s, "open"));
+      // соединение уже закрывается: слать некуда — дальше работает событие close
+      if (s.readyState !== 1) return;
+      if (heard) return void ((heard = false), s.send("ping"));
+      drop(s, "ping");
+    }, PING_MS);
+  };
+  // обрыв: соединение отпущено, «нет связи», новое — после паузы
+  const lost = (why?: string) => {
+    stopPing();
+    o.onState?.("closed", why);
     const pause = Math.min(30_000, 500 * 2 ** tries++) * (0.5 + Math.random());
     o.onPause?.(pause);
     timer = setTimeout(() => connect(), pause);
@@ -84,19 +106,11 @@ export function socketLink(o: {
     const s = (ws = new WS(o.url));
     /** вход ответил кадром: соединение принято. Открытый сокет — ещё нет: hello может быть не разобран, отклонён или ждать ответа флота */
     let accepted = false;
+    beat(s);
     s.addEventListener("open", () => {
       s.send(JSON.stringify(o.hello));
       heard = true;
-      stopPing();
-      ping = setInterval(() => {
-        // соединение уже закрывается: слать некуда — дальше работает событие close
-        if (s.readyState !== 1) return;
-        if (heard) return void ((heard = false), s.send("ping"));
-        // за PING_MS не пришёл pong: до relay наши пакеты не доходят — закрытия от сети не будет
-        ws = null;
-        s.close(4000, "ping");
-        lost();
-      }, PING_MS);
+      beat(s);
     });
     s.addEventListener("message", (e: { data: unknown }) => {
       // живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
@@ -133,6 +147,18 @@ export function socketLink(o: {
       ws.send(JSON.stringify(f));
       return true;
     },
+    wake() {
+      if (closed) return;
+      if (!ws) {
+        if (timer) clearTimeout(timer);
+        tries = 0;
+        return connect();
+      }
+      if (ws.readyState !== 1) return;
+      heard = false;
+      ws.send("ping");
+      beat(ws);
+    },
     close() {
       closed = true;
       if (timer) clearTimeout(timer);
@@ -150,12 +176,12 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
   const f = o.fetch ?? fetch;
   const wsBase = o.base.replace(/^http/, "ws");
   return {
-    async call(frame) {
+    async call(frame, as) {
       let got: { text: string; status: number };
       try {
-        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
+        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key, ...(as ? { "x-sb-as": as } : {}) }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
       } catch (e) {
-        return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: e instanceof Error ? e.message : String(e), trace: frame.trace };
+        return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: whyOf(e), trace: frame.trace };
       }
       const r = parseFrame(got.text);
       if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + got.status, trace: frame.trace };

@@ -4,7 +4,7 @@
 // Память разговора — файл <папка данных>/antigravity-cli/conversations/<номер>.db: появляется с первым ходом, по ней session/resume
 // продолжает разговор — как у настоящего, неизвестный разговор — ошибка JSON-RPC.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeHeld } from "./held.ts";
 import { signal, until } from "./signal.ts";
@@ -29,6 +29,8 @@ export class FakeAgy extends FakeHeld {
   links: string[] = [];
   /** ходы (места в prompts), где модель сказала слово */
   private spoke = new Set<number>();
+  /** ходы, в которых работал субагент */
+  private helped = new Map<number, string>();
   /** свой разговор: выдан session/new или продолжен session/resume */
   sid = "";
   /** счёт токенов хода, который кончил следующий session/prompt */
@@ -104,7 +106,7 @@ export class FakeAgy extends FakeHeld {
       // копия: новый разговор с памятью исходного; исходный жив
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to fork session ${p.sessionId}: conversation not found`);
       this.sid = randomUUID();
-      writeFileSync(this.conversation(this.sid), "");
+      copyFileSync(this.conversation(String(p.sessionId)), this.conversation(this.sid));
       this.reply(m.id, { sessionId: this.sid });
     } else if (m.method === "session/load") {
       // перечитывание: прошлое разговора — событиями, как у настоящего agy; ответ — после них
@@ -114,6 +116,7 @@ export class FakeAgy extends FakeHeld {
         // ссылка на ресурс и текст — кусками сообщения человека, как у настоящего agy (проба 16 дек. 2026)
         if (this.links[n]) this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `Resource link: message (${this.links[n]})\n` } });
         for (const b of p0.prompt) if (b.type === "text") this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: b.text } });
+        if (this.helped.has(n)) this.update({ sessionUpdate: "tool_call", toolCallId: `call_${n}`, name: this.helped.get(n), status: "completed", kind: "other", title: `Run ${this.helped.get(n)}` });
         // слова модели — только у хода, где они были: прерванный или молчаливый ход оставляет сообщения человека подряд
         if (this.spoke.has(n)) this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ок" }, messageId: `step-${i * 2 + 1}` });
         i++;
@@ -136,7 +139,7 @@ export class FakeAgy extends FakeHeld {
       this.turn = m.id;
       // память разговора — с первого хода
       mkdirSync(join(this.dir, "antigravity-cli", "conversations"), { recursive: true });
-      writeFileSync(this.conversation(String(p.sessionId)), "");
+      if (!existsSync(this.conversation(String(p.sessionId)))) writeFileSync(this.conversation(String(p.sessionId)), "");
     } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
   }
 
@@ -156,6 +159,11 @@ export class FakeAgy extends FakeHeld {
   /** agy объявил свои команды: как настоящий — с первым ходом разговора. */
   commands(names: string[]): void {
     this.update({ sessionUpdate: "available_commands_update", availableCommands: names.map((name) => ({ name, description: `команда ${name}` })) });
+  }
+
+  /** В идущем ходе работал субагент: его вызов agy повторяет при перечитывании. */
+  help(tool = "invoke_subagent"): void {
+    this.helped.set(this.prompts.length - 1, tool);
   }
 
   /** agy назвал занятость окна контекста. */

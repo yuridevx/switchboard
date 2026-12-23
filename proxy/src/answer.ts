@@ -6,7 +6,6 @@ import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type L
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
-import type { Seats } from "./seats.ts";
 import { AUTH_DOWN } from "./upstream.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
@@ -27,7 +26,7 @@ export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
  *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
 const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
 
-export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
+export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
   /** Окна, которые аккаунт в последнем успешном ответе назвал выбранными: строка журнала пишется на перемену, а не на каждый ответ. */
   const spent = new Map<string, string>();
   return async function seen(c: Sent, r: Answered): Promise<Verdict> {
@@ -73,8 +72,6 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
         return { act: "next" };
       }
       line("concurrents");
-      const n = o.seats.filled(name);
-      o.log.warn("account.full", { account: name, ...c.who, flying: n, why: `${name}: аккаунт полон — провайдер отказал при ${n} вызовах разом; новые сессии идут на другие` });
       return { act: "next" };
     }
     line(r.status === 529 ? "overloaded" : undefined);

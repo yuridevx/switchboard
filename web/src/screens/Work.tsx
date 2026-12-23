@@ -4,18 +4,18 @@ import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedC
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
-import { memo, type PointerEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
-import { confirmDanger, heldMark, Lamp as LampOf, Mark, personWord, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, heldMark, Lamp as LampOf, Mark, NONE, personWord, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
-import { BUILTIN, type Filter, groupsOf, holderOf, litOf, matches, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsOf, holderOf, homeOf, litOf, matches, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { isShut, type Layout, layoutOf, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
 import { isMine, lampOf, useFleet, useOut } from "../store/fleet.ts";
@@ -118,7 +118,7 @@ const Grp = memo(function Grp({ id, word, level, n, shut, on, lit, mark = null, 
                 {menu === "admin" && <Menu.Item onClick={() => on.rename(id, word)}>Переименовать</Menu.Item>}
                 {menu === "admin" && <Menu.Item color="red" onClick={() => confirmDanger({
                   title: `Удалить проект «${word}»?`, confirm: "Удалить",
-                  body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся и встанут в «Без проекта».",
+                  body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся, встанут в «Без проекта» и аккаунтов получать не будут, пока им не назовут другой проект.",
                   onConfirm: async () => (await act(projectRemove, { project: id }, "Проект удалён")),
                 })}>Удалить</Menu.Item>}
               </Menu.Dropdown>
@@ -191,7 +191,7 @@ export function Work() {
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
-  const picture = useFleet(), me = picture.you?.person ?? "";
+  const picture = useFleet(), { sessions, you } = picture, me = picture.you?.person ?? "";
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
   // вид, выбранный фильтр и свёрнутые проекты помнит это устройство; фильтры, закрепление и порядок — настройки человека
@@ -213,42 +213,41 @@ export function Work() {
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const { pins, toggle: pin } = usePins("pins");
-  const order = (prefs.values.order as string[] | undefined) ?? [];
-  const custom = (prefs.values.filters as Filter[] | undefined) ?? [];
-  const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
+  const order = (prefs.values.order as string[] | undefined) ?? NONE;
+  const custom = (prefs.values.filters as Filter[] | undefined) ?? NONE;
+  const projectOrder = (prefs.values.projects as string[] | undefined) ?? NONE;
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
-  const { boards, hands } = useBoards(people.data?.projects, picture.sessions);
+  const { boards, hands } = useBoards(people.data?.projects, sessions);
   // все сессии в порядке человека: в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
-  const all = useMemo(() => rowsOf(picture, BUILTIN[1], pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kept = useMemo(() => all.filter((s) => matches(picture, s, filter, pins)), [all, filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => rowsOf({ sessions, you }, BUILTIN[1], pins, order), [sessions, you, pins, order]);
+  const kept = useMemo(() => all.filter((s) => matches({ sessions, you }, s, filter, pins)), [all, sessions, you, filter, pins]);
   const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
-  const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
-  const groups = useMemo(() => groupsOf(rows, projectOrder, names), [rows, projectOrder.join(), people.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
+  const groups = useMemo(() => groupsOf(rows, projectOrder, names), [rows, projectOrder, names]);
   // найденное идёт одним списком: без проектов, папок и отступов
-  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", secs: [{ level: -1, rows: treeOf(picture, rows, false) }] }] : groups.map((g) => {
+  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", secs: [{ level: -1, rows: treeOf(rows, false) }] }] : groups.map((g) => {
     const shut = isShut(closed, g.project);
-    return { id: g.project, name: g.name, rows: g.rows, shut, ...(shut ? { start: "", secs: [] } : layoutOf(g.rows, { id: g.project, picture, pins, closed, open: callsign, nested: view.nested })) };
-  })), [groups, view.nested, closed.join(), pins.join(), asked, callsign]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { id: g.project, name: g.name, rows: g.rows, shut, ...(shut ? { start: "", secs: [] } : layoutOf(g.rows, { id: g.project, pins, closed, open: callsign, nested: view.nested })) };
+  })), [asked, rows, groups, view.nested, closed, pins, callsign]);
   const shown = blocks.flatMap((b) => b.secs.flatMap((x) => x.rows));
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
   const open = (c: string) => void go(`/work/${c}`);
   // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
+  const known = callsign && sessions[callsign] ? callsign : undefined;
+  useEffect(() => { if (known && known !== last) setLast(known); }, [known, last, setLast]);
+  const pick = you && wide && !callsign ? pickOpen(sessions, rows.map((s) => s.callsign), me, last) : undefined;
   useEffect(() => {
-    if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
-  }, [callsign, picture.sessions]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!picture.you || !wide || callsign) return;
+    if (!pick) return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
     const real = window.location.hash.slice(1).split("?")[0];
     if (real && real !== pathname) return;
-    const pick = pickOpen(picture.sessions, rows.map((s) => s.callsign), me, last);
-    if (pick) go(`/work/${pick}`, { replace: true });
-  }, [picture.sessions, wide, callsign]); // eslint-disable-line react-hooks/exhaustive-deps
+    go(`/work/${pick}`, { replace: true });
+  }, [pick, pathname, go]);
   const move = (d: number) => {
     const at = held ? flat.indexOf(held) : -1;
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
@@ -257,28 +256,29 @@ export function Work() {
   useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => find.current?.focus(), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
   const still = useRef(false);
+  const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
   useEffect(() => {
     // открыли клеткой карты: человек смотрит на карту, список под ней не уезжает
     if (still.current) return void (still.current = false);
-    if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    showHeld();
   }, [held, callsign]);
   // порядок проектов приходит после картины: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
   useEffect(() => {
     box.current?.scrollTo?.({ top: 0 });
-    if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
-  }, [projectOrder.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+    showHeld();
+  }, [projectOrder]);
 
   const drag = useRowDrag({
     box,
     onDrop: ({ id, before, group }) => {
       const s = picture.sessions[id];
       if (!s) return;
-      const moved = (s.spec.project ?? NO_PROJECT) !== group, whole = all.map((r) => r.callsign);
+      const moved = homeOf(s, names) !== group, whole = all.map((r) => r.callsign);
       const place = moved ? before : within(blocks.find((b) => b.id === group)?.secs ?? [], whole, id, before);
       if (place === undefined) return;
       void prefs.save("order", reorder(whole, id, place));
       // строка упала в другой проект — меняется документ сессии
-      if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
+      if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names?.[group] ?? (group || "без проекта")}`);
     },
   });
   // свёрнутое — одним списком: проект, папка или сессия-родитель
@@ -309,7 +309,7 @@ export function Work() {
               <div key={b.id} data-drop-group={asked ? undefined : b.id}>
                 {!asked && <Grp id={b.id} word={b.name} shut={b.shut} on={on} lit={b.shut ? litOf(b.rows) : undefined} mark={b.shut ? heldMark(b.rows, me) : null} asks={view.asks && tickets.length ? tickets : undefined} menu={real ? (admin ? "admin" : "own") : undefined}
                   plusTip="Новая сессия в проекте" plusName={b.name} plus={newPath(real ? { project: b.id } : null)} />}
-                {!b.shut && !asked && (view.count || view.map) && <Sum project={b.id} rows={Object.values(picture.sessions).filter((s) => (s.spec.project ?? NO_PROJECT) === b.id)} hands={hands} me={me} open={callsign} count={view.count} map={view.map} onPick={on.pick} />}
+                {!b.shut && !asked && (view.count || view.map) && <Sum project={b.id} rows={Object.values(sessions).filter((s) => homeOf(s, names) === b.id)} hands={hands} me={me} open={callsign} count={view.count} map={view.map} onPick={on.pick} />}
                 {b.secs.map(({ level, head, rows }, i) => <div key={head?.id ?? i} className={head ? "space" : undefined}>
                   {head && <Grp id={head.id} word={head.word} level={level} n={head.held.length} shut={head.shut} on={on} lit={head.shut ? litOf(head.held) : undefined} mark={head.shut ? heldMark(head.held, me) : null}
                     plusTip="Новая сессия в папке" plusName={head.prefix} plus={newPath({ project: b.id, name: head.prefix + "-" })} />}
@@ -337,7 +337,7 @@ export function Work() {
       )}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
       <Page name="order" opened={orderProjects} onClose={() => setOrderProjects(false)} title="Порядок проектов">
-        <Sortable ids={projectIds} label={(id) => names[id] ?? id} onOrder={(ids) => void prefs.save("projects", ids)} row={(id) => <div className="line" style={{ borderTop: 0 }}><span className="grow trunc">{names[id] ?? id}</span></div>} />
+        <Sortable ids={projectIds} label={(id) => names?.[id] ?? id} onOrder={(ids) => void prefs.save("projects", ids)} row={(id) => <div className="line" style={{ borderTop: 0 }}><span className="grow trunc">{names?.[id] ?? id}</span></div>} />
       </Page>
       <Page name="rename" opened={!!rename} onClose={() => setRename(null)} title="Переименовать проект">
         {rename && (

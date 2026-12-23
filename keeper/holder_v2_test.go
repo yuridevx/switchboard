@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"switchboard/keeper/wire"
 )
@@ -355,6 +358,40 @@ func TestUnitOfFailedWriteGoesToNextOwnerInOrder(t *testing.T) {
 	}
 }
 
+// Почему хозяина больше нет — строка журнала: он ушёл сам, ему отказано, запись ему не ушла за срок; вытесненного называет held_replaced.
+// чьё: факт — прод, 22 дек. 2026: держатель закрыл соединение живого Host, и по журналу причину было не узнать.
+func TestHolderSaysWhyOwnerLeft(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=cat", "KEEPER_TEST_WRITE_WAIT=50ms", "KEEPER_TEST_SAID=http://127.0.0.1:1/said")
+	// причина записана раньше, чем соединение закрыто: конец соединения у хозяина — сигнал, что строка уже есть
+	o, _ := attachHeld(t, h)
+	o.c.(*net.TCPConn).CloseWrite()
+	io.Copy(io.Discard, o.c)
+	o, _ = attachHeld(t, h)
+	putUnit(o.c, wire.WireHoldFrameInput, 2, []byte("мимо\n"))
+	refused(t, o.c)
+	// хозяин не читает: 30 МиБ в буферы соединения не помещаются, запись стоит до срока. Строки мелкие: тот же срок и у чтения начатого кадра,
+	// большой кадр на медленной машине за него не дошёл бы
+	o, _ = attachHeld(t, h)
+	defer o.c.Close()
+	line := strings.Repeat("1", 64<<10-1) + "\n"
+	for range 30 << 20 / len(line) {
+		o.input(line)
+	}
+	for putUnit(o.c, wire.WireHoldFrameAck, 0, nil) == nil {
+	}
+	var got []string
+	for _, r := range records(home) {
+		if r["msg"] == "held_left" {
+			got = append(got, fmt.Sprint(r["why"]))
+		}
+	}
+	if len(got) != 3 || !strings.HasPrefix(got[0], "чтение: ") || got[1] != "отказ: bad_seq" || !strings.HasPrefix(got[2], "запись: ") || !strings.Contains(got[2], "timeout") {
+		t.Fatalf("причины ухода хозяина: %q", got)
+	}
+}
+
 // Хвост без перевода строки перед выходом — кусок; строка длиннее предела идёт кусками не длиннее предела, склейка — та же строка байт
 // в байт; процесс живёт и выходит сам (Codex 21 дек.: сессию сняли за строку вывода больше 16 МиБ).
 func TestTailUnitAndTooLargeLine(t *testing.T) {
@@ -655,5 +692,48 @@ func TestSessionEnvHasNoMachineVars(t *testing.T) {
 		if !slices.Contains(names, "KEEPER_TEST_ENV") {
 			t.Errorf("%s: своё окружение до программы не дошло", owner)
 		}
+	}
+}
+
+// napConn — соединение с держателем у вставшего Keeper: первое чтение начинается, когда его срок уже вышел, а ответ в сокете лежит.
+type napConn struct {
+	net.Conn
+	once sync.Once
+	till time.Time
+}
+
+func (c *napConn) SetDeadline(t time.Time) error     { c.till = t; return c.Conn.SetDeadline(t) }
+func (c *napConn) SetReadDeadline(t time.Time) error { c.till = t; return c.Conn.SetReadDeadline(t) }
+func (c *napConn) Read(b []byte) (int, error) {
+	c.once.Do(func() { time.Sleep(time.Until(c.till) + time.Millisecond) })
+	return c.Conn.Read(b)
+}
+
+// Источник: опыт w838, 23 дек. 2026 — Keeper, вставший на 11 и на 20 секунд при подхвате, живых Host и посредника не принял: без присмотра
+// остались оба, и новая сборка на машину не вставала.
+func TestKeeperStalledAtAdoptTakesParts(t *testing.T) {
+	s := newStand(t)
+	ln, port := freePort(t)
+	ln.Close()
+	s.f.setPlan(proxyPlan(s.f, 1, 1, port))
+	k := s.start()
+	s.until("Host и посредник готовы", func() bool { return s.n("host_ready") == 1 && s.n("proxy_ready") == 1 })
+	h, _ := heldOf(s.home, "host")
+	p, _ := heldOf(s.home, "proxy")
+	k.Stop()
+	dial := dialHold
+	dialHold = func(port int64) (net.Conn, error) {
+		c, err := dial(port)
+		return &napConn{Conn: c}, err
+	}
+	t.Cleanup(func() { dialHold = dial })
+	k = s.start()
+	s.until("подхват кончен", func() bool { return s.n("adopt") == 2 })
+	if s.n("adopt", "name", "host", "level", "info") != 1 || s.n("adopt", "name", "proxy", "level", "info") != 1 {
+		t.Fatalf("вставший Keeper живых частей не принял: %v", s.lines)
+	}
+	s.until("части в состоянии Keeper", running(k, 1))
+	if s.n("host_start") != 1 || s.n("proxy_start") != 1 || !alive(h.Pid) || !alive(p.Pid) {
+		t.Fatal("рядом с живой частью запущена вторая")
 	}
 }

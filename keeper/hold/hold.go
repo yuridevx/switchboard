@@ -44,16 +44,18 @@ var Version = "0"
 // ExitWait — сколько держатель ждёт хозяина после выхода процесса.
 var ExitWait = wire.WireHoldExitMs * time.Millisecond
 
+// WriteWait — срок записи хозяину и дочитывания начатого кадра.
+var WriteWait = wire.WireHoldWriteMs * time.Millisecond
+
 // Probe — точки держателя для стенда: full — буфер вывода полон, труба не читается (seq — последний кусок); take — перед тем как взять
 // прочитанный кадр хозяина. В работе пусто.
 var Probe = func(point string, seq int64) {}
 
 const (
 	keyWait    = wire.WireHoldKeyMs * time.Millisecond
-	writeWait  = wire.WireHoldWriteMs * time.Millisecond // запись хозяину и дочитывание начатого кадра
-	drainWait  = 5 * time.Second                         // трубы после выхода процесса: потомок вне дерева держит их открытыми
-	signalWait = time.Second                             // процесс вышел по SIGTERM: столько ждать своего сигнала — ОС шлёт их всей группе без порядка
-	batch      = 64 << 10                                // мелкие куски хозяину — одной записью не меньше этого
+	drainWait  = 5 * time.Second // трубы после выхода процесса: потомок вне дерева держит их открытыми
+	signalWait = time.Second     // процесс вышел по SIGTERM: столько ждать своего сигнала — ОС шлёт их всей группе без порядка
+	batch      = 64 << 10        // мелкие куски хозяину — одной записью не меньше этого
 )
 
 /* ===== Кадры: [тип 1 байт][длина 4 байта, big-endian][данные]; данные с номером — [seq 8][байты] ===== */
@@ -279,7 +281,7 @@ func (h *holder) serve() error {
 	outR, outW, _ := os.Pipe()
 	errR, errW, _ := os.Pipe()
 	// группа ОС программы — до запуска: создать её нельзя — программа не запущена
-	if h.tree, err = NewTree(group, strings.TrimSuffix(wire.WireProcFileLock(h.rec), ".lock"), h.spec.detach); err != nil {
+	if h.tree, err = NewTree(group, wire.WireProcFileGroup(h.rec), h.spec.detach); err != nil {
 		return err
 	}
 	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Env: h.env(), Stdin: stdin, Stdout: outW, Stderr: errW})
@@ -677,10 +679,10 @@ func (h *holder) accept(ln net.Listener) {
 // refuse — отказ словом, соединение закрыто. Закрытие при непрочитанном от хозяина система превращает в обрыв, и слово до него не доходит
 // (Windows): запись закрыта, остаток его кадров дочитан за срок, потом закрытие.
 func refuse(c net.Conn, word string) {
-	c.SetWriteDeadline(time.Now().Add(writeWait))
+	c.SetWriteDeadline(time.Now().Add(WriteWait))
 	WriteFrame(c, wire.WireHoldFrameRefuse, []byte(word))
 	if t, ok := c.(*net.TCPConn); ok && t.CloseWrite() == nil {
-		t.SetReadDeadline(time.Now().Add(writeWait))
+		t.SetReadDeadline(time.Now().Add(WriteWait))
 		io.Copy(io.Discard, t)
 	}
 	c.Close()
@@ -725,11 +727,11 @@ func (h *holder) attach(nc net.Conn) {
 	word := ""
 	for word == "" {
 		var one [1]byte
-		if _, err := io.ReadFull(nc, one[:]); err != nil {
+		if _, err = io.ReadFull(nc, one[:]); err != nil {
 			break
 		}
-		nc.SetReadDeadline(time.Now().Add(writeWait))
-		b, err := readBody(nc)
+		nc.SetReadDeadline(time.Now().Add(WriteWait))
+		b, err = readBody(nc)
 		nc.SetReadDeadline(time.Time{})
 		if err == errFrameMax {
 			word = wire.WireHoldWordTooLarge
@@ -741,11 +743,11 @@ func (h *holder) attach(nc net.Conn) {
 		word = h.take(c, one[0], b)
 	}
 	if word != "" {
-		h.leave(c) // до отказа: писатель соединения его больше не трогает и не закроет раньше слова
+		h.leave(c, "отказ: "+word) // до отказа: писатель соединения его больше не трогает и не закроет раньше слова
 		refuse(nc, word)
 		return
 	}
-	h.drop(c)
+	h.drop(c, "чтение: "+err.Error())
 }
 
 // take — кадр хозяина; возврат — слово отказа.
@@ -795,20 +797,25 @@ func (h *holder) take(c *owner, t byte, b []byte) string {
 	return ""
 }
 
-// drop — соединение больше не хозяин.
-func (h *holder) drop(c *owner) {
+// drop — соединение больше не хозяин. Место свободно раньше закрытия: на закрытом споткнётся и второй — читатель или писатель, — а причину
+// называет первый.
+func (h *holder) drop(c *owner, why string) {
+	h.leave(c, why)
 	c.Close()
-	h.leave(c)
 }
 
-// leave — место хозяина свободно, соединение не тронуто.
-func (h *holder) leave(c *owner) {
+// leave — место хозяина свободно, соединение не тронуто. Почему — в журнал: глазами хозяина любой конец соединения одинаков.
+func (h *holder) leave(c *owner, why string) {
 	h.mu.Lock()
-	if h.owner == c {
+	was := h.owner == c
+	if was {
 		h.owner = nil
 		h.cond.Broadcast()
 	}
 	h.mu.Unlock()
+	if was {
+		h.line("note", "held_left", "why", why)
+	}
 }
 
 // send — писатель соединения: приветствие, куски по порядку с первого неподтверждённого на момент приветствия, за ними выход. Каждая запись
@@ -832,9 +839,9 @@ func (h *holder) send(c *owner, b []byte) {
 			c.next++
 		}
 		h.mu.Unlock()
-		c.SetWriteDeadline(time.Now().Add(writeWait))
+		c.SetWriteDeadline(time.Now().Add(WriteWait))
 		if _, err := c.Write(b); err != nil {
-			h.drop(c)
+			h.drop(c, "запись: "+err.Error())
 			return
 		}
 		b = nil

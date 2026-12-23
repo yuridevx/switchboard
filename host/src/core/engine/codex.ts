@@ -73,11 +73,13 @@ function writeHome(dir: string, door: string): void {
 }
 
 /** Запись входа для процесса Codex — вид входа ChatGPT с токеном-заглушкой: в его третьей части секрет, с которым посредник машины пускает
- *  общий вход Codex; настоящий токен подписки ставит посредник. Срок токена далёкий, а час обновления — нынешний: сам Codex вход не
- *  обновляет (проба 15 дек. 2026, Codex 0.177.4). */
-function loginOf(secret: string, now: number): string {
-  const claims = { email: "fleet@stub.invalid", exp: Math.floor(now / 1000) + 10 * 365 * 86_400, "https://api.openai.com/profile": { email: "fleet@stub.invalid" }, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_user_id: "fleet", chatgpt_account_id: "fleet" } };
-  return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: new Date(now).toISOString() });
+ *  общий вход Codex; настоящий токен подписки ставит посредник. Срок токена и час обновления — далёкие: сам Codex вход не обновляет. Нынешнего
+ *  часа в записи нет: файл один на все сессии машины, и меняет его только новый секрет, а не каждый запуск — Windows не даёт подменить файл,
+ *  который в этот миг читает соседний Codex (дев-флот, 23 дек. 2026: EPERM, смена модели не вышла). */
+const FAR = "2099-01-01T00:00:00.000Z";
+function loginOf(secret: string): string {
+  const claims = { email: "fleet@stub.invalid", exp: Date.parse(FAR) / 1000, "https://api.openai.com/profile": { email: "fleet@stub.invalid" }, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_user_id: "fleet", chatgpt_account_id: "fleet" } };
+  return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: FAR });
 }
 
 /** Серверы инструментов в форме настроек Codex: по HTTP — адрес и заголовки; по stdio — команда. */
@@ -199,7 +201,7 @@ export function codexEngine(a: CodexOpts): Engine {
       if (!key || (!entry && o.start !== "attach")) throw new Error("секретов запуска codex нет: вход и дверь хуков не тронуты");
       mkdirSync(a.dir, { recursive: true });
       // живой процесс вход уже прочёл; файл — Host: доступ только владельцу
-      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(entry!, o.now()), 0o600);
+      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(entry!), 0o600);
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
@@ -234,6 +236,8 @@ export function codexEngine(a: CodexOpts): Engine {
       let counted: number | undefined;
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set<string>();
+      /** файлы начатых в этом ходе правок: их называет вопрос о разрешении */
+      const patches = new Map<string, string>();
       const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
         if (text) streamed.add(item);
         return reply.chunk(t, text);
@@ -360,6 +364,7 @@ export function codexEngine(a: CodexOpts): Engine {
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of [...called]) if (!running.has(id)) called.delete(id);
         streamed.clear();
+        patches.clear();
         conn.nudge();
       }
 
@@ -386,6 +391,7 @@ export function codexEngine(a: CodexOpts): Engine {
           else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") conn.emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
           else if (method === "item/started") {
             const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
+            if (it.type === "fileChange") patches.set(String(it.id), ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n"));
             if (step) return conn.emit({ ...step, moved: true, keep: keep() });
             // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят; ввод посреди хода — слово не модели
             const live = [...(it.type === "userMessage" ? [] : behind(it.type === "commandExecution" ? answers : Infinity)), ...began(it)], records = tool(it, false);
@@ -407,7 +413,8 @@ export function codexEngine(a: CodexOpts): Engine {
             else if (it.type === "contextCompaction") conn.emit({ records: [{ kind: "mark", what: "compact" }] });
             else {
               const records = tool(it, true), live = ended(it);
-              if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
+              // о конце команды после хода Codex модели сам не говорит: нового хода не будет (замер 23 дек. 2026, 0.179.0)
+              if (records.length || live.length) conn.emit({ records, live, ...(records.length ? { moved: true } : {}), ...(live.length ? { quiet: true } : {}), keep: keep() });
             }
             // готовое сообщение и размышление Codex кладёт в свою память: после обрыва он продолжает с них, а не повторяет их
             if (it.type === "agentMessage" || it.type === "reasoning") reply.whole();
@@ -416,8 +423,11 @@ export function codexEngine(a: CodexOpts): Engine {
             if (!u) return;
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
             const total = Number(p.tokenUsage.total?.totalTokens ?? 0);
-            if (total === counted) return;
+            // счёт до хода — не вызов модели: новый процесс, продолжив тред, повторяет счёт последнего ответа (замер 23 дек. 2026, 0.179.0) —
+            // от него считается дальше. Судит номер хода, его даёт сам Codex: «занята» движок ставит раньше, когда поднятую уже ждёт сообщение
+            const again = total === counted || !turnId;
             counted = total;
+            if (again) return;
             reply.usage = usageOf(u);
             // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
             conn.emit({ records: reply.out(), keep: keep() });
@@ -440,7 +450,9 @@ export function codexEngine(a: CodexOpts): Engine {
           // вопрос о разрешении действия: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             const command = method === "item/commandExecution/requestApproval";
-            const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal }));
+            // вопрос о правке файлов сам файлов не называет: они — в элементе, который ход уже начал
+            const input = command ? { command: String(p.command ?? "") } : { path: patches.get(id) };
+            const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", input, { act: { kind: command ? "command" : "edit", input }, toolUseID: id, signal, ...(p.reason ? { decisionReason: p.reason } : {}) }));
             if (answer.behavior === "allow") return { decision: "accept" };
             if ("by" in answer) reply.denied.set(id, answer.why ? { why: answer.why } : {});
             return { decision: "decline" };
@@ -457,7 +469,8 @@ export function codexEngine(a: CodexOpts): Engine {
             // (формы серверов режим не глушит), иначе — тот же вопрос человеку, что о любом действии
             if (p?._meta?.codex_approval_kind === "mcp_tool_call") {
               if (allowed) return { action: "accept", content: {} };
-              const answer = await conn.question((signal) => o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, (p._meta.tool_params ?? {}) as Record<string, unknown>, { toolUseID: String(seq), signal }));
+              const input = (p._meta.tool_params ?? {}) as Record<string, unknown>;
+              const answer = await conn.question((signal) => o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, input, { act: { kind: "other", input }, toolUseID: String(seq), signal }));
               return answer.behavior === "allow" ? { action: "accept", content: {} } : { action: "decline" };
             }
             // форма сервера инструментов: её ведёт ядро
@@ -669,7 +682,7 @@ export function codexEngine(a: CodexOpts): Engine {
     has: async (id) => talks.has(id),
     // память разговора — в папке данных Codex: рабочая папка в раскладку не входит
     memory: {
-      files: (id) => ({ root: a.dir, files: talks.files(id) }),
+      files: (id, kids) => ({ root: a.dir, files: talks.files(id, kids) }),
       place: (id, _cwd, files) => ({ root: a.dir, ...talks.place(id, files) }),
       // своей командой Codex: с разговором уходят его субагенты и строки баз; пока на разговор ссылается копия, команда отказывает
       async drop(id) {

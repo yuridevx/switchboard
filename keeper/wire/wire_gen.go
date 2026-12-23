@@ -69,6 +69,11 @@ func WireProcFileLock(r WireProcRecord) string {
 	return r.Id + "." + strconv.FormatInt(r.Start, 10) + ".lock"
 }
 
+// WireProcFileGroup — имя файла в договоре: p/{id}.{start}
+func WireProcFileGroup(r WireProcRecord) string {
+	return "p/" + r.Id + "." + strconv.FormatInt(r.Start, 10)
+}
+
 type WireMachinePart = string
 
 const (
@@ -150,7 +155,6 @@ type WireKeeperState struct {
 	Build int64                   `json:"build"`
 	Host  WireKeeperStateHost     `json:"host"`
 	Os    string                  `json:"os"`
-	Plan  int64                   `json:"plan,omitempty"`
 	Pid   int64                   `json:"pid,omitempty"`
 	Parts []WireMachinePartStatus `json:"parts,omitzero"`
 	Rev   int64                   `json:"rev,omitempty"`
@@ -229,7 +233,6 @@ type WireShellInfo struct {
 	Os     string                   `json:"os"`
 	Shells []string                 `json:"shells"`
 	Home   string                   `json:"home"`
-	Node   string                   `json:"node,omitempty"`
 	Found  []WireShellInfoFoundItem `json:"found,omitzero"`
 }
 

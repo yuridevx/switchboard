@@ -42,26 +42,13 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
     if (i.status !== "rejected") return [];
     return [{ level: "error", msg: "sdk.rate_limit", word: "rate_limit", why: `лимит аккаунта${i.rateLimitType ? ` (${LIMIT_WORD[i.rateLimitType] ?? i.rateLimitType})` : ""}: отказ${i.resetsAt ? ` до ${utcWord(i.resetsAt * 1000)}` : ""}` }];
   },
-  auth_status: (m) => (m.error ? [{ level: "error", msg: "sdk.auth_status", why: `вход аккаунта не удался: ${first(m.error)}` }] : []),
   /** init процесса: серверы инструментов, которые не поднялись. */
   "system:init"(m) {
     const mcp = ((m.mcp_servers ?? []) as Msg[]).filter((x) => x.status === "failed").map((x) => x.name as string);
     return mcp.length ? [{ level: "error", msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : [];
   },
-  "system:plugin_install": (m) => (m.status === "failed" ? [{ level: "error", msg: "sdk.plugin_install", why: `плагин не установился${m.name ? ` (${m.name})` : ""}${m.error ? `: ${first(m.error)}` : ""}` }] : []),
   "system:session_writes_lost": (m) => [{ level: "error", msg: "sdk.writes_lost", word: m.error_code, why: `записи потеряны — ${DISK[m.error_code] ?? m.error_code}: не сохранено ${((m.lost ?? []) as string[]).map((x) => LOST[x] ?? x).join(", ")}` }],
   "system:permission_denied": (m) => [{ level: "warn", msg: "sdk.permission_denied", word: "permission_denied", why: `отклонено правилами: ${m.tool_name} — ${first(m.decision_reason ?? m.message)}` }],
-  /** Хук: успех — не беда; у старых записей исхода нет — тогда по коду выхода. */
-  "system:hook_response"(m) {
-    if (m.outcome ? m.outcome === "success" : !m.exit_code) return [];
-    const said = String(m.stderr || m.output || "").trim().slice(0, SAID_MAX);
-    return [{ level: "warn", msg: "sdk.hook", why: `хук ${m.hook_name} не сработал${m.exit_code != null ? ` (код ${m.exit_code})` : ""}${said ? `: ${said}` : ""}` }];
-  },
-  "system:files_persisted"(m) {
-    const failed = ((m.failed ?? []) as Msg[]).map((f) => `${f.filename}: ${first(f.error)}`);
-    return failed.length ? [{ level: "warn", msg: "sdk.files", why: `файлы не сохранились: ${failed.join(", ")}` }] : [];
-  },
-  "system:mirror_error": (m) => (m.error ? [{ level: "warn", msg: "sdk.mirror", why: `ошибка записи копии разговора: ${first(m.error)}` }] : []),
   /** Уведомление Claude высокой важности — его текст как есть: так приходит и сбой проверки цели, без причины. */
   "system:notification": (m) => (m.priority === "high" || m.priority === "immediate" ? [{ level: "warn", msg: "sdk.notification", why: String(m.text) }] : []),
   "system:informational": (m) => (m.level === "warning" ? [{ level: "warn", msg: "sdk.warning", why: first(m.content) }] : []),
@@ -76,6 +63,8 @@ const CALM = new Set([
   "system:hook_started", "system:hook_progress", "system:task_notification", "system:task_started", "system:task_updated", "system:task_progress",
   "system:background_tasks_changed", "system:thinking_tokens", "system:session_state_changed", "system:worker_shutting_down", "system:commands_changed",
   "system:memory_recall", "system:elicitation_complete",
+  // к Host не приходят: входа, плагинов, хук-событий и облачных файлов он у SDK не просит
+  "auth_status", "system:plugin_install", "system:hook_response", "system:files_persisted", "system:mirror_error",
   // Служебные сообщения процесса claude вне объявлений типов SDK (@internal): их форма — в схемах самого claude закреплённой версии.
   // command_lifecycle — путь сообщения ввода по очереди процесса (queued, started, completed, cancelled…): о взятом сообщении ядро узнаёт из хода.
   "command_lifecycle",

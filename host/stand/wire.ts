@@ -10,7 +10,7 @@
 type Ask = { type: "control_request"; request_id: string };
 type Reply = { type: "control_response"; response: { request_id: string } };
 export type Wire =
-  | { $: "initialize"; hooks: string[]; session?: string }
+  | { $: "initialize"; hooks: string[]; session?: string; stops?: true }
   | { $: "user"; message: unknown }
   | { $: "interrupt" }
   | ({ $: "permission"; toolUseID: string; result: unknown } & Reply)

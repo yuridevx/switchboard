@@ -12,6 +12,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
  *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
+ *  quiet — работа этого шага кончила, а хода с её итогом харнес не начнёт: ждать его нечего.
  *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
  *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
  *  включительно: ядро кладёт курсор той же операцией базы, что последствия шага, и подтверждает держателю; кусок без последствий движок
@@ -19,7 +20,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  хранит её при курсоре, не разбирая (null — памяти больше нет), и отдаёт движку нового Host (StartOpts.kept). */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
-  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean;
+  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; quiet?: boolean;
   seq?: number; upto?: number; keep?: unknown;
 };
 
@@ -190,10 +191,11 @@ export interface Engine {
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
-  /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); place — куда и что из файлов снимка
+  /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); kids — и память его субагентов,
+   *  отдельных разговоров, которых drop уносит вместе с ним; place — куда и что из файлов снимка
    *  лечь, чтобы разговор встал в рабочей папке, и под каким номером он встанет: кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его
    *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
-  readonly memory: { files(id: string, cwd: string): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
+  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

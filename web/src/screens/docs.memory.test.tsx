@@ -1,8 +1,8 @@
 /// <reference types="node" />
 // Эталоны экрана «Документы»: он читает память проекта — записи папки в git — у службы памяти; слово человека, текст, журнал и поиск
 // идут туда же. Мок флота: проект Switchboard; у проекта «Сайт» папки в git нет.
-import { peopleList, projectBook, projectGrep, projectLog, projectSay, projectText, workDictionary } from "@sb/protocol";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { CallError, peopleList, projectBook, projectGrep, projectLog, projectSay, projectText, workDictionary, type OutputOf } from "@sb/protocol";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -260,6 +260,37 @@ describe("память проекта на экране", () => {
     expect(one('.dkcard[data-card="d-memory"] .schip.work')).toBeNull();
   });
 
+  it("16 · человек пишет комментарий, а у записи вышла новая версия: рамка прежняя, пока он не кончил; кончил — встаёт новая", async () => {
+    // чьё: тикет pmx6r0757-w805 — новая рамка стирала набранное
+    docs("/docs/sb/page/d-memory");
+    const p = await frameOf("iframe.siteframe"), before = (await book()).docs.find((d) => d.id === "d-memory")!.hash;
+    await p.post({ sb: "write", on: true });
+    await waitFor(() => apiModule.api.call(projectSay, { project: "sb", says: [{ record: "d-memory", section: "word-is-commit", word: "yes" }] }));
+    // экран новый реестр прочёл, а рамка — та же
+    const read = () => reads.getQueriesData<OutputOf<typeof projectBook>>({ queryKey: [projectBook.name] }).flatMap(([, x]) => x?.docs ?? []).find((d) => d.id === "d-memory")!.hash;
+    await waitFor(() => expect(read()).not.toBe(before));
+    await act(async () => {});
+    expect(one("iframe.siteframe")).toBe(p.frame);
+    await p.post({ sb: "write", on: false });
+    await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
+  });
+
+  it("17 · поиск не состоялся — на месте списка его причина и «Повторить», а не «Ничего не найдено»; пустой ответ — «Ничего не найдено»", async () => {
+    // чьё: тикет pmx6r0757-w806 — ни одной машины на связи: искать некому
+    // отказ — как его шлёт флот: ответ, который прошёл службы, несёт отметки пути; без них обрыв был бы у самой страницы, и слова — о нём
+    const real = apiModule.api.call.bind(apiModule.api);
+    let off = true;
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === projectGrep ? (off ? Promise.reject(new CallError("offline", "машина не на связи", "t1", [{ part: "services", ms: 1 }])) : Promise.resolve({ found: [] })) : real(def, input))) as never);
+    docs("/docs/sb");
+    fireEvent.change(await screen.findByLabelText("Найти в документах"), { target: { value: "клон" } });
+    const list = () => one('nav.ttree[aria-label="Найдено"]')!;
+    await waitFor(() => expect(list().textContent).toContain("не на связи"));
+    expect(list().textContent).not.toContain("Ничего не найдено");
+    off = false;
+    fireEvent.click(within(list()).getByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(list().textContent).toBe("Ничего не найдено"));
+  });
+
   it("8 · текст для агента — сам файл записи; журнал и поиск — у службы памяти; обзор «Сессия» — сообщение памяти текстом", async () => {
     // чьё: дизайн «Память проекта — папка в git» — текст для агента: тот же адрес с .md
     const spy = vi.spyOn(apiModule.api, "call");
@@ -270,7 +301,7 @@ describe("память проекта на экране", () => {
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
-    expect(called(spy, projectGrep).at(-1)).toEqual({ project: "sb", pattern: "клон", mode: "docs" });
+    expect(called(spy, projectGrep).at(-1)).toEqual({ project: "sb", pattern: "клон" });
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "" } });
     // журнал проекта
     fireEvent.click(one('.tviews [data-page="log"]')!);

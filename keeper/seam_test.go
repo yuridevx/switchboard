@@ -86,6 +86,9 @@ func runHolder(args []string) int { return hold.Run(args) }
 // setOwnerWait — предел ожидания хозяина в процессе держателя.
 func setOwnerWait(d time.Duration) { hold.ExitWait = d }
 
+// setWriteWait — срок записи хозяину в процессе держателя стенда.
+func setWriteWait(d time.Duration) { hold.WriteWait = d }
+
 // setProbe — точки, в которых держатель этого процесса говорит стенду и ждёт его: full и take.
 func setProbe(f func(point string, seq int64)) { hold.Probe = f }
 

@@ -125,10 +125,10 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
         <KindIcon c={c} />
-        <b className="rs-name trunc" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
+        <b className="rs-name" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}><span className="trunc">{resourceLabel(c.name)}</span>{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>
-          : <span className="rs-bad"><IconKeyOff size={15} aria-hidden />{c.why}</span>}
+          : <span className="rs-bad" title={c.why}><IconKeyOff size={15} aria-hidden />вход не принят</span>}
         {/* действия строки — кнопками */}
         {admin && (
           <span className="rs-acts">
@@ -169,7 +169,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
               const r = routeOf(p), mine = r?.all ? [] : (r?.pools ?? []), n = live.filter((x) => x.spec.project === p.id).length;
               return (
                 <div key={p.id} className="cp-route" data-project={p.id}>
-                  <span className="cp-proj trunc">{p.name}</span>
+                  <span className="cp-proj trunc" title={p.name}>{p.name}</span>
                   <span className="cp-chips">
                     <button type="button" role="switch" aria-checked={!!r?.all} aria-label={`${p.name} · все ресурсы`} className="pchip all" disabled={!admin} onClick={() => onRoute({ project: p.id, ...(r?.all ? {} : { all: true }) })}>Все</button>
                     {pools.map((x) => {

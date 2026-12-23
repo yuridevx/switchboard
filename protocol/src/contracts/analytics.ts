@@ -14,7 +14,7 @@ export const pricesSet = request("prices.set", { owner: "analytics", target: "se
 
 export const analyticsQuery = request("analytics.query", {
   owner: "analytics", target: "service",
-  tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
+  tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты: день until не входит.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
   input: z.object({ by: z.enum(["day", "model", "machine", "session", "person", "project", "account"]), since: z.string(), until: z.string(), machine: z.string().optional() }),
   output: z.object({ rows: z.array(z.object({ key: z.string(), calls: z.number(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() })) }),
 });
@@ -27,13 +27,13 @@ export const analyticsState = request("analytics.state", {
 
 /* ===== История флота (analytics) — журналы машин в ClickHouse ===== */
 
-/** Пачка строк журнала машины. file — имя файла журнала, pos — место начала пачки в файле, байты; lines — строки файла как есть, по порядку.
- *  Служба пишет пачку в ClickHouse внутри запроса и отвечает после записи: отказ — машина место не сдвигает и шлёт пачку снова.
- *  Ключ строки — машина (из пропуска), файл, начало пачки, номер строки в пачке: повтор пачки строк не добавляет. Только машине.
+/** Пачка строк журнала машины — по куску от каждого файла: file — имя файла журнала, pos — место начала куска в файле, байты; lines — строки файла как есть, по порядку.
+ *  Служба пишет пачку в ClickHouse внутри запроса и отвечает после записи: отказ — машина мест не сдвигает и шлёт пачку снова.
+ *  Ключ строки — машина (из пропуска), файл, начало куска, номер строки в нём: повтор пачки строк не добавляет. Только машине.
  *  Таблицу называет имя файла: talk-<дата>.jsonl — записи разговоров, они идут в историю разговоров (ключ — разговор и место записи); остальные файлы — журнал. */
 export const logWrite = request("log.write", {
   owner: "analytics", target: "service", machineOnly: true,
-  input: z.object({ file: z.string(), pos: z.number(), lines: z.array(z.string()) }), output: Done,
+  input: z.object({ files: z.array(z.object({ file: z.string(), pos: z.number(), lines: z.array(z.string()) })) }), output: Done,
 });
 /** Строка истории: at — мс; session — позывной; account — аккаунт Claude; status — статус ответа провайдера; kind — вид отказа или события; text — причина словами; data — остальные поля строки журнала. */
 export const LogRow = z.object({

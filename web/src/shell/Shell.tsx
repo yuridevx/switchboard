@@ -2,9 +2,9 @@
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Boundary, personWord, useUi } from "../common.tsx";
+import { Boundary, personWord, useNow, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
 import { useFleet, waitsYou } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
@@ -16,7 +16,8 @@ import { newPath } from "./NewSession.tsx";
 import { HOST, Steps, StepUrl } from "./Page.tsx";
 import { PushBar } from "./PushBar.tsx";
 
-const GO: Record<string, string> = { w: "/work", a: "/archive", s: "/spend", f: "/fleet", o: "/observe", t: "/settings", р: "/work", а: "/archive", х: "/spend", ф: "/fleet", н: "/observe", с: "/settings" };
+/** После G — по клавише, а не по символу: раскладка любая. */
+const GO: Record<string, string> = { KeyW: "/work", KeyD: "/docs", KeyF: "/fleet", KeyM: "/workshop", KeyT: "/settings", KeyA: "/archive", KeyS: "/spend", KeyO: "/observe" };
 
 function useGoKeys() {
   const go = useNavigate();
@@ -25,12 +26,11 @@ function useGoKeys() {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) || e.metaKey || e.ctrlKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === "g" || k === "п") return void (armed.current = Date.now());
-      if (Date.now() - armed.current >= 1200 || !GO[k]) return;
+      if (e.code === "KeyG") return void (armed.current = Date.now());
+      if (Date.now() - armed.current >= 1200 || !GO[e.code]) return;
       armed.current = 0;
       e.preventDefault();
-      go(GO[k]);
+      go(GO[e.code]);
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
@@ -45,12 +45,7 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
 }
 
 function OfflineBar() {
-  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting");
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow();
   return (
     <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>

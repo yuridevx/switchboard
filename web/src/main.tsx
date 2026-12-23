@@ -17,12 +17,12 @@ import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { api, isMock } from "./api.ts";
+import { isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { given } from "./given.ts";
 import { lazyScreen } from "./lib/chunk.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
-import { eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
+import { eventText, isNotice, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
 import { Work } from "./screens/Work.tsx";
 import { Loading } from "./shell/Busy.tsx";
@@ -83,11 +83,8 @@ onOpenFromPush((hashPath) => void router.navigate(hashPath));
 
 // ошибки страницы вне экранов — в наблюдение
 const report = reporter(toFleet);
-window.addEventListener("error", (e) => report(eventText(e), e.error?.stack));
+window.addEventListener("error", (e) => { if (!isNotice(e.message)) report(eventText(e), e.error?.stack); });
 window.addEventListener("unhandledrejection", (e) => report(String(e.reason?.message ?? e.reason), e.reason?.stack));
-
-// тестовая выкладка: комментарии к элементам страницы (Ctrl+C), пачкой — в журнал флота
-if (import.meta.env.VITE_COMMENTS && !isMock) void import("./lib/comments.ts").then((m) => m.startComments((def, input) => api.call(def, input)));
 
 /** Экран согласия внешнего клиента живёт по пути /consent, а не в маршрутах после #. */
 const isConsent = location.pathname.replace(/\/+$/, "") === "/consent";

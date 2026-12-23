@@ -5,6 +5,7 @@
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { NAV, REST } from "./nav.ts";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -151,5 +152,19 @@ describe("клавиши оболочки", () => {
     expect(at()).toBe("/keys");
     press(document.body, "т", "KeyN");
     expect(at()).toBe("/new");
+  });
+
+  // чьё: проход дев-флота 23 дек. — на русской раскладке G A открывал «Флот» вместо «Архива», а «Документов» и «Мастерской» среди разделов не было
+  it("G, затем клавиша раздела — любой раскладкой; разделы — все, что названы в списке клавиш", () => {
+    shell("/keys");
+    const said = [...document.querySelectorAll("tr")].find((r) => r.textContent.startsWith("G затем"))!.querySelectorAll("td");
+    const keys = said[0].textContent.replace("G затем ", "").split(" "), words = said[1].textContent.replace("Разделы: ", "").split(", ");
+    const names = Object.fromEntries([...NAV, ...REST].map(([to, word]) => [word, to]));
+    expect(words.toSorted()).toEqual(Object.keys(names).toSorted());
+    keys.forEach((k, i) => {
+      fireEvent.keyDown(document.body, { key: "п", code: "KeyG" });
+      fireEvent.keyDown(document.body, { key: "ы", code: `Key${k}` });
+      expect(at()).toContain(names[words[i]]);
+    });
   });
 });

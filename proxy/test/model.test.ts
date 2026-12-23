@@ -69,6 +69,24 @@ describe("вызов модели", () => {
     expect(asked(s, "keys.limits").filter((a) => (a.input as { dead?: unknown }).dead)).toHaveLength(1);
   });
 
+  // чьё: код — такого отказа флот за 18 дней не видел; закреплено, чем он кончается: вызов не теряется, аккаунт из выбора не выбывает
+  it("отказ 429 без окна и без срока: тот же вызов сразу уходит на следующий аккаунт, место сессии прежнее", async () => {
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const res = ask(s, secret);
+    const from = by(await reply(s, 0, 429, {}, LIMIT)), to = by(await reply(s, 1));
+    expect([from, to].sort()).toEqual([A, B].sort());
+    expect((await res).status).toBe(200);
+    expect(asked(s, "keys.limits")).toHaveLength(0);
+    const again = ask(s, secret);
+    expect(by(await reply(s, 2))).toBe(from);
+    expect((await again).status).toBe(200);
+    // отказали оба: на аккаунт, который этот вызов уже пробовал, — хоть это и место тёплой сессии — он не возвращается
+    const third = ask(s, secret);
+    expect([by(await reply(s, 3, 429, {}, LIMIT)), by(await reply(s, 4, 429, {}, LIMIT))]).toEqual([from, to]);
+    expect((await third).status).toBeGreaterThanOrEqual(400);
+    expect(s.provider.seen).toHaveLength(5);
+  });
+
   it("короткая пауза: один повтор на том же аккаунте; вторая пауза подряд — вызов уходит на следующий", async () => {
     const { s, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     const res = ask(s, secret);
@@ -178,6 +196,8 @@ describe("вызов модели", () => {
     const res = ask(s, secret, { body: JSON.stringify({ model: "claude-fable-5-2", messages: [{ role: "user", content: "тут секрет" }] }) });
     expect((JSON.parse((await reply(s)).body) as { messages: Array<{ content: string }> }).messages[0]!.content).toBe("тут новое");
     await res;
+    // срабатывание правила — числом в строке вызова
+    await until(() => s.journal.some((l) => l.msg === "call" && l.rules === 1), "строка вызова со срабатыванием правила");
   });
 
   it("правила замены не прочитаны ни разу — вызов модели не уходит и места сессии не меняет", async () => {

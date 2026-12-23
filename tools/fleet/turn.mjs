@@ -17,6 +17,8 @@ const ERRAND = "Вместо {поручение} в полях инструме
 /** Поле шага с {поручение}. Вложенный сценарий не в счёт: его подстановки — того, кто его получит. */
 const named = (v) => typeof v === "string" && !v.includes(HEAD) && v.includes("{поручение}");
 const errands = (s) => Object.values(s.fields ?? {}).some(named);
+const INNER = "Просьбу внутри полей инструмента передай слово в слово: подстановки в ней — для того, кто её получит.";
+const inner = (s) => JSON.stringify(s.fields ?? {}).includes(HEAD);
 /** Поля шага с номером поручения id на месте {поручение} — так их пошлёт модель. */
 export const filled = (fields, id) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, named(v) ? v.replaceAll("{поручение}", id) : v]));
 
@@ -44,7 +46,7 @@ export function turn(...steps) {
   if (steps.some((s) => /[\r\n]/.test(s.say ?? ""))) throw new Error("ответ шага — одной строкой");
   const lines = steps.map((s, i) => `${i + 1}. ${"tool" in s ? `Вызови инструмент ${s.tool} с полями: ${JSON.stringify(s.fields)}` : `${s.after ? `Когда ${s.after}, ответь` : "Ответь"} текстом: ${s.say}`}`);
   const text = steps.map((s) => s.say ?? "").join("\n");
-  return [HEAD, ...NOTES.filter(([re]) => re.test(text)).map(([, note]) => note), ...(steps.some(errands) ? [ERRAND] : []), ...lines].join("\n");
+  return [HEAD, ...NOTES.filter(([re]) => re.test(text)).map(([, note]) => note), ...(steps.some(errands) ? [ERRAND] : []), ...(steps.some(inner) ? [INNER] : []), ...lines].join("\n");
 }
 
 const STEP = /^\d+\. (?:Вызови инструмент (\S+) с полями: (.*)|(?:Когда [^,]+, ответь|Ответь) текстом: (.*))$/;

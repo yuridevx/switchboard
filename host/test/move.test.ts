@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
+import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, modelName, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -258,6 +258,20 @@ describe("перевод разговора между харнесами", () =
     expect(s.state).not.toBe("failed");
   });
 
+  // чьё: дев-флот 23 дек. — новая модель не назвала слова, и по журналу не узнать, отдали ли ей прошлое
+  it("прошлое ушло новой модели с сообщением: в журнале строка — какое вложение, сколько знаков и с каким сообщением", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    await toldAgy("Какое слово?", 1);
+    const given = () => st!.journal().filter((l) => l.msg === "attach" && l.name === "history");
+    await until(() => given().length > 0, "строка о прошлом");
+    const asked = recordsOf(s.rec.talk).find((r) => r.kind === "in" && r.text === "Какое слово?");
+    expect(given()).toMatchObject([{ callsign: CS, message: asked?.kind === "in" ? asked.id : "записи нет", size: historyOf(st!.agy(CS).prompts[0]!.prompt as any[]).length }]);
+    expect(JSON.stringify(given())).not.toContain("ГРАНАТ"); // самого разговора в журнале нет
+  });
+
   it("эталон 11 «История не влезает»: разговор больше окна новой модели — смена встаёт, вид — по окну: начало, номера пропущенного и конец", async () => {
     await fleet({ window: 2000 });
     const { s } = await st!.open("site", CLAUDE);
@@ -498,7 +512,10 @@ describe("эталон 27 «Открытие досылает очередь»: 
     const sid = s.rec.sessionId;
     gistEnds(await asksGist(GEMINI), "СУТЬ");
     await until(() => st!.journal().some((l) => l.msg === "undone") && s.state === "idle", "возврат на прежнюю модель");
-    expect(String(st!.journal().find((l) => l.msg === "undone")!.why)).toMatch(why);
+    // строку человек видит в ленте: чего не вышло и на чём сессия осталась — первыми словами, причина — за ними
+    const said = String(st!.journal().find((l) => l.msg === "undone")!.why);
+    expect(said).toMatch(why);
+    expect(said).toContain(`Смена модели на ${GEMINI.model} не вышла, сессия осталась на ${modelName(CLAUDE.model)}. Причина: `);
     expect([s.rec.sessionId, st!.holders.agys.has(CS)]).toEqual([sid, false]);
     expect(s.rec.spec).toMatchObject(CLAUDE);
     expect(st!.sdk.last(CS)!.options).toMatchObject({ resume: sid });
@@ -692,8 +709,8 @@ describe("суть перед сменой: последний ход прежн
     gistEnds(proc, "СУТЬ");
     await until(() => String(proc.inputs.at(-1)!.message.content).includes("И шапку"), "сообщение у прежней модели");
     expect([s.rec.spec.key, st!.holders.agys.has(CS), s.rec.after]).toEqual([CLAUDE.key, false, undefined]);
-    await until(() => st!.link.of("notice").length === 1, "весть просившей");
-    expect(st!.link.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
+    await until(() => st!.services.of("notice").length === 1, "весть просившей");
+    expect(st!.services.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
   });
 
   // чьё: приёмка запроса — второй выбор вытеснял ждущую смену вместе с её пометкой, и ввод оставался придержан навсегда

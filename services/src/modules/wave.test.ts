@@ -183,10 +183,10 @@ describe("ключи флота: каталог моделей", () => {
     expect((await models(s, "orca")).result).toEqual({ models: [{ id: "glm-5.3", window: 200_000, protocol: "anthropic" }] });
     expect(s.seen.net.filter((n) => n.url.includes("/v1/models"))).toHaveLength(2);
     // адрес провайдера уже назван с версией API — вторая версия в путь не идёт
-    await s.ask("keys.set", { name: "muse", protocol: "meta", value: "sk-meta", base: "https://api.meta.example/v1" });
-    catalogNet(s, { "https://api.meta.example": () => Response.json({ data: [{ id: "muse-2" }] }) });
-    expect((await models(s, "muse")).result).toEqual({ models: [{ id: "muse-2", protocol: "meta" }] });
-    expect(s.seen.net.at(-1)!.url).toBe("https://api.meta.example/v1/models?limit=1000");
+    await s.ask("keys.set", { name: "oai", protocol: "openai", value: "sk-oai", base: "https://api.oai.example/v1" });
+    catalogNet(s, { "https://api.oai.example": () => Response.json({ data: [{ id: "gpt-x" }] }) });
+    expect((await models(s, "oai")).result).toEqual({ models: [{ id: "gpt-x", protocol: "openai" }] });
+    expect(s.seen.net.at(-1)!.url).toBe("https://api.oai.example/v1/models?limit=1000");
     // провайдер не ответил списком — отказ словом, прежний список не подставляется
     catalogNet(s, { "https://api.orca.example": () => new Response("<html>", { status: 502 }) });
     expect(await models(s, "orca")).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("502") });
@@ -341,6 +341,26 @@ describe("ключи флота: свойства и сессии", () => {
     expect(asked()).toEqual(["Bearer sk-ant-oat01-b"]);
   });
 
+  // чьё: факт — дев-флот, 22 дек.: каталог начинал с аккаунта, чей вход отмечен непринятым, — 5 922 отказа за сутки
+  it("каталог не спрашивается аккаунтом, чей вход отмечен непринятым, пока есть другой; отмечены все — спрашиваются; вход сменили — отметка о нём не говорит", async () => {
+    const s = stand(), set = (name: string, value: string) => s.ask("keys.set", { name, protocol: "claude", value }), dead = (name: string, tail: string) => s.ask("keys.limits", { name, limits: [], dead: { tail, why: "revoked" } }, "klaptop");
+    await set("claude/a@example.com", "sk-ant-oat01-aaaa");
+    await set("claude/b@example.com", "sk-ant-oat01-bbbb");
+    s.state.net = () => Response.json({ data: [{ id: "claude-haiku-5-5", max_input_tokens: 200_000 }] });
+    const asked = async () => {
+      s.seen.net.length = 0;
+      expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).ok).toBe(true);
+      return s.seen.net.filter((n) => n.url.includes("/v1/models")).map((n) => (n.init!.headers as Record<string, string>).authorization);
+    };
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-aaaa"]);
+    expect((await dead("claude/a@example.com", "aaaa")).ok).toBe(true);
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-bbbb"]);
+    expect((await dead("claude/b@example.com", "bbbb")).ok).toBe(true);
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-aaaa"]);
+    await set("claude/b@example.com", "sk-ant-oat01-cccc");
+    expect(await asked()).toEqual(["Bearer sk-ant-oat01-cccc"]);
+  });
+
   /** История флота стенда: вставки в ClickHouse перехвачены; down — история отвечает ошибкой. */
   const history = () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
@@ -406,8 +426,8 @@ describe("ключи флота: свойства и сессии", () => {
     expect(lines().map((r) => [r.account, r.kind, JSON.parse(r.data)])).toEqual([
       ["claude/a@example.com", "seven_day", { used: 0.4, resets: T + 9, at: T }], ["claude/a@example.com", "five_hour", { used: 0.1, at: T }],
     ]);
-    // другая машина сообщила те же числа позже — строк не прибавилось
-    await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.4, resets: T + 9, at: T + 1000 }, { name: "five_hour", used: 0.1, at: T + 1000 }] }, "klaptop");
+    // другая машина сообщила те же числа позже, час сброса дрогнул на три секунды — строк не прибавилось
+    await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.4, resets: T + 3009, at: T + 1000 }, { name: "five_hour", used: 0.1, at: T + 1000 }] }, "klaptop");
     expect(lines()).toHaveLength(2);
     // число недели изменилось — одна новая строка с новым числом
     await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.5, resets: T + 9, at: T + 2000 }, { name: "five_hour", used: 0.1, at: T + 2000 }] }, "klaptop");
@@ -824,28 +844,33 @@ async function save(s: Stand, p: Put, as = "klaptop") {
 const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
 const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
 
-// чьё: решение по кандидату 23 дек. 2026 (pmx6r0757-w809) — архив блоков не стирает: стирание встречалось с записью точки на тот же блок
-describe("архив: блоки остаются", () => {
-  it("удалённая точка и удалённая сессия своих блоков не уносят", async () => {
+describe("архив: уборка блоков", () => {
+  it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {
     const s = stand();
     const shared = { type: "user", uuid: "u0", message: { role: "user", content: "общее начало разговора ".repeat(12) } };
     const a = await save(s, { sid: "s1", point: "p1", lines: [shared] });
     const b = await save(s, { sid: "s1", point: "p2", lines: [shared, { type: "assistant", uuid: "a1", message: { content: "продолжение ".repeat(30) } }] });
-    expect(b.hashes.filter((h) => !a.hashes.includes(h)).length).toBeGreaterThan(0);
+    const common = a.hashes.filter((h) => b.hashes.includes(h)), onlyB = b.hashes.filter((h) => !a.hashes.includes(h)), onlyA = a.hashes.filter((h) => !b.hashes.includes(h));
+    expect(common.length).toBeGreaterThan(0);
+    expect(onlyB.length).toBeGreaterThan(0);
     expect((await s.ask("points.delete", { sid: "s1", point: "p2" })).ok).toBe(true);
+    for (const h of onlyB) expect(await has(s, "laptop", h)).toBe(false);
+    for (const h of [...common, ...onlyA]) expect(await has(s, "laptop", h)).toBe(true);
     expect((await list(s, { sid: "s1" })).points!.map((p) => p.point)).toEqual(["p1"]);
+    // удаление сессии уносит остальное
     expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
+    for (const h of a.hashes) expect(await has(s, "laptop", h)).toBe(false);
     expect((await list(s)).sessions).toHaveLength(0);
-    for (const h of [...a.hashes, ...b.hashes]) expect(await has(s, "laptop", h)).toBe(true);
   });
 
-  it("у каждой машины свои блоки: такая же сессия другой машины загружает свой", async () => {
+  it("у каждой машины свои блоки: удаление сессии одной машины не трогает такую же сессию другой", async () => {
     const s = stand();
     const lines = [{ type: "user", uuid: "u0", message: { role: "user", content: "одинаковый разговор" } }];
     const a = await save(s, { sid: "s1", point: "p1", lines }, "klaptop");
-    expect([await has(s, "laptop", a.hashes[0]!), await has(s, "oleg-mac", a.hashes[0]!)]).toEqual([true, false]);
     const b = await save(s, { sid: "s2", point: "p1", lines }, "kolegm");
     expect(a.hashes).toEqual(b.hashes);
+    await s.ask("points.delete", { sid: "s1" });
+    expect(await has(s, "laptop", a.hashes[0]!)).toBe(false);
     expect(await has(s, "oleg-mac", b.hashes[0]!)).toBe(true);
   });
 });
@@ -862,7 +887,7 @@ describe("архив: срок точек", () => {
     expect(until.get("e")).toBeNull();
   });
 
-  it("новая точка прореживает линию сессии: точка с вышедшим сроком убрана, блоки всех точек на месте, срок виден в списке", async () => {
+  it("новая точка прореживает линию сессии: точка с вышедшим сроком и её блоки убраны, остальные целы, срок виден в списке", async () => {
     const s = stand();
     vi.useFakeTimers({ toFake: ["Date"] });
     const t0 = 20_000 * DAY;
@@ -878,7 +903,7 @@ describe("архив: срок точек", () => {
     expect(pts.map((p) => p.point)).toEqual(["p3", "p2"]);
     expect(pts.find((p) => p.point === "p3")!.until).toBeUndefined();
     expect(pts.find((p) => p.point === "p2")!.until).toBeGreaterThan(t0 + 5 * DAY);
-    expect(await has(s, "laptop", p1.hashes[0]!)).toBe(true);
+    expect(await has(s, "laptop", p1.hashes[0]!)).toBe(false);
     expect(await has(s, "laptop", p2.hashes[0]!)).toBe(true);
     expect(await has(s, "laptop", p3.hashes[0]!)).toBe(true);
     expect((await list(s)).sessions[0]!.points).toBe(2);

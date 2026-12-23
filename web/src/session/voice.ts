@@ -2,7 +2,7 @@
 // Страница делает три вещи: отдаёт сказанное человеком сообщением, отдаёт рту текст ответа по мере прихода
 // и глушит рот, когда человек заговорил поверх ответа.
 import { inTurn, type SessionRow, type Voice } from "@sb/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { View } from "../chat/fold.ts";
 import type { Mouth, Speech } from "../speech/index.ts";
 import type { Priority } from "./talk.ts";
@@ -135,7 +135,7 @@ export function useVoice(o: VoiceIn): VoiceApi {
 
   // вопрос сессии звучит вместе с вариантами
   const ask = o.s.ask;
-  useEffect(() => {
+  const sayAsk = useEffectEvent(() => {
     const m = mouth.current;
     if (!m || !ask || ask.kind !== "question") return;
     awake.current();
@@ -143,7 +143,9 @@ export function useVoice(o: VoiceIn): VoiceApi {
     m.end();
     at.current.talking = true;
     setState((s) => (s === "hearing" ? s : "speaking"));
-  }, [ask?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+  // один раз на вопрос: тот же вопрос приходит с каждым кадром строки сессии
+  useEffect(() => sayAsk(), [ask?.id]);
 
   return {
     state: on ? state : "off",

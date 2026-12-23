@@ -1,5 +1,5 @@
 // Запись ключа флота: таблицы, что лежит у ключа и что из неё читают — вид, каналы, прокси, версия значения. О сети и правилах выбора не знает.
-import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CHATGPT, CLAUDE, CLOUD, DATABASE, GEMINI, isAccount, keyTail, KIND_CHANNELS, type Pool, type Protocol, type Tier } from "@sb/protocol";
+import { type AccountKind, accountOff, type Bill, changedWhat, type Channel, type ChannelUse, CHATGPT, CLAUDE, CLOUD, DATABASE, GEMINI, isAccount, keyTail, KIND_CHANNELS, type Pool, type Protocol, PROTOCOLS, type Tier } from "@sb/protocol";
 import { changed, type Ctx, type Env } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 
@@ -43,7 +43,8 @@ export type Stored = { name: string; provider: Protocol; value: string; base: st
 export type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
 export type Zero = Pick<Seen, "name" | "win" | "at">;
 export const WINDOWS_OF = "SELECT name, win, used, resets, at, over FROM windows";
-export const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
+/** Записи ключей — только видов, которые есть в договоре: запись убранного вида лежит, но её нет ни для кого; снимает её keys.remove по имени. */
+export const SELECT = `SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM (SELECT * FROM keys WHERE provider IN (${PROTOCOLS.map((p) => `'${p}'`).join()})) AS keys LEFT JOIN keyopts ON keyopts.name = keys.name`;
 /** Вход аккаунта — значение его ключа: токен доступа для вызовов и refresh-токен для обмена. У входа Google срок токена называет ответ обмена (until, мс),
  *  клиент входа — client и secret. */
 export type Login = { access: string; refresh: string; until?: number; client?: string; secret?: string };
@@ -66,5 +67,10 @@ export const NOT_MODEL: Partial<Record<Protocol, string>> = { [DATABASE]: "па�
 export const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 export const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
+/** Отметка «вход не принят»: провайдер отказал этой версии входа. */
+export type Mark = { name: string; tail: string; why: string | null; at: number };
+export const marksOf = (d: Db): Promise<Mark[]> => d.all<Mark>("SELECT name, tail, why, at FROM refused");
+/** Отметка о нынешнем входе аккаунта; отметка прежнего входа о нём ничего не говорит. */
+export const markOf = (marks: Mark[], s: Stored): Mark | undefined => marks.find((m) => m.name === s.name && m.tail === tailOf(s));
 /** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
 export const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));

@@ -86,8 +86,10 @@ describe("эталон перехода: обрыв Host на вводе", () =>
     const now = fresh.wire;
     expect(holdSent(mark, { start: now.start, in: now.in })).toBe(c.is);
     await next.settle(CS);
-    // молча текст новому процессу не повторён
-    expect(got(fresh)).toBe(0);
+    // молча текст новому процессу не повторён: он назван в вести о смерти прежнего — с тем, что исход неизвестен (чьё: слово code-chief 23 дек. —
+    // «называем его, а не шлём второй раз: повтор команды хуже потери»)
+    await until(() => got(fresh) === 1, "весть у нового процесса");
+    expect(fresh.inputs.map((i) => String(i.message.content))).toEqual([expect.stringMatching(/^<fleet from="@laptop" kind="news">[^]*прочла ли ты их, неизвестно/)]);
     // и не потерян без следа: исход назван — номер сообщения виден в записях разговора или в кадрах флоту
     const id = (sent as { result: { uuid: string } }).result.uuid;
     expect(JSON.stringify([next.talk(), next.link.sent])).toContain(id);

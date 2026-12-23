@@ -1,9 +1,9 @@
-// Поручение на записях мастерской: эталоны 1–15 договора docs/designs/errand/contract.md. Правила без записей — workshop-errands.test.ts.
+// Поручение на записях мастерской: эталоны 1–15 договора page/d-errand. Правила без записей — workshop-errands.test.ts.
 // чьё: 1–6 — слово владельца 22 дек.: «передать другой сессии или закрыть но только если ее создала сессия которая ее открыло… если оригинальной сессии
 // уже нет то ее можно скинуть обратно в борд»; остальное — дизайн, принятый по умолчанию: у владельца вето.
 import type { Frame, SessionRow, WsBoard } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
-import { act, apply, as, busy, HUMAN, post, refused, serial, session, shop, ticket, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, busy, HUMAN, post, refused, serial, session, shop, ticket, trail, WORKERS } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 
 const LEAD = "move-owner@laptop", KID = "coder@laptop", KID2 = "coder-2@laptop", SIDE = "helper@laptop";
@@ -56,6 +56,16 @@ describe("поручение: дать, вернуть, принять", () => {
     expect(done).toMatchObject({ state: "closed", outcome: "done", fact: `принял поручивший ${LEAD}: проверено дважды` });
     expect([done.asker, done.passes]).toEqual([undefined, undefined]);
     expect(done.lines.map((l) => l.text)).toEqual([`поручил ${KID}`, `вернул ${LEAD} — держит: 0 из 10`, expect.stringMatching(/^закрыл: сделано/)]);
+  });
+
+  // чьё: замер 22 дек. на дев-флоте: замечание «длинно» к возврату — и модель возвращала второй раз, 5 пар из 5; отказ not_yours и до половины цены поручения
+  it("длинная строка возврата — без замечания: поправить её уже нельзя; той же строке, дописанной в свой тикет, замечание есть", async () => {
+    const s = await errands(), line = "держит: ".repeat(30).trim(), id = await give(s, LEAD, KID, "Проверь правку двери");
+    expect((await act(s, KID, { do: "add", ticket: id, line })).result).toMatchObject({ notes: [{ sign: "длинно" }] });
+    const back = await act(s, KID, { do: "give", ticket: id, line });
+    expect(refused(back)).toBe("ok");
+    expect(back.result).not.toHaveProperty("notes");
+    expect(await ticket(s, id)).toMatchObject({ holder: LEAD });
   });
 
   it("условие готовности обязательно; доска не названа — первая доска роли поручившей; человек не поручает, ключ и срок не нужны", async () => {
@@ -159,6 +169,8 @@ describe("поручение: кому", () => {
     expect(await act(s, KID, { do: "give", ticket: id, to: SIDE, line: "передаю" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("машина не на связи") });
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: KID, passes: 1, term: { or: "снять замер" } });
     expect((await lines(s, id)).at(-1)).toContain(`не дошло до ${SIDE}`);
+    // to события — у кого тикет после него: мера «стоят без дела» ищет держателя по этому полю
+    expect(trail(s).filter((l) => l.ticket === id).map((l) => [l.kind, l.to])).toEqual([["post", KID], ["add", undefined], ["pass", SIDE], ["undelivered", KID]]);
     expect(refused(await act(s, LEAD, { do: "post", board: "problems", title: "Не дойдёт", ready: "готово", to: SIDE }))).toBe("not_given");
     expect(await count()).toBe(1);
   });
@@ -282,6 +294,8 @@ describe("поручение: конец хода", () => {
     expect(refused(await act(s, KID, { do: "give", ticket: left, line: "не сходится на 3 $" }))).toBe("ok");
     const t = await ticket(s, left);
     expect([t.state, t.board, t.holder, t.asker]).toEqual(["free", "human", undefined, undefined]);
+    // чьё: дев-флот, 23 дек. — определение без досок не применялось, пока на встроенной лежит тикет: её и не убирают
+    if (def) expect(refused(await apply(s))).toBe("ok");
   });
 
   it("машина поручает от имени сессии; такой сессии нет — отказ называет её, тикета нет", async () => {

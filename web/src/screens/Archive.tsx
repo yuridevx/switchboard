@@ -15,9 +15,10 @@ import { useModelWord } from "../lib/ModelPicker.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
 import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
+import { Unsent } from "../lib/Unsent.tsx";
 import { right, StackTable } from "../lib/StackTable.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
-import { useFleet } from "../store/fleet.ts";
+import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
 
@@ -88,7 +89,7 @@ function useHits(box: RefObject<HTMLElement | null>, q: string, ready: unknown) 
       (record ?? ranges[0]?.startContainer.parentElement)?.scrollIntoView({ block: "center" });
     }, 250);
     return () => (clearTimeout(timer), void reg?.delete("hit"));
-  }, [q, ready]);
+  }, [box, q, ready]);
 }
 
 /** Лента с точками: точка стоит на своём месте в разговоре — за последней строкой записи с местом не дальше места точки.
@@ -153,7 +154,8 @@ function useHistory(talk: string, reach?: number) {
   const events = useMemo<FeedEvent[]>(() => h.pages.toReversed().flatMap((r) => placed(r.records, r.troubles)), [h.pages]);
   const records = useMemo(() => events.filter(isRecord), [events]);
   const reached = !h.more || !far(records[0]?.seq);
-  useEffect(() => { if (!reached && !h.busy && !h.refused) h.earlier(); }, [reached, h.busy, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { busy, refused, earlier } = h;
+  useEffect(() => { if (!reached && !busy && !refused) earlier(); }, [reached, busy, refused, earlier, records.length]);
   return { ...h, events, records, reached };
 }
 
@@ -253,6 +255,8 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         <div className={`talk${s ? " with-insp" : ""}`} style={{ flex: 1 }}>
           <div className="feed" ref={feed}>
             <div className="feed-in">
+              {/* на большом экране эти слова стоят рядом, над каталогом */}
+              {!wide && callsign && <Unsent machine={machineOfCall(callsign)} />}
               {history.more && <Button size="compact-xs" variant="default" loading={history.busy} style={{ alignSelf: "center" }} onClick={history.earlier}>Раньше</Button>}
               <FeedEnvProvider value={env}>
               {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div> : parts.map((part, i) => (
@@ -310,6 +314,7 @@ export function Archive() {
           <Select w="100%" size="xs" clearable placeholder="Проект" aria-label="Проект" data={(projects.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={ui.project} onChange={(project) => ui.set({ project })} />
         </div>
         <div className="scroll">
+          <Unsent style={{ padding: "8px 14px 2px" }} />
           {st && !term && (
             <div className="sub" style={{ padding: "8px 14px 2px" }}>
               В архиве {st.total}

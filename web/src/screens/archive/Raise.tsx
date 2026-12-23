@@ -6,10 +6,11 @@ import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { okName } from "../../lib/names.tsx";
 import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
-import { Course, type Progress } from "./Course.tsx";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
+type Progress = "wait" | "run" | "done" | "failed";
 export type Step = { word: string; state: Progress; why?: string };
+const LAMP: Record<Progress, string> = { wait: "off", run: "busy", done: "idle", failed: "failed" };
 
 export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять на машине", copy: "Копия сессии", move: "Перенести на машину", rollback: "Откатить к точке" };
 
@@ -17,11 +18,11 @@ export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять �
 export const sourceOf = (s: ArchSession): { talk: string } | { session: string } => (s.talk ? { talk: s.talk } : { session: s.callsign });
 
 /** Ввод session.open по виду действия: источник и точка — в source, имя, папка, провайдер и модель новой сессии — в spec.
- *  Подъём и перенос — move; перенос живой сессии идёт без точки: прежняя машина снимает свежую. Копия — без move, с именем. Откат — на машину сессии, с точкой. */
+ *  Подъём и перенос — move; перенос живой сессии идёт без точки: прежняя машина снимает свежую. Копия — без move, с именем. Откат — на машину сессии, с точкой, та же сессия: её документа он не меняет. */
 export function raiseInput(kind: RaiseKind, s: ArchSession, f: { machine: string; name: string; cwd: string; point?: string; /** провайдер и точная модель новой сессии: уходят, когда они не те, что у источника */ key?: string; model?: string }): InputOf<typeof sessionOpen> {
   const doc = f.key && f.model && (f.key !== s.key || f.model !== s.model) ? { key: f.key, model: f.model } : {};
   const point = f.point ? { point: f.point } : {};
-  if (kind === "rollback") return { to: "@" + s.machine, spec: doc, source: { ...sourceOf(s), ...point } };
+  if (kind === "rollback") return { to: "@" + s.machine, spec: {}, source: { ...sourceOf(s), ...point } };
   const to = "@" + f.machine, spec = { ...(f.cwd && f.cwd !== s.cwd ? { cwd: f.cwd } : {}), ...doc };
   if (kind === "move") return { to, spec, source: { ...sourceOf(s), move: true } };
   if (kind === "copy") return { to, spec: { name: f.name, ...spec }, source: { ...sourceOf(s), ...point } };
@@ -82,7 +83,9 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   const badName = kind !== "rollback" && kind !== "move" && !okName(name);
   if (steps) return (
     <Stack gap="sm">
-      <Course label="Ход" steps={steps.map((st, key) => ({ key, state: st.state, what: st.word, why: st.why }))} />
+      <div className="steps" role="status" aria-label="Ход">
+        {steps.map((st) => <div key={st.word} className="step"><span className={`lamp ${LAMP[st.state]}`} /><span style={{ minWidth: 0 }}>{st.word}{st.why && <Text size="sm" c="red">{st.why}</Text>}</span></div>)}
+      </div>
       {steps.some((st) => st.state === "failed") && <Group><Button variant="default" onClick={() => setSteps(null)}>Назад</Button><Button variant="subtle" onClick={onClose}>Закрыть</Button></Group>}
     </Stack>
   );
@@ -93,7 +96,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
         : <Select label="Машина" data={targets.map((m) => ({ value: m, label: m + (m === s.machine ? " · здесь была" : near.includes(m) ? " · проект уже здесь" : "") }))} value={machine} onChange={(m) => setMachine(m)} allowDeselect={false} error={!targets.length ? "Других машин на связи нет" : undefined} />}
       {(kind === "copy" || kind === "raise") && <TextInput label="Имя сессии" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} error={badName ? "латиница, цифры, дефис" : undefined} />}
       {kind !== "rollback" && <TextInput label="Папка" className="mono" value={cwd} onChange={(e) => setCwd(e.currentTarget.value)} />}
-      <ModelPicker field value={doc} onPick={(o) => setDoc({ key: o.key, model: o.model })} face={<span className={doc.model ? undefined : "muted"}>{offerWord(offers, doc.model)}</span>} />
+      {kind !== "rollback" && <ModelPicker field value={doc} onPick={(o) => setDoc({ key: o.key, model: o.model })} face={<span className={doc.model ? undefined : "muted"}>{offerWord(offers, doc.model)}</span>} />}
       {kind === "move" && <Text size="sm">Разговор продолжится на новой машине; если она не поднимет сессию, прежняя запустит её снова.</Text>}
       <Button w="fit-content" disabled={!machine || badName} onClick={() => void run()}>{kind === "rollback" ? "Откатить" : kind === "copy" ? "Сделать копию" : kind === "move" ? "Перенести" : "Поднять"}</Button>
     </Stack>

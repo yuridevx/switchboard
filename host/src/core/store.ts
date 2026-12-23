@@ -8,10 +8,12 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { Broken } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
-/** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память. */
-export type Old = { id: string; key?: string; seq?: number };
+/** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память; laid — исходный
+ *  разговор убранной копии, который положила из архива сама машина. */
+export type Old = { id: string; key?: string; seq?: number; laid?: true };
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
@@ -38,6 +40,8 @@ export type CoreRecord = {
   /** копия: чей разговор скопирован. Его память нужна копии, пока она жива: Codex хранит копию ссылкой на исходный, Claude Code — ссылками на
    *  файлы вывода исходного (опыт 22 дек. 2026) */
   base?: string;
+  /** исходный разговор копии положила на диск сама машина, из точки архива: он нужен только копиям и уходит с последней из них */
+  laid?: true;
   /** прежние разговоры харнеса этой сессии — до очистки, отката новым номером и перевода. Уходят вместе с ней; вернулся
    *  прежний харнес — продолжает последний свой, и отсюда тот уходит */
   old?: Old[];
@@ -65,7 +69,9 @@ export type CoreRecord = {
   after?: After;
   /** идущий ход: кто начал (отправитель первого взятого сообщения) и место записи разговора, с которой идут взятые им входящие.
    *  Ставится, когда ход взял сообщение; снимается концом хода и уходом процесса без конца хода */
-  turn?: { from?: string; since: number };
+  turn?: { from?: string; since: number; /** ход велено прервать */ stopped?: true };
+  /** оборвано не по просьбе. Новому процессу об этом говорится один раз; снимается концом хода, остановкой и сбоем */
+  broken?: Broken;
   /** в идущем или последнем ходе модель ответила. В записи — подмену Host переживает: конец хода, пришедший новому Host, остаётся отвеченным */
   answered?: true;
   /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их. В записи — рядом с ходом:
@@ -86,10 +92,11 @@ export type After = { op: "remove" | "move" | "restart"; at: number; by?: string
  *  content и opts — то, что уйдёт процессу: содержимое как есть и поля срочности; строке без содержимого отдавать нечего.
  *  rec — запись разговора, которой сообщение станет, когда ход его возьмёт: с ней оно видно зрителю в очереди.
  *  cmd — команда Host самому харнесу: «ход взял» на неё не приходит, строка снимается в момент отдачи.
+ *  cut — сообщение прервало ход: какой по счёту и что уйдёт процессу вместо content, если прервало его только оно.
  *  given — отметка «отдаётся»: запуск держателя и номер строки ввода, которой сообщение ему уходит; пишется до отправки.
  *  Вложение — строка с opts.attach (его имя): ни rec, ни cmd. carry — вложения, которые уходят с этим сообщением: их строки слиты в него
  *  в момент отдачи и дальше живут его судьбой; сообщение снято, не дойдя до хода, — они снова строки очереди. */
-export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; given?: { start: number; seq: number }; carry?: Array<{ id: string; at: number; name: string; text: string }> };
+export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; cut?: { turn: number; content: string }; given?: { start: number; seq: number }; carry?: Array<{ id: string; at: number; name: string; text: string }> };
 
 /** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
  *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */
@@ -105,6 +112,9 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 /** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
+/** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
+ *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. */
+export type RemovedRow = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
@@ -119,7 +129,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -139,6 +149,7 @@ export class Disk {
         create table if not exists session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
         create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
         create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
+        create table if not exists removed (serial text primary key, n integer not null, value text not null) without rowid;
         create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
         create index if not exists talk_msg on talk (talk, msg) where msg is not null;
         create index if not exists talk_src on talk (src) where src is not null;
@@ -154,6 +165,10 @@ export class Disk {
       get: this.db.prepare("select value from section where owner = ? and serial = ?"),
       put: this.db.prepare("insert into section (owner, serial, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
       del: this.db.prepare("delete from section where owner = ? and serial = ?"),
+      getGone: this.db.prepare("select value from removed where serial = ?"),
+      putGone: this.db.prepare("insert into removed (serial, n, value) values (?, (select coalesce(max(n), 0) + 1 from removed), ?) on conflict do update set value = excluded.value"),
+      delGone: this.db.prepare("delete from removed where serial = ?"),
+      allGone: this.db.prepare("select value from removed order by n"),
       recs: this.db.prepare("select rec from session order by callsign"),
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
@@ -176,16 +191,31 @@ export class Disk {
     };
   }
 
-  /** Раздел модуля: машины или сессии с номером serial. Значение — таким, каким его прочтёт следующий Host. */
+  /** Раздел модуля: машины или сессии с номером serial. */
   section<T>(owner: string, serial: string = MACHINE): Store<T> {
+    return this.cell(() => this.q.get.get(owner, serial), (text) => this.q.put.run(owner, serial, text), () => this.q.del.run(owner, serial));
+  }
+
+  /** Запись убранной сессии. */
+  removed(serial: string): Store<RemovedRow> {
+    return this.cell(() => this.q.getGone.get(serial), (text) => this.q.putGone.run(serial, text), () => this.q.delGone.run(serial));
+  }
+
+  /** Все записи убранных сессий, первыми — убранные раньше. */
+  removedAll(): RemovedRow[] {
+    return (this.q.allGone.all() as Array<{ value: string }>).map((r) => JSON.parse(r.value) as RemovedRow);
+  }
+
+  /** Одно значение базы. Прочтённое — таким, каким его прочтёт следующий Host. */
+  private cell<T>(read: () => unknown, put: (text: string) => unknown, del: () => unknown): Store<T> {
     const get = () => {
-      const row = this.q.get.get(owner, serial) as { value: string } | undefined;
+      const row = read() as { value: string } | undefined;
       return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
       const text = value === undefined ? undefined : JSON.stringify(value);
-      if (text === undefined) this.q.del.run(owner, serial);
-      else this.q.put.run(owner, serial, text);
+      if (text === undefined) del();
+      else put(text);
     };
     return {
       get,

@@ -167,10 +167,8 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         let re: RegExp;
         try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
         return {
-          found: [...g.records.map((r) => ({ id: r.name, place: r.place, title: r.name, shared: r.shared, text: md(r) })), ...more.docs.map((d) => ({ id: d.id, place: d.place, title: d.title, shared: undefined, text: more.md(d.id)! }))].flatMap((r) => {
-            const hit = r.text.split("\n").flatMap((l, n): Array<[number, string]> => (re.test(l) ? [[n + 1, l]] : []));
-            return hit.length ? [{ doc: r.id, place: r.place, title: r.title, hits: hit.length, ...(f.mode === "docs" ? {} : { lines: hit }), ...(r.shared ? { shared: true } : {}) }] : [];
-          }),
+          found: [...g.records.map((r) => ({ doc: r.name, ...(r.shared ? { shared: true } : {}), text: md(r) })), ...more.docs.map((d) => ({ doc: d.id, text: more.md(d.id)! }))]
+            .flatMap(({ text, ...r }) => (text.split("\n").some((l) => re.test(l)) ? [r] : [])),
         };
       },
       "memory.project.text": (f) => {

@@ -1,7 +1,9 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Action, Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
+import type { Broken } from "./broken.ts";
+export { type Broken, goes } from "./broken.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
@@ -43,8 +45,10 @@ export type ModulePoints = {
  *  attach — ввод есть вложение с этим именем: текст в контекст, который сам ход не начинает. Строка той же очереди ввода: свободную
  *  сессию не будит и уходит со следующим сообщением, перед его словами; посреди хода — на границе шага, если харнес берёт там ввод,
  *  иначе с началом следующего хода. Содержимое — текст; кончает его граница, которую пишет тот, кто кладёт: по ней модель отличает
- *  вложение от слов сообщения. Записью разговора вложение не становится; снимает его ход или cancel по uuid — остановка сессии не снимает. */
+ *  вложение от слов сообщения. Записью разговора вложение не становится; снимает его ход или cancel по uuid — остановка сессии не снимает.
+ *  cut — содержимое на случай, когда это сообщение само прервало ход. Прервал его ещё кто-то — человек, очистка, машина — уходит обычное. */
 export type InputOpts = {
+  cut?: string;
   priority?: Priority | "later"; uuid?: string; attach?: string;
   /** в запись разговора, процессу не идут: кто сказал и его слова без служебной обёртки; тег входящего от флота, файлы сообщения, сказано голосом */
   from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
@@ -58,11 +62,11 @@ export interface SessionApi {
   /** постоянный номер сессии: позывной — имя, номер — ключ */
   readonly serial: string;
   readonly spec: Spec;
-  /** харнес, который ведёт сессию сейчас: у живого процесса прежней сборки он может быть не тем, что называет ключ документа */
+  /** харнес, который ведёт сессию */
   readonly harness: string;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; /** прежние разговоры харнеса этой сессии */ old: string[]; cwd: string; by: string; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** сколько работ процесса идёт сейчас — агенты и команды, в том числе фоновые; подмену Host переживает */ tasks: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идёт служебный ход: Host просит модель записать суть разговора перед её сменой */ service?: true; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** сессия ушла из работы — чем, словами: остановлена, убрана или упала. Остановка ОС и перенос на другую машину — не уход: она поднимется, здесь или там */ stopped?: string; /** сессия сама попросила убрать себя после хода, и ход ещё идёт */ leaving?: true; /** память харнеса — уже не та, что у прежнего процесса: разговор обрезан откатом или возвращён к точке. Что сессии давали раньше, могло из неё уйти; снято, когда разговор пошёл дальше */ cut?: true; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; /** прежние разговоры харнеса этой сессии */ old: string[]; cwd: string; by: string; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** сколько работ процесса идёт сейчас — агенты и команды, в том числе фоновые; подмену Host переживает */ tasks: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идёт служебный ход: Host просит модель записать суть разговора перед её сменой */ service?: true; /** оборвано не по просьбе, и новый процесс об этом ещё не знает либо продолжает */ broken?: Broken; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** сессия ушла из работы — чем, словами: остановлена, убрана или упала. Остановка ОС и перенос на другую машину — не уход: она поднимется, здесь или там */ stopped?: string; /** сессия сама попросила убрать себя после хода, и ход ещё идёт */ leaving?: true; /** память харнеса — уже не та, что у прежнего процесса: разговор обрезан откатом или возвращён к точке. Что сессии давали раньше, могло из неё уйти; снято, когда разговор пошёл дальше */ cut?: true; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
@@ -70,6 +74,8 @@ export interface SessionApi {
   /** сжать разговор за идущим ходом: как дать это харнесу, знает движок. Харнес этого не умеет — отказ not_supported: во ввод ничего не
    *  идёт. Процесса в этот миг нет — действие ждёт его во вводе */
   compact(): Promise<void>;
+  /** прервать идущий ход и дождаться его конца; false — не кончился за предел. Фоновые работы идут дальше */
+  halt(): Promise<boolean>;
   /** moving — сессию отпускают на другую машину: остановлена она здесь, а не ушла */
   stop(moving?: true): Promise<void>;
   /** memory — разговор харнеса, который сессия ведёт с этого запуска: его память уже на месте; не назван — прежний. moving — она переехала с другой
@@ -89,6 +95,8 @@ export interface SessionApi {
   stay(): void;
   /** очередь ввода живыми кусками: сообщения, которые ход ещё не взял */
   queue(): Live[];
+  /** сообщение с этим номером у сессии уже есть: from — кто отправил, waits — ход его ещё не взял. Ищется в очереди ввода, потом в записях разговора */
+  got(id: string): { from: string; waits: boolean } | undefined;
   /** отменить сообщение очереди ввода, пока ход его не взял: записью оно не станет, зрители видят его снятым. Ещё не отданное процессу
    *  снимает ядро, отданное отменяет харнес: false — отменять нечего, отказ харнеса — ошибкой */
   cancel(id: string): Promise<boolean>;
@@ -128,7 +136,9 @@ export type PermissionResult =
   | { behavior: "deny"; cancelled: true }
   | { behavior: "deny"; by: "human"; why?: string }
   | { behavior: "deny"; message: string };
-export type DecideOpts = { tool: string; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; blockedPath?: string; decisionReason?: unknown };
+/** Вопрос движка о вызове инструмента. act — вызов в общих полях рода; rule — что запишет «разрешать всегда», словами: форму suggestions знает
+ *  только движок; decisionReason — почему харнес спросил. */
+export type DecideOpts = { tool: string; act?: { kind: Action; input: Record<string, unknown> }; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; rule?: string; blockedPath?: string; decisionReason?: unknown };
 
 /** Модуль Host. У имени запроса, кадра и ключа документа один хозяин: два — Host не стартует. */
 export interface Module {
@@ -176,6 +186,8 @@ export interface Module {
   /** компьютер под именем машины новый: сессии, которые стоят под этим именем во флоте, модуль берёт из своего хранилища и сажает (host.seat).
    *  Не вышло — отказ, и Host не стартует. Хозяин один */
   claim?(rows: SessionRow[]): Promise<void>;
+  /** Архив подтвердил память разговора убранной сессии: все её файлы на диске — в точках. Не подтвердил — отказ с причиной: память остаётся. */
+  kept?(left: Left): Promise<void>;
   /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
    *  (host.open с memory). Хозяин один */
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string }>;
@@ -197,8 +209,8 @@ export interface Module {
 export type OpenOpts = {
   by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** имя занято — к нему первый свободный номер */ number?: boolean;
   /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
-   *  upto — номер сообщения харнеса, которым память кончается */
-  memory?: { id: string; copy?: boolean; upto?: string };
+   *  upto — номер сообщения харнеса, которым память кончается; laid — ради этой сессии её только что положили на диск из архива */
+  memory?: { id: string; copy?: boolean; upto?: string; laid?: true };
   /** отметка открытия в разговоре: способ (own — своя память харнеса на этой машине, memory — память из снимка), исходный разговор копии
    *  и место, до которого он взят */
   opened?: { way: "own" | "memory" | "history"; from?: string; upto?: number; /** место читается в момент отметки, перед самым запуском процесса: копия памяти харнеса берёт разговор источника, какой он в этот миг */ at?: () => number | undefined; was?: string };
@@ -215,8 +227,13 @@ export type Landing = { rows: ReturnType<SessionApi["rows"]>; cwd: string; memor
 /** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое; copy — файл
  *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
 export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
+/** Разговор убранной сессии, чья память ещё на диске: files — память с субагентами; serial и rows — сессии, чей он. */
+export type Left = { id: string; serial: string; root: string; files: MemoryFile[]; rows: ReturnType<SessionApi["rows"]> };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
+
+/** Места отправки журнала: файл → сколько его байт пройдено. skipped — файлы, где пройденное в историю флота ушло не всё: строка длиннее пачки. */
+export type Shipped = { sent: Record<string, number>; skipped?: string[] };
 
 /** Host глазами модуля. */
 export interface HostApi {
@@ -255,7 +272,15 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed; };
+  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
+    /** положить память и открыть на ней сессию: пока идёт work, память убранных сессий с диска не удаляется */
+    laid<T>(work: () => Promise<T>): Promise<T>;
+    /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
+    settled(named: { talk?: string; session?: string }): Promise<void>;
+    /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
+    left<T>(serial: string): Store<T>;
+    /** пачки журнала ушли: память убранных сессий — с диска. Чьей последней записи история ещё не видела, судят по местам отправки */
+    clean(shipped: Shipped): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

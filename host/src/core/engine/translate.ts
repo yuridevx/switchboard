@@ -1,7 +1,8 @@
 // Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты.
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
-import { LIMIT_WORD, modelName, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { LIMIT_WORD, MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { MODES } from "../flags.ts";
 import { aborted, failed, failure, kindOf, named } from "./troubles.ts";
 
 type Input = Record<string, unknown>;
@@ -32,6 +33,20 @@ export const claudeCall = (name: string, input: Input): { kind: Action; input: I
   const kind = ACTION[name] ?? "other";
   return { kind, input: common(kind, input) };
 };
+
+/** Что запишет «разрешать всегда» — словами: действие и его образец, папки, режим. */
+export function ruleOf(suggestions: unknown): string | undefined {
+  const line = ((suggestions ?? []) as Array<{ type?: string; mode?: string; directories?: string[]; rules?: Array<{ toolName?: string; ruleContent?: string }> }>)
+    .map((s) => {
+      const mode = (Object.keys(MODES) as Mode[]).find((m) => MODES[m] === s.mode);
+      if (s.type === "setMode") return `режим «${mode ? MODE_LABEL[mode] : s.mode}»`;
+      if (s.type === "addDirectories") return `папка ${(s.directories ?? []).join(", ")}`;
+      return (s.rules ?? []).map((r) => [toolWord(r.toolName ?? "", ACTION[r.toolName ?? ""]), r.ruleContent].filter(Boolean).join(": ")).join(", ");
+    })
+    .filter(Boolean)
+    .join("; ");
+  return line || undefined;
+}
 
 /** Текст результата инструмента: строка либо текстовые блоки. */
 const resultText = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? (content as Block[]).flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "");
@@ -87,12 +102,6 @@ const over = (status: unknown) => !!status && status !== "running" && status !==
  *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). v — номер формы. */
 export type Kept = { v: 1; held: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
 type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] };
-/** Память переводчика этой формы? Чужую (её писала другая сборка) переводчик не берёт. */
-export const isKept = (x: unknown): x is Kept => {
-  const k = x as Kept | null;
-  return !!k && typeof k === "object" && k.v === 1 && Array.isArray(k.held) && Array.isArray(k.kinds) && k.held.every((h) => Array.isArray(h) && typeof h[0] === "string" && h[1]?.rec?.kind === "out" && Array.isArray(h[1].after));
-};
-
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
 export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept) {
@@ -282,8 +291,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         }
         // конец вызова модели: итоговые токены — последней записи ответа
         if (e.type === "message_delta") records = release(key, e.usage);
-      } else if (m.type === "tool_progress" && m.tool_use_id) live.push({ t: "run", id: m.tool_use_id, secs: m.elapsed_time_seconds });
-      else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
+      } else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
       else if (m.type === "prompt_suggestion") live.push({ t: "hint", text: String(m.suggestion ?? "") });
       else if (m.type === "rate_limit_event") {
         // лимит на подходе — ход работы; об исчерпанном лимите говорит строка журнала

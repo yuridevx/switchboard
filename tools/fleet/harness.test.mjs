@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, Failed, kit, Refused, textOf } from "./harness.mjs";
+import { ALONE, answerOf, Failed, kit, Refused, Strayed, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
@@ -321,6 +321,21 @@ test("строка шага: три шага, последний красный 
   assert.deepEqual(s.out, ["✓ первый · заметка · 0 мс", "✓ второй · 0 мс", "✗ третий · утверждение · не сошлось"]);
 });
 
+// чьё: слово хозяйки проверок 23 дек. 2026 — «проверка, которая зависит от догадливости модели, не проверка», и её мерка: «не проверено» считается
+test("поступок настоящей модели: шаг зелёный, «не проверено» — в заметке и в строке журнала, проверка идёт дальше; за двойником — красный", async () => {
+  const body = async (t) => {
+    await t.step("назвала", async () => { throw new Strayed("слово дошло, модель его не назвала"); });
+    await t.step("дальше", async () => {});
+  };
+  const real = stand({ kit: { lacks: () => false } });
+  assert.equal(await real.finish(real.t.run(body)), 0);
+  assert.deepEqual(real.out, ["✓ назвала · не проверено: слово дошло, модель его не назвала · 0 мс", "✓ дальше · 0 мс"]);
+  assert.deepEqual(real.lines.map((l) => [l.ok, l.strayed]), [[true, "слово дошло, модель его не назвала"], [true, undefined]]);
+  const box = stand({ kit: { lacks: (what) => what === "mind" } });
+  assert.equal(await box.finish(box.t.run(body)), 1);
+  assert.deepEqual(box.out, ["✗ назвала · утверждение · слово дошло, модель его не назвала"]);
+});
+
 // чьё: факт 18 дек. 2026 — списки 50318203408 и 50329695740: провайдер отказал вызову, ход кончился ошибкой, а шаги «ввод посреди хода» и
 // «разрешения» ждали свой шаг сценария и вопрос 210 с и вышли «ждал: … бюджет вышел» без слов отказа
 test("ожидание посреди хода кончается сразу, когда ход кончился ошибкой: шаг красный со словами записи конца хода, часы не шли", async () => {
@@ -633,6 +648,27 @@ test("слово причины «окружение» — история фло
   assert.equal(await cause("ClickHouse ответил 502: error code: 502"), "окружение (история: ClickHouse ответил 502)");
   assert.equal(await cause("The operation was aborted due to timeout"), "окружение (история: ClickHouse не ответил)");
   for (const why of ["ClickHouse ответил 400: Code: 62. DB::Exception: Syntax error", "ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier", "аналитика не подключена"]) assert.equal(await cause(why), "причина не установлена", why);
+});
+
+// чьё: решение хозяйки проверок 23 дек. 2026 — выкладка 51215025466: три запроса раннера оборваны по дороге, причина вышла «не установлена»
+test("слово причины «окружение» — запрос проверки оборвался по дороге; наш адрес не отвечает и отказ самого флота — нет", async () => {
+  const cause = async (word, why) => {
+    const s = stand({ mode: "never", journal: [] });
+    assert.equal(await s.finish(s.t.run(async (t) => {
+      await t.session({ name: "eng" });
+      await t.step("строка пришла", () => { throw new Refused("log.query", word, why); });
+    }), 5000), 1);
+    assert.equal(s.sent("log.query").length, 0); // запроса обвязка не повторяет
+    return s.lines.at(-1).cause;
+  };
+  assert.equal(await cause("offline", "fetch failed: read ECONNRESET"), "окружение (сеть: ECONNRESET)");
+  assert.equal(await cause("offline", "fetch failed: UND_ERR_SOCKET other side closed"), "окружение (сеть: UND_ERR_SOCKET)");
+  for (const [word, why] of [
+    ["offline", "fetch failed: connect ECONNREFUSED 127.0.0.1:8787"],
+    ["offline", "fetch failed: getaddrinfo ENOTFOUND fleet.example.com"],
+    ["offline", "машина m1 не на связи"],
+    ["module_failed", "fetch failed: read ECONNRESET"],
+  ]) assert.equal(await cause(word, why), "причина не установлена", why);
 });
 
 // чьё: решение хозяйки проверок и code-dev 22 дек. 2026 — «провайдер» только по его отказу в журнале: сломанный переводчик обязан быть красным

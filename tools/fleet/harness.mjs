@@ -59,6 +59,7 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
  *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
+ *  detached — субагент в фоне: вызов отвечает сразу, субагент идёт дальше хода.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
@@ -73,6 +74,7 @@ export const HARNESS = {
     question: (question, options) => tool("AskUserQuestion", { questions: [{ question, header: "Проверка", options: options.map((label) => ({ label, description: label })), multiSelect: false }] }),
     // без run_in_background: false вызов сразу отвечает «запущен», а слово субагента приходит уведомлением
     helper: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: false }),
+    detached: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: true }),
     written: (content) => content,
   },
   agy: {
@@ -81,8 +83,7 @@ export const HARNESS = {
     read: (path) => tool("read_file", { Path: path }),
     search: (query) => tool("search_web", { query }),
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
-    // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
-    asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    asks: (path, content) => HARNESS.agy.write(path, content),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
   },
@@ -164,6 +165,9 @@ export class Failed extends AssertionError {
     super({ message: words });
   }
 }
+/** Настоящая модель поступила не по просьбе: не позвала инструмент, сделала раньше, не назвала того, что ей дано. Это её поступок, а не свойство
+ *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
+export class Strayed extends Failed {}
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
@@ -173,6 +177,9 @@ const OURS = [400, 413, 422];
  *  неподключённая база — не окружение. Не о ней — null. */
 const historyDown = (why) =>
   /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
+/** Запрос проверки оборвался по дороге: соединение сброшено, закрыто другой стороной или не встало за срок. Код называет отказ провода
+ *  (protocol/src/client.ts). Отказ в соединении, ненайденное имя и негодный сертификат — не дорога, а наш адрес: по ним слова нет — null. */
+const wireDown = (why) => /\boffline fetch failed: .*?\b(ECONNRESET|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)\b/.exec(why)?.[1] ?? null;
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -377,13 +384,17 @@ export function kit(o) {
     // ожидания страницы — без своих чисел: предел каждого — остаток бюджета на начало шага; предел стоит на всём окне: его наследуют и вкладки, открытые проверкой
     for (const p of pages) (p.context().setDefaultTimeout(left()), p.context().setDefaultNavigationTimeout(left()));
     try {
-      const note = await fn();
+      let strayed;
+      const note = await Promise.resolve(fn()).catch((e) => {
+        if (!(e instanceof Strayed) || (o.lacks ?? lacks)("mind")) throw e;
+        return `не проверено: ${(strayed = e.message)}`;
+      });
       // бюджет вышел, пока шаг стоял вне ожиданий обвязки: его красная строка уже напечатана
       if (stopped) throw STOP;
       const ms = clock.now() - t0;
       ok++;
       out(`✓ ${label}${note ? ` · ${note}` : ""} · ${ms} мс`);
-      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms });
+      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms, ...(strayed ? { strayed: strayed.slice(0, 300) } : {}) });
     } catch (e) {
       if (e === STOP) throw e;
       red(label, e);
@@ -742,6 +753,8 @@ export function kit(o) {
     if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
     const down = historyDown(fallen.why);
     if (!fallen.cause && down) fallen.cause = `${ENVIRONMENT} (история: ${down})`;
+    const cut = wireDown(fallen.why);
+    if (!fallen.cause && cut) fallen.cause = `${ENVIRONMENT} (сеть: ${cut})`;
     // чужой бесплатный провайдер: его отказ и пропажа модели — не о нас. Упавшее утверждение при принятых вызовах остаётся красным
     if (!fallen.cause && o.outer) {
       const gone = /\bno_model у провайдера (\S+) нет модели ([^\s;]+)/.exec(fallen.why);

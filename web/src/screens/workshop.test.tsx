@@ -257,6 +257,18 @@ describe("«Мастерская»", () => {
     expect(document.querySelector("[data-term]")!.textContent).toMatch(/^продлеваю на год · возразить до/);
     expect(screen.queryAllByRole("alert")).toHaveLength(0);
   });
+  // чьё: проход поручения в коробке 23 дек. — страница тикета на миг подписывала доску служебным именем
+  it("определение ещё читается — ни имени доски, ни слов о сроке; прочитано — то и другое верно с первого раза", async () => {
+    const call = apiModule.api.call.bind(apiModule.api); let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "workshop.get" ? gate.then(() => call(def, input, o)) : call(def, input, o))) as never);
+    open("/workshop/arena/t/arena-w41");
+    await waitFor(() => expect(document.querySelector(".wstate")).toBeTruthy());
+    expect([document.querySelector(".wstate .chip"), document.querySelector("[data-term]")]).toEqual([null, null]);
+    go();
+    await waitFor(() => expect(document.querySelector(".wstate .chip")?.textContent).toBe("Вопросы владельцу"));
+    expect(document.querySelector("[data-term]")!.textContent).toContain("возразить до");
+  });
   it("число вне цели видно, и когда его тикет держит других: значение и цель — в строке «Стоит», второй раз тикета нет", async () => {
     boarded((t) => (t.id === "arena-w61" ? { behind: 1 } : {}));
     open("/workshop/arena");

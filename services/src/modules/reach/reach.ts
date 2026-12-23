@@ -1,7 +1,7 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, machineOf, newId, personOf, Refusal, within, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
@@ -39,20 +39,23 @@ const botOf = (env: Env, fleet: string) => db(env, fleet).first<Bot>("SELECT tok
 
 const bytes = (o: unknown) => new TextEncoder().encode(JSON.stringify(o));
 
-/** Открытый текст пуша в пределе службы: длинный текст укорачивается с «…». */
-function fit(n: Note): Uint8Array | null {
-  const whole = bytes(n);
-  if (whole.length <= MAX_PLAIN) return whole;
-  const chars = Array.from(n.text);
-  const cut = (k: number) => bytes({ ...n, text: chars.slice(0, k).join("") + "…" });
-  if (cut(0).length > MAX_PLAIN) return null;
+/** Самый длинный текст, который проходит, — целиком или укороченный с «…»; не проходит и пустой — null. */
+function shorten(text: string, fits: (t: string) => boolean): string | null {
+  if (fits(text)) return text;
+  const chars = Array.from(text), cut = (k: number) => chars.slice(0, k).join("") + "…";
+  if (!fits(cut(0))) return null;
   let [lo, hi] = [0, chars.length];
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (cut(mid).length <= MAX_PLAIN) lo = mid;
+    if (fits(cut(mid))) lo = mid;
     else hi = mid - 1;
   }
   return cut(lo);
+}
+/** Открытый текст пуша в пределе службы. */
+function fit(n: Note): Uint8Array | null {
+  const text = shorten(n.text, (t) => bytes({ ...n, text: t }).length <= MAX_PLAIN);
+  return text === null ? null : bytes({ ...n, text });
 }
 
 /** Чем работает отправка: вызывается и запросом reach.send, и оповещением о сбоях. */
@@ -133,11 +136,13 @@ async function topic(w: Wire, token: string, d: Db, chat: number, callsign: stri
 const buttonData = (i: number, ask: string) => `${i}:${ask}`;
 const fitsButton = (ask: string) => new TextEncoder().encode(buttonData(99, ask)).length <= 64;
 
+/** Предел текста sendMessage, знаков UTF-16: длиннее Telegram не принимает вовсе. */
+const TG_MAX = 4096;
 /** Одно сообщение одному чату: в тему сессии; у вопроса — кнопки вариантов. Человек удалил тему — новая тема и ещё одна попытка. */
 async function tell(c: Sender, token: string, d: Device, n: Note, again = true): Promise<boolean> {
   const store = db(c.env, c.fleet);
   const thread = n.callsign ? await topic(c, token, store, d.chat!, n.callsign) : null;
-  const text = thread === null && n.callsign ? `${n.callsign} · ${n.title}\n\n${n.text}` : `${n.title}\n\n${n.text}`;
+  const text = shorten(`${thread === null && n.callsign ? `${n.callsign} · ` : ""}${n.title}\n\n${n.text}`, (t) => t.length <= TG_MAX);
   const buttons = n.ask && n.options?.length && fitsButton(n.ask) ? { reply_markup: { inline_keyboard: n.options.map((label, i) => [{ text: label, callback_data: buttonData(i, n.ask!) }]) } } : {};
   const a = await bot<{ message_id: number }>(c, token, "sendMessage", { chat_id: d.chat, text, ...(thread === null ? {} : { message_thread_id: thread }), ...buttons });
   if (a.ok) {
@@ -163,7 +168,7 @@ const hookSecret = (token: string) => sha256hex(`webhook|${token}`);
 
 const SEEN = "👀"; // дошло до машины
 const NOBODY = "🤷"; // машина не на связи, сессии нет или код не принят
-const REFUSED = "👎"; // отправитель не привязан к флоту
+const REFUSED = "👎"; // отправитель не привязан к флоту или до машины сессии не достаёт
 /** Реакцию сразу после сообщения Telegram принимает, но не показывает: ставится через секунду. */
 const REACT_MS = 1000;
 
@@ -209,6 +214,11 @@ async function senderOf(d: Db, platform: Platform, fleet: string, chat: number, 
   return `telegram${person}`;
 }
 
+/** Право человека на сессию — то же, что у запроса со страницы: привязка чата даёт место для разговора, а не доступ к машине. Нет — причина. */
+async function barred(platform: Platform, fleet: string, from: string, name: "message" | "answer", callsign: string): Promise<string | undefined> {
+  return (await within(platform.gate(fleet, personOf(from)!, name, machineOf(callsign)!), CALL_MS, "платформа не сверила право запроса"))?.why;
+}
+
 /** Вебхук Telegram флота: код привязки делает чат устройством человека; сообщение в теме сессии уходит сессии кадром message; кнопка вопроса — кадром answer. */
 export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps, fleet: string): Promise<Response> {
   const wire: Wire = { fetch: deps.fetch ?? outbound, env };
@@ -231,9 +241,20 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
     try {
       const callsign = m ? await callsignOf(d, m.chat.id, { ...m, reply_to_message: { message_id: m.message_id } }) : null;
       const from = m ? await senderOf(d, platform, fleet, m.chat.id, q.from) : null;
-      if (!m || !callsign || !from) {
-        refuse("not_linked", `кнопка от ${q.from.id}: нет привязки или сессии`);
+      if (!m || !from) {
+        refuse("not_linked", `кнопка от ${q.from.id}: нет привязки`);
         await ack("Нет привязки к флоту");
+        return done;
+      }
+      if (!callsign) {
+        refuse("not_found", `кнопка от ${from}: сессия сообщения ${m.message_id} не найдена`);
+        await ack("Вопрос устарел: ответьте в самой сессии");
+        return done;
+      }
+      const no = await barred(platform, fleet, from, "answer", callsign);
+      if (no) {
+        refuse("forbidden", `кнопка от ${from}: ${no}`);
+        await ack(no);
         return done;
       }
       const ask = /^\d+:(.+)$/.exec(q.data ?? "")?.[1];
@@ -297,6 +318,13 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
       mark(chat, m.message_id, REFUSED);
       return done;
     }
+    const no = await barred(platform, fleet, from, "message", callsign);
+    if (no) {
+      refuse("forbidden", `сообщение от ${from}: ${no}`);
+      mark(chat, m.message_id, REFUSED);
+      await bot(wire, token, "sendMessage", { chat_id: chat, text: `Сессия ${callsign}: ${no}`, reply_parameters: { message_id: m.message_id }, ...(m.message_thread_id === undefined ? {} : { message_thread_id: m.message_thread_id }) });
+      return done;
+    }
     const text = m.text ?? (m.caption ? `${m.caption}\n(вложение не передано)` : undefined);
     if (!text) {
       refuse("not_text", "вложения сессии не передаются");
@@ -336,6 +364,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
   };
   const plain = c.env.VAPID_PRIVATE ? fit(n) : null;
   const tg = devices.some((x) => x.kind === "telegram") ? await botOf(c.env, c.fleet) : null;
+  if (!tg && devices.some((x) => x.kind === "telegram")) c.log.warn("Telegram: сообщение не ушло", { module: NAME, fleet: c.fleet, person: i.to, why: "чат привязан, а бот флота не подключён" });
   const sent = await Promise.all(
     devices.map((x) => {
       if (x.kind === "webpush") return plain ? push(c, x, plain) : false;

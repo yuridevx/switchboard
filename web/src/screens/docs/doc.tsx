@@ -8,7 +8,7 @@ import { useLog, useText } from "./book.ts";
 import { Deck } from "./deck.tsx";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
-import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs } from "./shared.tsx";
+import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs, useStill } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
 export function PageHead({ up, title, lead, children }: { up: string[]; title: string; /** стоит первым: возврат в работу */ lead?: React.ReactNode; children?: React.ReactNode }) {
@@ -77,9 +77,9 @@ function InfoView({ row }: { row: MemoryDoc }) {
 }
 
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Части документа стоят на ней выносками; всё о части
- *  страница узнаёт у службы сама, а слово человека о ней передаёт экрану — оно встаёт в изменения. Экран говорит странице
+ *  страница узнаёт у службы сама, а слово человека о ней передаёт экрану, и оно применяется сразу. Экран говорит странице
  *  только то, что знает он один: какие слова уже сказаны и какие разговоры можно открыть. Комментарии человек пишет на
- *  странице; они копятся, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
+ *  странице, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
  *  документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
 export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode }) {
@@ -89,7 +89,7 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
   const from = useLocation().state as { among?: string[]; sel?: string } | null, among = from?.among;
   const text = useText(t, row);
   const url = row.page ? t.urlOf(row.page) : undefined;
-  const frame = useRef<HTMLIFrameElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, row.hash);
   const [view, setView] = useState<View>("page");
   // часть, с которой документ открыт (из закреплённого места, списка или журнала): страница покажет её, как только расставит выноски
   const want = useRef(from?.sel);
@@ -108,14 +108,14 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [row.id]);
   useEffect(() => {
     if (!url) return;
     bind(tell);
     return () => bind(null);
-  }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [url, bind]);
   // страница узнаёт, что закреплённое или связи изменились
-  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]);
 
   const k = t.kinds.find((x) => x.name === row.kind), i = among?.indexOf(row.id) ?? -1;
   const mine = t.said.filter((s) => s.doc === row.id);
@@ -143,7 +143,7 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
         <Views value={view} pick={setView} />
       </PageHead>
       {!url ? <div className="hole" hidden={view !== "page"} />
-        : <iframe ref={frame} key={`${url} ${row.hash}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
+        : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}
       {view === "info" && <InfoView row={row} />}
     </>
@@ -165,6 +165,6 @@ export function usePage() {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, []);
+  }, [tell]);
   return { bind, tell };
 }

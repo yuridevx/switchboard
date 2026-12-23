@@ -105,11 +105,29 @@ const turn = (talk: string, from: number, word: string): TalkRecord[] => [
   { ...base(talk, from + 2), kind: "tool", id: `c${from}`, text: word },
   { ...base(talk, from + 3), kind: "end", stop: "done", text: `готово ${word}`, ms: 900 },
 ];
-const write = (s: Stand, records: unknown[], pos = 0, as = "klaptop", file = FILE) => s.ask("log.write", { file, pos, lines: records.map((r) => (typeof r === "string" ? r : JSON.stringify(r))) }, as);
+const write = (s: Stand, records: unknown[], pos = 0, as = "klaptop", file = FILE) => s.ask("log.write", { files: [{ file, pos, lines: records.map((r) => (typeof r === "string" ? r : JSON.stringify(r))) }] }, as);
 const read = (s: Stand, i: Parameters<typeof readTalk>[3]) => readTalk(s.env, s.deps.fetch!, s.fleet, i);
 const seqs = (r: { records: TalkRecord[] }) => r.records.map((x) => x.seq);
 
 describe("история разговоров: записи в ClickHouse", () => {
+  // чьё: устав — отказ словом, машина шлёт пачку снова; в пачке куски двух таблиц, и одна вставка могла пройти до отказа другой
+  it("в пачке разговор и журнал: одна таблица приняла, другая отказала — машине отказ; та же пачка снова — строк в обеих ровно по одной", async () => {
+    const s = stand(undefined, { env: CH });
+    const { talk, log } = clickhouse(s), take = s.state.net;
+    const files = [
+      { file: FILE, pos: 0, lines: turn("t-1", 1, "раз").map((r) => JSON.stringify(r)) },
+      { file: "host-2026-12-02.jsonl", pos: 512, lines: [1, 2].map((n) => JSON.stringify({ t: T + n, level: "info", part: "host", msg: "launch" })) },
+      { file: "proxy-2026-12-02.jsonl", pos: 512, lines: [JSON.stringify({ t: T, level: "info", part: "proxy", msg: "call" })] },
+    ];
+    const ship = () => s.ask("log.write", { files }, "klaptop");
+    s.state.net = (url, init) => (new URL(url).searchParams.get("query")!.startsWith("INSERT INTO sb2_log") ? new Response("нет места", { status: 503 }) : take(url, init));
+    expect(await ship()).toMatchObject({ ok: false, error: "analytics_unavailable" });
+    expect([talk.size, log.size]).toEqual([4, 0]);
+    s.state.net = take;
+    expect(await ship()).toMatchObject({ ok: true });
+    expect([talk.size, log.size]).toEqual([4, 3]);
+  });
+
   // эталон: «записи доходят до истории» и «повтор той же пачки» — чьё: слово пользователя 15 нояб. — «вся история и весь лог в ClickHouse»; код — строка заменяет саму себя по ключу
   it("файл разговора — в таблицу истории, не в журнал; пачка дважды — записей столько же; строка не формы записи — не запись", async () => {
     const s = stand(undefined, { env: CH });

@@ -145,6 +145,10 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "второе падение: код 1: упал нарочно") || res["os"] != runtime.GOOS+" "+runtime.GOARCH || res["build"] != float64(0) {
 		t.Fatalf("состояние: %v", res)
 	}
+	// чьё: закреплено, дизайн «Машина для скриптов» — Host упал, а скрипты работают: их исполняет Keeper
+	if r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "echo жив", "wait": 600})); r["state"] != "done" || r["out"] != "жив\n" {
+		t.Fatalf("скрипт при упавшем Host: %v", r)
+	}
 	// тот же план ещё раз — failed остаётся: решает новая сборка
 	s.planned() // тот же план
 	s.planned() // барьер: план выше исполнен
@@ -156,7 +160,7 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	s.until("другая сборка работает", running(k, 2))
 }
 
-// Перезапуск Host по запросу: та же сборка, новый процесс; упавший Host поднимается тем же запросом; в состоянии — pid Host и сборка плана.
+// Перезапуск Host по запросу: та же сборка, новый процесс; упавший Host поднимается тем же запросом; в состоянии — pid Host.
 func TestHostRestartOnRequest(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
@@ -164,8 +168,8 @@ func TestHostRestartOnRequest(t *testing.T) {
 	s.until("Host работает", running(k, 1))
 	st := s.f.ask(map[string]any{"type": "keeper.state", "id": "q0"})["result"].(map[string]any)
 	pid := st["host"].(map[string]any)["pid"]
-	if pid == nil || pid == float64(0) || st["plan"] != float64(1) {
-		t.Fatalf("в состоянии нет pid Host или сборки плана: %v", st)
+	if pid == nil || pid == float64(0) {
+		t.Fatalf("в состоянии нет pid Host: %v", st)
 	}
 	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)

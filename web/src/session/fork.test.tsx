@@ -54,7 +54,7 @@ describe("форк сессии из ленты", () => {
     const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
     // последнее полученное сообщение разговора: копия — до записи перед ним
     const last = before.filter((r) => r.kind === "in" && !r.under).at(-1)!;
-    const mine = links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!;
+    const mine = links.filter((b) => b.closest(".me, .pcard")).at(-1)!;
     await userEvent.setup({ delay: null }).click(mine);
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
     // запрос называет источник и место, заголовок и «без родителя» — и ничего больше: остальное машина берёт у исходной
@@ -79,7 +79,7 @@ describe("форк сессии из ленты", () => {
     const ins = before.filter((r): r is Extract<TalkRecord, { kind: "in" }> => r.kind === "in" && !r.under);
     const last = ins.at(-1)!, earlier = ins.at(-2)!;
     const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
-    fireEvent.click(links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!);
+    fireEvent.click(links.filter((b) => b.closest(".me, .pcard")).at(-1)!);
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
     // прошлое прочитано из истории флота: сообщение до места видно, само сообщение места — нет (оно в поле ввода)
     await screen.findByText(earlier.text);
@@ -89,7 +89,7 @@ describe("форк сессии из ленты", () => {
     const mark = screen.getByText("Копия разговора");
     expect(screen.getByText(earlier.text).compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryAllByRole("button", { name: "Откатить сюда" })).toEqual([]);
-    expect(screen.queryAllByRole("button", { name: "Форк отсюда" }).filter((b) => b.closest(".me, .peer, .pcard"))).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: "Форк отсюда" }).filter((b) => b.closest(".me, .pcard"))).toEqual([]);
     // в свой разговор копии прошлое не скопировано
     const made = decodeURIComponent(at().slice("/work/".length));
     expect((await history(made)).some((r) => r.kind === "in")).toBe(false);
@@ -108,7 +108,7 @@ describe("форк сессии из ленты", () => {
     open();
     const sent = opens();
     const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
-    const mine = links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!;
+    const mine = links.filter((b) => b.closest(".me, .pcard")).at(-1)!;
     await userEvent.setup({ delay: null, pointerEventsCheck: 0 }).pointer([{ keys: "[TouchA]", target: mine }]);
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
     expect(sent).toHaveLength(1);

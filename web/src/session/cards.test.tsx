@@ -10,7 +10,7 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Row, Task, Tool, View } from "../chat/fold.ts";
-import { FeedEnvProvider, Md, Rows, toolSecs } from "./Feed.tsx";
+import { FeedEnvProvider, Md, Rows } from "./Feed.tsx";
 import { safeHref } from "./Markdown.tsx";
 
 vi.hoisted(() => {
@@ -112,6 +112,10 @@ describe("раскрытие", () => {
     cleanup();
     feed([tool({ id: "b", name: "Bash", kind: "command", input: { command: "rm x" } })], { waiting: "b" });
     expect(screen.getByText("ждёт разрешения")).toBeTruthy();
+    cleanup();
+    feed([tool({ id: "q", name: "AskUserQuestion", kind: "ask", input: { questions: [{ question: "Какой цвет?", options: [] }] } })], { waiting: "q" });
+    expect(screen.queryByText("ждёт разрешения")).toBeNull();
+    expect(screen.getAllByText("ждёт ответа").length).toBeGreaterThan(0);
   });
 });
 
@@ -133,14 +137,14 @@ describe("подсказки ввода", () => {
 describe("значки и тон", () => {
   it("у инструментов и строк свои значки, а не общий ключ; тон строки и баннера — классом", () => {
     rows([
-      { k: "line", key: "1", icon: "anchor", tone: "wait", text: "Хук не сработал" },
-      { k: "line", key: "2", icon: "zap", text: "локальная команда" },
+      { k: "line", key: "1", icon: "gauge", tone: "wait", text: "Хук не сработал" },
+      { k: "line", key: "2", icon: "archive", text: "локальная команда" },
       { k: "sys", key: "3", icon: "square", tone: "wait", text: "прервано" },
       { k: "ban", key: "4", tone: "bad", icon: "shield-off", title: "Модель отказалась отвечать" },
       { k: "ban", key: "5", tone: "wait", title: "Ждёт лимита" },
     ]);
     const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
-    expect(icons).toEqual(["anchor", "zap", "square", "shield-off", "info"]);
+    expect(icons).toEqual(["gauge", "archive", "square", "shield-off", "info"]);
     expect(screen.getByText("Хук не сработал").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByText("прервано").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByRole("alert").className).toBe("ban bad");
@@ -159,7 +163,7 @@ it("смена аккаунта и харнеса, близкий лимит: з
 
 describe("входящие и размышление", () => {
   it("сообщение сессии — разметкой, со значком; ждёт в очереди — помечено; длинное сворачивается обратно", async () => {
-    rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
+    rows([{ k: "in", key: "1", via: "session", kind: "message", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
     expect((await screen.findByText("готово")).tagName).toBe("STRONG");
     expect(document.querySelector('[data-icon="messages-square"]')).toBeTruthy();
     expect(screen.getByText(/12:00 · в очереди/)).toBeTruthy();
@@ -224,10 +228,9 @@ describe("«Идут сейчас»: время и вид", () => {
     expect(startedOf(blind[0])).toBeUndefined();
     expect(runTime(blind[0], T0)).toBe("");
   });
-  it("идущий инструмент в ленте считает время от своего вызова на машине; времени вызова нет — берёт то, что сказал SDK", () => {
-    expect(toolSecs({ at: T0 - 5 * MIN }, T0)).toBe(300);
-    expect(toolSecs({ secs: 7 }, T0)).toBe(7);
-    expect(toolSecs({}, T0)).toBe(0);
+  it("идущий инструмент в ленте считает время от своего вызова на машине", () => {
+    feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm test" }, at: Date.now() - 5 * MIN })]);
+    expect(screen.getByText(/^идёт 5 мин/)).toBeTruthy();
   });
   it("граница панели держит пределы: панель не уже своей наименьшей, второй части остаётся её наименьшая", () => {
     expect(clampSplit(100, 1200, 280, 420)).toBe(280);
@@ -242,6 +245,8 @@ describe("«Идут сейчас»: время и вид", () => {
     const p = { id: "p", kind: "permission", text: "rm -rf dist", at: 0 } as never;
     expect(askedOf(p, { action: "allow_always" })[0]).toMatchObject({ chosen: ["Разрешать всегда"], options: ["Разрешить", "Разрешать всегда", "Отклонить"] });
     expect(askedOf(p, { action: "deny", message: "не трогай" })[0].chosen).toEqual(["Отклонить: не трогай"]);
+    // чего вопрос не предлагал, того и на карточке нет
+    expect(askedOf(p, { action: "allow" })[0].options).toEqual(["Разрешить", "Отклонить"]);
   });
 });
 });

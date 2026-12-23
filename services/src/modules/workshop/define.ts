@@ -1,5 +1,5 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -70,7 +70,9 @@ export function check(text: string, project: string, open: Record<string, number
   }
   for (const to of def.call ?? []) if (!fleet.members.includes(to)) errors.push(`call: ${to} — не участник проекта ${project}; участники: ${fleet.members.join(", ") || "участников нет"}`);
   if (def.events !== undefined && !def.boards[def.events]) errors.push(`events: доски ${def.events} нет в boards`);
-  for (const [board, n] of Object.entries(open)) if (!def.boards[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
+  // определение без единой доски встроенную не убирает: действует она
+  const stays = actingDef(project, def).boards;
+  for (const [board, n] of Object.entries(open)) if (!stays[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
   if (errors.length) throw bad(errors);
   return def;
 }

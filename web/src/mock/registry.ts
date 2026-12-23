@@ -52,7 +52,7 @@ const dress = (rows: Entity[], about: Record<string, string>, tags: Record<strin
 const places = (tree: Array<[place: string, id: string, title: string, note?: string]>): PlaceDef[] => tree.map(([place, id, title, note]) => ({ path: place ? `${place}/${id}` : id, title, ...(note ? { about: note } : {}) }));
 /** Новая запись ждёт слова человека — в её документе предложение закрепить её целиком: «эта запись — образец». */
 const etalonAsks = (rows: Entity[], T: number, by: string): Seed[] => rows.filter((e) => e.kind === "etalon" && e.note === "новая запись").map((e) => ({
-  id: `et-${e.id}`, doc: e.id, place: e.place, held: "etalon", state: "ask", whole: true, text: "Эта запись — образец: так и должно быть", by, at: e.at ?? T,
+  id: `et-${e.id}`, doc: e.id, place: e.place, held: "etalon", state: "ask", text: "Эта запись — образец: так и должно быть", by, at: e.at ?? T,
   then: { state: "ok", note: "образец по вашему слову", row: { state: "ok", note: "ваше слово" } },
 }));
 /** Слова «должно» у эталона — по месту: те же, что рисует его страница. */
@@ -387,7 +387,6 @@ export function sbRows(T: number): Entity[] {
   out.push(
     { id: "charter", place: "", kind: "charter", title: "Устав репозитория", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "charter", flow: "sbcharter" }), made: { from: "CLAUDE.md", by: "arch@laptop", commit: "32a02bc" } },
     ...[["host", "Host"], ["platform", "Платформа"], ["platform/machine", "объект машины"], ["keeper", "Keeper"], ["services", "Службы"], ["tools", "Инструменты"], ["protocol", "Договор"]].map(([place, title]) => rulesRow("sb", place!, title!, T - 12 * DAY)),
-    { id: "api", place: "protocol", kind: VIEW, title: "API", state: "ok", at: T - 6 * 3_600_000, page: page("api.html", { site: "sb", page: "api" }), made: { from: "protocol/src/contracts", by: "web/src/mock/contract-data.ts", commit: "32a02bc" } },
   );
   out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", state: "ok", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
   out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
@@ -395,7 +394,6 @@ export function sbRows(T: number): Entity[] {
 }
 const SB_ABOUT: Record<string, string> = {
   charter: "Правила репозитория и путь изменения от слова человека до прода",
-  api: "Все команды Switchboard: кто исполняет, поля и пример — как их отдаёт код",
   "flow-request": "Путь запроса от страницы до сессии Claude: части и что идёт между ними",
 };
 const SB_WORDS: Record<string, [said: string, session: string]> = {
@@ -438,5 +436,4 @@ export const SB_FREE: Record<string, string[]> = {
   deliver: ["## Шаги\n1. Код со своей проверкой.\n2. PR и проверка в CI.\n3. Слияние — выкладка на тестовый флот.\n4. Второй проход: дизайн против результата."],
   charter: ["Пояснения под закреплённым агент уточняет сам, пока суть не меняется.", "Раскладку папок и имена модулей решает архитектор."],
   "flow-request": ["Показывает путь запроса от страницы до сессии Claude: части и что идёт между ними.", "Собрано из договора и манифестов частей, ревизия 32a02bc."],
-  api: ["Показывает все команды Switchboard по хозяевам: поля ввода и ответа, пример — как их отдаёт код.", "Собрано из `protocol/src/contracts`, ревизия 32a02bc."],
 };

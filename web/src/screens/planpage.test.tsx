@@ -323,8 +323,11 @@ describe("экран «План»: полосы и окна", () => {
     fireEvent.click(live(FABLE));
     await waitFor(() => expect(info().querySelector("b")?.textContent).toBe("work · Fable"));
     expect(live(WEEK).classList.contains("sel")).toBe(false);
+    // чьё: проход глазами владельца 23 дек. — на телефоне пояснение открывалось под календарём, за краем экрана: открытое держится у нижнего края
+    expect(info().classList.contains("on")).toBe(true);
     fireEvent.click(cal(E("work"))!.querySelector(".cal-cell")!);
     await waitFor(() => expect(info().querySelector(".cal-legend")).toBeTruthy());
+    expect(info().classList.contains("on")).toBe(false);
   });
 });
 

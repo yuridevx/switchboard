@@ -21,7 +21,7 @@ export function findIn<T extends { label: string; about?: string; words: string[
 
 export function Find() {
   const go = useNavigate();
-  const picture = useFleet();
+  const { sessions, machines } = useFleet();
   const projects = useCall(peopleList, {});
   const scheme = useScheme();
   const [q, setQ] = useState("");
@@ -31,17 +31,17 @@ export function Find() {
     const to = (path: string) => () => go(path, { replace: true });
     return [
       { id: "new", label: "Новая сессия", about: "N", words: [], run: to(newPath()) },
-      ...Object.values(picture.sessions).map((s) => {
+      ...Object.values(sessions).map((s) => {
         const project = names[s.spec.project ?? ""];
         return {
           id: "s:" + s.callsign, label: s.title ?? s.spec.name,
-          about: `${s.callsign} · ${outOf(picture, s.callsign) ? "нет связи, последнее известное" : wordOf(s)} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
+          about: `${s.callsign} · ${outOf({ machines }, s.callsign) ? "нет связи, последнее известное" : wordOf(s)} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
           // находится по папке, проекту и по обращению, которое сессия разбирает (вид и ключ инцидента)
           words: [s.spec.cwd, project ?? "", s.spec.name],
           run: to(`/work/${s.callsign}`),
         };
       }),
-      ...Object.values(picture.machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
+      ...Object.values(machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
       { id: "a:accounts", label: "Ресурсы: пулы, полосы и режимы каналов", words: [], run: to("/fleet/accounts") },
@@ -53,7 +53,7 @@ export function Find() {
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: scheme.word, words: ["тема"], run: scheme.flip },
     ];
-  }, [picture.sessions, picture.machines, scheme.word, projects.data]);
+  }, [sessions, machines, scheme.word, scheme.flip, projects.data, go]);
   const found = findIn(items, q).slice(0, 30);
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (
@@ -93,7 +93,7 @@ export function More() {
 
 const KEYS: Array<[string, string]> = [
   ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["I", "Инспектор"],
-  ["G затем W A S F O T", "Разделы: Работа, Архив, Расход, Флот, Наблюдение, Настройки"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
+  ["G затем W D F M T A S O", "Разделы: Работа, Документы, Флот, Мастерская, Настройки, Архив, Расход, Наблюдение"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
 ];
 
 export function Keys() {

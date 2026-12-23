@@ -11,8 +11,9 @@ import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { dueOf, filesOf, rollState } from "../lib/roll.ts";
 import { ago, day, hhmm } from "../lib/time.ts";
-import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
-import { AddMachine, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
+import { byUrgency, hostDown, keeperOn, machineOfCall, useFleet } from "../store/fleet.ts";
+import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
+import { restartHost } from "./fleet/restart.ts";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
 export function Machine() {
@@ -21,13 +22,15 @@ export function Machine() {
   const m = useFleet((f) => f.machines[name]);
   const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? ""), admin = useFleet((f) => !!f.you?.admin);
   const [again, setAgain] = useState(false);
-  const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
-  const catalog = useCall(buildsList, m?.online ? {} : null).data, due = dueOf(catalog, name);
+  // служба машины живёт и без Host: пока она на связи, причину сбоя и части спрашивают у неё
+  const tended = !!m && keeperOn(m), down = !!m && hostDown(m), mine = m?.owner === me || admin;
+  const keeper = useCall(keeperState, tended ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
+  const catalog = useCall(buildsList, tended ? {} : null).data, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
   // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
   const scripts = m?.kind === "scripts";
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
-  if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
+  if (!m) return <div className="hole"><span>Такой машины нет: <span className="mono">{name}</span></span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
   const k = keeper.data;
   return (
@@ -38,23 +41,22 @@ export function Machine() {
           <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
           <h1 style={{ fontSize: 20, margin: 0 }}>{m.name}</h1>
           {m.kind && <Badge variant="light" color="gray">{KIND_WORD[m.kind]}</Badge>}
-          <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `без связи с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
+          <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `${down ? "Host не на связи" : "без связи"} с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
           <div style={{ flex: 1 }} />
           {m.online && !scripts && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
-          {!m.online && (m.owner === me || admin) && <Button size="xs" onClick={() => setAgain(true)}>Поставить заново</Button>}
+          {/* жива служба машины — компьютер не погиб: поднимают Host, а не ставят машину заново */}
+          {down && mine && <Button size="xs" onClick={() => restartHost(m)}>Перезапустить Host</Button>}
+          {!m.online && !down && mine && <Button size="xs" onClick={() => setAgain(true)}>Поставить заново</Button>}
         </Group>
         <div className="cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", alignItems: "start" }}>
           <div className="card">
-            <Text fw={600}>{m.online ? "Сейчас" : "Последнее известное"}</Text>
+            <Text fw={600}>{tended ? "Сейчас" : "Последнее известное"}</Text>
             <dl className="kv">
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
-              {!scripts && <><dt>Host</dt><dd>{m.online && k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}${k.host.since ? ` · с ${hhmm(k.host.since)}` : ""}` : `сборка ${m.build ?? "—"}`}</dd></>}
-              <dt>Keeper</dt><dd>{!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
-              {m.online && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
-              {m.online && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
-              {m.online && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
-              <dt>Система</dt><dd>{k?.os ?? m.os ?? "—"}</dd>
-              {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
+              {!scripts && <><dt>Host</dt><dd style={k?.host.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{k?.host.since ? ` · с ${hhmm(k.host.since)}` : ""}</dd></>}
+              <dt>Keeper</dt><dd>{keeperWord(m, keeper)}</dd>
+              {tended && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
+              <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>
             </dl>
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>
           </div>

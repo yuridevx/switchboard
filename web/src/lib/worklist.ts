@@ -1,7 +1,7 @@
 // «Работа»: что стоит в списке проекта и в каком порядке. Сверху — закреплённые, под ними папки по словам позывного, под папками — остальные строки.
 // Место даёт имя и свой порядок человека, а не занятость: чем сессия занята, говорят знаки на её строке. Чистые правила: экран только рисует готовое.
 import { forHuman, type SessionRow, spaceItems, type Space, spacesOf, standsNow, works, type WsBoard, type WsRow } from "@sb/protocol";
-import { groupOf, phaseOf, type Picture } from "../store/fleet.ts";
+import { groupOf, phaseOf } from "../store/fleet.ts";
 import { heldBy, treeOf, type TreeRow } from "./work.ts";
 
 /** Тикеты в руках у сессии: stuck — стоят, holds — остальные. Стоит ли тикет, решают службы. Доска человека в работу не входит. */
@@ -44,10 +44,10 @@ export function toggled(closed: string[], id: string, self = false): string[] {
   return isShut(closed, id, self) === self ? [...rest, self ? "+" + id : id] : rest;
 }
 
-type O = { id: string; picture: Picture; pins: string[]; closed: string[]; open?: string; /** дочерние под родителем */ nested: boolean };
+type O = { id: string; pins: string[]; closed: string[]; open?: string; /** дочерние под родителем */ nested: boolean };
 /** Раскладка проекта. rows — его сессии в порядке человека. В ответе только видимое: под свёрнутым — ничего, кроме открытой сейчас сессии. */
 export function layoutOf(rows: SessionRow[], o: O): Layout {
-  const tree = (list: SessionRow[]) => treeOf(o.picture, list, o.nested, o.closed);
+  const tree = (list: SessionRow[]) => treeOf(list, o.nested, o.closed);
   const secs: Sec[] = [], pinned = rows.filter((s) => o.pins.includes(s.callsign));
   if (pinned.length) secs.push({ level: -1, rows: tree(pinned) });
   const { head: start, spaces, rest } = spacesOf(blocks(tree(rows.filter((s) => !pinned.includes(s)))), (b) => b[0].s.callsign);

@@ -162,6 +162,22 @@ describe("откат разговора", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a2" });
   });
 
+  // чьё: факт — опыт w788: пока жив фоновый субагент, процесс claude 2.1.353 «свободна» не называет, хотя ход кончен
+  it("ход кончен, а фоновый субагент жив: откат не ждёт — прежний процесс уходит вместе с субагентом", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    withTalk(st, SIX);
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    proc.background = proc.helper = true;
+    const seq = s.rec.seq ?? 0;
+    proc.play("tool", (m) => m.type === "result");
+    await until(() => (s.rec.seq ?? 0) > seq, "ход кончен");
+    const t0 = st.clock.now();
+    expect((await st.request("session.rewind", { to: CS, upto: "h3" }, PULT)).ok).toBe(true);
+    expect([proc.alive, st.clock.now() - t0]).toEqual([false, 0]);
+  });
+
   it("сообщение, ждавшее хода, уходит вместе с разговором: новому процессу не достаётся, зрителю — отменено", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");
@@ -268,14 +284,17 @@ describe("лента и вопросы", () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site", { mode: "ask" });
     await st.request("session.watch", { to: CS }, PULT);
-    const SUGGEST = [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm -rf dist *" }], behavior: "allow", destination: "localSettings" }];
-    void proc.askWith("Bash", { command: "rm -rf dist" }, { suggestions: SUGGEST, blockedPath: "~/projects/site/dist", decisionReason: "папка вне правил проекта" }, "toolu_p1");
+    const SUGGEST = [
+      { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm -rf dist *" }], behavior: "allow", destination: "localSettings" },
+      { type: "addDirectories", directories: ["/tmp/walk"], destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ];
+    void proc.askWith("Bash", { command: "cd ~/projects/site\nrm -rf dist", description: "Tidy up" }, { suggestions: SUGGEST, blockedPath: "~/projects/site/dist", decisionReason: "папка вне правил проекта" }, "toolu_p1");
     const row = await until(() => (st!.link.rows(CS).at(-1)?.row as any)?.ask, "вопрос в строке");
-    expect(row).toMatchObject({ kind: "permission", rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "папка вне правил проекта" });
+    expect(row).toMatchObject({ kind: "permission", title: "Команда", text: "cd ~/projects/site\nrm -rf dist", rule: "Команда: rm -rf dist *; папка /tmp/walk; режим «правки без вопросов»", blocked: "~/projects/site/dist", notes: "папка вне правил проекта" });
     await st.request("answer", { to: CS, ask: "toolu_p1", answer: { action: "allow" } }, PULT);
     await st.clock.due(WINDOW_MS);
     const done = events(st).find((e) => e.kind === "mark" && e.what === "answer");
-    expect(done).toMatchObject({ id: "toolu_p1", by: PULT, asked: { answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Bash(rm -rf dist *)" } } });
+    expect(done).toMatchObject({ id: "toolu_p1", by: PULT, asked: { answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Команда: rm -rf dist *; папка /tmp/walk; режим «правки без вопросов»" } } });
     expect(typeof done.at).toBe("number");
   });
 });

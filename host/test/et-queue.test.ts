@@ -33,6 +33,17 @@ const busy = async (st: Stand, cs = CS) => {
   st.proc(cs).send(running);
   await until(() => st.kernel.sessions.get(cs)!.state === "busy", `${cs} занята`);
 };
+/** Ход кончен, а его фоновый субагент жив: итог хода пришёл, «свободна» — нет (опыт w788 с процессом claude 2.1.353). */
+const helped = async (st: Stand, ended = true) => {
+  const p = st.proc(CS);
+  await busy(st);
+  p.background = p.helper = true;
+  p.send({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "a1", task_type: "local_agent", description: "обзор" }], session_id: "s" });
+  const { rec } = st.kernel.sessions.get(CS)!, seq = rec.seq ?? 0;
+  if (ended) p.play("tool", (m) => m.type === "result");
+  await until(() => rec.tasks?.length === 1 && (!ended || (rec.seq ?? 0) > seq), "субагент идёт");
+  return p;
+};
 /** Ворота: работа за ними ждёт, пока тест их не откроет. */
 function gate(): { wait: Promise<void>; open(): void } {
   let open!: () => void;
@@ -85,6 +96,31 @@ describe("очередь сессии: остановка и запуск", () =
     await s.restart(ASKER);
     expect([s.state, proc.alive, st.proc(CS) !== proc, st.proc(CS).alive, st.clock.now() - t0]).toEqual(["idle", false, true, true, 0]);
     expect(st.holders.ops.map((o) => o.op)).toEqual(["spawn", "attach", "close_input", "spawn", "attach"]);
+    expect(logged(st, "stop_late")).toEqual([]);
+  });
+
+  // чьё: факт — опыт w788 с процессом claude 2.1.353: прерывание снимает фоновых субагентов, если Host не объявил, что работы снимают по одной
+  it("прерван ход с фоновым субагентом: ход кончен, субагент идёт дальше и снимается по номеру", async () => {
+    const st = keep(await stand());
+    const { s, q } = await st.open("site");
+    await helped(st, false);
+    expect((await st.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    await until(() => logged(st, "sdk.result").length === 1, "ход кончен");
+    expect(s.rec.tasks).toEqual(["a1"]);
+    expect((await st.request("session.call", { to: CS, method: "taskStop", args: ["a1"] }, PULT)).ok).toBe(true);
+    expect(q.calls.at(-1)).toMatchObject({ name: "stopTask", args: ["a1"] });
+  });
+
+  // чьё: факт — тот же опыт: у прерванного без идущего хода итога нет; число — остановка такой сессии 30 с по часам ядра и kill → 0
+  it("стоп, когда ход кончен, а фоновый субагент жив: ввод закрыт сразу — без ожидания ступени, без kill и stop_late", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await helped(st);
+    const t0 = st.clock.now();
+    void st.request("session.stop", { to: CS }, PULT);
+    await until(() => s.state === "stopped", "остановлена");
+    expect([proc.alive, st.clock.now() - t0]).toEqual([false, 0]);
+    expect(st.holders.ops.map((o) => o.op)).toEqual(["spawn", "attach", "close_input"]);
     expect(logged(st, "stop_late")).toEqual([]);
   });
 
@@ -690,6 +726,29 @@ describe("счёт фоновых работ и подмена Host", () => {
     st.clock.advance(30_000);
     await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
     expect(restarts(st)).toHaveLength(1);
+  });
+
+  // чьё: код — то же без подмены Host: «агент кончил внутри идущего хода: перезапуск сразу после конца хода»
+  it("Host сменился посреди хода, агент кончил внутри этого хода: перезапуск сразу после его конца, ступени ожидания нет", async () => {
+    const holders = new FakeHolders();
+    const first = keep(await stand({ holders }));
+    const { s: was, proc } = await first.open("site");
+    was.input("привет", { uuid: "u-1", from: PULT });
+    await first.settle(CS);
+    proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
+    await busy(first);
+    proc.send(AGENT);
+    void was.restart(ASKER).catch(() => {});
+    await until(() => !!was.rec.turn && was.rec.tasks?.length === 1 && was.rec.after?.op === "restart", "ход идёт, агент работает, перезапуск ждёт");
+    await proc.settle();
+    await first.kernel.shutdown("подмена");
+    const st = keep(await stand({ holders, home: first.home }));
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "busy" && s.launched === "attach", "подключение застало ход");
+    proc.send(DONE);
+    await until(() => !s.rec.tasks, "конец агента принят");
+    endTurn(st);
+    await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
   });
 
   it("процесс ушёл без Host: счёт работ прежнего процесса новому не достаётся — просьба не ждёт работ, которых нет", async () => {

@@ -47,6 +47,8 @@ describe("точки, папка, подъём", () => {
     const doc = { ...s, key: "claude", model: "claude-fable-5-2" };
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-fable-5-2" }).spec).toEqual({ name: "site-copy" });
     expect(raiseInput("copy", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({ name: "site-copy", key: "claude", model: "claude-opus-5-5" });
+    // откат — та же сессия: модель при нём не называется, даже выбранная
+    expect(raiseInput("rollback", doc, { ...f, key: "claude", model: "claude-opus-5-5" }).spec).toEqual({});
     expect(stepsOf("rollback", s, "laptop", true)[0]).toBe("Остановить site@laptop");
     expect(stepsOf("rollback", s, "laptop", false).length).toBe(2);
     expect(stepsOf("move", s, "server", true).length).toBe(3);
@@ -77,9 +79,6 @@ describe("точки, папка, подъём", () => {
     // сессия уже на этой машине — переносить некуда; памяти разговора нет — отказ словом
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { ...source, move: true } })).rejects.toMatchObject({ word: "bad_input" });
     await expect(api.call(sessionOpen, { to: "@server", spec: {}, source: { session: "ghost@laptop" } })).rejects.toMatchObject({ word: "no_memory" });
-    // запросов прежнего входа мок не знает
-    await expect(api.call({ ...sessionOpen, name: "points.raise" }, { to: "@server", spec: {} })).rejects.toMatchObject({ word: "unknown_request" });
-    await expect(api.call({ ...sessionOpen, name: "machine.conversations" }, { to: "@server", spec: {} })).rejects.toMatchObject({ word: "unknown_request" });
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: точка разговора не хранит, разговор сессии архива читается из истории флота
   it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет последнюю точку", async () => {
@@ -100,8 +99,6 @@ describe("точки, папка, подъём", () => {
     expect(calls.length).toBeLessThan(modelCalls(all).length);
     expect(calls.every((c) => c.seq <= p2.seq!)).toBe(true);
     expect(calls[0]).toMatchObject({ kind: "out", model: "claude-fable-5-2", usage: { in: expect.any(Number), out: expect.any(Number), cached: expect.any(Number), written: expect.any(Number) } });
-    // запросов прежнего архива мок не знает
-    for (const gone of ["points.history", "points.calls", "points.call"]) await expect(api.call({ ...pointsList, name: gone }, { sid: arch.sid })).rejects.toMatchObject({ word: "unknown_request" });
     await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
     await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p6" })).resolves.toEqual({});
   });

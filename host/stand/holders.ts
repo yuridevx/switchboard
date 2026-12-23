@@ -30,8 +30,13 @@ export class FakeProc extends FakeHeld {
   order: Array<"user" | "interrupt"> = [];
   /** процесс не отвечает на прерывание итогом хода */
   noInterrupt = false;
-  /** жива фоновая команда хода: с ней процесс по закрытию ввода не выходит — ждёт её конца; прерывание её снимает */
+  /** жива фоновая работа: с ней процесс по закрытию ввода не выходит — ждёт её конца. После прерывания выходит, сняв её сам */
   background = false;
+  /** фоновая работа — субагент: пока он жив, конец хода приходит без «свободна». Прерывание снимает его, если SDK при запуске не объявил,
+   *  что работы снимают по одной */
+  helper = false;
+  private stops = false;
+  private halted = false;
   /** не отвечать на initialize: процесс выйдет до готовности */
   failInit = false;
   /** состояние хода, как его показал тест: на interrupt процесс сам отдаёт result и idle */
@@ -44,7 +49,7 @@ export class FakeProc extends FakeHeld {
   private listeners: Array<(w: Wire) => void> = [];
 
   protected override held(): boolean {
-    return this.background;
+    return this.background && !this.halted;
   }
 
   protected line(x: Wire): void {
@@ -53,21 +58,27 @@ export class FakeProc extends FakeHeld {
     if (x.$ === "initialize") {
       this.initializes++;
       this.hookEvents = x.hooks;
+      this.stops ||= !!x.stops;
       this.session = x.session ?? this.session;
       if (this.failInit) return;
       // ждущие вопросы разрешения — в ответе на приветствие, с тем же toolUseID, без новой строки запроса (запись attach-ask)
       this.write({ $: "initialized", pending: [...this.asks].map(([toolUseID, a]) => ({ tool: a.tool, input: a.input, toolUseID, ...(a.opts ? { opts: a.opts } : {}) })) });
     } else if (x.$ === "user") {
       this.order.push("user");
+      this.halted = false;
       this.inputs.push(x.message as FakeProc["inputs"][number]);
     } else if (x.$ === "interrupt") {
       this.order.push("interrupt");
       this.interrupts++;
-      this.background = false;
+      this.halted = true;
+      if (this.helper && !this.stops) {
+        this.helper = this.background = false;
+        this.send({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: this.session });
+      }
       if (this.busy && !this.noInterrupt) {
         // итог прерванного хода называет прерывание сам (запись interrupt)
         this.play("interrupt", (m) => m.type === "result");
-        this.play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+        if (!this.helper) this.play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
       }
     } else if (x.$ === "permission") {
       const a = this.asks.get(x.toolUseID);
@@ -110,6 +121,8 @@ export class FakeProc extends FakeHeld {
     const off = unknownKind(msg);
     if (off) throw new Error(`стенд: вида сообщения «${off}» нет в закреплённой версии SDK`);
     if (msg.type === "system" && msg.subtype === "session_state_changed") this.busy = msg.state !== "idle";
+    // ход кончен: прерывать нечего, и прерывание итога не даёт
+    if (msg.type === "result") this.busy = false;
     this.write(msg);
   }
 
@@ -206,6 +219,13 @@ export class FakeHolders implements HolderApi {
   /** чужой слушатель стенда на порту одной из таких записей: сколько соединений принял и что в них пришло */
   foreign: { port: number; conns: number; got: Buffer[]; listening: boolean } | null = null;
   private stranger: { server: net.Server; socks: net.Socket[] } | null = null;
+  /** рычаг: у программ машины идёт счёт памяти */
+  counted = false;
+  /** сессии, чей процесс рождён до счёта: группы со счётом у него нет — по постоянному номеру */
+  uncounted = new Set<string>();
+  /** занято сессией, байты; пределы, которые Host поставил, по порядку */
+  used = 0;
+  limits: Array<{ callsign: string | undefined; start: number; gb: number }> = [];
   private pids = 1000;
   private started = 0;
   private boots = 1;
@@ -217,8 +237,18 @@ export class FakeHolders implements HolderApi {
     return {
       spawn: (s) => (cut ? Promise.reject(new Error("стенд: этот Host оборван")) : this.spawn(s)),
       records: () => (cut ? [] : this.records()),
+      counts: () => this.counts(),
+      group: (id, start) => this.group(id, start),
       cut: () => void (cut = true),
     };
+  }
+
+  counts(): boolean {
+    return this.counted;
+  }
+  group(id: string, start: number) {
+    if (!this.counted || this.uncounted.has(id)) return undefined;
+    return { used: () => this.used, limit: (bytes: number) => void this.limits.push({ callsign: this.who(id), start, gb: bytes / 2 ** 30 }) };
   }
 
   /** Все процессы у держателей, чьи бы они ни были. */

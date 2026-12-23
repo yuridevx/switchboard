@@ -9,7 +9,7 @@ import { useLocal } from "../../lib/local.ts";
 import { count, hhmm } from "../../lib/time.ts";
 import { useLog, useMemoryText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
-import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
+import { DocRow, Tile, type ListSpec, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
 const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", drop: "снял", check: "проверка", gone: "убрал" };
@@ -103,12 +103,12 @@ export function TagPage({ tag }: { tag: string }) {
   );
 }
 
-/* ===== Список: сохранённый отбор по частям документов ===== */
+/* ===== Список: что ждёт слова ===== */
 
-/** Что попадает в список: части документов места списка и ниже — по состоянию и виду документа. */
-export const listOf = (t: DocsCtx, spec: ListSpec, row: MemoryDoc) => t.said
-  .filter((s) => under(row.place, s.place) && (!spec.state || spec.state.includes(s.state)) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
-  .sort((a, b) => a.place.localeCompare(b.place) || byPart(a, b));
+/** Что попадает в список: ждущие слова части документов места списка и ниже — все или одного вида документа. */
+export const listOf = (t: Pick<DocsCtx, "said" | "rows">, spec: ListSpec, row: MemoryDoc) => t.said
+  .filter((s) => s.state === "ask" && under(row.place, s.place) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
+  .sort((a, b) => a.place.localeCompare(b.place));
 
 /* ===== Карта: место, что в нём и что в том — с погружением ===== */
 const RH = 34, NH = 26, X = [14, 236, 492] as const, W = [176, 206, 214] as const, MW = 724;

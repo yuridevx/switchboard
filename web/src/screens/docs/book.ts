@@ -33,10 +33,11 @@ export function useLog(project: string | null, of: { row: MemoryDoc } | { place:
   return { log, more: q.data?.more, loaded: !!q.data, error: q.error, refetch: () => void q.refetch() };
 }
 
-/** Строки, в тексте которых служба нашла шаблон. Пока ответа нет — undefined; отказ — ничего не найдено, причина стоит полосой наверху. */
-export function useFound(t: Pick<DocsCtx, "project" | "rows">, pattern: string): MemoryDoc[] | undefined {
-  const q = useCall(projectGrep, pattern ? { project: t.project, pattern, mode: "docs" } : null);
-  return useMemo(() => (q.data ? q.data.found.flatMap((f) => t.rows.find((r) => r.id === f.doc && same(r, f)) ?? []) : q.error ? [] : undefined), [q.data, q.error, t.rows]);
+/** Записи, в тексте которых служба нашла шаблон; пока ответа нет — undefined. Поиск не состоялся — error: это не «ничего не найдено». */
+export function useFound(t: Pick<DocsCtx, "project" | "rows">, pattern: string): { found?: MemoryDoc[]; error: unknown; refetch: () => void } {
+  const q = useCall(projectGrep, pattern ? { project: t.project, pattern } : null);
+  const found = useMemo(() => q.data?.found.flatMap((f) => t.rows.find((r) => r.id === f.doc && same(r, f)) ?? []), [q.data, t.rows]);
+  return { found, error: found ? null : q.error, refetch: () => void q.refetch() };
 }
 
 /** Адрес файла записи: её страница с .md вместо .html. */

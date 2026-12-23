@@ -12,7 +12,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS fleet (one INTEGER PRIMARY KEY CHECK (one = 1), stable INTEGER, pins TEXT NOT NULL)",
   "INSERT OR IGNORE INTO fleet (one, stable, pins) VALUES (1, NULL, '{}')",
   // files — файлы частей сборки: отпечаток кода, сборка, где файл собран, и программы части
-  "CREATE TABLE IF NOT EXISTS builds (build INTEGER PRIMARY KEY, at INTEGER, sha TEXT, note TEXT, files TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS builds (build INTEGER PRIMARY KEY, at INTEGER, sha TEXT, files TEXT NOT NULL)",
   // отпечаток кода сборки: сверка «в дереве то же, что загружено»
   "CREATE TABLE IF NOT EXISTS digests (build INTEGER PRIMARY KEY, digest TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS programs (name TEXT NOT NULL, version TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (name, version, os, arch))",

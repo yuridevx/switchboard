@@ -5,7 +5,7 @@ import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
-import { ROW_PARTS } from "../common.tsx";
+import { ROW_PARTS, useSame } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { resetWord } from "../lib/time.ts";
 import { askWord, phaseWord } from "../lib/work.ts";
@@ -16,9 +16,10 @@ import "./work.css";
 
 /** Доски проектов, чьи сессии в картине: они есть у каждого, а проекта без сессий на «Работе» нет. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
-  const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = (projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id);
+  const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = useSame((projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id));
   const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }), retry: false })) });
-  const boards = useMemo(() => new Map(shops.map((p, i) => [p, got[i].data?.boards ?? []])), [shops.join(), got.map((x) => x.dataUpdatedAt).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const read = useSame(got.map((x) => x.data));
+  const boards = useMemo(() => new Map(shops.map((p, i) => [p, read[i]?.boards ?? []])), [shops, read]);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   return { boards, hands };
 }
@@ -55,7 +56,7 @@ export function Held({ project, stuck = [], holds = [] }: { project: string; stu
 export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
   <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}>? {tickets.length}</Link>;
 
-const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
+const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["new", "закончили"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };
 /** Клетка карты. on — один на всю карту. */
 const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: Cell; here: boolean; on: (c: string) => void }) =>

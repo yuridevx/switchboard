@@ -125,10 +125,13 @@ describe("настройки — экраны", () => {
     fireEvent.click(offline);
     expect(long().value).toBe("25");
     const [alerts, prices] = screen.getAllByText("Сохранить").map((b) => b.closest("button")!);
+    // правок цен нет — и сохранять нечего
+    expect([alerts.disabled, prices.disabled]).toEqual([false, true]);
     fireEvent.click(alerts);
     // умолчание службы в запись не идёт: сменит его служба — действует новое
     await waitFor(() => expect(calls(spy, alertsSet)).toEqual([{ to: ["~yuri@example.com"] }]));
     await waitFor(() => expect(screen.getAllByLabelText("Модель")).toHaveLength(3));
+    fireEvent.change(screen.getAllByLabelText(/^Ввод:/)[0], { target: { value: "7" } });
     fireEvent.click(prices);
     await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
     expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);

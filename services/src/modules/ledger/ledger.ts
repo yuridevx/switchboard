@@ -4,9 +4,13 @@ import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "ledger";
+/** Условие «событие о сбое» — одними словами в индексе и в запросе: иначе база индекс не берёт. */
+const FAILED = "what LIKE '%.failed'";
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, at INTEGER, what TEXT, who TEXT, machine TEXT, callsign TEXT, text TEXT, data TEXT, trace TEXT)",
   "CREATE INDEX IF NOT EXISTS events_at ON events (at)",
+  // только сбои: обычное событие этот индекс не пишет
+  `CREATE INDEX IF NOT EXISTS events_failed ON events (at) WHERE ${FAILED}`,
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -18,7 +22,7 @@ type Fall = { part: (typeof MachinePart.options)[number]; machine: string; text?
 const FALLS = new Map(MachinePart.options.map((part) => [failWord(part), part]));
 /** Последние сбои частей, новые первыми: сводке здоровья. */
 export async function falls(env: Env, fleet: string, since: number, limit: number): Promise<LedgerEvent[]> {
-  return (await db(env, fleet).all<Stored>("SELECT * FROM events WHERE at >= ? AND what IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT ?", since, JSON.stringify([...FALLS.keys()]), limit)).map(event);
+  return (await db(env, fleet).all<Stored>(`SELECT * FROM events WHERE ${FAILED} AND at >= ? AND what IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT ?`, since, JSON.stringify([...FALLS.keys()]), limit)).map(event);
 }
 /** Кто зовёт людей о сбое части: сосед называет себя при загрузке. Журнал соседей не знает. */
 let fell: (env: Env, fleet: string, w: Outside, f: Fall) => Promise<void> = async () => {};

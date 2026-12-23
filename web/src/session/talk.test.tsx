@@ -1,7 +1,7 @@
 // Разговор на странице: история записями из службы истории, подписка с места последней записи, кадры ленты по местам.
 // Эталоны 26 и 28 дизайна «Gemini во флоте: один разговор, любые харнесы» — часть страницы. Флот — мок: история и машина в нём — разные запросы,
 // как на флоте; отставание истории от машины тест задаёт подменой ответа истории.
-import { type FeedEvent, isRecord, notice, sessionHistory, sessionOpen, sessionRewind, type TalkRecord } from "@sb/protocol";
+import { CallError, type FeedEvent, isRecord, notice, READ_MS, sessionHistory, sessionOpen, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -12,6 +12,7 @@ import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { insert, placed, useTalk } from "./talk.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -169,6 +170,92 @@ describe("лента страницы по местам записей", () => {
     expect(places(result.current.events)).toEqual(range(1, 23));
   });
 
+  // чьё: слово code-front 23 дек. — полоса связи и лента не расходятся (w797); обрывы в коробке: лента молчала ещё до 23 с
+  it("картина ожила, сеть вернулась, страницу снова видно — соединение ленты проверяется сейчас, а не в свой такт; ушли — нет", async () => {
+    await grow(20);
+    let wakes = 0;
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" ? { ...open(role, o), wake: () => void wakes++ } : open(role, o)));
+    const { unmount } = renderHook(() => useTalk(C)), page = (s: "open" | "closed") => act(() => useFleet.getState().setLink(s));
+    page("open");
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
+    wakes = 0;
+    page("closed");
+    expect(wakes).toBe(0);
+    page("open");
+    expect(wakes).toBe(1);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(wakes).toBe(3);
+    unmount();
+    window.dispatchEvent(new Event("online"));
+    expect(wakes).toBe(3);
+  });
+
+  // чьё: коробка 23 дек. (w797) — после сна картина зелёная, а лента молчала дольше минуты без слов: просьба о подписке пропала
+  it("подписка осталась без ответа — слова на месте ленты и новая просьба сама; удалась — записи догнаны, слов нет", async () => {
+    await grow(20);
+    let lost = 2;
+    stub = (name, _input, go) => (name !== "session.watch" || !lost ? go() : --lost ? new Promise(() => {}) : Promise.reject(new CallError("offline", "Failed to fetch")));
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(lost).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(READ_MS));
+    expect(String((result.current.error as Error).message)).toContain("лента не ответила");
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(lost).toBe(0);
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+    expect(result.current.error).toBeNull();
+  });
+
+  // чьё: перебор ленты, code-front-coder 23 дек. (w797) — слова снимала прочитанная история, а лента оставалась глухой до следующего обрыва
+  it("прошлое прочитано, а в подписке отказано словом — слова стоят; «Повторить» просит подписку, и лента живая", async () => {
+    await grow(20);
+    let back: () => void = () => {}, down = true, no = false;
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" && (back = () => o.onState?.("open")), open(role, o)));
+    stub = async (name, _input, real) => {
+      if (name === "session.history" && down) throw new Error("нет истории");
+      if (name === "session.watch" && no) throw new CallError("forbidden", "нельзя", "t1", []);
+      return real();
+    };
+    const { result } = renderHook(() => useTalk(C));
+    // подписка удалась и назвала место машины, история — нет; связь моргнула, и теперь наоборот
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await waitFor(() => expect(calls.every((c) => c.done)).toBe(true));
+    expect(String(result.current.error)).toContain("нет истории");
+    down = false;
+    no = true;
+    act(back);
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(String(result.current.error)).toContain("нельзя");
+    no = false;
+    act(() => result.current.reread());
+    await waitFor(() => expect(result.current.error).toBeNull());
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+  });
+
+  // чьё: тот же перебор — удачная просьба по таймеру прошлое не дочитывала, и слова стояли над живой лентой до нажатия или новой записи
+  it("подписка удалась со второй просьбы, а прошлое ещё не прочитано — дочитано следом, слов нет, нажимать не нужно", async () => {
+    await grow(20);
+    let down = true, lost = true;
+    stub = async (name, _input, real) => {
+      if (name === "session.history" && down) throw new Error("нет истории");
+      if (name === "session.watch" && lost) throw ((lost = false), new CallError("offline", "Failed to fetch"));
+      return real();
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(lost).toBe(false));
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    down = false;
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 20)));
+    expect(result.current.error).toBeNull();
+  });
+
   // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями
   it("эталон 28 · беда из истории стоит в ленте страницы между записями 41 и 42", async () => {
     await grow(41);
@@ -314,6 +401,26 @@ describe("страница раньше", () => {
     act(() => seen!.changed());
     expect(top).toBe(1700);
     vi.unstubAllGlobals();
+  });
+
+  // чьё: проход дев-флота 23 дек., телефон — отправили сообщение, поле ввода сжалось, и лента осталась выше: своего сообщения не видно
+  it("отправил сообщение — лента встаёт у низа, где бы ни стояла", async () => {
+    await grow(20);
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 2000 : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((v) => void (top = Math.min(v, 1700)));
+    talkAt(C);
+    await screen.findByText("весть 20");
+    top = 900;
+    fireEvent.scroll(document.querySelector(".feed")!);
+    expect(await screen.findByText("К последнему")).toBeTruthy();
+    const box = screen.getByLabelText("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "Моё" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(top).toBe(1700));
+    expect(screen.queryByText("К последнему")).toBeNull();
   });
 
   // чьё: находка снимков 22 дек. — вопрос уместился без прокрутки, потом под лентой выросла панель идущих работ, и кнопки ушли за край
@@ -607,6 +714,27 @@ describe("история отказала", () => {
     expect(asked("session.watch").map((i) => i.to)).toEqual(["site@laptop"]);
   });
 
+  // чьё: факт — 23 дек. (w857), компьютер вышел на связь, и лента, собранная заново, стёрла ждущее сообщение; так же пропало бы и «не ушло» с набранным
+  it("машина ушла и вернулась — неушедшее сообщение осталось в ленте; в другом разговоре его нет", async () => {
+    stub = (name, _input, real) => (name === "message" ? Promise.reject(new Error("отказ")) : real());
+    const { result, rerender } = renderHook(({ to }) => useTalk(to), { initialProps: { to: C } });
+    const lost = () => result.current.view.rows.filter((r) => r.k === "me" && r.state === "lost").length;
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("не потеряй"));
+    await waitFor(() => expect(lost()).toBe(1));
+    const name = C.split("@")[1], link = (online: boolean) => act(() => useFleet.setState((f) => ({ machines: { ...f.machines, [name]: { ...f.machines[name], online } } })));
+    link(false);
+    await act(() => vi.runAllTimersAsync());
+    link(true);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(2));
+    await act(() => vi.runAllTimersAsync());
+    const rows = result.current.view.rows;
+    expect([lost(), rows.length > 1 && rows.at(-1)!.k]).toEqual([1, "me"]);
+    rerender({ to: "site@laptop" });
+    await act(() => vi.runAllTimersAsync());
+    expect(lost()).toBe(0);
+  });
+
   // чьё: факт — коробка на Windows без истории (прогон ci 46811418376): страница отправила сообщение раньше подписки и его записей не увидела
   it("своё сообщение уходит после подписки на ленту: пока её нет, запрос message не идёт", async () => {
     mock.setAnalyticsDown(true);
@@ -622,6 +750,34 @@ describe("история отказала", () => {
     await waitFor(() => expect(document.querySelector(".me")?.textContent).toContain("Раньше подписки"));
     expect(asked("message")).toEqual([]);
     await act(async () => void open());
-    await waitFor(() => expect(asked("message")).toEqual([{ to: "site@laptop", text: "Раньше подписки" }]));
+    await waitFor(() => expect(asked("message")).toEqual([{ to: "site@laptop", text: "Раньше подписки", uuid: expect.any(String) }]));
+  });
+
+  // чьё: решение code-front 23 дек. (w797) — коробка: ответ на отправку потерян, сообщение дошло, в ленте стояли две строки, одна «не ушло»
+  it("ответ на отправку потерян: сообщение дошло — строка одна; не дошло — «ещё раз» идёт с тем же номером; два одинаковых слова — два сообщения", async () => {
+    await grow(3);
+    let reach = true;
+    stub = async (name, _input, real) => {
+      if (name !== "message") return real();
+      if (reach) await real();
+      throw new CallError("offline", "Failed to fetch");
+    };
+    const { result } = renderHook(() => useTalk(C)), mine = () => result.current.view.rows.filter((r) => r.k === "me" && r.text === "да").map((r) => (r as { state: string }).state);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("да"));
+    await waitFor(() => expect(asked("message")).toHaveLength(1));
+    await waitFor(() => expect(result.current.events.some((e) => "kind" in e && e.kind === "in" && e.text === "да")).toBe(true));
+    await act(async () => {});
+    expect([mine().length, mine().includes("lost")]).toEqual([1, false]);
+    reach = false;
+    act(() => void result.current.send("да"));
+    await waitFor(() => expect(mine().at(-1)).toBe("lost"));
+    stub = (_name, _input, real) => real();
+    const row = result.current.view.rows.findLast((r) => r.k === "me") as { uuid: string };
+    act(() => result.current.resend(row.uuid));
+    await waitFor(() => expect(mine()).toHaveLength(2));
+    expect(mine()).not.toContain("lost");
+    const [first, second, third] = asked("message").map((i) => i.uuid);
+    expect([second === third, first === second]).toEqual([true, false]);
   });
 });

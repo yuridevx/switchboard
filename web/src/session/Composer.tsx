@@ -8,7 +8,7 @@ import { inTurn, takesMessages, answer, memorySkills, sessionCall, sessionFiles,
 import { getHotkeyHandler } from "@mantine/hooks";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
-import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useCall, useSessionCall } from "../common.tsx";
@@ -60,21 +60,22 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
 /** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
-export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, onModel, top }, handle) {
+export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа; ask — «/model слова»: открыть список моделей с этим поиском */ values?: (ask?: { q: string }) => ReactNode; acts?: ReactNode; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
   const [files, setFiles] = useState<File[]>([]);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
+  const [ask, setAsk] = useState<{ q: string }>();
   const ref = useRef<HTMLTextAreaElement>(null);
   /** модель работает: сообщение можно отправить следующим или сейчас; на вопрос отвечают в его карточке */
   const turn = inTurn(s.state) && s.state !== "waiting";
   const dead = !takesMessages(s.state);
-  const slash = /^\/(\S*)$/.exec(text);
+  const slash = useMemo(() => /^\/(\S*)$/.exec(text), [text]);
   // списка команд у программы может не быть вовсе (Codex): об этом говорит строка сессии, и страница его не спрашивает
   const commands = useSessionCall(slash && !dead && !s.unable?.commands ? s.callsign : null, "commands");
   const skills = useCall(memorySkills, slash && !dead ? { to: s.callsign } : null);
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
-  const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
+  const file = useMemo(() => (slash ? null : /(?:^|\s)@(\S*)$/.exec(text)), [slash, text]);
   const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1] } : null);
   const setText = (t: string) => (setTextRaw(t), draft.set(s.callsign, t));
   /** что человек говорит сейчас: стоит в поле после набранного, пока он не договорил */
@@ -112,25 +113,37 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1].length) + p + " " })));
     } else setPicks([]);
     setAt(0);
-  }, [text, s.callsign, commands.data, skills.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, slash, file, dead, commands.data, skills.data, found.data]);
 
+  /** файлы ещё грузятся: второй отправки нет, текст стоит в поле, крестик у файла прерывает */
+  const [loading, setLoading] = useState(false);
+  const load = useRef<AbortController | null>(null);
   const send = async (priority: Priority = "next") => {
+    if (load.current) return;
     const body = text.trim();
     if (!body && !files.length) return;
     const q = sideQuestion(body);
     const model = modelAsk(body);
-    setText("");
+    if (q || model !== null || !files.length) setText("");
     if (q) return talk.aside(q);
-    if (model !== null) return onModel?.(model);
-    let attached: FileOut[];
-    try {
-      attached = await Promise.all(files.map(upload));
-    } catch (e) {
-      // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
-      setText(body);
-      return void notifications.show({ color: "red", message: `Файл не загружен: ${sayError(e)}` });
+    if (model !== null) return setAsk({ q: model });
+    let attached: FileOut[] = [];
+    if (files.length) {
+      const stop = (load.current = new AbortController());
+      setLoading(true);
+      try {
+        attached = await Promise.all(files.map((f) => upload(f, stop.signal)));
+      } catch (e) {
+        // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
+        return void (stop.signal.aborted || notifications.show({ color: "red", message: `Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}` }));
+      } finally {
+        load.current = null;
+        setLoading(false);
+      }
+      // пока файл грузился, человек мог дописать: из поля уходит только отправленное
+      if (typed.current === text) setText("");
+      setFiles((l) => l.filter((f) => !files.includes(f)));
     }
-    setFiles([]);
     void talk.send(body, attached.length ? attached : undefined, turn ? priority : undefined);
   };
   const choose = (p: Pick) => {
@@ -156,7 +169,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       {top}
       {files.length > 0 && (
         <div className="attach" style={hint && !text ? { marginTop: 6 } : undefined}>
-          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => setFiles((l) => l.filter((_, j) => j !== i))} />)}
+          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => (load.current?.abort(), setFiles((l) => l.filter((_, j) => j !== i)))} />)}
         </div>
       )}
       <Group gap={8} align="end" wrap="nowrap" mt={hint && !text && !files.length ? 6 : 0}>
@@ -164,7 +177,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
           {(props) => <Tooltip label="Приложить файл"><ActionIcon {...props} variant="subtle" size="lg" aria-label="Приложить файл" disabled={dead}><IconPaperclip size={18} /></ActionIcon></Tooltip>}
         </FileButton>
         {speech() && (
-          <Tooltip label={on ? "Закончить разговор голосом" : "Говорить голосом"}>
+          <Tooltip position="bottom" label={on ? "Закончить разговор голосом" : "Говорить голосом"}>
             <ActionIcon className="mic" data-voice={voice.state} variant={on ? "filled" : "subtle"} size="lg" aria-label="Разговор голосом" aria-pressed={on} disabled={dead} onClick={voice.toggle}>
               {voice.state === "speaking" ? <IconVolume size={18} /> : <IconMicrophone size={18} />}
             </ActionIcon>
@@ -189,13 +202,13 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         />
         {(turn || voice.state === "speaking") && <Tooltip label={turn ? "Прервать ход" : "Замолчать"}><ActionIcon size="lg" variant="default" aria-label={turn ? "Прервать ход" : "Замолчать"} onClick={() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" }))}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
         {/* пока идёт ход, срочностей две и обе — кнопками: молния — сейчас, стрелка — следующим */}
-        {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
-        <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
+        {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty || loading} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
+        <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} loading={loading} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
       </Group>
       </div>
       {/* ряд под полем есть всегда: у стоящей сессии документ правится так же — модель той, что не запустилась, меняют здесь */}
       <div className="composer-opts">
-        {values}
+        {values?.(ask)}
         {acts}
       </div>
     </div>

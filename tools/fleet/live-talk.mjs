@@ -136,7 +136,7 @@ await check(async (t) => {
     await box.press("Enter");
     const card = page.locator(".feed-in .askcard[data-open]");
     await t.wait("карточка разрешения в ленте", () => card.first().isVisible());
-    await t.wait("строка правила «Разрешать всегда» в карточке", () => card.getByText(/запишет правило/).first().isVisible());
+    await t.wait("строка правила «Разрешать всегда» в карточке", () => card.getByText(/«Разрешать всегда» запомнит/).first().isVisible());
     await t.wait("причина вопроса в карточке", () => card.getByText(/outside allowed working directories/).first().isVisible());
     await shot("permission");
     await card.getByRole("button", { name: "Разрешить", exact: true }).click();

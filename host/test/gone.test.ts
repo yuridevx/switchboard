@@ -1,5 +1,5 @@
-// Удаление сессии: уходят процесс и строки базы. Файлы её разговоров у харнеса пока остаются на диске: слово пользователя 22 дек. — «Удалять с
-// диска», а стирать можно только то, что подтвердил архив; сверка — pmx6r0757-w808.
+// Удаление сессии: уходят процесс и строки базы. Когда с диска уходит память её разговоров — wipe.test.ts; здесь архива нет, подтвердить её
+// некому, и файлы разговора, на котором сессия кончила, остаются.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,9 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TalkRecord } from "@sb/protocol";
 import { memoryForever, memoryPlace } from "../src/core/engine/memory.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as points } from "../src/modules/points/points.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
-import { CODEX_BIN, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
 afterEach(async () => {
@@ -21,7 +20,7 @@ afterEach(async () => {
 const keep = (st: Stand): Stand => {
   const last = new Map<string, TalkRecord>();
   st.services.handlers["log.write"] = (f) => {
-    for (const l of f.lines as string[]) {
+    for (const l of (f.files as { lines: string[] }[]).flatMap((x) => x.lines)) {
       const r = JSON.parse(l) as Partial<TalkRecord>;
       if (r.talk) last.set(r.talk, r as TalkRecord);
     }
@@ -69,6 +68,40 @@ describe("память разговора ушедшей сессии", () => {
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect(rows(st, serial)).toBe(0);
     expect(st.kernel.sessions.has(CS)).toBe(false);
+  });
+
+  // чьё: слово code-chief, 23 дек. — «исходную сессию убрали, копия поднялась новым процессом со всем прошлым»; факт: копия Codex
+  // стоит на файлах исходного разговора, копия Claude до своего первого хода — тоже
+  it.each([["claude", {}], ["agy", { key: "gemini", model: "gemini-4-neon-low" }], ["codex", { key: "chatgpt", model: "gpt-6-luna" }]] as const)("эталон «копия переживает исходную» · %s: исходную убрали — копия поднята новым процессом со всем прошлым", async (h, doc) => {
+    const st = keep(await stand({ modules: modules() })), copy = "copy@laptop", word = "ГРУША";
+    const { s } = await st.open("site", doc);
+    /** Ход сессии: сообщение взято, модель ответила. */
+    const turn = async (cs: string, text: string) => {
+      const ends = () => st.talk().filter((r) => r.kind === "end" && r.session === cs).length, was = ends();
+      expect((await st.request("message", { to: cs, text }, PULT)).ok).toBe(true);
+      if (h === "claude") return void (await st.settle(cs), await st.turn(cs));
+      const p = h === "codex" ? st.codex(cs) : st.agy(cs);
+      await until(() => p.busy, "ход начат");
+      p.say("ок");
+      p.end();
+      await until(() => ends() > was, "ход кончился");
+    };
+    const at = (id: string) => (h === "agy" ? st.agy(CS).conversation(id) : join(memoryDir(st.dir), `${id}.jsonl`));
+    await turn(CS, word);
+    // память Claude и Antigravity пишет сама программа: у поддельной она — файл со словом
+    if (h !== "codex") writeFileSync(put(at(s.rec.sessionId)), word);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    await until(() => st.kernel.sessions.get(copy)?.state === "idle", "копия свободна");
+    if (h !== "claude") await turn(copy, "дальше");
+    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    await passed(st, at(s.rec.sessionId));
+    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? [] : {}) });
+    expect((await st.request("session.stop", { to: copy }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: copy }, PULT)).ok).toBe(true);
+    await until(() => st.kernel.sessions.get(copy)?.state === "idle", "копия поднята новым процессом");
+    const past = h === "codex" ? JSON.stringify(st.codex(copy).mem(st.codex(copy).sid))
+      : readFileSync(h === "agy" ? st.agy(copy).conversation(st.agy(copy).sid) : at((st.sdk.last(copy)!.options as { resume: string }).resume), "utf8");
+    expect(past).toContain(word);
   });
 
   it("эталон «прерванное удаление» · желаемое «убрать» записано, Host исчез — старт снимает процесс и убирает строки, файлы разговора на месте", async () => {
@@ -137,7 +170,7 @@ describe("память разговора ушедшей сессии", () => {
     expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
   });
 
-  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, и после удаления сессии тоже", async () => {
+  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
     const first = s.rec.sessionId, kept = memory(st, first);
@@ -151,7 +184,8 @@ describe("память разговора ушедшей сессии", () => {
     expect(kept.filter(existsSync)).toEqual(kept);
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
     await passed(st, kept.at(-1)!);
-    expect(kept.filter(existsSync)).toEqual(kept);
+    await until(() => !existsSync(kept[0]!), "первый разговор убран");
+    expect(kept.filter(existsSync)).toEqual(kept.slice(-4));
   });
 
   it("эталон «срок харнеса» · Host на старте ставит в настройки своей папки Claude срок очистки 36500 дней; остальные ключи файла целы", async () => {
@@ -172,29 +206,5 @@ describe("память разговора ушедшей сессии", () => {
     expect(was.filter(existsSync)).toEqual([]);
     expect(readdirSync(memoryDir(old))).toEqual(["c2.jsonl"]);
     expect(existsSync(other)).toBe(true);
-  });
-
-  // чьё: слово code-chief, 23 дек. — «сессию убрали, архив отказал или принял — файлы на месте»; факт: проба совета прода 66 — архив отказал
-  // последней точке, а память стёрта, и поднять сессию нечем
-  const HARNESS = {
-    claude: { doc: {}, lay: (st: Stand, id: string) => memory(st, id) },
-    agy: { doc: { key: "gemini", model: "gemini-4-neon-low" }, lay: (st: Stand, id: string) => [`conversations/${id}.db`, `annotations/${id}.pbtxt`, `brain/${id}/.system_generated/logs/transcript.jsonl`].map((p) => put(join(st.home, "agy", "antigravity-cli", p))) },
-    codex: { doc: { key: "chatgpt", model: "gpt-6-luna" }, lay: (st: Stand, id: string) => [put(join(st.home, "codex", "sessions", "2026", "12", "22", `rollout-1-${id}.jsonl`))] },
-  } as const;
-  it.each((["claude", "agy", "codex"] as const).flatMap((h) => [[h, "принял"], [h, "отказал"]] as const))("эталон «файлы остаются» · %s, последнюю точку архив %s: сессия убрана, память её разговора на диске; новый Host её тоже не трогает", async (h, answer) => {
-    let bin = CODEX_BIN;
-    const st = keep(await stand({ modules: [chat(), machine(), points()], codex: () => bin }));
-    st.services.handlers["points.put"] = () => { if (answer === "отказал") throw { word: "store_failed", message: "хранилище ответило 503" }; return { upload: {}, done: true }; };
-    const { s } = await st.open("site", HARNESS[h].doc), { sessionId, serial } = s.rec, files = HARNESS[h].lay(st, sessionId);
-    // команду delete программы codex изображает Node: позвали бы её — файла не стало бы
-    writeFileSync(put(join(st.home, "codex", "delete.js")), `const fs = require("fs"); for (const f of fs.readdirSync("sessions", { recursive: true })) if (f.includes(process.argv[3])) fs.rmSync("sessions/" + f)`);
-    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
-    bin = process.execPath;
-    expect([st.kernel.sessions.has(CS), rows(st, serial)]).toEqual([false, 0]);
-    await passed(st, files.at(-1)!);
-    expect(files.filter(existsSync)).toEqual(files);
-    const next = keep(await crashed(st, { modules: [chat(), machine(), points()] })), copied = files.map((f) => f.replace(st.home, next.home));
-    await passed(next, copied.at(-1)!);
-    expect(copied.filter(existsSync)).toEqual(copied);
   });
 });

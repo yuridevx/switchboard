@@ -8,6 +8,9 @@ export const errorText = (message: string, error?: { name?: string; message?: st
 export const eventText = (e: { message: string; error?: { name?: string; message?: string } | null; filename?: string; lineno?: number }) =>
   errorText(e.message, e.error ?? undefined) + (e.error ? "" : ` · ${e.filename || "источник не назван"}:${e.lineno ?? 0}`);
 
+/** Браузер отложил замер размеров на следующий кадр и сказал об этом событием ошибки: ничего не сломалось, отчитываться не о чем. */
+export const isNotice = (message: string) => message.startsWith("ResizeObserver loop");
+
 const said = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 /** Кто бросил: первый компонент места в дереве, которое называет React. */
 const thrower = (componentStack?: string) => /\bat ([\w$.]+)/.exec(componentStack ?? "")?.[1];

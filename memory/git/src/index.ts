@@ -5,8 +5,8 @@
 // идут его. Состояние папки и её пути считаются от корня папки — раскладка и проверка ядра о репозитории не знают.
 // Состояния пакет не держит: всё лежит в git. Операции одного клона вызывающий ведёт по очереди — они делят его ссылки.
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { fixed, inRoot, keyOf, layout, placed, type Entry, type Section } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
@@ -49,23 +49,21 @@ export type Writing = { folders: Judged[] };
 export type Judge<V extends { ok: boolean }> = (w: Writing) => V | Promise<V>;
 
 export type Written<V> =
-  /** отправлять нечего: правок в копии нет (сети запись не трогала) или они уже есть в ветке — тогда base: ветка, на которой копия стоит */
+  /** отправлять нечего: правок в копии нет (сети запись не трогала), это та же правка, которой судья уже отказал, — либо она уже есть в
+   *  ветке: тогда base — ветка, на которой копия теперь стоит */
   | { state: "clean"; base?: string }
   /** принято и отправлено: commit — новый коммит ветки, base — ветка до него */
   | { state: "sent"; commit: string; base: string; verdict: V }
-  /** судья не принял: коммит остался в копии и дальше не идёт, файлы как есть */
-  | { state: "refused"; base: string; verdict: V }
-  /** в файлах копии появилась незаписанная правка, пока шла запись: сессия посреди шага, git под ней не сводит. Не сбой: коммит ждёт в
-   *  копии и уйдёт в ветку со следующей записью — её вызовет эта же правка */
-  | { state: "waits" }
-  /** правки не свелись: в файлах копии метки git. Следующая запись, когда меток в них нет, доводит сведение */
-  | { state: "conflict"; files: string[]; why: string }
-  /** отправку отклонила гонка столько кругов подряд, сколько дано */
-  | { state: "race"; base: string; why: string };
+  /** судья не принял: файлы копии как есть; held — снимок отказанной правки */
+  | { state: "refused"; held: string; verdict: V }
+  /** правки не свелись: в файлах копии метки git, стоит копия уже на ветке base; held — снимок того, что в ней лежит. Метки судит
+   *  проверка записи — как любой текст файла */
+  | { state: "conflict"; held: string; base: string; why: string }
+  /** отправку отклонила гонка столько кругов подряд, сколько дано: правка ждёт в копии следующей записи */
+  | { state: "race"; why: string };
 
 /** Кругов «сведение → судья → отправка» на одну запись. */
 const ROUNDS = 3;
-const MARKS = /^(<{7}|>{7})( |$)/m;
 
 const git = (r: Repo, cwd: string, signal?: AbortSignal, env: Record<string, string> = {}) => runner({ cwd, env: { ...r.env, ...env }, limit: r.limit, signal, ran: r.ran });
 const who = (a: Copy["author"]) => ({ GIT_AUTHOR_NAME: a.name, GIT_AUTHOR_EMAIL: a.email, GIT_COMMITTER_NAME: a.name, GIT_COMMITTER_EMAIL: a.email });
@@ -147,21 +145,46 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
 }
 
 /** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
- *  Ответ — коммит копии: это и есть «что дано читателю». */
-export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
-  const g = git(c, c.dir, signal);
-  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, tip(c)]);
+ *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
+export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Promise<string> {
+  const g = git(c, c.dir, signal), at = left?.at ?? tip(c);
+  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, at]);
   else {
-    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, tip(c)]);
+    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, at]);
     await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
     await g.ok(["checkout", "--detach"]);
   }
+  if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
   return rev(g, "HEAD");
 }
 
-/** Убрать рабочую копию вместе с неотправленным в ней. */
-export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal): Promise<void> {
-  await git(c, c.clone, signal).ok(["worktree", "remove", "--force", END, c.dir]);
+/** Правка копии, которой в ветке нет: at — коммит ветки, от которого она, diff — заплатка git (base64). С ней та же копия встаёт в другом клоне. */
+export type Unsent = { at: string; diff: string };
+/** Чего из копии в ветке нет; всё ушло — ничего. */
+export async function unsent(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<Unsent | undefined> {
+  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
+  if (!changed.length) return undefined;
+  await stage(g, c.roots, changed);
+  // после своей отправки копия стоит на своём коммите, пока не взяла ветку: другому клону взять его неоткуда, а общий предок в ветке есть. Правка
+  // той же строки поверх отправленной от него — спор: его сведёт автор, текст цел
+  const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
+  return { at, diff: (await g.ok(["diff", "--cached", "--binary", at, ...only(c.roots)])).raw.toString("base64") };
+}
+
+const ASIDE = "-unsent-";
+/** Отложенная ли это копия — та, которую removeCopy не снесла. */
+export const isAside = (dir: string) => dir.includes(ASIDE);
+
+/** Убрать рабочую копию. Правку, которой в ветке ещё нет, git не сносит — такая копия отложена рядом, ответ — её папка и файлы
+ *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. */
+export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal, o: { fresh?: boolean } = {}): Promise<{ dir: string; files: string[] } | undefined> {
+  const g = git(c, c.clone, signal), gone = await g(["worktree", "remove", ...(o.fresh ? ["--force"] : []), END, c.dir]);
+  if (gone.code === 0) return undefined;
+  const files = (await dirty(git(c, c.dir, signal), [""])).map((l) => l.slice(3));
+  if (!files.length) throw new GitError("git worktree remove", gone.out.trim());
+  const dir = `${c.dir}${ASIDE}${Date.now()}`;
+  await g.ok(["worktree", "move", END, c.dir, dir]);
+  return { dir, files };
 }
 
 /** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
@@ -189,15 +212,14 @@ export async function judged(g: Run, roots: string[], base: string, head: string
   return roots.map((root, i) => ({ root, was: was[i]!, now: now[i]!, paths: under(root, diff.filter((_, j) => j % 2)), removed: under(root, diff.filter((_, j) => j % 2 && diff[j - 1] === "D")) }));
 }
 
-/** Что в папках копии изменено против её коммита: строки «XY путь» (у несведённого файла знак U). Одна команда: пусто — писать нечего. */
-const dirty = async (g: Run, roots: string[]) => names((await g.ok(["status", "--porcelain", "-z", "--untracked-files=all", ...only(roots)])).out);
+/** Что в папках копии изменено против её коммита: строки «XY путь». Одна команда: пусто — писать нечего. */
+const dirty = async (g: Run, roots: string[]) => names((await g.ok(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", ...only(roots)])).out);
 
-/** В индекс — всё изменённое в папках копии; что читатель положил мимо них, в запись не идёт. changed — строки dirty:
- *  папку, в которой нет ни файла, git путём не признаёт — в команду идут только папки с изменённым. */
+/** В индекс — всё изменённое в папках копии; что читатель положил мимо них, в запись не идёт. changed — строки dirty: в команду идут
+ *  только папки, где файлы разошлись с индексом, — папку, в которой нет ни файла, git путём не признаёт. */
 async function stage(g: Run, roots: string[], changed: string[]) {
-  if (whole(roots)) return void (await g.ok(["add", "-A"]));
-  const full = roots.filter((r) => changed.some((l) => l.slice(3).startsWith(`${r}/`) || l.startsWith(`${r}/`)));
-  if (full.length) await g.ok(["add", "-A", "--", ...full]);
+  const full = roots.filter((r) => under(r, changed.flatMap((l) => (l[1] === " " ? [] : l.slice(3)))).length);
+  if (full.length) await g.ok(["add", "-A", ...only(full)]);
 }
 
 /** Строка слов коммита, которой в историю идёт слово человека: по ней его находят в ветке. */
@@ -274,94 +296,110 @@ export async function agreed(r: Repo, roots: string[], since: number, signal?: A
   return n;
 }
 
-/** Сведение копии стоит на паузе: git ждёт, пока из файлов уберут метки. */
-const paused = async (g: Run, dir: string) => existsSync(resolve(dir, (await g.ok(["rev-parse", "--git-path", "rebase-merge"])).out.trim()));
-const unmerged = async (g: Run) => names((await g.ok(["diff", "--name-only", "--diff-filter=U", "-z"])).out);
-const torn = (files: string[]) => `в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${files.join(", ")}. Открой файл, оставь один текст из двух и убери метки`;
-const conflict = (files: string[]): Written<never> => ({ state: "conflict", files, why: `правки не свелись — ${torn(files)}` });
+/* ===== Запись и получение. Своих коммитов копия не держит: её HEAD — то, что ветка из копии уже несёт, всё сверх него в папках копии —
+   правка читателя, которой в ветке ещё нет. Сведение идёт деревьями, мимо файлов копии: git под читателем посреди шага не сводит. ===== */
 
-/** Сведение встало: на паузе — отказ со списком файлов, иначе это сбой git. Файл без меток среди несведённых — запись, которую одна
- *  сторона убрала, а другая поправила: git оставил её в копии с правкой, и следующая запись возьмёт файл таким, каким его оставит автор. */
-async function stuck(g: Run, dir: string, op: string, out: string): Promise<Written<never>> {
-  if (!(await paused(g, dir))) throw new GitError(op, out.trim());
-  const files = await unmerged(g), marked: string[] = [];
-  for (const path of files) if (MARKS.test(await readFile(join(dir, path), "utf8").catch(() => ""))) marked.push(path);
-  const gone = files.filter((f) => !marked.includes(f));
-  if (!gone.length) return conflict(files);
-  return { state: "conflict", files, why: [`правки не свелись — запись убрана одной стороной и поправлена другой: ${gone.join(", ")}. Файл оставлен в копии с правкой: убери его, если удаление в силе, или оставь`, ...(marked.length ? [torn(marked)] : [])].join("; ") };
+const MARKS = /^(<{7}|>{7})( |$)/m;
+/** Слова автору о несведённом: в одних файлах метки, другие одна сторона убрала, а другая поправила — git оставил их с правкой. */
+async function apart(g: Run, tree: string, files: string[]): Promise<string> {
+  const got = await blobs(g, files.map((f) => `${tree}:${f}`)), marked = files.filter((_, i) => MARKS.test(got[i] ?? "")), gone = files.filter((f) => !marked.includes(f));
+  return `правки не свелись — ${[
+    ...(gone.length ? [`запись убрана одной стороной и поправлена другой: ${gone.join(", ")}. Файл оставлен в копии с правкой: убери его, если удаление в силе, или оставь`] : []),
+    ...(marked.length ? [`в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${marked.join(", ")}. Открой файл, оставь один текст из двух и убери метки`] : []),
+  ].join("; ")}`;
 }
 
-/** Запись копии: коммит изменённого, сведение с веткой, судья, отправка. Отправку отклонила гонка — круг заново.
- *  message — слова коммита по изменённым путям репозитория: с ними в историю идёт и слово человека. В папках копии ничего не
- *  изменено — писать нечего, сети запись не трогает; again — идти в ветку и без новых правок: в копии ждёт неотправленный коммит.
- *  held — в копии остался коммит, который в ветку не ушёл (отказ судьи, гонка): он и новые правки идут одним коммитом с нынешними
- *  словами. */
-export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (paths: string[]) => string; judge: Judge<V>; signal?: AbortSignal; again?: boolean; held?: boolean }): Promise<Written<V>> {
-  const g = git(c, c.dir, w.signal, who(c.author));
-  const changed = await dirty(g, c.roots);
-  if (!changed.length && !w.again) return { state: "clean" };
-  if (await paused(g, c.dir)) {
-    // прошлая запись не свелась: метки ещё в файлах — тот же отказ; убраны — доводим сведение
-    const torn: string[] = [];
-    for (const path of await unmerged(g)) if (MARKS.test(await readFile(join(c.dir, path), "utf8").catch(() => ""))) torn.push(path);
-    if (torn.length) return conflict(torn);
-    await stage(g, c.roots, changed);
-    // автор оставил текст ветки — сводить в этом коммите больше нечего
-    const next = (await g(["diff", "--cached", "--quiet"])).code === 0 ? "--skip" : "--continue";
-    const r = await g(["rebase", next]);
-    if (r.code !== 0) return stuck(g, c.dir, `git rebase ${next}`, r.out);
-  } else {
-    await stage(g, c.roots, changed);
-    if (w.held) await g.ok(["reset", "--soft", (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim()]);
-    const staged = names((await g.ok(["diff", "--cached", "--name-only", "-z"])).out);
-    if (staged.length) await g.ok(["commit", "-m", w.message(staged)]);
-    else if (!w.again) return { state: "clean" };
-  }
-  let base = "";
+/** Исходы записи, которым рабочая копия не нужна. */
+type Landed<V> = Extract<Written<V>, { state: "clean" | "sent" | "race" }> | { state: "refused"; verdict: V };
+/** Правка — коммит mine поверх from — в ветку: получение, сведение деревьев, судья, отправка; отправку отклонила гонка — круг заново.
+ *  Файлов на диске не трогает: чья правка — копии сессии или слово человека, которому копия не нужна, — ему всё равно. */
+async function land<V extends { ok: boolean }>(r: Repo, g: Run, w: { from: string; mine: string; words: string; roots: string[]; judge: Judge<V> }): Promise<Landed<V> | { state: "torn"; base: string; tree: string; files: string[] }> {
   for (let round = 0; round < ROUNDS; round++) {
-    await g.ok(["fetch", END, "origin", c.branch]);
-    const r = await g(["rebase", tip(c)]);
-    // сведение не началось из-за незаписанной правки в файлах копии — то же правило, что у получения: копия ждёт записи шага
-    if (r.code !== 0 && !(await paused(g, c.dir)) && (await g(["diff", "--quiet"])).code !== 0) return { state: "waits" };
-    if (r.code !== 0) return stuck(g, c.dir, "git rebase", r.out);
-    const [tipNow, head] = (await g.ok(["rev-parse", tip(c), "HEAD"])).out.trim().split("\n") as [string, string];
-    base = tipNow;
-    if (head === base) return { state: "clean", base };
-    const verdict = await w.judge({ folders: await judged(g, c.roots, base, head) });
-    if (!verdict.ok) return { state: "refused", base, verdict };
-    const push = await g(["push", "--porcelain", "origin", `HEAD:refs/heads/${c.branch}`]);
-    if (push.code === 0) return { state: "sent", commit: head, base, verdict };
+    await g.ok(["fetch", END, "origin", r.branch]);
+    const [base, was] = (await g.ok(["rev-parse", tip(r), `${tip(r)}^{tree}`])).out.trim().split("\n") as [string, string];
+    const met = await g(["merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", `--merge-base=${w.from}`, tip(r), w.mine]);
+    if (met.code > 1) throw new GitError("git merge-tree", met.out.trim());
+    const [tree, ...files] = names(met.out) as [string, ...string[]];
+    if (met.code === 1) return { state: "torn", base, tree, files };
+    if (tree === was) return { state: "clean", base };
+    const verdict = await w.judge({ folders: await judged(g, w.roots, base, tree) });
+    if (!verdict.ok) return { state: "refused", verdict };
+    const commit = (await g.ok(["commit-tree", tree, "-p", base, "-F", "-"], w.words)).out.trim();
+    const push = await g(["push", "--porcelain", "origin", `${commit}:refs/heads/${r.branch}`]);
+    if (push.code === 0) return { state: "sent", commit, base, verdict };
     // ветку сдвинули другие: до отправки — «[rejected]», в самый её миг — удалённая сторона не взяла ветку («cannot lock ref»). Обе — гонка
     if (!push.out.includes("[rejected]") && !(push.out.includes("[remote rejected]") && push.out.includes("cannot lock ref"))) throw new GitError("git push", push.out.trim());
   }
-  return { state: "race", base, why: `запись не отправлена: ветку ${c.branch} ${ROUNDS} раза подряд меняли другие, пока шло сведение. Коммит остался в копии; следующая запись отправит его` };
+  return { state: "race", why: `запись не отправлена: ветку ${r.branch} ${ROUNDS} раза подряд меняли другие, пока шло сведение. Правка осталась в копии; следующая запись отправит её` };
 }
 
-/** Получить чужие правки в клон и в копию. at — коммит ветки, который копия теперь несёт. Копия остаётся на прежнем (why — слова
- *  git, files — о каких файлах спор), когда её сведение стоит на паузе или её неотправленные коммиты с веткой не сводятся: её доведёт следующая запись.
- *  Незаписанная правка в файлах копии — не сбой: сессия посреди шага, git под ней не сводит; копия ждёт записи шага без why. Так же ждёт копия, где убран файл, который ветка поправила. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
-export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string; files?: string[] }> {
-  const g = git(c, c.dir, signal, who(c.author));
-  if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
-  let why = "", files: string[] = [];
-  if (!(await paused(g, c.dir))) {
-    const ahead = (await g.ok(["rev-list", "--count", `${tip(c)}..HEAD`])).out.trim() !== "0";
-    // файл, убранный в копии и ещё не записанный, git правкой не считает и вернул бы его молча вместе с чужой правкой: такое удаление —
-    // правка шага, как текст, и копия ждёт его записи (сведение с коммитом удаления git без чистой копии не начнёт сам)
-    const gone = ahead ? [] : names((await g.ok(["ls-files", "-d", "-z", ...only(c.roots)])).out);
-    const waits = gone.length > 0 && names((await g.ok(["diff", "--name-only", "-z", "HEAD", tip(c), "--", ...gone])).out).length > 0;
-    const r = waits ? { code: 0, out: "" } : await g(ahead ? ["rebase", tip(c)] : ["merge", "--ff-only", tip(c)]);
-    if (r.code !== 0) {
-      why = r.out.trim();
-      // git не взял замок — копия не при чём: это сбой git его словами, а не правки, которые не сводятся
-      const failed = new GitError(`git ${ahead ? "rebase" : "merge"}`, why);
-      if (failed.lock) throw failed;
-      // меток в копию, которая сама не писала, получение не ставит
-      if (await paused(g, c.dir)) (files = await unmerged(g)), await g.ok(["rebase", "--abort"]);
-      // в файлах копии незаписанная правка: запись шага сведёт её с веткой сама
-      if ((await g(["diff", "--quiet", "HEAD"])).code !== 0) why = "";
-    }
+/** Перевести файлы копии командой git, у которой всё изменённое уже в индексе. false — файл, который она меняет, правит и читатель: git не
+ *  тронул ничего. Замка git не взял — это сбой, а не спор правок. */
+async function move(g: Run, args: string[]): Promise<boolean> {
+  const r = await g(args);
+  if (r.code === 0) return true;
+  const failed = new GitError(`git ${args[0]}`, r.out.trim());
+  if (failed.lock) throw failed;
+  return false;
+}
+/** Копия — на ветку, какой её знает клон. */
+const follow = (c: Copy, g: Run) => move(g, ["checkout", "-q", "--detach", tip(c)]);
+const stand = (g: Run, commit: string) => g.ok(["update-ref", "--no-deref", "HEAD", commit]);
+
+/** Запись копии: снимок изменённого, сведение с веткой, судья, отправка — и копия на новой ветке. message — слова коммита по изменённым
+ *  путям репозитория: с ними в историю идёт и слово человека. Ничего не изменено — писать нечего, сети запись не трогает. held — снимок,
+ *  которому судья уже отказал: та же правка второй раз не судится. Правке посреди записи она не мешает: та уйдёт со следующей. */
+export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (paths: string[]) => string; judge: Judge<V>; signal?: AbortSignal; held?: string }): Promise<Written<V>> {
+  const g = git(c, c.dir, w.signal, who(c.author)), changed = await dirty(g, c.roots);
+  if (!changed.length) return { state: "clean" };
+  await stage(g, c.roots, changed);
+  const held = (await g.ok(["write-tree"])).out.trim();
+  if (held === w.held) return { state: "clean" };
+  const words = w.message(changed.map((l) => l.slice(3)));
+  const mine = (await g.ok(["commit-tree", held, "-p", "HEAD", "-F", "-"], words)).out.trim();
+  const out = await land(c, g, { from: "HEAD", mine, words, roots: c.roots, judge: w.judge });
+  if (out.state === "race") return out;
+  if (out.state === "refused") return { ...out, held };
+  // копия встаёт на ветку. Остановка Host этого не снимает: остановленная на полпути копия сводила бы своё с самой собой
+  const after = git(c, c.dir);
+  if (out.state === "torn") {
+    // в файлы ложится сведённое с метками. Автор правит этот файл прямо сейчас — сведёт запись той правки
+    if (!(await move(after, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
+    await stand(after, out.base);
+    return { state: "conflict", held: out.tree, base: out.base, why: await apart(after, out.tree, out.files) };
   }
-  const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
-  return { at, ...(why ? { why, ...(files.length ? { files } : {}) } : {}) };
+  // правка в ветке: копия несёт её своим HEAD, чужое встаёт следом
+  await stand(after, mine);
+  await follow(c, after);
+  return out;
+}
+
+/** Получить чужие правки в копию. at — коммит ветки, на котором копия теперь стоит. Файл, который ветка поправила, правит, завёл или убрал и
+ *  читатель — копия остаётся на прежнем, files — о каких файлах спор: его сведёт запись этой правки. Правки других файлов получению не
+ *  мешают. unsent — в копии лежит правка, которой в ветке нет. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined; unsent?: true } | { at?: undefined; files: string[]; unsent?: undefined }> {
+  const g = git(c, c.dir, signal);
+  if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
+  const changed = await dirty(g, c.roots);
+  // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы молча вместе с чужой правкой
+  await stage(g, c.roots, changed);
+  if (await follow(c, g)) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
+  const theirs = names((await g.ok(["diff", "--name-only", "--no-renames", "-z", "HEAD", tip(c)])).out);
+  return { files: changed.map((l) => l.slice(3)).filter((f) => theirs.includes(f)) };
+}
+
+/** Новые тексты файлов — коммитом в ветку без рабочей копии: содержимое складывается в своём индексе клона, дальше — путь записи. files —
+ *  по путям от корня репозитория, от ветки, какой её знает клон. */
+export async function put<V extends { ok: boolean }>(r: Omit<Copy, "dir">, w: { files: Map<string, string>; words: string; judge: Judge<V>; signal?: AbortSignal }): Promise<Landed<V> | { state: "conflict"; why: string }> {
+  const index = join(r.clone, ".git", "put.index"), g = git(r, r.clone, w.signal, { ...who(r.author), GIT_INDEX_FILE: index });
+  try {
+    const from = await rev(g, tip(r));
+    await g.ok(["read-tree", from]);
+    for (const [path, text] of w.files) await g.ok(["update-index", "--add", "--cacheinfo", `100644,${(await g.ok(["hash-object", "-w", "--stdin"], text)).out.trim()},${path}`]);
+    const mine = (await g.ok(["commit-tree", (await g.ok(["write-tree"])).out.trim(), "-p", from, "-F", "-"], w.words)).out.trim();
+    const out = await land(r, g, { from, mine, words: w.words, roots: r.roots, judge: w.judge });
+    return out.state === "torn" ? { state: "conflict", why: await apart(g, out.tree, out.files) } : out;
+  } finally {
+    await rm(index, { force: true });
+  }
 }

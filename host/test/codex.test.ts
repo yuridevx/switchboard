@@ -2,7 +2,7 @@
 // настоящее ядро, модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс Codex у поддельного держателя
 // (stand/codex.ts): формы его запросов и уведомлений — записи пробы на настоящем Codex 0.177.4. Источник свойства — над каждым эталоном.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,6 +140,19 @@ describe("движок Codex", () => {
     const config = readFileSync(join(st!.home, "codex", "config.toml"), "utf8");
     expect(config).toContain("check_for_update_on_startup = false");
     expect(config).not.toContain(s.rec.serial);
+  });
+
+  // чьё: находка 23 дек. 2026, dev-win — файл входа переписывал каждый запуск, Windows не дала подменить его под соседним Codex: EPERM, смена
+  // модели на Codex не вышла; слово code-chief — «общий файл входа лучше не переписывать, если он не изменился»
+  it("второй запуск Codex файл входа не переписывает: секрет тот же — файл тот же, хотя час другой", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const file = join(st!.home, "codex", "auth.json"), was = statSync(file, { bigint: true });
+    st!.clock.advance(3_600_000);
+    await st!.open("near", CHATGPT);
+    expect(st!.codex("near@laptop").of("thread/start")).toHaveLength(1);
+    const now = statSync(file, { bigint: true });
+    expect([now.ino, now.mtimeNs]).toEqual([was.ino, was.mtimeNs]);
   });
 
   // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт — протокол Codex 0.177.4: элемент imageView несёт только id и path
@@ -346,6 +359,36 @@ describe("движок Codex", () => {
     expect(second.requests.map((x) => x.method)).toEqual(["initialize", "thread/resume"]);
     expect(second.of("thread/resume")[0]).toMatchObject({ threadId: first.sid, cwd: s.rec.cwd, config: { bypass_hook_trust: true } });
     expect(s.rec.sessionId).toBe(first.sid);
+  });
+
+  // чьё: факт — дев-флот, 23 дек. 2026, Codex 0.179.0: новый процесс, продолжив тред, сам повторяет счёт последнего ответа — в разговор ложилась
+  // пустая запись, и расход считал тот же вызов дважды
+  it.each(["простой", "ждёт сообщение", "умер посреди хода"])("поднятый процесс повторил счёт прошлого ответа, %s: записи нет; следующий ответ — со своим счётом", async (when) => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const first = st!.codex(CS), outs = () => st!.talk().filter((r) => r.kind === "out");
+    await say("раз", 1);
+    first.say("ответ");
+    first.usage({ inputTokens: 40, outputTokens: 8 });
+    await until(() => outs().length === 1, "ответ записан");
+    if (when !== "умер посреди хода") first.end(), await until(() => s.state === "idle", "ход кончился");
+    first.exit(1, "упал");
+    await until(() => st!.holders.spawns.length === 2, "второй процесс");
+    if (when === "простой") {
+      await until(() => s.state === "idle", "поднята");
+      await st!.codex(CS).settle();
+      expect(outs().length).toBe(1);
+      // занятость контекста называет и повтор
+      expect(await st!.request("session.call", { to: CS, method: "contextUsage" })).toMatchObject({ ok: true, result: { used: 48 } });
+    }
+    expect(await st!.request("message", { to: CS, text: "два" }, PULT)).toMatchObject({ ok: true });
+    const second = st!.codex(CS);
+    await until(() => second.of("turn/start").length > 0, "новый ход");
+    second.say("второй ответ");
+    second.usage({ inputTokens: 60, outputTokens: 5 });
+    second.end();
+    await until(() => outs().length > 1 && s.state === "idle", "второй ход кончился");
+    expect(outs().slice(1)).toMatchObject([{ parts: [{ t: "text", text: "второй ответ" }], usage: { in: 60, out: 5 } }]);
   });
 
   // чьё: дизайн «Паритет харнесов», решение 5 — копия у Codex: thread/fork; факт пробы 15 дек. — запрос работает
@@ -654,133 +697,15 @@ describe("подмена Host у свободной сессии Codex с жду
   });
 });
 
-describe("сессия на аккаунте ChatGPT с процессом Claude Code прежней сборки", () => {
-  // чьё: закреплённое «Новый процесс — по просьбе или после смерти» и «Обновление флота процесс не трогает»; слово ведущей 16 дек. —
-  // «13 процессов не снимаем: новый процесс сессии на ключе chatgpt — уже Codex, на Claude Code остаются только живые процессы»
-  // чьё: тикет pmx6r0757-w293 — совет prod37: «один запуск по просьбе, 0 session_exited, ответ по содержимому прежнего разговора»
-  it("новый Host процесс не снимает и ведёт его движком Claude Code, у сессии знак «ждёт нового процесса»; перезапуск по просьбе поднимает Codex одним запуском, прежний разговор — историей вложением", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    st = await stand({ home, modules: [chat()] });
-    const { proc } = await st.open("site");
-    const { holders } = st;
-    // ход на Claude Code: слово, которое новый харнес должен получить историей
-    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
-    await st.settle(CS);
-    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
-    const talk = st.kernel.sessions.get(CS)!.rec.talk, claudeId = st.kernel.sessions.get(CS)!.rec.sessionId;
-    await st.kernel.shutdown("подмена");
-    // запись сессии — как её оставила прежняя сборка: ключ chatgpt при процессе Claude Code
-    const d = new Disk(join(home, "store"));
-    const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
-    d.close();
-    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
-    await st.kernel.start();
-    const s = st.kernel.sessions.get(CS)!;
-    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
-    expect([proc.alive, s.harness, s.rec.waits]).toEqual([true, "claude", expect.arrayContaining(["harness"])]);
-    expect(st.holders.ops.filter((o) => o.op === "kill")).toEqual([]);
-    expect(st.holders.spawns).toHaveLength(1);
-    // новый процесс — по просьбе — встаёт на движке ключа: Codex; знак снят
-    await s.restart(PULT);
-    await until(() => !!st!.codex(CS) && s.state === "idle", "новый процесс — Codex");
-    expect([s.harness, (s.rec.waits ?? []).includes("harness"), st.codex(CS).requests[0]!.method]).toEqual(["codex", false, "initialize"]);
-    // запуск один: второй процесс сессии — Codex, третьего нет; вход Codex записан секретом посредника, а не пустым
-    expect(st.holders.spawns.map((x) => x.program.name)).toEqual(["claude", "codex"]);
-    const lines = st.journal() as Array<{ msg: string; why?: string; start?: string }>;
-    expect(lines.filter((l) => l.msg === "launch").map((l) => [l.start, l.why]).slice(-2)).toEqual([["attach", "attach"], ["spawn", "asked"]]);
-    expect(lines.filter((l) => l.msg === "session_exited" || l.msg === "session_failed")).toEqual([]);
-    expect(codexSecret(JSON.parse(readFileSync(join(home, "codex", "auth.json"), "utf8")).tokens.access_token)).toBe(ENTRY);
-    // разговор Codex — свой, не продолжение номера Claude Code; разговор флота тот же, в нём отметка перевода
-    expect(s.rec.sessionId).not.toBe(claudeId);
-    expect(st.codex(CS).requests.map((r) => r.method)).not.toContain("thread/resume");
-    expect(s.rec.talk).toBe(talk);
-    expect(st.talk().filter((r) => r.talk === talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude", by: PULT });
-    // следующий ход несёт прежний разговор вложением перед словами человека
-    await say("Какое было слово?", 1);
-    const input = st.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n");
-    expect(input).toContain("Запомни слово: ЛАЗУРИТ-733");
-    expect(input).toContain("Какое было слово?");
-  });
-
-  // чьё: тикет pmx6r0757-w294 — «потом» совета prod37: модули и форк берут харнес живого процесса, а не ключа документа
-  it("живой процесс Claude Code у сессии на аккаунте ChatGPT: модуль видит харнес процесса; форк открывает Codex историей, а не копией памяти Claude Code", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    st = await stand({ home, modules: [chat()] });
-    await st.open("site");
-    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
-    await st.settle(CS);
-    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
-    const { holders } = st;
-    await st.kernel.shutdown("подмена");
-    const d = new Disk(join(home, "store"));
-    const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
-    d.close();
-    const seen = chat();
-    st = answering(await stand({ home, holders, modules: [seen, model()], start: false }));
-    await st.kernel.start();
-    const s = st.kernel.sessions.get(CS)!;
-    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
-    expect(s.facade(seen).harness).toBe("claude");
-    const COPY = "copy@laptop";
-    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
-    await until(() => !!st!.codex(COPY) && st!.kernel.sessions.get(COPY)?.state === "idle", "копия — Codex");
-    const methods = st.codex(COPY).requests.map((r) => r.method);
-    expect([methods.includes("thread/start"), methods.includes("thread/fork")]).toEqual([true, false]);
-    const copy = st.kernel.sessions.get(COPY)!;
-    expect(st.talk().filter((r) => r.talk === copy.rec.talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude" });
-    // исходная не тронута: процесс тот же, харнес прежний
-    expect([s.harness, st.holders.ops.filter((o) => o.op === "kill")]).toEqual(["claude", []]);
-  });
-
-  // чьё: тикет pmx6r0757-w296 — совет prod38: перенос переходной сессии встал бы пустым разговором; откат перевёл бы её с неоткаченной
-  // историей; смена ключа на Claude Code сбросила бы родную память
-  it("живой процесс Claude Code у сессии на аккаунте ChatGPT: точка и перенос — отказ до остановки, откат — отказ, ключ Claude Code — без перевода", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    st = await stand({ home, modules: [chat()] });
-    await st.open("site");
-    const { holders } = st;
-    await st.kernel.shutdown("подмена");
-    const d = new Disk(join(home, "store"));
-    const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
-    d.close();
-    st = answering(await stand({ home, holders, modules: [chat(), model(), points()], start: false }));
-    await st.kernel.start();
-    const s = st.kernel.sessions.get(CS)!;
-    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
-    for (const move of [false, true]) {
-      const r = await st.request("points.save", { to: CS, ...(move ? { move } : {}) }, PULT);
-      expect([r.ok, r.error, String(r.why).includes("после перезапуска")]).toEqual([false, "bad_input", true]);
-    }
-    const back = await st.request("session.rewind", { to: CS }, PULT);
-    expect([back.ok, back.error]).toEqual([false, "bad_input"]);
-    expect([s.state, s.harness, st.holders.ops.filter((o) => o.op === "kill" || o.op === "close_input")]).toEqual(["idle", "claude", []]);
-    // ключ Claude Code: харнес тот же, что ведёт процесс, — разговор и процесс прежние
-    expect((await st.request("session.update", { to: CS, patch: { key: rec.spec.key, model: rec.spec.model } }, PULT)).ok).toBe(true);
-    expect([s.rec.sessionId, s.harness, st.holders.spawns.length, st.holders.ops.filter((o) => o.op === "kill")]).toEqual([rec.sessionId, "claude", 1, []]);
-  });
-
+describe("сессия на аккаунте ChatGPT, чей разговор вёл Claude Code", () => {
   // чьё: тикет pmx6r0757-w305 — прод 16 дек.: первый ход переведённой сессии не состоялся, вложение истории ушло с ним; памяти у Codex нет
   it("сессия Codex без памяти харнеса, а записи разговора флота есть: перезапуск начинает новый разговор с историей вложением", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    st = await stand({ home, modules: [chat()] });
-    await st.open("site");
+    st = answering(await stand({ modules: [chat(), model()] }));
+    const { s } = await st.open("site", { key: "claude", model: GPT });
     expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
     await st.settle(CS);
     await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
-    const { holders } = st;
-    await st.kernel.shutdown("подмена");
-    const d = new Disk(join(home, "store"));
-    const rec = d.records()[0]!;
-    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } });
-    d.close();
-    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
-    await st.kernel.start();
-    const s = st.kernel.sessions.get(CS)!;
-    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
-    await s.restart(PULT);
+    expect(await st.request("session.update", { to: CS, patch: CHATGPT }, PULT)).toMatchObject({ ok: true });
     await until(() => !!st!.codex(CS) && s.state === "idle", "первый процесс Codex");
     const first = st.codex(CS);
     // хода не было: памяти разговора у Codex нет, вида ход не взял — следующий процесс получает его снова, а смена в разговоре одна
@@ -838,15 +763,22 @@ describe("движок Codex: вопросы человеку", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл Codex раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", title: "exec_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "Команда", text: command, options: [{ label: "Разрешить" }, { label: "Отклонить" }] });
       expect(s.state).toBe("waiting");
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };
-    expect(await decided("c1", "rm a.txt", "allow")).toEqual({ decision: "accept" });
-    cx.ran("c1", "rm a.txt", "");
+    // чьё: приёмка code-triage 23 дек. — разрешают ровно то, что прочли: опасная вторая строка команды стоит в вопросе
+    expect(await decided("c1", "cd ~/site\nrm -rf /srv/data", "allow")).toEqual({ decision: "accept" });
+    cx.ran("c1", "cd ~/site\nrm -rf /srv/data", "");
     expect(await decided("c2", "rm b.txt", { action: "deny", message: "не надо" })).toEqual({ decision: "decline" });
     cx.ran("c2", "rm b.txt", "", -1, "declined");
+    // правка: какие файлы — из начатого элемента, почему — словами Codex
+    const patch = cx.askPatch("p1", ["src/a.ts", "src/b.ts"], "вне рабочей папки");
+    await until(() => row()?.ask?.id === "p1", "вопрос о правке");
+    expect(row().ask).toMatchObject({ kind: "permission", title: "Правка", text: "src/a.ts\nsrc/b.ts", notes: "вне рабочей папки" });
+    expect((await st!.request("answer", { to: CS, ask: "p1", answer: "deny" }, PULT)).ok).toBe(true);
+    expect(await patch).toEqual({ decision: "decline" });
     cx.end();
     await until(() => s.state === "idle", "ход кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
@@ -881,7 +813,7 @@ describe("движок Codex: вызов инструмента сервера",
     await say("напиши соседу", 1);
     const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
     await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
-    expect(row().ask).toMatchObject({ kind: "permission", title: "mcp__fleet__message" });
+    expect(row().ask).toMatchObject({ kind: "permission", title: "fleet · message", text: "to: peer@laptop\ntext: привет" });
     expect(asking.state).toBe("waiting");
     expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
     expect(await asked).toEqual({ action: "decline" });
@@ -1192,6 +1124,25 @@ describe("движок Codex: действия над разговором", () 
     expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
     expect(got.at(-1)).toMatchObject({ kind: "tool", id: "c1", text: "ready\n", error: true });
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  // чьё: факт — находка pmx6r0757-w798: от конца команды до смены модели 30 с простоя, хода о её конце Codex не начинает
+  it("просьба о перезапуске при фоновой команде Codex: новый процесс встаёт по её концу, а не через ступень ожидания", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), spawns = () => st!.holders.spawns.length, was = spawns();
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");
+    cx.say("сервер поднят");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончился, команда идёт");
+    expect(await st!.request("session.call", { to: CS, method: "restart" }, PULT)).toMatchObject({ ok: true });
+    expect([spawns(), !!s.rec.after]).toEqual([was, true]);
+    cx.ran("c1", "npm run dev", "готово");
+    // часы стенда стоят: ступень ожидания сама не настанет
+    await until(() => spawns() === was + 1, "новый процесс");
+    expect(s.rec.after).toBeUndefined();
   });
 
   // чьё: договор живого куска — фоновую работу страница показывает строкой; порядок строк — проба 22 дек. 2026, 0.179.0-2: ввод посреди хода

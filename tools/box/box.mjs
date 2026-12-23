@@ -11,6 +11,7 @@
 // Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
 // Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки,
 // SB2_SCRIPTS — имя машины для скриптов.
+// Временное за коробкой не остаётся; KEEP=1 — оставить и назвать путь.
 // Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается;
 // после красной остаётся для разбора — до следующего запуска коробки этой рабочей копии: он убирает папки вышедших прогонов.
 import { spawn, spawnSync } from "node:child_process";
@@ -19,6 +20,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { obsMetrics, openPort } from "@sb/protocol";
+import tmpRoot from "../../protocol/testing/tmp-root.ts";
 import { buildPage } from "../build/page.mjs";
 import * as docs from "./docs.mjs";
 import * as github from "./github.mjs";
@@ -30,7 +32,6 @@ import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
 import * as cloud from "./cloud.mjs";
-import * as workshop from "./workshop.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const command = process.argv.slice(2);
@@ -43,13 +44,16 @@ const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
 /** есть ли контейнеры без прав root: Podman, которому systemd отдал счёт памяти, и pasta — до петли, на которой живёт коробка */
 const podman = process.platform === "linux" && spawnSync("sh", ["-c", "podman info --format '{{.Host.CgroupManager}} {{.Host.CgroupControllers}}' | grep -q 'systemd.*memory' && command -v pasta"], { stdio: "ignore", timeout: 10_000 }).status === 0;
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"])].join(" ");
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"]), ...(ownGroup() === undefined ? ["groups"] : [])].join(" ");
 const ACCOUNTS = ["a", "b"];
-const DIALECTS = ["openai", "meta"];
+const DIALECTS = ["openai"];
 const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
 const state = path.join(root, "dist", "box", String(process.pid));
+// временные папки частей, сессий и проверок — в одной, она уходит с коробкой: части коробка снимает, и убрать за собой они не успевают. Не в
+// папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
+const untmp = await tmpRoot();
 // папки прежних прогонов этой рабочей копии, чей процесс вышел, убираются: красный прогон оставляет гигабайты (tools/box/sweep.mjs)
 const swept = sweep(path.dirname(state));
 fs.mkdirSync(state, { recursive: true });
@@ -82,11 +86,15 @@ function start(name, file, args, env, stdin = "ignore") {
   parts.push({ name, child });
   return child;
 }
+/** Группа ОС, отданная коробке: у того, кто пущен из её подгруппы main. */
+function ownGroup() {
+  return process.platform === "linux" ? /^0::(.*)\/main$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))?.[1] : undefined;
+}
 /** Группа ОС службы машины, Linux: как у службы systemd — своя, Keeper в её подгруппе main: у программ машины идёт счёт памяти, ядра делятся
  *  поровну. Коробку для этого запускают из подгруппы main её собственной группы (ci.yml): раздать контроллеры может только группа с пустым
  *  корнем. Запущена иначе — службы машин живут в группе коробки, счёта у них нет. */
 function groupOf(name) {
-  const own = process.platform === "linux" ? /^0::(.*)\/main$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))?.[1] : undefined;
+  const own = ownGroup();
   if (own === undefined) return undefined;
   const main = path.join("/sys/fs/cgroup", own, `${path.basename(state)}-${name}`, "main");
   fs.mkdirSync(main, { recursive: true });
@@ -135,33 +143,34 @@ async function up() {
   harnesses.catch(() => {});
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks, pCloud] = await freePorts(9);
+  const [pModel, pServices, iServices, pGithub, pTelegram, pSocks, pCloud] = await freePorts(7);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
-  const base = `http://127.0.0.1:${pServices}`, platform = `http://127.0.0.1:${pPlatform}`;
+  const base = `http://127.0.0.1:${pServices}`;
 
-  // свой реестр wrangler: службы находят платформу этой коробки, а не соседней
-  const wrangler = (name, port, inspector, vars, configs) => start(name, process.execPath, [
-    path.join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", ...configs.flatMap((c) => ["-c", c]), "--port", String(port), "--ip", "127.0.0.1",
-    // папка данных — своя у каждого процесса: общего хранилища у платформы и служб нет, а на общей папке их старты сталкивались («database is locked»)
-    "--inspector-port", String(inspector), "--persist-to", path.join(state, "data", name), "--show-interactive-dev-session=false", ...vars.flatMap((v) => ["--var", v]),
-  ], { WRANGLER_REGISTRY_PATH: path.join(state, "registry"), WRANGLER_SEND_METRICS: "false", CI: "1" });
-  wrangler("platform", pPlatform, iPlatform, ["BOOT:box", "DIGEST:box"], [path.join(root, "platform/wrangler.jsonc")]);
   if (history) await until(`ClickHouse по адресу ${history.origin}`, async () => (await fetch(history.origin + "/ping", { signal: AbortSignal.timeout(3000) })).ok);
-  // Службы и вход хранилища по подписанным ссылкам — один процесс: бакет у них общий, локальный R2 (двум процессам на одной базе бакета тесно:
-  // «database is locked»). Первым стоит вход (tools/box/storage): подписанную ссылку принимает сам, всё остальное отдаёт службам привязкой.
-  // Настройки из --var до второго Worker'а не доходят, поэтому у служб — производная настройка: та же, что в репо, с адресами коробки.
-  const product = JSON.parse(fs.readFileSync(path.join(root, "services/wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
-  const { env: _prod, ...local } = product;
+  // Вход хранилища по подписанным ссылкам, службы и платформа — один процесс wrangler dev. Бакет у входа и служб общий, локальный R2 (двум
+  // процессам на одной базе бакета тесно: «database is locked»), а привязку между процессами wrangler ведёт через новое соединение TCP на
+  // каждый вызов — на Windows оно рвалось посреди проверки: «Network connection lost». Первым стоит вход (tools/box/storage):
+  // подписанную ссылку принимает сам, заведение флота отдаёт платформе, всё остальное — службам. Настройки из --var доходят только до
+  // первого Worker'а, поэтому у служб и платформы — производная настройка: та же, что в репо, с адресами коробки.
+  const settings = (part) => {
+    const { env: _prod, ...local } = JSON.parse(fs.readFileSync(path.join(root, part, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
+    return { ...local, main: path.join(root, part, local.main) };
+  };
+  const product = settings("services"), platform = settings("platform");
   const bucket = product.r2_buckets[0].bucket_name;
   const secret = { R2_ACCESS_KEY_ID: "box", R2_SECRET_ACCESS_KEY: "box-secret-0000" };
   const ch = history ? { CH_URL: history.origin, CH_USER: decodeURIComponent(history.username) || "default", CH_PASSWORD: decodeURIComponent(history.password) } : {};
-  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...local, main: path.join(root, "services", product.main), assets: { ...product.assets, directory: path.join(root, "web/dist") }, vars: { ...product.vars, HIRE_PAID: "1", SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
-  fs.writeFileSync(path.join(state, "storage.jsonc"), JSON.stringify({ name: "sb2-box-storage", main: path.join(root, "tools/box/storage/worker.js"), compatibility_date: product.compatibility_date, r2_buckets: [{ binding: "FILES", bucket_name: bucket }], services: [{ binding: "SERVICES", service: product.name }], vars: { FILES_BUCKET: bucket, ...secret } }));
-  wrangler("services", pServices, iServices, [], [path.join(state, "storage.jsonc"), path.join(state, "services.jsonc")]);
+  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...product, assets: { ...product.assets, directory: path.join(root, "web/dist") }, vars: { ...product.vars, HIRE_PAID: "1", SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
+  fs.writeFileSync(path.join(state, "storage.jsonc"), JSON.stringify({ name: "sb2-box-storage", main: path.join(root, "tools/box/storage/worker.js"), compatibility_date: product.compatibility_date, r2_buckets: [{ binding: "FILES", bucket_name: bucket }], services: [{ binding: "SERVICES", service: product.name }, { binding: "PLATFORM", service: platform.name }], vars: { FILES_BUCKET: bucket, ...secret } }));
+  fs.writeFileSync(path.join(state, "platform.jsonc"), JSON.stringify({ ...platform, vars: { BOOT: "box", DIGEST: "box" } }));
+  start("services", process.execPath, [
+    path.join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", ...["storage", "services", "platform"].flatMap((c) => ["-c", path.join(state, c + ".jsonc")]), "--port", String(pServices), "--ip", "127.0.0.1",
+    "--inspector-port", String(iServices), "--persist-to", path.join(state, "data"), "--show-interactive-dev-session=false",
+  ], { WRANGLER_REGISTRY_PATH: path.join(state, "registry"), WRANGLER_SEND_METRICS: "false", CI: "1" });
   const healthy = (url) => until(url, async () => (await (await fetch(url, { signal: AbortSignal.timeout(3000) })).json()).ok);
-  await Promise.all([healthy(platform + "/health"), healthy(base + "/health")]);
   await healthy(base + "/health/platform");
   say("платформа и службы отвечают");
 
@@ -171,14 +180,14 @@ async function up() {
     if (!r.ok) throw new Error(`${type}: ${r.error} ${r.why ?? ""}`);
     return r.result;
   };
-  const boot = await (await fetch(platform + "/boot", { method: "POST", headers: { authorization: "Bearer box", "content-type": "application/json" }, body: JSON.stringify({ fleet: FLEET, person: "~owner@fleet.test", device: DEVICE }) })).json();
+  const boot = await (await fetch(base + "/boot", { method: "POST", headers: { authorization: "Bearer box", "content-type": "application/json" }, body: JSON.stringify({ fleet: FLEET, person: "~owner@fleet.test", device: DEVICE }) })).json();
   if (!boot.ok) throw new Error("флот не завёлся: " + JSON.stringify(boot));
   const admin = (await call("redeem", { invite: boot.invite })).key;
 
   // папка настроек — той же формы, что ~/.switchboard-dev: её читают проверки и инструменты флота, первым — шаг «машины»
   const dev = path.join(state, "dev");
   fs.mkdirSync(dev, { recursive: true });
-  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${platform}\n`);
+  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${base}\n`);
   fs.writeFileSync(path.join(dev, `v2-${FLEET}-${DEVICE}.pass`), admin + "\n");
   // Telegram: двойник играет бота и человека (tools/box/telegram.mjs); бот флота ставит вебхук на адрес коробки
   telegramApi = await telegram.serve(pTelegram, (line) => fs.appendFileSync(path.join(state, "telegram.log"), line + "\n"));
@@ -188,7 +197,7 @@ async function up() {
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
   // в том же репозитории — определения мастерских проектов коробки, каждое в своей папке
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
-  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
+  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }) });
   // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
   await call("github.setup", { code: "box" }, admin);
   await call("repos.set", { repos: [github.REPO] }, admin);
@@ -212,7 +221,7 @@ async function up() {
   await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && (m.kind === "scripts" || m.build === build)).length === MACHINES.length + 1, MACHINES_MS);
   say(`машины на связи; планом доставлено программ: ${MACHINES.map((m) => programs.delivered(path.join(state, m))).map((got, i) => `${MACHINES[i]} — ${got.length} (${got.join(", ")})`).join(", ")}`);
   await call("keys.set", { name: KEY, protocol: "anthropic", base: `http://127.0.0.1:${pModel}`, value: "box-key-0000" }, admin);
-  // ключи двух других языков провайдеров: тот же двойник, запрос и поток между языками переводит Host
+  // ключ другого языка провайдеров: тот же двойник, запрос и поток между языками переводит посредник
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
@@ -229,12 +238,11 @@ async function up() {
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
-  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
   // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
   await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
-  for (const project of [docs.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  for (const project of [docs.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
   // первое число машины заводит сверку картины на часах флота. Свой Host шлёт его через минуту после старта, и проверка «часы флота» ждала
   // обе минуты; коробка шлёт первое сама — пропуском машины и по договору, — а минуту сверки часы отсчитывают настоящую
   await call("obs.metrics", obsMetrics.input.parse({ at: Date.now(), sessions: {}, queue: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0, retries: 0 }, crashes: 0, resumes: 0 }), fs.readFileSync(path.join(state, MACHINES[0], "machine.key"), "utf8").trim());
@@ -266,6 +274,7 @@ try {
   console.error(`коробка не поднялась: ${e.message}\n${tails()}`);
 }
 await teardown();
+await untmp();
 // на Windows снятые процессы отпускают свои файлы не сразу: неубранная папка исход команды не меняет
 if (code === 0) try { fs.rmSync(state, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.error(`папка коробки осталась: ${state} (${e.code})`); }
 else if (command.length) console.error(`\nхвосты журналов частей (целиком — ${state}):\n${tails()}`);

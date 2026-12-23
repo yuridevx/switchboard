@@ -21,6 +21,9 @@ type Msg = { id?: number | string; method?: string; params?: any; result?: any; 
 /** Счёт токенов вызова модели, как его называет thread/tokenUsage/updated (last). */
 export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInputTokens?: number; reasoningOutputTokens?: number };
 
+/** Счёт последнего ответа по номеру треда: его помнит память разговора, а не процесс. */
+const COUNTS = new Map<string, { total: { totalTokens: number }; last: object; modelContextWindow: number; turnId?: string }>();
+
 /** Первая строка куска. */
 type Head = { type: "session_meta"; payload: { id: string; history_base?: { thread_id: string; end_byte_offset: number } } };
 /** Папка дня внутри папки данных. */
@@ -170,6 +173,9 @@ export class FakeCodex extends FakeHeld {
       }
       this.sid = String(p.threadId);
       this.reply(m.id, { thread: { id: this.sid } });
+      // продолжив тред, Codex сам повторяет счёт его последнего ответа (дев-флот, 23 дек. 2026, 0.179.0)
+      const count = COUNTS.get(this.sid);
+      if (count) (this.total = count.total.totalTokens), this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: count.turnId, tokenUsage: count });
     } else if (m.method === "thread/fork") {
       if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
       this.sid = nextId();
@@ -346,7 +352,9 @@ export class FakeCodex extends FakeHeld {
   usage(u: CodexUsage): void {
     const last = { totalTokens: u.inputTokens + u.outputTokens, inputTokens: u.inputTokens, cachedInputTokens: u.cachedInputTokens ?? 0, cacheWriteInputTokens: 0, outputTokens: u.outputTokens, reasoningOutputTokens: u.reasoningOutputTokens ?? 0 };
     this.total += last.totalTokens;
-    this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: this.turn, tokenUsage: { total: { ...last, totalTokens: this.total }, last, modelContextWindow: 258_400 } });
+    const tokenUsage = { total: { ...last, totalTokens: this.total }, last, modelContextWindow: 258_400 };
+    COUNTS.set(this.sid, { ...tokenUsage, turnId: this.turn });
+    this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: this.turn, tokenUsage });
   }
 
   /** Конец хода: статус и, у сбоя, слова ошибки. */
@@ -369,6 +377,12 @@ export class FakeCodex extends FakeHeld {
   /** Вопрос о разрешении команды: ответ клиента — решение. */
   askCommand(itemId: string, command: string): Promise<any> {
     return this.request("item/commandExecution/requestApproval", { itemId, command, cwd: this.cwd, startedAtMs: 0 });
+  }
+
+  /** Правка файлов начата и ждёт разрешения: вопрос называет только её номер. */
+  askPatch(itemId: string, paths: string[], reason?: string): Promise<any> {
+    this.item("item/started", { type: "fileChange", id: itemId, status: "inProgress", changes: paths.map((path) => ({ path, kind: { type: "update" }, diff: "@@" })) });
+    return this.request("item/fileChange/requestApproval", { itemId, startedAtMs: 0, ...(reason ? { reason } : {}) });
   }
 
   /** Вопрос модели человеку. */

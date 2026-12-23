@@ -9,7 +9,7 @@ import { rowMark, SessionLine } from "../common.tsx";
 import { createMock } from "../mock/fleet.ts";
 import { applyFrame, emptyPicture, type Picture } from "../store/fleet.ts";
 import { nudge, Sortable } from "./Sortable.tsx";
-import { BUILTIN, dropTarget, groupsByMachine, groupsOf, holderOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
+import { BUILTIN, dropTarget, groupsByMachine, groupsOf, holderOf, homeOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -54,6 +54,14 @@ describe("«Работа»", () => {
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"], callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"].spec, project: undefined } } } };
     expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
+  // чьё: слова окна удаления — «сессии останутся и встанут в «Без проекта»»; документ сессии удаление не правит (находка w785)
+  it("проекта во флоте уже нет — сессия в «Без проекта», одной группой с остальными без проекта; список проектов не прочитан — группы не сливаются", async () => {
+    const p = await snap(), one = (project?: string): SessionRow => ({ ...p.sessions["docs@laptop"], callsign: `${project ?? "none"}@laptop`, spec: { ...p.sessions["docs@laptop"].spec, project } });
+    const rows = [one("site"), one("gone"), one()];
+    expect(groupsOf(rows, ["gone"], { site: "Сайт" }).map((g) => [g.project, g.name, g.rows.map((s) => s.callsign)])).toEqual([["site", "Сайт", ["site@laptop"]], ["", "Без проекта", ["gone@laptop", "none@laptop"]]]);
+    expect(groupsOf(rows, []).map((g) => g.project)).toEqual(["gone", "site", ""]);
+    expect([homeOf(one("gone"), { site: "Сайт" }), homeOf(one("gone"))]).toEqual(["", "gone"]);
+  });
   it("перестановка: перед строкой, в конец", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);
     expect(reorder(["a", "b", "c"], "a", null)).toEqual(["b", "c", "a"]);
@@ -90,14 +98,14 @@ describe("«Работа»: дерево", () => {
     row("solo@server"),
   ];
   it("дочерние — под родителем с отступом; без «дочерние под родителем» отступов нет; дочь без родителя в списке стоит сама", () => {
-    expect(treeOf(picture(rows), rows).map((r) => [r.s.callsign, r.depth])).toEqual([["lead@laptop", 0], ["wing@laptop", 1], ["child@laptop", 1], ["grand@laptop", 2], ["solo@server", 0]]);
-    expect(treeOf(picture(rows), rows, false).map((r) => r.depth)).toEqual([0, 0, 0, 0, 0]);
+    expect(treeOf(rows).map((r) => [r.s.callsign, r.depth])).toEqual([["lead@laptop", 0], ["wing@laptop", 1], ["child@laptop", 1], ["grand@laptop", 2], ["solo@server", 0]]);
+    expect(treeOf(rows, false).map((r) => r.depth)).toEqual([0, 0, 0, 0, 0]);
     const only = rows.filter((s) => s.callsign !== "lead@laptop");
-    expect(treeOf(picture(rows), only).map((r) => r.s.callsign)).toContain("wing@laptop");
+    expect(treeOf(only).map((r) => r.s.callsign)).toContain("wing@laptop");
   });
   it("круг «кто кого открыл» не теряет строк", () => {
     const loop = [row("a@laptop", { by: "b@laptop" }), row("b@laptop", { by: "a@laptop" })];
-    expect(treeOf(picture(loop), loop).map((r) => r.s.callsign).sort()).toEqual(["a@laptop", "b@laptop"]);
+    expect(treeOf(loop).map((r) => r.s.callsign).sort()).toEqual(["a@laptop", "b@laptop"]);
   });
   // сессия с помощниками: site открыла shots и css, shots — diff
   const site = [
@@ -107,16 +115,16 @@ describe("«Работа»: дерево", () => {
     row("css@laptop", { by: "site@laptop", state: "busy" }),
   ];
   const calls = (list: SessionRow[] = []) => list.map((s) => s.callsign);
-  const shape = (closed: string[], nested = true) => treeOf(picture(site), site, nested, closed).map((r) => [r.s.callsign, r.depth, !!r.kids, r.folded && calls(r.folded)]);
+  const shape = (closed: string[], nested = true) => treeOf(site, nested, closed).map((r) => [r.s.callsign, r.depth, !!r.kids, r.folded && calls(r.folded)]);
   // чьё: слово пользователя — «удалять парента и просто держать в руте проекта»
   it("родителя в документе нет — сессия стоит в корне, хотя открыла её сессия", () => {
     const free = site.map((s) => (s.callsign === "shots@laptop" ? { ...s, spec: { ...s.spec, parent: undefined } } : s));
-    expect(treeOf(picture(free), free).map((r) => [r.s.callsign, r.depth])).toEqual([["site@laptop", 0], ["css@laptop", 1], ["shots@laptop", 0], ["diff@laptop", 1]]);
+    expect(treeOf(free).map((r) => [r.s.callsign, r.depth])).toEqual([["site@laptop", 0], ["css@laptop", 1], ["shots@laptop", 0], ["diff@laptop", 1]]);
   });
   // чьё: слово пользователя — «скрывать и раскрывать вложенные сессии»
   it("свёрнутый родитель прячет всех потомков в свою строку и светит теми, кто работает и ждёт", () => {
     expect(shape(["site@laptop"])).toEqual([["site@laptop", 0, true, ["shots@laptop", "diff@laptop", "css@laptop"]]]);
-    const [parent] = treeOf(picture(site), site, true, ["site@laptop"]);
+    const [parent] = treeOf(site, true, ["site@laptop"]);
     expect(litOf(parent.folded!).map((s) => [s.callsign, s.state])).toEqual([["shots@laptop", "waiting"], ["css@laptop", "busy"]]);
   });
   // чьё: слово пользователя — «скрывать и раскрывать вложенные сессии»
@@ -129,7 +137,7 @@ describe("«Работа»: дерево", () => {
     expect(litOf([site[2]])).toEqual([]);
   });
   it("строка открытой сессии: своя; у спрятанной — строка свёрнутого родителя", () => {
-    const folded = treeOf(picture(site), site, true, ["site@laptop"]);
+    const folded = treeOf(site, true, ["site@laptop"]);
     expect(holderOf(folded, "diff@laptop")).toBe("site@laptop");
     expect(holderOf(folded, "site@laptop")).toBe("site@laptop");
     expect(holderOf(folded, "nobody@laptop")).toBeUndefined();

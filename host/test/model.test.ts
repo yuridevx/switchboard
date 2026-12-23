@@ -3,7 +3,7 @@
 // Посредник на стенде поддельный (канал по договору): рассадку, лестницу, окна лимитов и разбор ответа провайдера закрепляют эталоны
 // посредника (proxy/test) и договора (protocol/src/controller.test.ts). Источник свойства — над каждым эталоном.
 import { afterEach, describe, expect, it } from "vitest";
-import { proxyCalled, proxyProbe, type Frame, type ProxySession } from "@sb/protocol";
+import { proxyCalled, proxyProbe, Refusal, type Frame, type ProxySession } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
@@ -95,6 +95,26 @@ describe("пара сессии и снимок посреднику", () => {
     expect(shot()!.seat).toBeUndefined();
   });
 
+  // чьё: слово code-trim 23 дек. — модели Meta ушли, а записи сессий на них остались. Снимок посредник сверяет целиком: одна негодная пара — и без
+  // него осталась бы каждая сессия машины
+  it("пара записана видом API, которого в договоре больше нет: в снимок не идёт, соседняя сессия — идёт; запуск такой сессии — отказ словом", async () => {
+    await fleet();
+    await st!.open("old", { key: "orca", model: "glm-5.3" });
+    await st!.open("site", claude());
+    st!.kernel.disk.section<any>(MODEL_MODULE, serial("old@laptop")).update((x) => ({ ...x, pair: { ...x.pair, protocol: "meta" } }));
+    await st!.kernel.snapshot();
+    expect([shot("old@laptop"), shot()?.pair.key]).toEqual([undefined, "claude"]);
+    // ключа у флота больше нет: остановленная сессия не встаёт и называет причину
+    expect((await st!.request("session.stop", { to: "old@laptop" })).ok).toBe(true);
+    st!.services.handlers["keys.list"] = () => ({ keys: [] });
+    st!.services.handlers["keys.models"] = (f: any) => { if (f.name === "orca") throw new Refusal("no_key", "ключа orca нет"); return { models: CATALOG }; };
+    const r = await st!.request("session.start", { to: "old@laptop" });
+    await until(() => r.ok === false || row("old@laptop").state === "failed", "запуск отказан");
+    expect(JSON.stringify([r, row("old@laptop").error])).toContain("ключа orca нет");
+    await st!.kernel.snapshot();
+    expect(st!.proxy.sessions!.map((x) => x.callsign)).toEqual([CS]);
+  });
+
   // чьё: слово пользователя 15 нояб. — «не могу выбрать нужную»; значения «по умолчанию» нет
   it("модели нет в списке провайдера — отказ словом, документ не изменился; сессия без провайдера или модели не открывается", async () => {
     await fleet();
@@ -175,6 +195,25 @@ describe("место сессии от посредника", () => {
     await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "site поднята новым Host");
     expect(st!.proxy.of("proxy.sessions")[0]).toMatchObject({ sessions: [{ serial: was, callsign: CS, seat: { account: A, at } }] });
     expect(row().account).toBe(A);
+  });
+
+  // чьё: секция 🔒 «Правило выбора» — тёплая остаётся на своём аккаунте; факт прода 9–23 дек.: посредник после перезапуска считал тепло от посадки
+  it("посредник перезапущен: место уходит ему с часом последнего ответа — и посреди работы, и после подмены Host", async () => {
+    await fleet();
+    const { s } = await st!.open("site", claude(OPUS));
+    st!.proxy.seat({ serial: s.rec.serial, account: A });
+    await until(() => kept().seat?.account === A, "место в записи сессии");
+    const at = kept().seat!.at, seat = () => shot(CS)!.seat;
+    st!.clock.advance(3 * 3_600_000);
+    await st!.turn(CS, [{ ...said(OPUS), message: { ...said(OPUS).message, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 9000 } } }]);
+    const told = st!.clock.now();
+    await st!.kernel.snapshot();
+    expect(seat()).toEqual({ account: A, at, touched: told });
+    const home = st!.home;
+    await st!.stop();
+    await fleet({ home });
+    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "site поднята новым Host");
+    expect(st!.proxy.of("proxy.sessions")[0]).toMatchObject({ sessions: [{ seat: { account: A, at, touched: told } }] });
   });
 
   /** Запись ответа разговора в истории флота: аккаунт вызова и счёт со сроком кэша в час. */

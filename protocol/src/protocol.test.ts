@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
@@ -335,6 +336,68 @@ describe("инструменты: одна таблица для страниц�
       vi.useRealTimers();
     }
   });
+  // чьё: слово code-front 23 дек. (w797) — коробка с молчащей сетью: «подключаюсь» висело, пока человек не нажал «Сейчас»
+  it("сокет не открылся за два такта ping — обрыв с причиной open и новое соединение; открылся — предел снят", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; readyState: number; closedWith?: unknown[] }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; readyState = 0; closedWith?: unknown[]; constructor() { made.push(this); } send() {} close(...a: unknown[]) { this.closedWith = a; } addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      vi.advanceTimersByTime(2 * PING_MS - 1);
+      expect(states).toEqual(["connecting"]);
+      vi.advanceTimersByTime(1);
+      expect([states, made[0]!.closedWith]).toEqual([["connecting", "closed:open"], [4000, "open"]]);
+      // запоздалое закрытие отпущенного сокета второго обрыва не даёт
+      made[0]!.on.close!({});
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect([made.length, states.length]).toEqual([2, 3]);
+      made[1]!.readyState = 1;
+      made[1]!.on.open!({});
+      made[1]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      expect(states.at(-1)).toBe("open");
+      link.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  // чьё: слово code-front и условие code-trim 23 дек. (w797) — о сне и сети клиент не знает, повод называет хозяин соединения
+  it("«проверь сейчас»: ждёт паузы — подключается сразу; стоит — ping сейчас, молчит такт — обрыв, ответил — живёт", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], up = (n: number) => (made[n]!.on.open!({}), made[n]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) })), pings = (n: number) => made[n]!.sent.filter((x) => x === "ping").length;
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS });
+      up(0);
+      made[0]!.on.close!({});
+      link.wake!();
+      expect(made.length).toBe(2);
+      // отложенная попытка снята: второго соединения от неё нет
+      vi.advanceTimersByTime(2000);
+      expect(made.length).toBe(2);
+      up(1);
+      link.wake!();
+      expect(pings(1)).toBe(1);
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      expect([states.at(-1), pings(1)]).toEqual(["open", 2]);
+      made[1]!.on.message!({ data: "pong" });
+      link.wake!();
+      vi.advanceTimersByTime(PING_MS);
+      expect(states.at(-1)).toBe("closed");
+      link.close();
+      const was = made.length;
+      link.wake!();
+      expect(made.length).toBe(was);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
   it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
     vi.useFakeTimers();
@@ -430,6 +493,11 @@ describe("инструменты: одна таблица для страниц�
       expect(applyFrame(full.picture, { ...snap, machines: [], sessions: [] }).picture).toEqual({ you, machines: {}, sessions: {} });
       // чужой кадр картину не трогает и отказом не считается
       expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
+    });
+    // чьё: живой проход отдельного места 23 дек. (w664) — место отпущено, а сессия стояла «свободной» до перезагрузки страницы
+    it("машина убрана из флота — её сессии уходят с ней, чужие на месте", () => {
+      const other = { ...session, callsign: "laptop@server" }, two = applyFrame(full.picture, { type: "roster.delta", machines: [{ ...machine, name: "server" }], sessions: [{ callsign: other.callsign, row: other }] }).picture;
+      expect(applyFrame(two, { type: "roster.delta", gone: ["laptop"] }).picture).toEqual({ you, machines: { server: { ...machine, name: "server" } }, sessions: { [other.callsign]: other } });
     });
     it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
       const { machines: _m, ...noMachines } = snap;
@@ -531,6 +599,19 @@ describe("провод: отказы словом", () => {
   it("сеть упала — отказ offline с причиной", async () => {
     expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
   });
+
+  // чьё: факт — выкладка 23 дек. 2026: три запроса раннера упали со словами «fetch failed», и чем кончилось соединение, никто не узнал
+  it("соединение оборвалось — отказ offline называет код обрыва: сброс, закрытие другой стороной, отказ в соединении", async () => {
+    let act = (s: Socket) => void s.resetAndDestroy();
+    const server = createServer((s) => void s.on("error", () => {}).once("data", () => act(s)));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const at = () => httpTransport({ base: `http://127.0.0.1:${port}`, key: "f:1:s" }).call(frame), port = (server.address() as AddressInfo).port;
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("ECONNRESET") });
+    act = (s) => void s.end();
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("other side closed") });
+    await new Promise((done) => server.close(done));
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("ECONNREFUSED") });
+  });
 });
 
 // устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
@@ -573,7 +654,7 @@ import { isProvider, PROTOCOLS } from "./index.ts";
 describe("ключи флота: у кого есть каталог моделей", () => {
   it("провайдер модели — не аккаунт и не пароль базы", () => {
     // чьё: тикет «книга метрик» — пароль базы хранится ключом флота, а моделей у него нет: страница и Host каталог у него не спрашивают
-    expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai", "meta"]);
+    expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai"]);
   });
 });
 

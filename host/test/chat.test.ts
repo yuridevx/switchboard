@@ -33,6 +33,62 @@ describe("chat", () => {
     expect(proc.inputs[1]!.message.content).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
   });
 
+  // чьё: решение code-front и условия code-trim 23 дек. (w797) — ответ на отправку потерялся, а сообщение дошло: повтор с тем же номером второго не даёт
+  it("повтор с тем же номером — тот же ответ и одна запись: до того, как ход взял сообщение, после и после подмены Host", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site"), uuid = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77", later = "1f3a9c52-77d0-4b0e-8f1a-2b9d4e6c8a10";
+    const say = async (text: string, id: string, from = PULT) => st!.request("message", { to: "site@laptop", text, uuid: id }, from);
+    const words = () => st!.talk().filter((r) => r.kind === "in").map((r) => (r as { text: string }).text);
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    // сообщение ещё в очереди ввода
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => s.state === "busy" && words().length === 1, "ход взял сообщение");
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    // следующее ждёт конца хода и переживает подмену Host в очереди, первое — записью
+    expect((await say("потом", later)).result).toEqual({ queued: true, uuid: later });
+    const { home, holders } = st;
+    old = st;
+    await st.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat()] });
+    const again = st.kernel.sessions.get("site@laptop")!;
+    await until(() => again.launched === "attach", "подключение к процессу");
+    // с телефона того же человека — тоже он; тот же номер от другого человека или сессии — отказ
+    expect((await say("работай", uuid, PHONE)).result).toEqual({ queued: false, uuid });
+    expect((await say("потом", later)).result).toMatchObject({ uuid: later });
+    expect([await say("чужое", uuid, ANYA), await say("чужое", later, "docs@server")].map((r) => r.error)).toEqual(["not_owner", "not_owner"]);
+    // одинаковый текст с новым номером — новое сообщение
+    expect((await say("потом", "0a4d7e90-1b2c-4d3e-8f50-617283940a5b")).ok).toBe(true);
+    // в разговоре и в очереди вместе: каждое — один раз
+    const { live = [] } = (await st.request("session.watch", { to: "site@laptop" }, PULT)).result as { live?: { text?: string }[] };
+    const all = [...words(), ...live.map((q) => q.text)];
+    expect([all.filter((x) => x === "работай").length, all.filter((x) => x === "потом").length]).toEqual([1, 2]);
+  });
+
+  // чьё: условие code-trim 23 дек. (w797) — ход взял сообщение, а записи ещё нет: повтор и в этот миг не второй
+  it("повторы на каждом шаге, пока ход берёт сообщение, — одно сообщение: из очереди в запись оно переходит без промежутка", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site"), uuid = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77", said: unknown[] = [];
+    const say = () => st!.request("message", { to: "site@laptop", text: "работай", uuid }, PULT).then((r) => said.push(r.ok));
+    const records = () => st!.talk().filter((r) => r.kind === "in").length;
+    await say();
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    const all: Promise<unknown>[] = [];
+    let before = 0;
+    for (; !records(); before++) (all.push(say()), await new Promise((r) => setImmediate(r)));
+    all.push(say());
+    await Promise.all(all);
+    expect(before).toBeGreaterThan(0);
+    expect(said.every(Boolean)).toBe(true);
+    await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "ход идёт");
+    const { live = [] } = (await st.request("session.watch", { to: "site@laptop" }, PULT)).result as { live?: { t: string }[] };
+    expect([records(), proc.inputs.length, live.filter((l) => l.t === "queue").length]).toEqual([1, 1, 0]);
+  });
+
   // чьё: совет prod49 (17 дек.), находка Neon — конец хода, пришедший новому Host до готовности, шёл переходом «стартует → свободна»:
   // ни времени ответа, ни непрочитанного, ни итога
   it("ход кончился, пока Host лежал: новый Host по концу хода из буфера держателя пишет итог, непрочитанное и время ответа", async () => {
@@ -203,6 +259,17 @@ describe("chat", () => {
     expect(await asked).toMatchObject({ behavior: "deny", message: expect.stringContaining("не надо") });
   });
 
+  // чьё: код — «кнопки — только там, где одно нажатие и есть весь ответ»: у выбора нескольких первое нажатие стало бы всем ответом
+  it("выбор нескольких: человека зовут без кнопок, варианты — в строке сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    void proc.ask("AskUserQuestion", { questions: [{ question: "Что проверить?", multiSelect: true, options: [{ label: "тесты" }, { label: "линтер" }] }] }, "q-9");
+    await until(() => st!.services.of("reach.send").length === 1, "reach.send");
+    expect(st.services.of("reach.send")[0]).toMatchObject({ kind: "ask", ask: "q-9", text: "Что проверить?" });
+    expect(st.services.of("reach.send")[0]).not.toHaveProperty("options");
+    expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ ask: { id: "q-9", multi: true, options: [{ label: "тесты" }, { label: "линтер" }] } });
+  });
+
   it("конец хода: один reach.send тому, кто дал задачу", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
@@ -301,9 +368,10 @@ describe("chat", () => {
     await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
     const next = st.proc(CS);
     await st.request("message", { to: CS, text: "тикет: поправь закреплённое" }, "docs@server");
-    await until(() => next.inputs.length === 1, "сообщение сессии во вводе");
+    // перед ним во вводе — весть о смерти прежнего процесса
+    await until(() => next.inputs.length === 2, "сообщение сессии во вводе");
     next.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
-    next.send({ type: "assistant", uuid: "b0", user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
+    next.send({ type: "assistant", uuid: "b0", user_message_uuids: next.inputs.map((i) => i.uuid), message: { content: [] } });
     await until(() => st!.talk().some((r) => r.kind === "in" && r.from === "docs@server"), "ход взял сообщение сессии");
     expect(api.word(CS)).toBeNull();
     expect(human()).toBe(true);
@@ -399,8 +467,7 @@ describe("chat", () => {
   });
 });
 
-// Дизайн «Разговор голосом»: сказанное голосом уходит процессу тегом <voice>, лента и запись разговора несут слова и пометку voice,
-// журнал — одна строка voice.turn на первое слово ответа.
+// Дизайн «Разговор голосом»: сказанное голосом уходит процессу тегом <voice>, лента и запись разговора несут слова и пометку voice.
 describe("голос", () => {
   const CS = "site@laptop";
   /** Перебил на этих словах: кавычка, амперсанд и угловые скобки должны пройти туда и обратно без потерь. */
@@ -411,14 +478,6 @@ describe("голос", () => {
   const queued = async (st: Stand, uuid: string) => {
     await st.clock.due(WINDOW_MS);
     return st.link.of("session.events").flatMap((f) => f.events as any[]).find((e) => e.t === "queue" && e.id === uuid);
-  };
-  const turns = (st: Stand) => st.journal().filter((l) => l.msg === "voice.turn");
-  /** Ход взял сообщение: процесс называет его номер на ответе модели, как настоящий SDK. */
-  const take = (uuid: string) => ({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
-  /** Процесс шлёт события; барьер — ядро и модули их разобрали. */
-  const emit = async (st: Stand, ...events: Array<Record<string, unknown>>) => {
-    for (const e of events) st.proc(CS).send(e);
-    await st.proc(CS).settle();
   };
   const uuidOf = (r: { result?: unknown }) => (r.result as { uuid: string }).uuid;
 
@@ -461,38 +520,8 @@ describe("голос", () => {
     expect(said.map((r) => r.kind === "in" && [r.id, r.text, r.voice])).toEqual([[one, "стоп, сделай короче", { heard: HEARD }], [two, "что нового?", {}]]);
   });
 
-  // чьё: код — молчание до первого слова ответа: одна строка на голосовое сообщение, по часам Host от приёма
-  it("эталон 10 · журнал: одна строка voice.turn на первое слово ответа после того, как ход взял голосовое сообщение; first_ms — сдвиг часов от приёма, cut — срочность now", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site", { model: "claude-opus-x" });
-    const r = await st.request("message", { to: CS, text: "стоп", priority: "now", voice: { heard: "и тогда" } }, PHONE);
-    st.clock.advance(1234);
-    await emit(st, take(uuidOf(r)), word("Понял"));
-    expect(turns(st)).toHaveLength(1);
-    expect(turns(st)[0]).toMatchObject({ callsign: CS, cut: true, model: "claude-opus-x", first_ms: 1234 });
-    // второе слово того же ответа строки не даёт
-    await emit(st, word(", делаю"));
-    expect(turns(st)).toHaveLength(1);
-  });
-
-  // чьё: код — слово субагента и слово ответа до того, как ход взял сообщение, — не ответ человеку
-  it("эталон 10 · журнал: слово до того, как ход взял сообщение, и слово субагента строки не дают; строку даёт первое слово основного ответа после взятия, cut — false для next", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site", { model: "claude-opus-y" });
-    const r = await st.request("message", { to: CS, text: "а ещё", voice: {} }, PHONE);
-    st.clock.advance(500);
-    // ход ещё не взял сообщение: печатается прежний ответ
-    await emit(st, word("старый ответ"));
-    await emit(st, take(uuidOf(r)), word("субагент", "toolu_1"));
-    expect(turns(st)).toHaveLength(0);
-    st.clock.advance(250);
-    await emit(st, word("Да"));
-    expect(turns(st)).toHaveLength(1);
-    expect(turns(st)[0]).toMatchObject({ callsign: CS, cut: false, model: "claude-opus-y", first_ms: 750 });
-  });
-
   // чьё: код — без поля voice сообщение человека идёт как есть
-  it("эталон 10 · без voice: тега нет, поля voice в ленте нет, строки voice.turn нет", async () => {
+  it("эталон 10 · без voice: тега нет, поля voice в ленте нет", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
@@ -502,12 +531,10 @@ describe("голос", () => {
     const said = await queued(st, uuidOf(r));
     expect(said.text).toBe("напиши тест");
     expect(said).not.toHaveProperty("voice");
-    await emit(st, take(uuidOf(r)), word("Пишу"));
-    expect(turns(st)).toHaveLength(0);
   });
 
   // чьё: код — от сессии или службы поле voice не действует: входящее идёт тегом <fleet>
-  it("эталон 10 · сообщение сессии с voice: тег <fleet>, тега <voice> нет, строки voice.turn нет", async () => {
+  it("эталон 10 · сообщение сессии с voice: тег <fleet>, тега <voice> нет", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     const r = await st.request("message", { to: CS, text: "я закончила", voice: { heard: "x" } }, "docs@server");
@@ -515,8 +542,6 @@ describe("голос", () => {
     await until(() => st!.proc(CS).inputs.length === 1, "ввод");
     expect(input(st, 0)).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
     expect(input(st, 0)).not.toContain("<voice");
-    await emit(st, take(uuidOf(r)), word("Принято"));
-    expect(turns(st)).toHaveLength(0);
   });
 
   // чьё: слово владельца 10 дек. — дизайн «Мастерская», панель работы: фраза живёт в строке сессии и уходит вместе с ней

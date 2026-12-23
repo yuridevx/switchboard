@@ -26,18 +26,19 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
   add("audit@p-m4xc", "idle", { title: "Аудит зависимостей", result: "Лишних прав 4: список в тикете.", last: T - 5 * HOUR });
 
   /** Просьба спящему: компьютер встаёт за несколько секунд и делает её; opens — позывной, который с ней откроется: он стоит, пока Host не ответил. */
-  const wake = (name: string, then: () => void, opens?: string) => {
+  const wake = (name: string, then: () => void, opens?: string, /** письмо: его номер и слова */ letter?: { id: string; text: string }) => {
     const o = orders.find((x) => x.name === name)!;
     if (o.why && o.state === "asleep") throw new Refusal("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова`);
     const first = o.state !== "rising" || !o.waits;
     Object.assign(o, { state: "rising", waits: (o.waits ?? 0) + 1, ...(opens ? { opens: [...(o.opens ?? []), opens] } : {}) });
-    waiting.set(name, [...(waiting.get(name) ?? []), then]);
+    waiting.set(name, [...(waiting.get(name) ?? []), Object.assign(then, { letter })]);
     changed("hire");
     if (first) setTimeout(() => {
       // сессия «broke» — предел денег кончился, пока просьба ждала: её сняли
       if (o.opens?.some((c) => c.startsWith("broke@"))) return void (Object.assign(o, { state: "asleep", waits: undefined, opens: undefined, why: "предел флота — $50 в месяц: потрачено $50" }), waiting.delete(name), changed("hire"));
       // сессия «stuck» — для проверки неудачи: компьютер так и не вышел на связь
-      if (o.opens?.some((c) => c.startsWith("stuck@"))) return void (Object.assign(o, { state: "asleep", waits: undefined, opens: undefined, why: "за 10 минут не вышел на связь" }), waiting.delete(name), changed("hire"));
+      // «не проснётся» в письме — то же для уснувшего; заказали снова — встанет
+      if (o.opens?.some((c) => c.startsWith("stuck@")) || (!again.has(name) && waiting.get(name)?.some((x) => /не проснётся/i.test(x.letter?.text ?? "")))) return void (Object.assign(o, { state: "asleep", waits: undefined, opens: undefined, why: "за 10 минут не вышел на связь" }), waiting.delete(name), changed("hire"));
       Object.assign(o, { state: "up", waits: undefined });
       machines[name] = { ...machines[name], online: true, since: now() };
       tell(machines[name]);
@@ -56,9 +57,13 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
       }, 2000);
     }, 4000);
   };
-  const waiting = new Map<string, Array<() => void>>();
+  /** Заказанные снова после неудачи. */
+  const again = new Set<string>();
+  const waiting = new Map<string, Array<(() => void) & { letter?: { id: string; text: string } }>>();
   return {
     wake,
+    /** Письмо, которое ещё ждёт подъёма, снято: true — было такое. */
+    unsay: (name: string, id: string): boolean => { const all = waiting.get(name) ?? [], left = all.filter((x) => x.letter?.id !== id), o = orders.find((x) => x.name === name)!; waiting.set(name, left); Object.assign(o, { waits: left.length || undefined }); if (left.length < all.length) changed("hire"); return left.length < all.length; },
     /** Имя заказанной, если она спит или встаёт. */
     asleep: (to: string): string | undefined => { const m = machines[machineOf(to) ?? to.replace(/^@/, "")]; return m?.kind === "hired" && !m.online ? m.name : undefined; },
     handlers: {
@@ -74,6 +79,8 @@ export function hireMock({ now, T, ME, MY_ADDR, machines, sessions, add, tell, c
       },
       "hire.order": (f: { driver: string; name?: string; size?: string; keep?: HireOrder["keep"]; repos?: string[]; project?: string }) => {
         if (!DRIVERS.some((x) => x.name === f.driver)) throw new Refusal("no_driver", `провайдера ${f.driver} нет`);
+        const had = orders.find((o) => o.name === f.name);
+        if (had) return again.add(had.name), Object.assign(had, { state: "rising", why: undefined, since: now() }), changed("hire"), { name: had.name };
         const name = f.name ?? "p-" + Math.random().toString(36).slice(2, 6).padEnd(4, "0");
         put({ name, driver: f.driver, keep: f.keep ?? "work", state: "rising", since: now(), ...(f.size ? { size: f.size } : {}), ...(f.repos ? { repos: f.repos } : {}), ...(f.project ? { project: f.project } : {}) });
         tell(machines[name]);

@@ -9,7 +9,7 @@ import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, isKept, summaryText, type Kept as Translated } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, ruleOf, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -198,6 +198,9 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     // пересказ размышления Claude отдаёт только по просьбе. Настройкой, а не опцией thinking: та перебила бы режим размышления сессии
     settings: { ...(o.options?.settings as Record<string, unknown> | undefined), showThinkingSummaries: true },
     allowDangerouslySkipPermissions: true,
+    // фоновую работу снимают по одной — действием «остановить задачу»: прерывание кончает ход, а субагентов в фоне оставляет.
+    // Процесс, запущенный без этого, до своего конца снимает их вместе с ходом
+    perTaskStopAffordance: true,
     // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках секрет сессии, а строку запуска читает любой пользователь компьютера
     mcpServersDelivery: "initialize",
     cwd: o.cwd,
@@ -228,11 +231,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     start(o: StartOpts): Wire {
-      // память прежнего Host — своей формы или никакой: чужую движок не подбирает, процесс снимается и сессия начинает начисто
       const kept = o.kept as Kept | undefined;
-      const foreign = kept !== undefined && !(kept?.v === 1 && isKept(kept.t) && Array.isArray(kept.denied));
       /** вызовы, которые отклонил человек, и его причина — до записи результата вызова: по ним запись результата несёт denied и why */
-      const denied = new Map<string, { why?: string }>(foreign ? [] : kept?.denied);
+      const denied = new Map<string, { why?: string }>(kept?.denied);
       /** идущие вопросы о разрешении по номеру вызова: тот же вопрос, пришедший второй раз (кусок повторён, а процесс после подключения
        *  назвал его ждущим), человеку второй раз не задаётся */
       const deciding = new Map<string, Promise<unknown>>();
@@ -240,7 +241,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const id = typeof opts.toolUseID === "string" ? opts.toolUseID : undefined;
         const going = id ? deciding.get(id) : undefined;
         if (going) return going;
-        const answer = o.decide(tool, input, opts).then((r) => {
+        const answer = o.decide(tool, input, { ...opts, act: claudeCall(tool, input), rule: ruleOf(opts.suggestions) }).then((r) => {
           if (r.behavior === "deny" && "by" in r && id) denied.set(id, r.why ? { why: r.why } : {});
           return sdkAnswer(r);
         });
@@ -251,12 +252,12 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const no = denied.get(id);
         denied.delete(id);
         return no;
-      }, foreign ? undefined : kept?.t);
+      }, kept?.t);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
-      let summary = foreign ? "" : (kept?.summary ?? "");
+      let summary = kept?.summary ?? "";
       /** память движка между кусками, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
-      let stored = foreign || !kept ? "" : JSON.stringify(kept);
+      let stored = kept ? JSON.stringify(kept) : "";
       /** Память движка, если она изменилась: undefined — прежняя, null — хранить больше нечего. */
       const keep = (): Kept | null | undefined => {
         const translated = t.keep();
@@ -346,10 +347,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const hold = o.hold(p);
         hold.onUnit = tap;
         hold.gate = gate;
-        if (foreign) {
-          emit({ lines: [{ level: "warn", msg: "engine.kept_foreign", word: "lost", why: "память движка при курсоре — не этой сборки: процесс снят, сессия начинает начисто" }] });
-          hold.destroy();
-        }
         return hold;
       } } });
 
@@ -434,8 +431,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
         interrupt: () => q.interrupt(),
-        // процесс с живой фоновой командой хода по закрытию ввода не выходит: ждёт её конца. Прерывание её снимает — отдельной
-        // кнопки остановки задач Host не объявляет (perTaskStopAffordance), а без неё прерывание снимает и фоновую работу
+        // процесс с живой фоновой работой по закрытию ввода не выходит: ждёт её конца. Прерывание перед закрытием — и он снимает её и выходит сам
         close: () => {
           void q.interrupt().catch(() => {});
           q.close();
@@ -467,7 +463,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
+    memory: { files: (id) => memoryFiles(id), place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));

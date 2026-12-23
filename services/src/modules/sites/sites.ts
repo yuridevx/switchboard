@@ -74,20 +74,28 @@ async function labelOf(ctx: Ctx, name: string): Promise<string> {
 /** Сайт по имени — только хозяину: имя в адресе, по которому идут удаление и запрос к базе. Хозяева — сессия, которая сайт выложила,
  *  и сессии его проекта; админ флота со своего устройства — хозяин любого сайта. Сессия идёт с пропуском машины и несёт признак админа
  *  её владельца: хозяином он её не делает. Проект сессии читается из картины флота в момент запроса. sessions: false — хозяин один,
- *  админ: так удаляется адрес записей проекта, его ведёт служба памяти. */
+ *  админ: так удаляется адрес записей проекта, его ведёт служба памяти. База этого адреса открыта и участникам проекта: страницы записей
+ *  они читают и комментируют, и комментарий отсюда уходит сессии их запросом. */
 async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   const label = await labelOf(ctx, name);
   const { addr, admin } = ctx.who;
   if (admin && kindOf(addr) === "device") return label;
   const s = await siteOf(ctx.env, label);
-  if (s && sessions && kindOf(addr) === "session") {
-    if (addr === s.callsign) return label;
-    const project = s.project && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((x) => x.callsign === addr)?.spec.project;
-    if (project && project === s.project) return label;
+  if (s && sessions && kindOf(addr) === "session" && owns(s, addr, await projectOf(ctx, addr))) return label;
+  if (s?.project && sessions && kindOf(addr) === "device" && name === docsSite(s.project)) {
+    await member(ctx, s.project);
+    return label;
   }
-  const owner = !sessions ? "админ флота со своего устройства: адрес ведёт служба памяти проекта" : s ? `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}` : "неизвестен, удалить может админ флота";
-  ctx.log.warn("чужой сайт не тронут", { site: name, label, from: addr, ...(s ? { by: s.callsign, project: s.project } : {}) });
-  throw new Refusal("not_owner", `хозяин сайта ${name} — ${owner}`);
+  throw foreign(ctx, name, label, s, addr, !sessions ? "админ флота со своего устройства: адрес ведёт служба памяти проекта" : undefined);
+}
+/** Хозяин ли сессия: сайт выложила она или сессия её проекта. Правило одно — у выкладки под тем же именем, удаления и базы. */
+const owns = (s: Site, callsign: string, project?: string): boolean => callsign === s.callsign || (!!s.project && project === s.project);
+/** Проект сессии — из картины флота в момент запроса. */
+const projectOf = async (ctx: Ctx, callsign: string): Promise<string | undefined> => (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((x) => x.callsign === callsign)?.spec.project;
+/** Отказ чужому: кто хозяин — словами. */
+function foreign(ctx: Ctx, name: string, label: string, s: Site | undefined, from: string, owner = s ? `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}` : "неизвестен, удалить может админ флота", more = ""): Refusal {
+  ctx.log.warn("чужой сайт не тронут", { site: name, label, from, ...(s ? { by: s.callsign, project: s.project } : {}) });
+  return new Refusal("not_owner", `хозяин сайта ${name} — ${owner}${more}`);
 }
 
 /** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. Запрос записал строки — страницам «изменилось»; чтение кадра
@@ -373,17 +381,24 @@ export const sites: Module = {
       const host = tail(ctx.env);
       // адрес записей проекта ведёт служба памяти: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
-      const was = await labelIn(ctx.env, ctx.fleet, i.name);
+      const was = await labelIn(ctx.env, ctx.fleet, i.name), project = await projectOf(ctx, i.callsign);
+      // запись испорчена — хозяина у сайта не узнать: новая встаёт на её место. Хранилище молчит — не то же самое: выкладка отказывает
+      const old = was ? await siteOf(ctx.env, was).catch((e: unknown) => {
+        if ((e as Error).name !== "SyntaxError") throw e;
+        ctx.log.warn("запись сайта не читается", { site: i.name, label: was, why: String(e) });
+        return undefined;
+      }) : undefined;
+      if (old?.git) throw new Refusal("taken", `сайт ${i.name} идёт из git: папка sites/${i.name} проекта ${old.project}. Правь файлы в ней — коммит и есть выкладка, адрес прежний: https://${was}${host}/`);
+      // автор — в поле callsign: запрос шлёт Host пропуском машины. Раньше прочих проверок: они называют адрес сайта, а он секрет хозяина
+      if (was && old && !owns(old, i.callsign, project)) throw foreign(ctx, i.name, was, old, i.callsign, undefined, ". Выложи под другим именем; это освободит хозяин или админ флота — site_remove");
       if (was && i.address && i.address !== was) throw new Refusal("bad_input", `адрес сайта ${i.name} уже выдан: ${was}${host}. Сменить адрес — удалить сайт (site_remove) и выложить снова`);
       const label = was ?? i.address ?? `${i.name}-${secret()}`;
       // занятый адрес не перезаписывается: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
       if (!was && (await ctx.env.FILES.head(siteKey(label)))) throw new Refusal("taken", `адрес ${label}${host} занят другим сайтом`);
-      const project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === i.callsign)?.spec.project;
       // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
       // предела: мера — подсказка, а не ревизия всего сайта
-      let notes: Note[] = [], stays: Record<string, number> = {}, old: Site | undefined;
+      let notes: Note[] = [], stays: Record<string, number> = {};
       try {
-        if (was) old = await siteOf(ctx.env, label);
         // сбой ниже счёт не сбрасывает: в запись идёт прежний
         const before = (stays = old?.stays ?? {}), now: Record<string, number> = {};
         // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
@@ -400,7 +415,6 @@ export const sites: Module = {
         notes = [];
         ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, label, why: e instanceof Error ? e.message : String(e) });
       }
-      if (old?.git) throw new Refusal("taken", `сайт ${i.name} идёт из git: папка sites/${i.name} проекта ${old.project}. Правь файлы в ней — коммит и есть выкладка, адрес прежний: https://${label}${host}/`);
       const rec: Site = {
         fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false, ...(Object.keys(stays).length ? { stays } : {}),
         ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}),

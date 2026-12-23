@@ -6,19 +6,16 @@ import { spawn } from "node:child_process";
 
 export type Ran = { code: number; /** вывод и ошибки текстом — для слов отказа и разбора */ out: string; /** вывод байтами */ raw: Buffer };
 export type Run = {
-  (args: string[], input?: string): Promise<Ran>;
+  (args: string[], input?: string | Buffer): Promise<Ran>;
   /** то же, но код не 0 — отказ словами: команда и вывод git */
-  ok(args: string[], input?: string): Promise<Ran>;
+  ok(args: string[], input?: string | Buffer): Promise<Ran>;
 };
 
 export class GitError extends Error {
-  /** команда git, на которой встало */
-  readonly op: string;
   /** файл замка, который git не смог взять: его держит идущий git или оставил оборванный (выход Host по сроку, падение) */
   readonly lock?: string;
   constructor(op: string, words: string) {
     super(`${op}: ${words}`);
-    this.op = op;
     const lock = /Unable to create '(.+\.lock)': File exists/.exec(words)?.[1];
     if (lock) this.lock = lock;
   }
@@ -32,7 +29,7 @@ function killTree(pid: number) {
 
 /** git в папке cwd с окружением env; limit — предел одной команды, мс; signal — остановка: идущая команда доходит, следующие — отказ «снят». */
 export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal; /** каждая запущенная команда */ ran?: (op: string) => void }): Run {
-  const run = (args: string[], input?: string) =>
+  const run = (args: string[], input?: string | Buffer) =>
     new Promise<Ran>((done, fail) => {
       const op = `git ${args[0]}`;
       if (o.signal?.aborted) return fail(new GitError(op, "снят"));
@@ -62,7 +59,7 @@ export function runner(o: { cwd: string; env: Record<string, string>; limit: num
       });
     });
   return Object.assign(run, {
-    ok: async (args: string[], input?: string) => {
+    ok: async (args: string[], input?: string | Buffer) => {
       const r = await run(args, input);
       if (r.code !== 0) throw new GitError(`git ${args[0]}`, r.out.trim());
       return r;

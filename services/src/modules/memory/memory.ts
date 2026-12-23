@@ -7,7 +7,7 @@
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
 import { FLEET, home, QUEUE_DAYS, queueMax } from "@memory/core";
 import {
-  CALL_MS, changedWhat, DOCS_SITE, kindOf, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
+  CALL_MS, changedWhat, DOCS_SITE, kindOf, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryUnsent, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
 import { type Bound, changed, type Env, handle, type Module, type Outside, outside } from "../../env.ts";
@@ -152,6 +152,16 @@ export const memory: Module = {
       // у проекта появились ждущие секции — раз в сутки очередь на слово сверяется с пределом
       if (i.asked.length) await ensure(env, fleet, { id: `${QUEUE}/${project}`, kind: QUEUE, every: DAY, input: { project } });
       return { sites };
+    }),
+
+    /** Правка убранной сессии осталась на машине: отправить её или выбросить решает хозяйка доски событий проекта. */
+    handle(memoryUnsent, async (i, ctx) => {
+      await serviceEvent(ctx.env, outside(ctx), ctx.fleet, {
+        project: i.project, key: `${NAME}/unsent/${i.by}`, by: FROM, trace: ctx.trace,
+        people: { title: "Правка памяти не ушла в ветку, а её автора уже нет", gist: "Сессию убрали раньше, чем её запись памяти приняли. Правка цела и лежит на машине.", ready: "правка записана в память или решено, что она не нужна; отложенная копия убрана" },
+        text: `Сессия ${i.by}, машина ${machineOf(i.by)}, копия ${i.dir}\nФайлы: ${i.files.join(", ")}\nЧто в ней: git -C <копия> diff HEAD. Убрать копию: git worktree remove --force.`,
+      });
+      return {};
     }),
 
     screen(projectBook, memoryBook),

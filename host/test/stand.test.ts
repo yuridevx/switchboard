@@ -7,10 +7,14 @@ import { recorded } from "../stand/recorded.ts";
 const call = (s: FakeServices, type: string, fields: Record<string, unknown> = {}) => s.call({ type, id: "q1", trace: "t1", ...fields });
 
 describe("стенд: поддельные службы по договору", () => {
-  it("имя не из договора и запрос не к службам — отказ unknown_request", async () => {
+  it("имя не из договора и запрос посреднику — отказ unknown_request; запрос машине — от имени названной сессии, служебный от её имени — forbidden", async () => {
     const s = new FakeServices();
     expect(await call(s, "no.such")).toMatchObject({ ok: false, error: "unknown_request" });
-    expect(await call(s, "session.update", { to: "a@b" })).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(await call(s, "proxy.sessions", { sessions: [] })).toMatchObject({ ok: false, error: "unknown_request" });
+    s.handlers["session.stop"] = () => ({});
+    expect(await s.call({ type: "session.stop", id: "q2", to: "a@b" }, "site@laptop")).toMatchObject({ ok: true });
+    expect(s.of("session.stop")[0]).toMatchObject({ from: "site@laptop" });
+    expect(await s.call({ type: "notice", id: "q3", to: "a@b", kind: "news", text: "x" }, "site@laptop")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
   it("ввод не по схеме — отказ bad_input с именем поля, до обработчика", async () => {

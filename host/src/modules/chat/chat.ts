@@ -4,8 +4,8 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { type Broken, type Ctx, goes, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { questions } from "./ask.ts";
@@ -43,6 +43,8 @@ export type ChatApi = {
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
   `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
+/** Что говорят сессии, которая встала на другом компьютере. */
+const MOVED = "Ты перенесена на новую машину, файлы с прежней не переезжали. Код возьми из git: неотправленного там нет. Фоновые команды остановлены.";
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -69,6 +71,10 @@ async function files(cwd: string, q: string, signal: AbortSignal, now: () => num
   return found;
 }
 
+/** Сообщение соседа прервало ход. Программа модели всякое прерывание называет словом человека: «пользователь велел остановиться и ждать» — и
+ *  сессия ждала бы его (23 дек. 2026 — 70 минут). Кто прервал, знает машина. */
+const cutBy = (from: string) => `Твой ход прервало это сообщение от ${from}, а не человек: человек тебя не останавливал, и ждать его не нужно. Ответь и продолжай дело. Прерванный вызов мог выполниться частично — проверь, прежде чем повторять.`;
+
 export function make(): Module {
   let host: HostApi;
   const viewers = new Map<string, Set<string>>();
@@ -78,19 +84,18 @@ export function make(): Module {
   const compacting = new Set<string>();
   /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
   const running = new Map<string, Map<string, Running>>();
-  /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
-  const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Давший задачу запоминается: ему уходят вопросы сессии.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; body?: string; ticket?: string; files?: FileNote[]; uuid?: string } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
-    const uuid = randomUUID();
+    const uuid = o.uuid ?? randomUUID();
     const attrs = o.ticket ? { ticket: o.ticket } : {};
     if (kind === "task") merge(s, { asker: from });
-    return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
+    const body = o.body ?? text;
+    return deliver(s, from, text, envelope(from, kind, body, attrs), uuid, o.priority ?? "next", { cut: envelope(from, kind, `${cutBy(from)}\n\n${body}`, attrs), tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
   /** Файлы сообщения — в папку сессии: это дело модуля файлов; ответ — текст сообщения со строкой уведомления о них и файлы с местом
@@ -103,10 +108,18 @@ export function make(): Module {
 
   /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
-  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
+  function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { cut?: string; tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
     return { queued: waits, uuid };
+  }
+
+  /** Отправитель повторил сообщение с его номером: ответ на прежнее до него не дошёл. Ответ тот же, второго сообщения нет. Номер чужого — отказ. */
+  function again(s: SessionApi, from: string, uuid?: string): { queued: boolean; uuid: string } | undefined {
+    const was = uuid === undefined ? undefined : s.got(uuid);
+    if (!was) return undefined;
+    if ((personOf(was.from) ?? was.from) !== (personOf(from) ?? from)) throw new Refusal("not_owner", `${s.callsign}: номер ${uuid} уже у сообщения от ${was.from}`);
+    return { queued: was.waits && s.state !== "idle", uuid: uuid! };
   }
 
   /** Кто дал задачу: последний писавший, иначе открывший. */
@@ -121,6 +134,22 @@ export function make(): Module {
     host.clock.clearTimeout(b.timer);
     const to = [...(viewers.get(cs) ?? [])];
     if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
+  }
+
+  /** Новый процесс узнаёт, что оборвалось, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и сессия продолжает сама — вестью,
+   *  которая начинает ход. Не дошедшее названо, а не отдано второй раз: видела ли его модель, неизвестно, а повтор команды хуже потери. */
+  function revived(s: SessionApi, b: Broken): void {
+    const { why, turn, works, human, lost = [], moved } = b, from = `@${host.machine}`;
+    const words = [
+      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
+      ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос пропал вместе с процессом: сама ход не продолжай, а ответ ещё нужен — спроси снова."]
+        : turn ? ["Продолжи с места, где ход оборвался."] : []),
+      ...(turn ? ["Последняя команда могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять."] : []),
+      ...(works ? [`Фоновые работы прежнего процесса (${works}) остановлены, итога не будет: ещё нужны — проверь, что они успели, и запусти снова.`] : []),
+      ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
+    ].join("\n");
+    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+    else s.input(words, { attach: "revived", uuid: randomUUID() });
   }
 
   /** Сессия закончила — позвать человека, давшего задачу: звать ли на самом деле, решает служба. О сбое сессии зовёт она же, по картине флота. */
@@ -188,11 +217,8 @@ export function make(): Module {
    *  пока он не скажет «дальше сама» (отметку снимает сама сессия правкой записи). Сообщения других сессий отметку не трогают. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
-    const id = r.id ?? "";
     const who = personOf(r.from ?? "") ?? undefined;
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
-    const v = voiced.get(cs);
-    if (v?.id === id) v.taken = true;
   }
 
   /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
@@ -236,24 +262,28 @@ export function make(): Module {
       return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
-      async message({ to, text, files: attached, priority = "next", voice }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice }, ctx: Ctx) {
+      async message({ to, text, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
         const command = MODEL_COMMAND.exec(text.trim());
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
         const from = ctx.from;
+        const was = again(s, from, uuid);
+        if (was) return was;
         if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
+        // пока вставали файлы, пришёл повтор и лёг первым
+        const now = attached?.length ? again(s, from, uuid) : undefined;
+        if (now) return now;
         // от сессии или службы — тегом: вид ставит эта машина, у инструмента поля вида нет
-        if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files });
+        if (!isHuman(from)) return accept(s, from, "message", text, { priority, body, files, uuid });
         const person = personOf(from)!;
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
         merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
-        // сказано голосом — тегом: сессия знает, что ответ слушают; молчание до первого слова ответа уйдёт строкой журнала
-        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
-        if (voice) voiced.set(to, { id: r.uuid, at: host.clock.now(), cut: priority === "now" });
+        // сказано голосом — тегом: сессия знает, что ответ слушают
+        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, uuid ?? randomUUID(), priority, { ...(files ? { files } : {}), ...(voice ? { voice } : {}) });
         s.sync();
         return r;
       },
@@ -357,12 +387,6 @@ export function make(): Module {
           if (l.end) runs.delete(l.id);
           else runs.set(l.id, { ...runs.get(l.id), ...l });
         }
-        // первое слово ответа после сказанного голосом: сколько сессия молчала
-        const v = voiced.get(cs);
-        if (v?.taken && l.t === "delta" && l.part === "text" && !l.under) {
-          voiced.delete(cs);
-          host.log.info("voice.turn", { callsign: cs, cut: v.cut, model: s.spec.model, first_ms: host.clock.now() - v.at });
-        }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
@@ -371,21 +395,21 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
-        if (!isUp(state)) voiced.delete(s.callsign);
+        // процесса нет — идущих работ у него тоже нет
         if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
           running.delete(s.callsign);
           // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
           if (part(s).ended !== undefined) merge(s, { ended: undefined });
         }
         if (state === "idle" && isBusy(was)) turnEnd(s);
+        const { broken, launch } = s.info;
+        if (broken && was === "starting" && isReady(state) && launch !== "attach") revived(s, broken);
       },
       removed(cs) {
         viewers.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
         running.delete(cs);
-        voiced.delete(cs);
         ask.forget(cs);
       },
     },

@@ -73,7 +73,7 @@ describe("эталон: кусок вывода — ровно один раз",
   it("длинный ход с субагентом: память движка пишется на сообщениях, которые её меняют, а не на каждом куске; в ней — последний ответ каждого потока", async () => {
     const { st, proc } = await opened();
     const s = st.kernel.sessions.get(CS)!;
-    const store = (s as unknown as { keep: { set(v: Kept | undefined): void } }).keep;
+    const store = (s as unknown as { boundary: { keep: { set(v: Kept | undefined): void } } }).boundary.keep;
     const sizes: number[] = [];
     const set = store.set.bind(store);
     store.set = (v) => (sizes.push(v ? JSON.stringify(v.keep).length : 0), set(v));
@@ -100,16 +100,6 @@ describe("эталон: кусок вывода — ровно один раз",
     expect(sizes.at(-1)!).toBeLessThan(one + 500);
     expect(st.talk().filter((r) => r.kind === "out")).toHaveLength(ROUNDS);
     console.log(`память движка: кусков ${units}, записей памяти ${sizes.length}, размер — пик ${Math.max(...sizes)} байт, в конце ${sizes.at(-1)} байт (один ответ — ${one} байт)`);
-  });
-
-  it("память движка не этой формы: движок её не берёт — процесс снят, сессия начинает начисто", async () => {
-    const { st, proc, w } = await opened();
-    await acked(proc, "вывод подтверждён");
-    st.kernel.disk.section<Kept>(KEEP, serial(st)).set({ start: w.start, keep: { v: 99, held: "чужое" } });
-    const next = keep(await crashed(st, { modules: [chat()] }));
-    await until(() => next.holders.procs.get(CS) !== proc && next.kernel.sessions.get(CS)!.state === "idle", "сессия поднята на новом процессе");
-    expect(next.holders.spawns.filter((x) => x.id === CS)).toHaveLength(2);
-    expect(next.journal().filter((l) => l.msg === "engine.kept_foreign")).toHaveLength(1);
   });
 });
 

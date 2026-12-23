@@ -136,7 +136,6 @@ type part struct {
 	build   int    // сборка, с которой работает или работал процесс
 	print   string // её отпечаток кода и программы процесса — пусто — сборку процесса Keeper не знает
 	needs   []need
-	want    int           // сборка последнего исполненного плана
 	aim     target        // что этот план называл этой частью
 	why     string        // причина сбоя или последнего выхода
 	since   time.Time     // с какого времени в этом состоянии
@@ -540,7 +539,7 @@ func (k *Keeper) apply(p plan, name string, t target) {
 			x.why = ""
 		}
 	}
-	x.want, x.aim = int(p.Build), t
+	x.aim = t
 	old := x.build
 	k.mu.Unlock()
 	if same || !k.chain(byPlan, name, t) {
@@ -916,7 +915,7 @@ func (k *Keeper) adoptPart(r wire.WireProcRecord) *held {
 		close(ready)
 	}
 	k.locked(func() {
-		k.parts[name] = &part{name: name, build: saved.Build, print: saved.Print, needs: saved.Needs, want: saved.Build, state: saved.State, h: h, raised: saved.Raised,
+		k.parts[name] = &part{name: name, build: saved.Build, print: saved.Print, needs: saved.Needs, state: saved.State, h: h, raised: saved.Raised,
 			ready: ready, since: time.Now(), aim: target{build: saved.Build, print: saved.Print, needs: saved.Needs}}
 	})
 	k.watch(name, h, saved)
@@ -924,16 +923,10 @@ func (k *Keeper) adoptPart(r wire.WireProcRecord) *held {
 	return h
 }
 
-// keeperState — ответ keeper.state по договору; plan назван всегда, и нулём — «плана нет».
-type keeperState struct {
-	wire.WireKeeperState
-	Plan int64 `json:"plan"`
-}
-
 // State — ответ keeper.state: сборка Keeper, ОС, части с состоянием по договору — сам Keeper, Host и каждая часть плана, у каждой сборка
 // и отпечаток кода, — ревизия последнего плана, все части которого встали, и прежнее поле host — его читают страницы и выкладка.
 // Отпечаток своего кода Keeper знает из плана: часть keeper плана называет файл, которым он работает.
-func (k *Keeper) State() keeperState {
+func (k *Keeper) State() wire.WireKeeperState {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	me := wire.WireMachinePartStatus{Name: wire.WireMachinePartKeeper, State: stReady, Build: int64(buildNumber()), Why: k.selfWhy, Since: k.began.UnixMilli(), Pid: int64(os.Getpid())}
@@ -957,12 +950,8 @@ func (k *Keeper) State() keeperState {
 		}
 		parts = append(parts, st)
 	}
-	host, want := parts[1], 0
-	if x := k.parts[wire.WireMachinePartHost]; x != nil {
-		want = x.want
-	}
-	// plan — сборка последнего исполненного плана: расходится с host.build, пока новая сборка ставится или не встала
-	return keeperState{Plan: int64(want), WireKeeperState: wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(), Pid: int64(os.Getpid()),
+	host := parts[1]
+	return wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(), Pid: int64(os.Getpid()),
 		Host:  wire.WireKeeperStateHost{Build: host.Build, State: hostWord[host.State], Why: host.Why, Since: host.Since, Pid: host.Pid},
-		Parts: parts, Rev: k.rev, Runs: k.sh.running()}}
+		Parts: parts, Rev: k.rev, Runs: k.sh.running()}
 }

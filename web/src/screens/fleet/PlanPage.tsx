@@ -168,7 +168,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
         })}
       </div>
       {hover !== null && at && <i className={`cal-tip${at.x > window.innerWidth - 260 ? " left" : ""}`} data-cross style={{ left: at.x, top: at.y }}>{over ?? whenWord(hover)}</i>}
-      <div className="cal-info" data-card="info">
+      <div className={`cal-info${sel ? " on" : ""}`} data-card="info">
         {sel?.kind === "window" ? (
           <>
             <b>{resourceLabel(sel.account)} · {sel.word}{sel.tier ? ` · ${sel.tier}` : ""}</b>

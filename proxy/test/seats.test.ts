@@ -34,6 +34,22 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
   });
 
+  // чьё: код — карточка сессии называет час, до которого она ждёт; находка чтением 23 дек.: сдвинутый час до неё не доходил
+  it("час сброса сдвинулся, пока сессия ждёт: Host получает новый час один раз и без причины; будит сессию он же", async () => {
+    const [opens, later] = [T0 + HOUR, T0 + 2 * HOUR];
+    const { s, host, secret } = await model([rung(A, { until: opens })]);
+    expect((await ask(s, secret)).status).toBe(429);
+    await until(() => frames(host, "proxy.seat").length === 1, "место «ждёт»");
+    fleetOf(s, [rung(A, { until: later })]);
+    await changed(s, host, "keys");
+    await until(() => frames(host, "proxy.seat").length === 2, "новый час");
+    // та же лестница ещё раз — кадра нет: следующим приходит уже место
+    await changed(s, host, "keys");
+    s.clock.advance(2 * HOUR);
+    await until(() => frames(host, "proxy.seat").length === 3, "место после ожидания");
+    expect(frames(host, "proxy.seat").slice(1)).toEqual([{ serial: S1, wait: later }, { serial: S1, account: A, why: "аккаунт открылся" }]);
+  });
+
   // чьё: стоп совета о сборке 105 (16 дек.) — ожидание сброса не переживало перезапуск посредника: он получал прежний аккаунт без
   // признака ожидания и возвращал его действующим — Host писал «Продолжай» раньше сброса
   it("посредник перезапущен посреди ожидания сброса: по снимку Host сессия ждёт у нового экземпляра до того же часа — в ответе час, а не аккаунт; в час сброса он сажает её кадром", async () => {
@@ -177,6 +193,23 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat")).toHaveLength(2);
   });
 
+  // чьё: секция 🔒 «Правило выбора» — тёплая остаётся на своём аккаунте; факт прода 9–23 дек.: в первые 10 минут после перезапусков посредника
+  // так пересели 211 тёплых сессий
+  it.each([["ответ 10 минут назад — остаётся на своём аккаунте", 10, A], ["ответ больше часа назад — кэш остыл, выбор заново", 61, B]] as const)("посредник перезапущен, сессию посадили три часа назад: %s", async (_what, minutes, to) => {
+    const seat = { account: A, at: T0 - 3 * HOUR, touched: T0 - minutes * 60_000 };
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat })]);
+    expect(await call(s, secret)).toBe(to);
+  });
+
+  // чьё: журнал прода, 15 выкладок из 15 — посредник обновляется раньше Host: первый снимок ему шлёт прежний Host, без часа последнего ответа
+  it("прежний Host прислал место без часа последнего ответа, следом новый — с ним: тёплая сессия остаётся на своём аккаунте; чужому аккаунту час не достаётся", async () => {
+    const old = { account: A, at: T0 - 3 * HOUR };
+    const { s, host, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat: old }), session(S2, "shop@laptop", { seat: old })]);
+    const touched = T0 - 10 * 60_000;
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { seat: { ...old, touched } }), session(S2, "shop@laptop", { seat: { ...old, account: B, touched } })] });
+    expect([await call(s, secrets[0]!), await call(s, secrets[1]!)]).toEqual([A, B]);
+  });
+
   it("место из снимка берётся только для незнакомой сессии: свежий перевод посредника оно не затирает", async () => {
     const held = session(S2, "shop@laptop", { seat: { account: A, at: T0 } });
     const { s, host, seats, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop"), held]);
@@ -219,6 +252,18 @@ describe("рассадка", () => {
     expect(await call(s, secrets[0]!)).toBe(A);
     const r = await ask(s, secrets[1]!);
     expect([r.status, ((await r.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringContaining("у проекта site нет аккаунтов ChatGPT в его пулах")]);
+  });
+
+  // чьё: проход глазами владельца 23 дек. — «История» флота звала выбывшим аккаунт, с которого сессию увела смена модели на другого провайдера
+  it("сессию перевели на модель другого провайдера — причина нового места «сменилась модель», а не «прежний аккаунт выбыл»", async () => {
+    const GPT = "chatgpt/a@fleet.test", { s, host, secret } = await model([rung(A), rung(GPT, {}, { kind: "chatgpt" })]);
+    expect(await call(s, secret)).toBe(A);
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { pair: { key: "chatgpt", model: "gpt-6.2-astra", protocol: "chatgpt" } })] });
+    const res = ask(s, secret, { body: JSON.stringify({ model: "gpt-6.2-astra", max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    await until(() => frames(host, "proxy.seat").length === 2, "второе место");
+    await reply(s, 1, 400, {}, '{"error":{"message":"хватит"}}');
+    await res;
+    expect(frames(host, "proxy.seat").map((f) => f.why)).toEqual(["новая сессия", "сменилась модель"]);
   });
 
   // решение сессии дизайна 6 дек.: запись аккаунта переезжает на имя «вид/почта» (keys.set rename) — место сессии названо именем
