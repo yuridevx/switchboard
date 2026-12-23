@@ -24,12 +24,14 @@ const SCHEMA = [
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
   // why — причина словами провайдера, если он её назвал; at — час последнего отказа: по нему машины делят пробы выбывшего
   "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
+  // идущий обмен одноразового входа версии tail: с какого часа его ведёт один запрос; остальные ждут его итога
+  "CREATE TABLE IF NOT EXISTS swaps (name TEXT PRIMARY KEY, tail TEXT NOT NULL, at INTEGER NOT NULL)",
   // остаток кредитов аккаунта сверх подписки, один на флот: что последним назвал ответ провайдера любой машине
   "CREATE TABLE IF NOT EXISTS credits (name TEXT PRIMARY KEY, balance REAL NOT NULL, at INTEGER NOT NULL)",
 ];
 export const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 /** Таблицы, где строка принадлежит ключу по имени: с ним переименовываются и удаляются. */
-export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "credits", "subs", "pays"];
+export const OWNED = ["keys", "keyopts", "windows", "zeros", "refused", "swaps", "credits", "subs", "pays"];
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
 export type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };

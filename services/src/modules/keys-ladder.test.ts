@@ -2,7 +2,8 @@
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, keysFresh, keysList, type Reply } from "@sb/protocol";
-import { type Stand, stand } from "../../test/stand.ts";
+import type { Outside } from "../env.ts";
+import { fire, type Stand, stand } from "../../test/stand.ts";
 import { appliedShop, board, ticket } from "../../test/workshop.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -400,6 +401,85 @@ describe("аккаунты флота для страницы — служба �
     expect(n).toBe(2);
     expect(of(good(await dead("tok2")), G)).toMatchObject({ ok: false, tail: "tok2", why: "Your authentication token has expired." });
     expect([n, (await board(s)).length]).toEqual([2, 1]);
+  });
+
+  describe("вход ChatGPT меняется обменом: долгий токен одноразовый", () => {
+    const G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const token = (n: number, exp = 864_000) => ({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + exp }))}.tok${n}`, refresh_token: `rt-${n}` });
+    const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } });
+    const dead = (s: Stand, tail: string) => limits(s, G, [], { dead: { tail, project: "site", why: "Your authentication token has expired." } });
+    /** Долгие токены, которыми служба просила обмен, и ответ сервера входа. exp — сколько служит первый токен доступа, с. */
+    async function fleet(exp?: number) {
+      clock();
+      const { s } = await appliedShop(), spent: string[] = [], server = { answer: (): Response | Promise<Response> => Response.json(token(spent.length)) };
+      s.state.net = (_url, init) => (spent.push((JSON.parse(String(init!.body)) as { refresh_token: string }).refresh_token), spent.length === 1 ? Response.json(token(1, exp)) : server.answer());
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+      return { s, spent, server };
+    }
+
+    // чьё: слово code-chief 24 дек. — «две машины, которые просят обмен разом: обмен одноразовый, второй убил бы вход»
+    it.each([
+      ["обе услышали отказ", undefined, (s: Stand) => dead(s, "tok1"), (r: Reply) => of(good(r), G)],
+      ["вторая пришла за токеном у его срока", 3_600, (s: Stand) => s.ask("keys.value", { name: G }, "klaptop"), (r: Reply) => ({ ok: r.ok, tail: (r.result as { value: string }).value.slice(-4) })],
+    ])("две машины разом: %s — обмен один, и обе получают новый вход", async (_name, exp, second, read) => {
+      const { s, spent, server } = await fleet(exp);
+      let answer!: () => void, came!: () => void;
+      const held = new Promise<void>((r) => (answer = r)), arrived = new Promise<void>((r) => (came = r));
+      server.answer = async () => (came(), await held, Response.json(token(spent.length)));
+      const one = dead(s, "tok1");
+      await arrived;
+      // второй запрос дошёл до записей и ждёт чужого обмена: обмен всё ещё один
+      const real = s.env.RECORDS, waits = new Promise<void>((r) => {
+        const seen = (stub: object) => new Proxy(stub, { get: (o, k) => (...a: unknown[]) => { if (JSON.stringify(a).includes("FROM swaps")) r(); return (o as Record<PropertyKey, (...x: unknown[]) => unknown>)[k]!(...a); } });
+        s.env.RECORDS = new Proxy(real, { get: (o, k) => (k === "get" ? (id: DurableObjectId) => seen(o.get(id)) : (Reflect.get(o, k) as (...a: unknown[]) => unknown).bind(o)) });
+      });
+      const two = second(s);
+      await waits;
+      s.env.RECORDS = real;
+      expect(spent).toEqual(["rt-0", "rt-1"]);
+      answer();
+      expect([of(good(await one), G), read(await two)]).toMatchObject([{ ok: true, tail: "tok2" }, { ok: true, tail: "tok2" }]);
+      expect(spent).toEqual(["rt-0", "rt-1"]);
+    });
+
+    // чьё: тикет pmx6r0757-w1210 — «вход умер, только если отказал и сервер входа»; факт прода 17–20 дек. — аккаунт ждал слова человека десять часов
+    it("сервер входа не ответил: вход не умер, события нет — служба через минуту пробует сама, и машины узнают о новом входе; отказал — событие и конец попыткам", async () => {
+      const { s, spent, server } = await fleet(), told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+      server.answer = () => new Response("", { status: 503 });
+      expect(of(good(await dead(s, "tok1")), G)).toMatchObject({ ok: false, tail: "tok1" });
+      vi.setSystemTime(T + 60_000);
+      await fire(s.env, s.fleet, outside(s));
+      expect([await board(s), of(await ladder(s), G).ok]).toEqual([[], false]);
+      server.answer = () => Response.json(token(spent.length));
+      const base = told();
+      vi.setSystemTime(T + 120_000);
+      await fire(s.env, s.fleet, outside(s));
+      expect([of(await ladder(s), G), told() - base, spent]).toMatchObject([{ ok: true, tail: "tok4" }, 1, ["rt-0", "rt-1", "rt-1", "rt-1"]]);
+
+      // новый вход отвергнут позже часа, и сервер входа сперва молчит, а потом отказывает
+      vi.setSystemTime(T + 3 * HOUR);
+      server.answer = () => new Response("", { status: 503 });
+      await dead(s, "tok4");
+      server.answer = () => Response.json({ error: { code: "refresh_token_expired", message: "expired" } }, { status: 401 });
+      vi.setSystemTime(T + 3 * HOUR + 60_000);
+      await fire(s.env, s.fleet, outside(s));
+      expect([(await board(s)).length, of(await ladder(s), G).ok]).toEqual([1, false]);
+      const n = spent.length;
+      vi.setSystemTime(T + 5 * HOUR);
+      await fire(s.env, s.fleet, outside(s));
+      expect(spent).toHaveLength(n);
+    });
+
+    it("новый вход отвергнут в тот же час: второго обмена сразу нет, событие есть; через час служба пробует снова сама", async () => {
+      const { s, spent } = await fleet();
+      await dead(s, "tok1");
+      vi.setSystemTime(T + 10 * 60_000);
+      expect(of(good(await dead(s, "tok2")), G)).toMatchObject({ ok: false, tail: "tok2" });
+      expect([spent.length, (await board(s)).length]).toEqual([2, 1]);
+      vi.setSystemTime(T + HOUR);
+      await fire(s.env, s.fleet, outside(s));
+      expect([spent.length, of(await ladder(s), G)]).toMatchObject([3, { ok: true, tail: "tok3" }]);
+    });
   });
 
   // чьё: факт прода 7 дек. 09:10 UTC — список аккаунтов: codex-weekly used 0 при заголовке провайдера 100 % и ответах 200 на кредитах; слово тикета:

@@ -2,7 +2,7 @@
 import { CHATGPT, claimsOf, errFields, GEMINI, keyTail, KIND_WORD, Refusal } from "@sb/protocol";
 import { type Ctx } from "../../env.ts";
 import { type Db } from "../../records.ts";
-import { type Ask, inTime, out, type Out } from "./out.ts";
+import { type Ask, inTime, out, type Out, OUT_MS } from "./out.ts";
 import { db, egress, hasLogin, isOff, keyOf, type Login, loginOf, marksOf, NAME, type Stored, tailOf, told } from "./store.ts";
 
 /** Аккаунт ChatGPT: сервер входа OpenAI и его клиент Codex; бэкенд подписки. Каталог моделей — файл каталога Codex в открытом репо OpenAI:
@@ -18,7 +18,7 @@ const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 /** За сколько до срока меняется токен доступа: вызов, начатый на прежнем, успевает кончиться. У Google токен живёт час (факт 2 дек.). */
 const AHEAD = { [CHATGPT]: 24 * 3_600_000, [GEMINI]: 5 * 60_000 };
 /** Обмен не удался, а прежний токен ещё служит: через сколько машина спросит снова. */
-const RETRY_MS = 60_000;
+export const RETRY_MS = 60_000;
 /** Вход agy из значения ключа, как его записывает tools/fleet/key-gemini.ts. */
 export function agyLogin(name: string, value: string): { refresh: string; client: string; secret: string } {
   try {
@@ -76,12 +76,32 @@ export async function refuse(d: Db, name: string, tail: string, why: string | nu
   if (!fresh) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), name, tail);
   return fresh;
 }
-/** Обменять вход аккаунта и записать новый. Сервер входа отказал — вход умер: отметка с его причиной, аккаунт выбыл из выбора. Отказ прежнему
- *  входу, когда соседний обмен уже записал новый, — не смерть: долгий токен ChatGPT одноразовый, и берётся записанный. */
+/** Обмен одноразового входа старше этого не идёт: запрос, который его вёл, умер. Дольше срока выхода к провайдеру. */
+const SWAP_MS = 2 * OUT_MS;
+/** Как часто ждущий смотрит, кончился ли чужой обмен: у службы без состояния события об этом нет. */
+const LOOK_MS = 250;
+/** Начать обмен одноразового входа — одному запросу на весь флот, и только прочитанного значения: его уже сменили — менять нечего. */
+const claim = async (d: Db, s: Stored, at: number): Promise<boolean> =>
+  (await d.all("INSERT INTO swaps (name, tail, at) SELECT ?1, ?2, ?3 WHERE (SELECT value FROM keys WHERE name = ?1) = ?4 ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, at = excluded.at WHERE swaps.tail <> excluded.tail OR swaps.at <= ?5 RETURNING name", s.name, tailOf(s), at, s.value, at - SWAP_MS)).length > 0;
+/** Итог обмена, который ведёт другой запрос: новый вход из записи. Обмена нет либо он кончился ничем — null. */
+export async function joined(d: Db, s: Stored, ms = SWAP_MS): Promise<Login | null> {
+  for (const end = performance.now() + ms; ; await new Promise((r) => setTimeout(r, LOOK_MS))) {
+    const [now, swap] = [await keyOf(d, s.name), await d.first<{ at: number }>("SELECT at FROM swaps WHERE name = ? AND tail = ?", s.name, tailOf(s))];
+    if (now && now.value !== s.value && hasLogin(now.provider)) return loginOf(now);
+    if (!now || !swap || swap.at <= Date.now() - SWAP_MS || performance.now() > end) return null;
+  }
+}
+/** Обменять вход аккаунта и записать новый. Сервер входа отказал — вход умер: отметка с его причиной, аккаунт выбыл из выбора. Долгий токен ChatGPT
+ *  одноразовый, и второй обмен им же мог бы погубить вход: обмен идёт один на флот, пришедший вторым берёт его итог. */
 export async function renewed(ctx: Out, s: Stored): Promise<Login> {
-  const d = db(ctx.env, ctx.fleet);
+  const d = db(ctx.env, ctx.fleet), at = Date.now(), once = s.provider === CHATGPT;
+  if (once && !(await claim(d, s, at))) {
+    const got = await joined(d, s);
+    if (got) return got;
+    throw new Refusal("upstream", `вход ${s.name}: обмен, который начал другой запрос, не вышел`);
+  }
   try {
-    return await saveLogin(d, s, await exchange(ctx, s.name, (s.provider === CHATGPT ? openaiExchange : googleExchange)(loginOf(s), s.base), egress(s).proxy));
+    return await saveLogin(d, s, await exchange(ctx, s.name, (once ? openaiExchange : googleExchange)(loginOf(s), s.base), egress(s).proxy));
   } catch (e) {
     if (!(e instanceof Refusal) || e.word !== "bad_token") throw e;
     const now = await keyOf(d, s.name);
@@ -91,22 +111,25 @@ export async function renewed(ctx: Out, s: Stored): Promise<Login> {
       await told(ctx);
     }
     throw e;
+  } finally {
+    if (once) await d.run("DELETE FROM swaps WHERE name = ? AND tail = ? AND at = ?", s.name, tailOf(s), at);
   }
 }
 /** Обмен для спросившего: дольше его предела не ждём, а сам обмен доживает. */
 export const inLogin = (ctx: Ctx, name: string, work: Promise<Login>): Promise<Login> => inTime(ctx, work, (s) => new Refusal("upstream", `${name}: сервер входа не ответил за ${s} с`));
-/** Провайдер не принял токен доступа. Вход умер, только если отказал и сервер входа: долгий токен служит дольше токена доступа (прод, 17–20 дек. 2026:
- *  ChatGPT отверг токен доступа дважды, оба раза обмен прошёл с первого раза). true — у аккаунта новый вход, которого провайдер не отвергал. */
-export async function cured(ctx: Ctx, s: Stored): Promise<boolean> {
-  if (!hasLogin(s.provider) || isOff(s)) return false;
+/** Провайдер не принял токен доступа, и вход меняется обменом: долгий токен служит дольше токена доступа (прод, 17–20 дек. 2026: ChatGPT отверг токен
+ *  доступа дважды, оба раза обмен прошёл с первого раза). new — у аккаунта новый вход; dead — обмена у вида нет или сервер входа отказал: вход умер;
+ *  later — до сервера входа не дошли: чем кончится, неизвестно. bounded — предел спросившего поверх обмена. */
+export async function cured(ctx: Out, s: Stored, bounded: (work: Promise<Login>) => Promise<Login> = (work) => work): Promise<"new" | "dead" | "later"> {
+  if (!hasLogin(s.provider) || isOff(s)) return "dead";
   try {
-    const tail = keyTail((await inLogin(ctx, s.name, renewed(ctx, s))).access);
-    if ((await marksOf(db(ctx.env, ctx.fleet))).some((m) => m.name === s.name && m.tail === tail)) return false;
+    const tail = keyTail((await bounded(renewed(ctx, s))).access);
+    if ((await marksOf(db(ctx.env, ctx.fleet))).some((m) => m.name === s.name && m.tail === tail)) return "dead";
     ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он в выборе` });
-    return true;
+    return "new";
   } catch (e) {
     ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
-    return false;
+    return e instanceof Refusal && e.word === "bad_token" ? "dead" : "later";
   }
 }
 /** До какого часа служит токен доступа, мс: у ChatGPT срок — в самом токене, у Google его назвал ответ обмена. */
