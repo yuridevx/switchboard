@@ -306,8 +306,11 @@ export class Session {
         halt: (h) => self.halt(h),
         stop: (h) => quiet(self.stop(h)),
         start: (memory, moving) => {
-          // память из точки полна до её места: вида к ней не нужно
-          if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
+          // память из точки полна до её места: вида к ней не нужно, а кончается она там же, где кончалась в час точки
+          if (memory) self.edit(() => {
+            if (memory.id !== self.rec.sessionId) self.turnTo(memory.id), (self.rec.view = undefined);
+            self.rec.upto = memory.upto;
+          });
           return quiet(self.start(m.name, moving));
         },
         // те же три таблицы, что стирает dropSession
@@ -756,16 +759,17 @@ export class Session {
       if (!pending) rec.open = { ...(was && was !== this.harness ? { was } : {}), by: this.cause.by ?? this.callsign };
       this.turnTo(randomUUID());
     }
-    if (pending) this.unremember();
     rec.view = past && { after: start === "spawn" ? 0 : after, ...(pending?.upto !== undefined ? { upto: pending.upto } : {}) };
     this.save();
     return { start, ...(past ? { past } : {}) };
   }
 
   /** Вид разговора — вложением в очередь ввода: модель возьмёт его с первым сообщением. room — окно модели: знаков в виде не больше, чем в нём
-   *  токенов, и не больше, чем донесёт харнес. */
-  private show(past: TalkRecord[], room?: number): void {
+   *  токенов, и не больше, чем донесёт харнес. Он у запуска один: прежний, которого модель не взяла, с очереди снят. */
+  private show(past?: TalkRecord[], room?: number): void {
     const { rec } = this;
+    this.unremember();
+    if (!past) return;
     const v = transcript(past, Math.min(room ?? ROOM, this.engine.room ?? Infinity), (path) => existsSync(join(rec.cwd, path)), rec.view!.after > 0 ? this.harness : undefined);
     if (v.text) this.input(v.text, { attach: HISTORY });
     else rec.view = undefined;
@@ -809,7 +813,7 @@ export class Session {
       }
       const { start, past } = await this.plan(run);
       const parts = given && this.rec.sessionId === talk ? given : await this.k.parts(this);
-      if (past && this.run === run) this.show(past, parts.launch.window);
+      if (kind !== "attach" && this.run === run) this.show(past, parts.launch.window);
       await known(parts);
       await this.k.turn();
       return [parts, start];
@@ -1296,7 +1300,7 @@ export class Session {
   private turnTo(id: string): void {
     const { rec } = this;
     const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
-    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}) }];
+    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}), ...(rec.upto ? { upto: rec.upto } : {}) }];
     rec.sessionId = id;
     rec.fork = rec.upto = rec.replaced = rec.unfit = rec.ran = undefined;
   }
@@ -1319,7 +1323,7 @@ export class Session {
   handOver(spec: Spec, cwd: string, by: string): Renewal {
     const { rec } = this, was = this.harness, own = this.former(this.k.engine(spec).harness);
     this.turnTo(own?.id ?? randomUUID());
-    Object.assign(rec, { spec, cwd, ran: own?.ran, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
+    Object.assign(rec, { spec, cwd, ran: own?.ran, upto: own?.upto, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
     return own ? "resume" : "spawn";
   }
 

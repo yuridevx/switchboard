@@ -172,7 +172,7 @@ export function coreModule(k: Kernel): CoreModule {
       const own = same && (cut === undefined ? await src.remembers() : kept !== undefined);
       const copy = await k.open(doc, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.opener ? { opener: o.opener } : {}),
-        ...(own ? { memory: { id: rec.sessionId, copy: true, ...(kept ? { upto: kept } : {}) } } : {}),
+        ...(own ? { memory: { id: rec.sessionId, copy: true, upto: kept ?? rec.upto } } : {}),
         // место копии в разговоре источника; не названо — его последняя запись: её читают перед самым запуском, который и копирует память.
         // У разговора без счёта записей места нет: лента читает его весь
         opened: { way: own ? "own" : "history", ...(k.engine(doc).harness === src.harness ? {} : { was: src.harness }), ...(rec.seq === 0 ? {} : { from: rec.talk }), ...(cut !== undefined ? { upto: cut } : { at: () => rec.seq }) },
