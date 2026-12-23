@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { buildsList, dueOf, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
+import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, partIn } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -32,7 +32,7 @@ export function Machine() {
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
   if (!m) return <div className="hole"><span>Такой машины нет: <span className="mono">{name}</span></span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
-  const k = keeper.data;
+  const k = keeper.data, host = partIn(k, "host");
   return (
     <div className="scroll">
       <div className="page">
@@ -53,7 +53,7 @@ export function Machine() {
             <Text fw={600}>{tended ? "Сейчас" : "Последнее известное"}</Text>
             <dl className="kv">
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
-              {!scripts && <><dt>Host</dt><dd style={k?.host.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{k?.host.since ? ` · с ${hhmm(k.host.since)}` : ""}</dd></>}
+              {!scripts && <><dt>Host</dt><dd style={host?.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{host?.since ? ` · с ${hhmm(host.since)}` : ""}</dd></>}
               <dt>Keeper</dt><dd>{keeperWord(m, keeper)}</dd>
               {tended && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>

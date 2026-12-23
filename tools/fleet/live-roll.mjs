@@ -37,17 +37,18 @@ await check(async (t) => {
     return rollLine(r);
   });
 
+  /** Части машины по именам. */
+  const parts = (k) => Object.fromEntries(k.parts.map((p) => [p.name, p]));
   await t.step("сменились Host и посредник: служба машины — тот же процесс прежней сборки, держит обе части новой", async () => {
     const seen = [];
     for (const m of machines) {
-      const before = keepers.get(m);
+      const before = parts(keepers.get(m));
       // выкладка уже дождалась исполненной ревизии: ответ службы — итог, а не «ещё нет»
-      const x = await t.must("keeper.state", { to: `.keeper@${m}` });
-      if (x.pid !== before.pid || x.build !== before.build) throw new Failed(`${m}: служба машины подменена, хотя её код не менялся: сборка ${before.build} → ${x.build}, процесс ${before.pid} → ${x.pid}`);
-      if (x.host.build !== build || x.host.state !== "running" || x.host.pid === before.host.pid) throw new Failed(`${m}: Host сборки ${x.host.build} (${x.host.state}), ждали новый процесс сборки ${build}`);
-      const proxy = (s) => s.parts?.find((p) => p.name === "proxy");
-      if (proxy(x)?.build !== build || proxy(x).state !== "ready" || proxy(x).pid === proxy(before)?.pid) throw new Failed(`${m}: посредник сборки ${proxy(x)?.build} (${proxy(x)?.state}), ждали новый готовый процесс сборки ${build}`);
-      seen.push(`${m}: служба ${x.build}, Host ${before.host.build} → ${x.host.build}, посредник ${proxy(before)?.build} → ${proxy(x).build}`);
+      const x = parts(await t.must("keeper.state", { to: `.keeper@${m}` }));
+      if (x.keeper.pid !== before.keeper.pid || x.keeper.build !== before.keeper.build) throw new Failed(`${m}: служба машины подменена, хотя её код не менялся: сборка ${before.keeper.build} → ${x.keeper.build}, процесс ${before.keeper.pid} → ${x.keeper.pid}`);
+      if (x.host.build !== build || x.host.state !== "ready" || x.host.pid === before.host.pid) throw new Failed(`${m}: Host сборки ${x.host.build} (${x.host.state}), ждали новый процесс сборки ${build}`);
+      if (x.proxy?.build !== build || x.proxy.state !== "ready" || x.proxy.pid === before.proxy?.pid) throw new Failed(`${m}: посредник сборки ${x.proxy?.build} (${x.proxy?.state}), ждали новый готовый процесс сборки ${build}`);
+      seen.push(`${m}: служба ${x.keeper.build}, Host ${before.host.build} → ${x.host.build}, посредник ${before.proxy?.build} → ${x.proxy.build}`);
     }
     return seen.join("; ");
   });
