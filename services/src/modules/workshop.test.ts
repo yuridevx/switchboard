@@ -1,10 +1,10 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { FILE, movedAt, type Repo, repoFleet } from "../../test/workshop.ts";
+import { FILE, movedAt, type Repo, repoFleet, serviceLine } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -488,6 +488,7 @@ describe("мастерская: доски и тикет", () => {
 
   // чьё: page/d-shop, «Договор» → «Чтение досок»
   describe("полный ответ досок и поиск", () => {
+    afterEach(() => void vi.useRealTimers());
     const read = async (s: Stand, more: Record<string, unknown> = {}) => ((await s.ask("board.get", { project: "site", ...more })).result as { boards: WsBoard[] }).boards;
     const row = (list: WsBoard[], id: string) => list.flatMap((b) => [...b.tickets, ...(b.ended ?? [])]).find((x) => x.id === id);
     const MONTH = 30 * 86_400_000;
@@ -525,20 +526,36 @@ describe("мастерская: доски и тикет", () => {
       for (const k of ["gist", "by", "asker", "due"]) expect(plain).not.toHaveProperty(k);
     });
 
-    it("full: у закрытого слитым запросом — час слияния, первый: ссылка на слитый запрос, данная позже, его не сдвигает", async () => {
+    // чьё: page/d-shop — из 50 вопросов владельцу 16 уже решены в строках тикета, а карточка показывала первую формулировку
+    it("full: последнее слово сессии или человека после постановки — у ждущего человека; строка при постановке, служебная и от службы словом не считаются", async () => {
       const { s } = await shop();
       await apply(s);
-      const net = s.state.net;
-      s.state.net = (url, init) => (url.endsWith("/repos/team/site/installation") ? Response.json({ id: 5 }) : url.endsWith("/repos/team/site/pulls/7") ? Response.json({ merged: true }) : net(url, init));
+      const q = ((await as(s, "coder@laptop", "board.do", { do: "post", board: "human", title: "Брать второй сервер?", line: "цены в тикете", ...TERM })).result as { id: string }).id, own = await post(s, "Дверь арены");
+      const said = async (id: string) => row(await read(s, { full: true }), id)!.said;
+      await serviceLine(s, q, "проверки запроса прошли");
+      expect(await said(q)).toBeUndefined();
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+      await as(s, "coder-2@laptop", "board.do", { do: "add", ticket: q, line: "беру первый, хватит" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: q, line: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "urgent", ticket: q });
+      expect(await said(q)).toEqual({ at: expect.any(Number), by: "coder@laptop", text: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: own, line: "смотрю" });
+      expect(await said(own)).toBeUndefined();
+      expect(row(await read(s), q)).not.toHaveProperty("said");
+    });
+
+    // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»
+    it("full: у закрытого слитым запросом — час слияния у GitHub, а не час ссылки: слит вчера, ссылка сегодня — вчерашний; без запроса поля нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const net = s.state.net, at = "2026-12-22T09:05:00Z";
+      s.state.net = (url, init) => (url.endsWith("/repos/team/site/installation") ? Response.json({ id: 5 }) : url.endsWith("/repos/team/site/pulls/7") ? Response.json({ merged: true, merged_at: at, closed_at: at }) : net(url, init));
       const id = await post(s, "Дверь арены", { links: ["team/site#7"] }), other = await post(s, "Без запроса");
       await close(s, id);
       await close(s, other);
-      const at = row(await read(s, { full: true }), id)!.merged!;
-      expect(at).toBeGreaterThan(Date.now() - 60_000);
-      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(at));
-      await post(s, "Засов арены", { links: ["team/site#7"] });
-      expect(row(await read(s, { full: true }), id)!.merged).toBe(at);
-      expect(row(await read(s, { full: true }), other)).not.toHaveProperty("merged");
+      const all = await read(s, { full: true });
+      expect(row(all, id)!.merged).toBe(Date.parse(at));
+      expect(row(all, other)).not.toHaveProperty("merged");
     });
 
     it("поиск: закрытое месяц назад, слово с большой и с маленькой буквы, по сути и по номеру — коротким и полным; прочего на досках нет", async () => {

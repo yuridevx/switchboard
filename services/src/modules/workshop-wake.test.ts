@@ -1469,7 +1469,7 @@ describe("мастерская: сессия проекта вне ролей", 
     const net = s.state.net;
     s.state.net = (url, init) => {
       const path = new URL(url).pathname, pr = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
-      return pr === "7" ? Response.json({ merged: true }) : net(url, init);
+      return pr === "7" ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init);
     };
     const id = await post(s, DESIGN, "Дизайн панели: код слит?");
     await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12"] });
