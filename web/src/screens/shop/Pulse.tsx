@@ -112,7 +112,7 @@ export function Spark({ n, points, w = 288, h = 46 }: { n: BookNumber; points: P
 /** Дело, которое кончится раньше всех: час и имя. */
 function First({ s }: { s: Shop }) {
   const d = [...s.deeds].filter((x) => x.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0];
-  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b>не раньше {dueWord(d.deed!.at!, s.now)}</b> <span className="trunc">{nameParts(d.title)[0]}</span></Link></p> : null;
+  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b className="trunc">{nameParts(d.title)[0]}</b>первым — {`после ${dueWord(d.deed!.at!, s.now)}`.replace("после завтра", "завтра после")}</Link></p> : null;
 }
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
