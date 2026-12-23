@@ -2,7 +2,7 @@
 // последняя точка дописывается потом: следующим проходом или подъёмом этой сессии.
 // чьё: слово пользователя 22 дек. — «Удалять с диска»; проба совета прода 66, 23 дек. — архив отказал последней точке, а память стёрта, и поднять
 // сессию нечем; условие vizmem-lead — архив отказал, файлы на месте, сессия поднимается со всем прошлым.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -115,8 +115,8 @@ class Fleet {
         files: p.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: this.url + hash })) })),
       };
     };
-    // команду delete программы codex изображает Node
-    put(join(st.home, "codex", "delete.js"), `const fs = require("fs"), id = process.argv[3]; for (const f of fs.readdirSync("sessions", { recursive: true })) if (f.endsWith(".jsonl") && (f.includes(id) || fs.readFileSync("sessions/" + f, "utf8").split("\\n")[0].includes('"parent_thread_id":"' + id))) fs.rmSync("sessions/" + f)`);
+    // команду delete программы codex изображает Node: пока на разговор ссылается другой, она отказывает
+    put(join(st.home, "codex", "delete.js"), `const fs = require("fs"), id = process.argv[3]; if (fs.readdirSync("sessions", { recursive: true }).some((f) => f.endsWith(".jsonl") && !f.includes(id) && fs.readFileSync("sessions/" + f, "utf8").split("\\n")[0].includes('"history_base":{"thread_id":"' + id))) throw new Error("на разговор ссылаются"); for (const f of fs.readdirSync("sessions", { recursive: true })) if (f.endsWith(".jsonl") && (f.includes(id) || fs.readFileSync("sessions/" + f, "utf8").split("\\n")[0].includes('"parent_thread_id":"' + id))) fs.rmSync("sessions/" + f)`);
     return st;
   }
   /** Текст файла точки: из её блоков. */
@@ -294,6 +294,24 @@ it("прошлый разговор сессии, до очистки: архи�
   await gone(st, ids[0]!);
   await stayed(st, ids[1]!);
   expect(files.map(existsSync)).toEqual([false, true, false]);
+});
+
+// чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)
+it("codex: на разговоре убранной сессии стоит чужой более поздний — он ждёт, а с уходом того уходит тем же проходом, и всё, на чём стояли оба, — тоже", async () => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS.codex, root = "019b0000-3333-7222-8333-444444444444";
+  /** Разговор, начатый на другом: первая строка называет, чьё у него начало. */
+  const on = (id: string, base: string) => put(M.talk(st, id, ""), head(id, { history_base: { thread_id: base, end_byte_offset: statSync(M.talk(st, base, base)).size } }) + `{"слова":"${id}"}\n`);
+  const first = M.talk(st, root, root), { s } = await st.open("site", M.doc), { s: late } = await st.open("late", M.doc);
+  const id = s.rec.sessionId, files = [first, on(id, root)];
+  files.push(put(M.talk(st, late.rec.sessionId, ""), head(late.rec.sessionId, { history_base: { thread_id: id, end_byte_offset: statSync(files[1]!).size } }) + '{"слова":"поздний"}\n'));
+  for (const to of [CS, late.callsign]) expect((await st.request("points.save", { to }, PULT)).ok).toBe(true);
+  await remove(f, st);
+  await stayed(st, id);
+  expect(files.map(existsSync)).toEqual([true, true, true]);
+  await remove(f, st, late.callsign);
+  await gone(st, root);
+  expect(files.map(existsSync)).toEqual([false, false, false]);
+  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
 });
 
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
