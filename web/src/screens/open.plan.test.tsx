@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// Эталоны страницы шага «открыть разговор» дизайна «Gemini во флоте: один разговор, любые харнесы»: подъём, перенос, копия и откат к точке —
+// Эталоны страницы шага «открыть разговор» дизайна «Gemini во флоте: один разговор, любые харнесы»: подъём, перенос и копия —
 // один вход session.open с source; у копии свой разговор, и начинается он отметкой открытия.
 import { message, pointsList, sessionHistory, sessionOpen, type ArchSession, type Frame } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-/** Сессия архива, как её отдаёт архив вместе с точками: с разговором флота, если архив его знает. */
+/** Сессия архива, как её отдаёт архив: с разговором флота, если архив его знает. */
 const archived = async (callsign: string): Promise<ArchSession> => {
   const { sessions } = await waitFor(() => apiModule.api.call(pointsList, {}));
   const sid = sessions.find((s) => s.callsign === callsign)!.sid;
@@ -26,9 +26,9 @@ const archived = async (callsign: string): Promise<ArchSession> => {
 /** Запросы, как они ушли моку: кадры одного имени без служебных полей. */
 const sent = (spy: { mock: { calls: unknown[][] } }, name: string) => spy.mock.calls.map(([f]) => f as Frame).filter((f) => f.type === name).map(({ type: _type, id: _id, trace: _trace, ...input }) => input);
 /** Окно подъёма: нажать кнопку действия и дождаться позывного открытой сессии. */
-async function raise(kind: RaiseKind, s: ArchSession, button: string, point?: string): Promise<string> {
+async function raise(kind: RaiseKind, s: ArchSession, button: string): Promise<string> {
   let got = "";
-  const view = page(<Raise kind={kind} s={s} point={point} onDone={(c) => (got = c)} onClose={() => {}} />);
+  const view = page(<Raise kind={kind} s={s} onDone={(c) => (got = c)} onClose={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: button }));
   await waitFor(() => expect(got).not.toBe(""));
   view.unmount();
@@ -39,21 +39,21 @@ beforeEach(async () => void (mock = await fleetUp("sample")));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("окно подъёма — один вход", () => {
-  // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма сессии из точки архива
+  // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма сессии из архива
   const TALK = "talk-site@laptop";
 
-  it("1 · подъём: move, точка и файлы — в source; имя, папка и модель источника в spec не повторяются", async () => {
+  it("1 · подъём: move — в source; имя, папка и модель источника в spec не повторяются", async () => {
     // сессии на машине уже нет: она только в архиве
     const s = await archived("billing@laptop");
     expect(useFleet.getState().sessions["billing@laptop"]).toBeUndefined();
     const spy = vi.spyOn(mock.transport, "call");
-    expect(await raise("raise", s, "Поднять", "p3")).toBe("billing@laptop");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: "talk-billing@laptop", move: true, point: "p3" } }]);
+    expect(await raise("raise", s, "Поднять")).toBe("billing@laptop");
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: "talk-billing@laptop", move: true } }]);
     expect(sessionOpen.input.safeParse(sent(spy, "session.open")[0]).success).toBe(true);
     expect(mock.state.sessions["billing@laptop"]).toBeTruthy();
   });
 
-  it("2 · перенос живой сессии: move без точки на другую машину; прежняя машина сессию отпускает, разговор продолжается на новой", async () => {
+  it("2 · перенос живой сессии: move на другую машину; прежняя машина сессию отпускает, разговор продолжается на новой", async () => {
     const s = await archived("site@laptop");
     const before = (await waitFor(() => apiModule.api.call(sessionHistory, { to: "site@laptop" }))).records.at(-1)!;
     const spy = vi.spyOn(mock.transport, "call");
@@ -67,30 +67,13 @@ describe("окно подъёма — один вход", () => {
     expect(there.records.find((r) => r.seq === before.seq)).toEqual(before);
   });
 
-  it("3 · копия от точки: без move, имя новой сессии — в spec; источник остаётся на месте", async () => {
+  it("3 · копия: без move, имя новой сессии — в spec; источник остаётся на месте", async () => {
     const s = await archived("site@laptop");
     const spy = vi.spyOn(mock.transport, "call");
-    expect(await raise("copy", s, "Сделать копию", "p2")).toBe("site-copy@laptop");
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: TALK, point: "p2" } }]);
+    expect(await raise("copy", s, "Сделать копию")).toBe("site-copy@laptop");
+    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: TALK } }]);
     expect(mock.state.sessions["site@laptop"]).toBeTruthy();
     expect(mock.state.sessions["site-copy@laptop"].spec).toMatchObject({ cwd: s.cwd, key: s.key, model: s.model });
-  });
-
-  it("4 · откат к точке: идущая сессия остановлена, тот же вход идёт на её машину с точкой и без имени", async () => {
-    const s = await archived("site@laptop");
-    const spy = vi.spyOn(mock.transport, "call");
-    expect(await raise("rollback", s, "Откатить", "p2")).toBe("site@laptop");
-    const order = spy.mock.calls.map(([f]) => f.type).filter((t) => t === "session.stop" || t === "session.open");
-    expect(order).toEqual(["session.stop", "session.open"]);
-    expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: TALK, point: "p2" } }]);
-    // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — откат не убирает записи: отметка «открыт до записи N» в том же разговоре
-    const talk = await waitFor(() => apiModule.api.call(sessionHistory, { to: "site@laptop" }));
-    expect(talk.records.at(-1)).toMatchObject({ kind: "mark", what: "open", upto: expect.any(Number), talk: TALK });
-  });
-  // чьё: находка pmx6r0757-w757 — модель в окне отката выбирали, а сессия вставала на прежней
-  it("в окне отката модели нет — та же сессия; у копии она есть", async () => {
-    const s = await archived("site@laptop"), shown = (kind: RaiseKind) => { const v = page(<Raise kind={kind} s={s} point="p2" onDone={() => {}} onClose={() => {}} />); const has = !!screen.queryByText("Модель"); v.unmount(); return has; };
-    expect([shown("copy"), shown("rollback")]).toEqual([true, false]);
   });
 
 });
@@ -118,7 +101,7 @@ describe("разговор копии", () => {
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — копия: новая сессия со своим разговором, который начинается отметкой «из разговора T»
     const s = await archived("site@laptop");
     const spy = vi.spyOn(mock.transport, "call");
-    // копия живой сессии без точки — своей памятью машины
+    // копия живой сессии — своей памятью машины
     const copy = await raise("copy", s, "Сделать копию");
     expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: "talk-site@laptop" } }]);
     await waitFor(() => apiModule.api.call(message, { to: copy, text: "Продолжай с подвала" }));

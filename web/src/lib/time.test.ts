@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { bytesWord, dayWord, nPoints, resetWord } from "./time.ts";
+import { bytesWord, dayWord, nSessions, resetWord } from "./time.ts";
 
 it("числительные склоняются одной функцией", () => {
-  expect([1, 2, 4, 5, 11, 21, 24, 112].map(nPoints)).toEqual(["1 точка", "2 точки", "4 точки", "5 точек", "11 точек", "21 точка", "24 точки", "112 точек"]);
+  expect([1, 2, 4, 5, 11, 21, 24, 112].map(nSessions)).toEqual(["1 сессия", "2 сессии", "4 сессии", "5 сессий", "11 сессий", "21 сессия", "24 сессии", "112 сессий"]);
 });
 
 // чьё: проход глазами владельца 23 дек. (w862) — архив назывался «2222,3 МБ»

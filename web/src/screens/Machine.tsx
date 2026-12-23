@@ -71,7 +71,7 @@ export function Machine() {
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
             <div className="here">{here.map((s) => {
               const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
-              return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
+              return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "не сохранилась в архив", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
                 tag={[s.spec.name, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
             })}</div>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}

@@ -8,7 +8,6 @@ import { type Ev, seated } from "../mock/convo.ts";
 import { returned } from "./Composer.tsx";
 import { diffLines } from "./diff.ts";
 import { fenceHtml, showKind, svgUrl, textKind } from "./html.tsx";
-import { pointsHead } from "./Inspector.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -84,17 +83,5 @@ describe("HTML-документ в ответе", () => {
     expect(fenceHtml("<!doctype html>\n<html><body>привет</body></html>\n")).toBe("```html\n<!doctype html>\n<html><body>привет</body></html>\n```");
     expect(fenceHtml("Вот страница: <b>жирно</b>")).toBe("Вот страница: <b>жирно</b>");
     expect(fenceHtml("<html><body>без конца")).toBe("<html><body>без конца");
-  });
-});
-
-describe("точки в инспекторе", () => {
-  afterEach(cleanup);
-  const T = 1_800_000_000_000;
-  it("заголовок: сколько точек, когда последняя и её размер; сбой последней — словами", () => {
-    expect(pointsHead([], {}).word).toBe("Точек пока нет");
-    const h = pointsHead([{ at: T, bytes: 2 << 20 }, { at: T - 3_600_000 }], { archiveError: "хранилище не ответило" });
-    expect(h.word).toMatch(/^2 точки · последняя .* · 2,0 МБ$/);
-    expect(h.error).toMatch(/^Последняя точка не сохранилась: хранилище не ответило$/);
-    expect(pointsHead([{ at: T }], {}).error).toBeUndefined();
   });
 });

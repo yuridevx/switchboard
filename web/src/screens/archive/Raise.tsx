@@ -18,7 +18,7 @@ export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять �
 export const sourceOf = (s: ArchSession): { talk: string } | { session: string } => (s.talk ? { talk: s.talk } : { session: s.callsign });
 
 /** Ввод session.open по виду действия: источник — в source, имя, папка, провайдер и модель новой сессии — в spec.
- *  Подъём и перенос — move: у живой сессии прежняя машина снимает свежую точку. Копия — без move, с именем. */
+ *  Подъём и перенос — move: у живой сессии прежняя машина сохраняет свежее. Копия — без move, с именем. */
 export function raiseInput(kind: RaiseKind, s: ArchSession, f: { machine: string; name: string; cwd: string; /** провайдер и точная модель новой сессии: уходят, когда они не те, что у источника */ key?: string; model?: string }): InputOf<typeof sessionOpen> {
   const doc = f.key && f.model && (f.key !== s.key || f.model !== s.model) ? { key: f.key, model: f.model } : {};
   const to = "@" + f.machine, spec = { ...(f.cwd && f.cwd !== s.cwd ? { cwd: f.cwd } : {}), ...doc };
@@ -35,7 +35,7 @@ export function nearFirst(targets: string[], project: string | undefined, sessio
 
 /** Шаги хода — что произойдёт по порядку. */
 export function stepsOf(kind: RaiseKind, s: ArchSession, machine: string): string[] {
-  if (kind === "move") return [`${s.machine}: снять свежую точку и остановить сессию`, `${machine}: забрать память разговора`, `${machine}: продолжить разговор; ${s.machine}: убрать сессию`];
+  if (kind === "move") return [`${s.machine}: сохранить и остановить сессию`, `${machine}: забрать память разговора`, `${machine}: продолжить разговор; ${s.machine}: убрать сессию`];
   return [`${machine}: забрать память разговора`, kind === "copy" ? "Открыть новую сессию" : "Продолжить разговор на этой машине"];
 }
 
