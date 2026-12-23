@@ -170,10 +170,8 @@ describe("память разговора ушедшей сессии", () => {
     expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
   });
 
-  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
+  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть", async () => {
     const st = keep(await stand({ modules: modules() }));
-    // удаление с диска в сборке выключено, его код держат эталоны
-    st.kernel.removed.erasing = true;
     const { s, proc } = await st.open("site");
     const first = s.rec.sessionId, kept = memory(st, first);
     for (const n of [1, 2, 3]) {
@@ -184,10 +182,6 @@ describe("память разговора ушедшей сессии", () => {
     }
     expect(kept.length).toBe(16);
     expect(kept.filter(existsSync)).toEqual(kept);
-    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
-    await passed(st, kept.at(-1)!);
-    await until(() => !existsSync(kept[0]!), "первый разговор убран");
-    expect(kept.filter(existsSync)).toEqual(kept.slice(-4));
   });
 
   it("эталон «срок харнеса» · Host на старте ставит в настройки своей папки Claude срок очистки 36500 дней; остальные ключи файла целы", async () => {

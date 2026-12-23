@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
-import type { Ctx, HostApi, Module, Shipped } from "../../core/contract.ts";
+import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
 import { storePut } from "../files/contract.ts";
 
@@ -54,6 +54,8 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
   return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
+/** Места отправки журнала: файл → сколько его байт пройдено. skipped — файлы, где пройденное в историю флота ушло не всё: строка длиннее пачки. */
+type Shipped = { sent: Record<string, number>; skipped?: string[] };
 /** Адрес службы ключей — отправителя просьбы сходить к провайдеру. */
 const KEYS = ".keys";
 /** Как часто Host отдаёт свои числа службе наблюдения. */
@@ -241,7 +243,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         // отправлено всё — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
         const done = places.get() ?? { sent };
         await sweep(done);
-        host.memory.clean(done);
+        host.memory.clean();
         if (!again) break;
         again = false;
       }

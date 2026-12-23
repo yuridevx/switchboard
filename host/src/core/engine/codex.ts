@@ -687,11 +687,9 @@ export function codexEngine(a: CodexOpts): Engine {
       // своей командой Codex: с разговором уходят его субагенты и строки баз; пока на разговор ссылается копия, команда отказывает
       async drop(id) {
         const bin = a.bin();
-        if (!talks.has(id)) return [];
+        if (!talks.has(id)) return;
         if (!bin) throw new Error("программы codex на машине нет");
-        const under = talks.under(id);
         await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: RPC_MS, windowsHide: true });
-        return under;
       },
     },
     ask: () => undefined,

@@ -144,7 +144,23 @@ const logged = (st: Stand, msg = "memory_drop") => (st.journal() as any[]).filte
 /** Проходы удаления — такт за тактом отправки журнала, — пока не случится what. Пока проход идёт, часы стоят: иначе под нагрузкой они пробегают
  *  его пределы раньше, чем ответит архив. */
 const pass = (st: Stand, what: () => boolean, name: string) => until(() => what() || ((st.kernel.removed as any).cleaning || st.clock.advance(SHIP_MS), false), name);
-const gone = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.level === "info" && l.why.includes(id)), `память ${id} убрана`);
+/** Сутки прошли, и наступил час обхода: часы стенда не гоняют — за сутки у них тысячи чужих тактов. */
+const aged = (st: Stand) => {
+  (st.kernel.disk as any).db.exec("update dead set at = 0");
+  (st.kernel.removed as any).next = 0;
+};
+/** Такт за тактом, сутки за сутками, пока не случится done. Точка, которую дописывать не нужно, строки в журнале не даёт: ждать нечего, кроме хода самих файловых операций. */
+const later = async (st: Stand, what: string, done: () => boolean) => {
+  for (let n = 0; !done(); n++) {
+    if (n > 50_000) throw new Error(`не дождался — ${what}: ${JSON.stringify(logged(st))}`);
+    aged(st);
+    // отправка и обход идут — часы стоят: иначе они пробегают их пределы раньше ответа
+    if (!(st.kernel.removed as any).cleaning && st.clock.pending().includes(SHIP_MS)) st.clock.advance(SHIP_MS);
+    await new Promise((r) => setImmediate(r));
+  }
+};
+/** Обход снял память разговора. */
+const gone = (st: Stand, id: string) => later(st, `память ${id} убрана`, () => logged(st).some((l) => l.level === "info" && l.why.includes(id)));
 const stayed = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)), `причина, почему память ${id} осталась`);
 const remove = async (f: Fleet, st: Stand, cs = CS) => {
   expect((await st.request("session.remove", { to: cs }, PULT)).ok).toBe(true);
@@ -247,22 +263,14 @@ describe.each(ALL)("память убранной сессии и архив · 
     expect(existsSync(file)).toBe(false);
   });
 
-  // чьё: код — исходный разговор ждал в записи копии, а потом стал своим у другой убранной сессии: на машине он в одной записи
-  it("копию убрали раньше исходной: разговор исходной уходит один раз, по её строкам, и записей не остаётся", async () => {
+  it("копию убрали раньше исходной: разговор исходной уходит один раз и записей не остаётся", async () => {
     const f = new Fleet(), { st, id, file } = await open(f);
     expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
-    const copy = st.kernel.sessions.get("copy@laptop")!.rec.sessionId;
     await remove(f, st, "copy@laptop");
-    await gone(st, copy);
-    const holds = () => st.kernel.disk.removedAll().filter((r) => r.talks.some((t) => t.id === id)).map((r) => r.session.callsign);
-    expect(holds()).toEqual(["copy@laptop"]);
     M.add(file, "после копии");
     await remove(f, st);
-    expect(holds()).toEqual([CS]);
     await gone(st, id);
-    expect(existsSync(file)).toBe(false);
-    expect(logged(st).filter((l) => l.why.includes(id))).toHaveLength(1);
-    await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
+    expect([existsSync(file), logged(st).filter((l) => l.why.includes(id)).length, st.kernel.disk.removedAll()]).toEqual([false, 1, []]);
   });
 
   it("архив молчит дольше предела — это отказ: файлы на месте", async () => {
@@ -382,40 +390,49 @@ describe.each(ALL)("сессия сменила программу и убран
     expect(given()).toContain("СУТЬ: слово ГРАНАТ");
     expect(st.journal().filter((l: any) => l.level === "error")).toEqual([]);
   });
+});
 
-  it("история флота приняла разговор не до конца — прежняя память на месте, причина в журнале", async () => {
-    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
-    f.lost = (r) => r.seq === seq;
-    await remove(f, st);
-    await stayed(st, was);
-    expect(existsSync(old)).toBe(true);
-    expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq - 1}, а у сессии была ${seq}`);
-  });
+// чьё: условие code-chief, 23 дек. — память прежней программы не уходит раньше, чем разговор целиком принят историей
+it("история не принимает журнал машины: память ушедших разговоров ждёт на диске, сколько бы суток ни прошло; приняла — уходит", async () => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS.claude, { s, proc } = await st.open("site", M.doc), was = s.rec.sessionId, old = M.talk(st, was, "начало"), fresh = "11111111-2222-4333-8444-555555555555";
+  proc.send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+  await until(() => s.rec.sessionId === fresh, "новый разговор");
+  const write = st.services.handlers["log.write"]!;
+  st.services.handlers["log.write"] = () => { throw { word: "analytics_unavailable", message: "ClickHouse ответил 503" }; };
+  s.record({ kind: "end", stop: "done" });
+  await remove(f, st);
+  for (let n = 0; n < 50; n++) aged(st), st.clock.advance(60_000), await new Promise((r) => setImmediate(r));
+  expect([existsSync(old), logged(st)]).toEqual([true, []]);
+  st.services.handlers["log.write"] = write;
+  for (let n = 0; !logged(st).some((l) => l.why.includes(was)) && n < 50_000; n++) aged(st), st.clock.advance(60_000), await new Promise((r) => setImmediate(r));
+  expect(existsSync(old)).toBe(false);
+});
 
-  // чьё: условие code-chief, 23 дек. — последняя запись дошла, а запись перед ней нет: разговор в истории не весь. Так бывает со строкой длиннее пачки
-  it("строка посреди разговора длиннее пачки: последняя запись в истории есть, а этой нет — прежняя память на месте, причина называет файл", async () => {
-    const f = new Fleet();
-    f.batch = 16_000;
-    const { st, s, was, old } = await moved(f, "ы".repeat(20_000));
-    await remove(f, st);
-    await stayed(st, was);
-    expect(existsSync(old)).toBe(true);
-    expect(logged(st, "log_ship")).toMatchObject([{ word: "line_too_long" }]);
-    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(/приняла не весь разговор: строка в файле talk-\d{4}-\d\d-\d\d\.jsonl не ушла/);
-    // последний ушёл: его подтвердил архив
-    await gone(st, s.rec.sessionId);
-  });
+// чьё: разбор code-4 и code-tests, 23 дек. — поднятая сессия снова называет разговор, и удаление его не касается
+it.each(ALL)("убрали и подняли из архива раньше обхода: память на месте и через сутки; убрали снова — уходит · %s", async (h: H) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
+  s.record({ kind: "mark", what: "clear" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  await remove(f, st);
+  f.bin = CODEX_BIN;
+  expect((await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).result).toEqual({ callsign: CS });
+  // обход уже ходил: соседней, убранной вместе с нею, нет
+  const { s: near } = await st.open("near", M.doc), theirs = M.talk(st, near.rec.sessionId, "сосед");
+  await remove(f, st, near.callsign);
+  await gone(st, near.rec.sessionId);
+  expect([existsSync(theirs), existsSync(file)]).toEqual([false, true]);
+  await remove(f, st);
+  await gone(st, id);
+  expect(existsSync(file)).toBe(false);
+});
 
-  it("запись сделана уже после ухода сессии, и до истории она не дошла — прежняя память на месте", async () => {
-    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
-    f.lost = (r) => r.seq > seq;
-    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
-    s.record({ kind: "end", stop: "done" });
-    f.bin = process.execPath;
-    await stayed(st, was);
-    expect(existsSync(old)).toBe(true);
-    expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq}, а у сессии была ${seq + 1}`);
-  });
+// чьё: случай code-3, 23 дек. — сессия сама запустила программу модели: разговор флот не вёл, в архиве и истории его нет
+it.each(ALL)("разговор, которого флот не вёл, обход не трогает · %s", async (h: H) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, alien = "019b0000-7777-7222-8333-444444444444";
+  const file = M.talk(st, id, "начало"), theirs = M.talk(st, alien, "чужой");
+  await remove(f, st);
+  await gone(st, id);
+  expect([existsSync(file), existsSync(theirs)]).toEqual([false, true]);
 });
 
 // чьё: проба code-2, 23 дек. 2026, dev-lin — исходный разговор копии на agy остался на диске навсегда: agy при запуске переписал его служебный файл;
@@ -440,25 +457,9 @@ it.each(ALL)("копия поднята из точки, её программа
   const two = st.kernel.sessions.get("two@laptop")!;
   await until(() => two.state === "idle", "копия встала новым процессом");
   await remove(f, st, "two@laptop");
-  await pass(st, () => wipes() === 2, "исходный убран");
+  await later(st, "исходный убран", () => wipes() === 2);
   expect(existsSync(file)).toBe(false);
   await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
-});
-
-// чьё: условие code-chief — файл без отметки чей-то ещё: копию сняли с живой соседки, а её разговор ушёл с машины раньше
-it("исходный разговор копии машина не клала: без подтверждения архива он на месте", async () => {
-  const f = new Fleet(), st = await f.up(), M = HARNESS.claude, { s } = await st.open("site", M.doc), id = s.rec.sessionId;
-  M.talk(st, id, "начало");
-  s.record({ kind: "in", from: PULT, text: "привет" });
-  s.record({ kind: "end", stop: "done" });
-  expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
-  await remove(f, st);
-  await until(() => st.kernel.disk.removedAll().length === 1, "сессия в списке");
-  st.kernel.removed.taken(id);
-  const file = M.talk(st, id, "чужой разговор под тем же номером");
-  await remove(f, st, "copy@laptop");
-  await stayed(st, id);
-  expect(existsSync(file)).toBe(true);
 });
 
 // чьё: условие code-chief, 23 дек. 2026 (pmx6r0757-w835) — прошлая память уходит у каждой программы и от каждой причины, и вернуться к ней можно
@@ -575,7 +576,7 @@ it.each(ALL)("сессию убрали, пока пачка журнала в �
 });
 
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)
-it("codex: на разговоре убранной сессии стоит чужой более поздний — он ждёт, а с уходом того уходит тем же проходом, и всё, на чём стояли оба, — тоже", async () => {
+it("codex: на разговоре убранной сессии стоит чужой более поздний — он ждёт, а с уходом того уходит", async () => {
   const f = new Fleet(), st = await f.up(), M = HARNESS.codex, root = "019b0000-3333-7222-8333-444444444444";
   /** Разговор, начатый на другом: первая строка называет, чьё у него начало. */
   const on = (id: string, base: string) => put(M.talk(st, id, ""), head(id, { history_base: { thread_id: base, end_byte_offset: statSync(M.talk(st, base, base)).size } }) + `{"слова":"${id}"}\n`);
@@ -584,12 +585,12 @@ it("codex: на разговоре убранной сессии стоит чу
   files.push(put(M.talk(st, late.rec.sessionId, ""), head(late.rec.sessionId, { history_base: { thread_id: id, end_byte_offset: statSync(files[1]!).size } }) + '{"слова":"поздний"}\n'));
   for (const to of [CS, late.callsign]) expect((await st.request("points.save", { to }, PULT)).ok).toBe(true);
   await remove(f, st);
-  await stayed(st, id);
+  await later(st, "codex отказал", () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)));
   expect(files.map(existsSync)).toEqual([true, true, true]);
   await remove(f, st, late.callsign);
-  await gone(st, root);
-  expect(files.map(existsSync)).toEqual([false, false, false]);
-  await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
+  await gone(st, id);
+  // начало цепочки флот не вёл: оно остаётся
+  expect(files.map(existsSync)).toEqual([true, false, false]);
 });
 
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
@@ -601,7 +602,7 @@ it.each(ALL)("убрали и сразу подняли ею же, она пош
   expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
   expect((await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).result).toEqual({ callsign: CS });
   const live = st.kernel.sessions.get(CS)!, lead = live.rec.sessionId;
-  expect(st.kernel.disk.removedAll().flatMap((r) => r.talks).some((t) => t.id === lead)).toBe(false);
+  expect(st.kernel.disk.removedAll()).toEqual([]);
   M.add(file, "новые слова живой");
   for (let i = 0; i < 6; i++) live.record({ kind: "mark", what: "clear" });
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
@@ -766,12 +767,13 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     f.bin = CODEX_BIN;
     const { s: near } = await st.open("near", M.doc);
     await remove(f, st, near.callsign);
-    await gone(st, id);
-    await until(() => st.kernel.disk.removedAll().length === 0, "список пуст");
+    await pass(st, () => st.kernel.disk.removedAll().length === 0, "строк убранных нет");
+    aged(st);
+    for (let n = 0; n < 5; n++) st.clock.advance(SHIP_MS), await st.request("machine.info", { to: "@laptop" }, PULT);
     expect([file, ...kid].map(existsSync)).toEqual([file, ...kid].map(() => true));
     expect(words(file)).toContain("последние слова");
     expect(f.saved.filter((p) => p.sid === id)).toHaveLength(2);
-    expect(logged(st).find((l) => l.why.includes(id) && l.level === "info").why).toContain("файлы на диске оставлены");
+    expect(st.kernel.disk.dead(st.clock.now()).map((x) => x.id)).toContain(id);
   });
 
   // прохода между удалением и копией не было: запись убранной ещё стоит

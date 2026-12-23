@@ -802,7 +802,6 @@ export function agyEngine(a: AgyOpts): Engine {
         for (const kid of kidsOf(root, id)) await this.drop(kid);
         for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
         await rm(join(root, "brain", id), { recursive: true, force: true });
-        return [];
       },
     },
     ask: () => undefined,
