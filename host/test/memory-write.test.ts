@@ -424,14 +424,16 @@ describe("судья записи: кто вправе писать и слов�
     const st = await machine();
     const a = await open(st, "a");
     await a.turn("поправь порт");
-    // переход копии на ветку — последнее, что машина делает с ней после отказа: его отмечает хук git
-    const mark = join(st.home, "moved"), hooks = join(sh(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim(), "hooks");
+    // каждую запись индекса копии отмечает хук git: после письма их быть не должно — команда из письма встретила бы замок
+    const mark = join(st.home, "touched"), touched = () => (existsSync(mark) ? readFileSync(mark, "utf8").length : 0), hooks = join(sh(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim(), "hooks");
     mkdirSync(hooks, { recursive: true });
-    writeFileSync(join(hooks, "post-checkout"), `#!/bin/sh\necho moved > '${mark.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
-    let moved: boolean | undefined;
+    writeFileSync(join(hooks, "post-index-change"), `#!/bin/sh\nprintf x >> '${mark.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
+    let then: number | undefined;
     a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
-    await until(() => a.letters().length === 1 && ((moved ??= existsSync(mark)), true), "отказ у автора");
-    expect(moved).toBe(true);
+    await until(() => a.letters().length === 1 && ((then ??= touched()), true), "отказ у автора");
+    await st.settle(a.cs);
+    expect(then).toBeGreaterThan(0);
+    expect(touched()).toBe(then);
   });
 
   // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
@@ -571,7 +573,7 @@ describe("гонка правок и остановка", () => {
     const a = await open(st, "a");
     // соседка стоит в очереди раздачи за автором: правка дошла до неё — до автора очередь уже дошла
     const b = await open(st, "b");
-    const NEXT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`), apart = () => a.letters().filter((l) => l.includes("не доходят")), FILE = "site/memory/ports.md";
+    const NEXT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`), apart = () => a.letters().filter((l) => l.includes("правки не свелись")), FILE = "site/memory/ports.md";
     /** Чужой коммит и сигнал о нём. */
     const theirs = (files: Record<string, string>) => (commit(["seed", "чужая правка", files]), st.link.deliver({ type: "changed", what: `memory/${REPO}` }));
     const refuse = async (text: string, n: number) => (a.edit(FILE, text), await written(a, "refused", n));
@@ -579,7 +581,7 @@ describe("гонка правок и остановка", () => {
     await refuse(NEXT(9000), 1);
     theirs({ [FILE]: NEXT(9100) });
     await until(() => apart().length === 1, "письмо о споре");
-    expect(apart()[0]).toContain(`спорит с чужой — ${FILE}. Поправь файл в копии ${a.dir}`);
+    expect(apart()[0]).toContain(`метки несведённой правки (<<<<<<< и >>>>>>>): ${FILE}`);
     for (const n of [2, 3]) {
       theirs({ "site/memory/base.md": record("base", ["ui"], `База на машине db${n}.`) });
       await until(() => b.at() === tip(), `правка ${n} у соседки`);
@@ -587,11 +589,12 @@ describe("гонка правок и остановка", () => {
     await st.settle(a.cs);
     // берёт ли копия, пока спор идёт, чужие правки других файлов — не закреплено
     expect(apart()).toHaveLength(1);
+    // спор чужих правок других файлов не держит: обе уже в копии
+    expect(a.at()).toBe(tip());
     // автор вернул файлу текст ветки: правки снова доходят
     sh(a.dir, ["checkout", "origin/main", "--", FILE]);
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
     await written(a, "sent");
-    await until(() => a.at() === tip(), "чужие правки дошли");
     await refuse(NEXT(9200), 2);
     theirs({ [FILE]: NEXT(9300) });
     await until(() => apart().length === 2, "новый спор назван");
@@ -805,4 +808,22 @@ describe("гонка правок и остановка", () => {
     expect(st.journal().filter((l) => l.msg === "memory" && (l as Record<string, unknown>).word === "stuck")).toHaveLength(0);
     expect(a.told("write", { state: "conflict" })).toHaveLength(0);
   });
+});
+
+// чьё: прототип code-think 23 дек. (pmx6r0757-w1107) — снимок отказанной правки менялся от чужого файла, и автор получал то же письмо снова: 1 → 4
+it("на один отказ — одно письмо, сколько бы ни писали другие: та же правка второй раз не судится, чужие в копию приходят", async () => {
+  const st = await machine(), a = await open(st, "a");
+  await a.turn("сделай сама", "boss@laptop");
+  a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+  await written(a, "refused");
+  await a.end();
+  // правка другого доходит до копии очередью, за записью конца прошлого хода: последняя закрывает последнюю
+  for (const n of [1, 2, 3, 4]) {
+    commit(["seed", "чужая правка", { [`site/memory/n${n}.md`]: record(`n${n}`, ["ui"], `Запись ${n}.`) }]);
+    st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+    await until(() => a.at() === tip(), `правка ${n} дошла`);
+    if (n < 4) await a.turn("дальше"), await a.end();
+  }
+  expect([a.letters().length, a.told("write", { state: "refused" }).length]).toEqual([1, 1]);
+  expect(readFileSync(join(a.dir, "site/memory/ports.md"), "utf8")).toContain("порт 9000");
 });
