@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
+import { COMPACT_ASK, Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
@@ -184,6 +184,15 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
   };
 }
 
+/** Сжатие разговора: до него программе говорят, что удержать в сводке, после — забирают сводку: поток SDK её не несёт, а хук приходит раньше итога хода
+ *  сжатия. Слова хука PreCompact программа ставит в свою просьбу о сводке, и к сжатию самому по себе тоже; в типах SDK этого нет — держит эталон
+ *  на настоящей программе (compact-ahead.test.ts). Сжатие субагента, у события его номер, — не сжатие разговора сессии.
+ *  Порядок имён держать: SDK нумерует хуки по нему, а процесс, переживший подмену Host, зовёт их прежними номерами. Новый — всегда последним. */
+export const compactHooks = (compacted: (summary: string) => void): Record<string, unknown[]> => ({
+  PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
+  PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
+});
+
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
 function launchOptions(o: StartOpts): Record<string, unknown> {
   if (o.start === "spawn") return { sessionId: o.id, ...(o.title ? { title: o.title } : {}) };
@@ -213,9 +222,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
-    // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
-    // сжатие субагента (у события его номер) — не сжатие разговора сессии; хуки точек модулей на том же событии остаются
-    hooks: ((h) => ({ ...h, PostCompact: [...(h.PostCompact ?? []), { hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }] }))(hooksOf(o.points)),
+    hooks: { ...hooksOf(o.points), ...compactHooks(compacted) },
   };
 }
 
