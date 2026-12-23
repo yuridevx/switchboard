@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi, Store } from "./contract.ts";
+import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -25,13 +25,11 @@ import { fleetPrompt } from "./prompt.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
-import { Disk, GONE, SEATED, StoreError, type After, type CoreRecord, type Gone, type Waiting } from "./store.ts";
+import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
-/** Сколько память убранной сессии ждёт модуля, который её ещё читает (последняя точка идёт в архив). */
-const WANTED_MS = 10 * 60_000;
 const SHUTDOWN_MS = 30_000;
 /** Сон компьютера: дослать историю и снимки. Меньше, чем ждёт ответа служба: отказ должен дойти. */
 const DOZE_MS = 90_000;
@@ -170,15 +168,6 @@ export class Kernel {
   private api: Api;
   /** имена сессий и номера разговоров харнеса, которые открываются прямо сейчас */
   private opening = new Set<string>();
-  /** разговоры убранных сессий, чья память ещё на диске; owing — есть что пробовать: сессию убрали или Host только встал; cleaning — проход идёт */
-  private readonly gone: Store<Gone[]>;
-  private owing = true;
-  private cleaning = false;
-  /** разговоры убранных сессий, чью память ещё читает модуль */
-  private wanted = new Set<string>();
-  /** сколько сессий открывается на памяти с диска; идущее удаление памяти. Разом они не идут: копия Codex стоит на файлах исходного разговора */
-  private laying = 0;
-  private wiping: Promise<unknown> | undefined;
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -205,7 +194,6 @@ export class Kernel {
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
       throw e instanceof StoreError ? new StartError([e.message]) : e;
     }
-    this.gone = this.disk.section<Gone[]>(GONE);
     this.talk = new TalkLog(this.journalDir, this.disk);
     this.core = coreModule(this);
     this.mods = [this.core, ...o.modules];
@@ -880,23 +868,7 @@ export class Kernel {
     return { records: [...(source?.records ?? []), ...shown], stale: false };
   }
 
-  open(given: Spec, o: OpenOpts): Promise<Session> {
-    return o.memory ? this.laid(() => this.opened(given, o)) : this.opened(given, o);
-  }
-
-  /** Открытие на памяти с диска — от её файлов до записи сессии, которая их называет: удаление памяти убранных сессий в это время не
-   *  начинается, начатое — дожидается. */
-  async laid<T>(work: () => Promise<T>): Promise<T> {
-    this.laying++;
-    try {
-      if (this.wiping) await within(this.wiping, READ_MS, `память убранной сессии ещё удаляется с диска — ${READ_MS / 1000} с ожидания вышли, откройте снова`, this.clock);
-      return await work();
-    } finally {
-      this.laying--;
-    }
-  }
-
-  private async opened(given: Spec, o: OpenOpts): Promise<Session> {
+  async open(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
     // канал с посредником подключается (холодный старт машины: Host на связи с флотом раньше посредника; обрыв и подмена посредника):
     // открытие ждёт канал по его сигналу, с пределом, а не отказывает. Ждёт до проверок имени: между ними и записью сессии ожиданий нет
@@ -1033,85 +1005,23 @@ export class Kernel {
     this.core.after(s, op);
   }
 
-  /** Процесса у сессии нет — уходят строки базы, а разговоры харнеса, которые она вела, встают в список на удаление с диска
-   *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. Ответ — эти разговоры. */
-  private erase(rec: CoreRecord, why?: string): Gone[] {
-    const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
-    // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
-    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].reverse().map(gone);
-    // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
-    const base = rec.base ? [gone({ id: rec.base, key: rec.spec.key })] : [];
-    this.disk.tx(() => {
-      this.disk.dropSession(rec.serial);
-      this.gone.update((was = []) => {
-        const rest = was.filter((g) => !own.some((o) => o.id === g.id));
-        return [...rest, ...own, ...base.filter((b) => !rest.some((g) => g.id === b.id))];
-      });
-    });
-    this.owing = true;
+  /** Процесса у сессии нет — уходят строки базы. Файлы её разговоров у харнеса остаются на диске и в список на удаление не встают: стирать можно
+   *  то, что подтвердил архив, а этой сверки ещё нет (pmx6r0757-w808). */
+  private erase(rec: CoreRecord, why?: string): void {
+    this.disk.dropSession(rec.serial);
     this.log.info("remove", { callsign: rec.callsign, ...(why ? { why } : {}) });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
     quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
-    return [...own, ...base];
-  }
-
-  /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (нужно живой копии, история
-   *  не полна, удаление не вышло), пробует следующий. */
-  private async clean(): Promise<void> {
-    if (!this.owing || this.cleaning) return;
-    this.owing = false;
-    this.cleaning = true;
-    const list = [...(this.gone.get() ?? [])];
-    for (const g of list) {
-      if (this.shutting) break;
-      if (this.wanted.has(g.id)) continue;
-      // ушёл раньше своей очереди — вместе с разговором, который на нём стоял
-      if (!this.gone.get()?.some((x) => x.id === g.id)) continue;
-      try {
-        const under = await this.wipe(g);
-        if (!under) continue;
-        // разговоры, на памяти которых стоял этот, — следом: своей сессии у них может не быть, а прежде их держал он
-        const freed = under.map((id) => this.gone.get()?.find((x) => x.id === id) ?? { id, key: g.key, callsign: g.callsign });
-        this.gone.update((was = []) => [...was.filter((x) => x.id !== g.id && !under.includes(x.id)), ...freed]);
-        list.push(...freed);
-        this.log.info("memory_drop", { callsign: g.callsign, why: `память разговора ${g.id} убрана с диска` });
-      } catch (e) {
-        this.log.warn("memory_drop", { callsign: g.callsign, word: "memory_kept", why: `память разговора ${g.id} осталась на диске: ${errFields(e).why}` });
-      }
-    }
-    this.cleaning = false;
-  }
-
-  /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия: ведёт этот разговор
-   *  или она его копия. */
-  private async wipe(g: Gone): Promise<string[] | undefined> {
-    if (g.talk && g.seq) {
-      const { records } = await within(this.call(sessionHistory, { talk: g.talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.clock);
-      const at = records.at(-1)?.seq ?? 0;
-      if (at < g.seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${g.seq}`);
-    }
-    // открывается сессия на памяти с диска: удаление — следующим проходом
-    if (this.laying) return void (this.owing = true);
-    if (this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return undefined;
-    const drop = this.engine({ key: g.key }).memory.drop(g.id);
-    this.wiping = drop.catch(() => {}).finally(() => (this.wiping = undefined));
-    return await drop;
   }
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
-    const own = this.erase(s.rec);
+    this.erase(s.rec);
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial)) ?? []);
-    if (!reads.length) return;
-    for (const g of own) this.wanted.add(g.id);
-    void waitOr<unknown>(this.clock, Promise.allSettled(reads), WANTED_MS, () => undefined).then(() => {
-      for (const g of own) this.wanted.delete(g.id);
-      this.owing = true;
-    });
+    for (const m of this.mods) void this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
@@ -1142,7 +1052,7 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.laid(work), clean: () => quiet(this.clean()) },
+      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)) },
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };
