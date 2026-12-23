@@ -112,16 +112,18 @@ export function make(o: { /** адрес репозитория для git; те
   const copies = new Map<string, { repo: string; dir: string }>();
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
   const texts = new Map<string, Whole>();
-  /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной. Раздача правок ветки живым сессиям (later) уступает
-   *  остальному — открытию сессии, записи, чтению экрана: коммит в ветку раздаётся каждой копии, и на машине с десятками копий раздача
-   *  занимает очередь на секунды; открытие сессии за ней не укладывалось в предел вклада в запуск (18 дек.: 34 копии — 11 с) */
-  const lines = new Map<string, { busy: boolean; first: Array<() => Promise<void>>; later: Array<() => Promise<void>>; empty: Array<() => void>; compared?: Compared }>();
-  function inLine<T>(repo: string, fn: () => Promise<T>, later = false): Promise<T> {
+  /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной, раньше других — открытие сессии и запись (first): у них
+   *  предел вклада в запуск и ждущий автор. За ними чтение экрана (screen): открытый экран шлёт их десятками по 1–2 с, и десять открытий за
+   *  ними в предел не уложились (23 дек.: ждали до 32 с). Последней — раздача правок ветки живым сессиям (later): коммит раздаётся каждой копии,
+   *  и на машине с десятками копий это секунды очереди (18 дек.: 34 копии — 11 с); экран её не ждёт. */
+  type Turn = "first" | "screen" | "later";
+  const lines = new Map<string, { busy: boolean; empty: Array<() => void>; compared?: Compared } & Record<Turn, Array<() => Promise<void>>>>();
+  function inLine<T>(repo: string, fn: () => Promise<T>, turn: Turn = "first"): Promise<T> {
     let l = lines.get(repo);
-    if (!l) lines.set(repo, (l = { busy: false, first: [], later: [], empty: [] }));
+    if (!l) lines.set(repo, (l = { busy: false, first: [], screen: [], later: [], empty: [] }));
     const line = l;
     const next = (): void => {
-      const job = line.first.shift() ?? line.later.shift();
+      const job = line.first.shift() ?? line.screen.shift() ?? line.later.shift();
       line.busy = !!job;
       if (job) void job().then(next);
       else {
@@ -130,7 +132,7 @@ export function make(o: { /** адрес репозитория для git; те
       }
     };
     return new Promise<T>((done, fail) => {
-      (later ? line.later : line.first).push(() => Promise.resolve().then(fn).then(done, fail));
+      line[turn].push(() => Promise.resolve().then(fn).then(done, fail));
       if (!line.busy) next();
     });
   }
@@ -321,7 +323,7 @@ export function make(o: { /** адрес репозитория для git; те
       if (host.signal.aborted) return;
       await branch;
       await told(s);
-    }, true).catch(warn(s, "правки ветки не получены"));
+    }, "later").catch(warn(s, "правки ветки не получены"));
   }
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
@@ -497,7 +499,7 @@ export function make(o: { /** адрес репозитория для git; те
     }
   }
 
-  /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона. */
+  /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона, за открытием и записью. */
   /** Запросы экрана и слово человека машина принимает только от службы памяти проекта: она сверила, кто просит и его ли это проект.
    *  Машина участия в проекте не сверяет — «достаёт до машины» памяти чужого проекта не открывает. */
   const serviceOnly = (ctx: Ctx, word: string, why: string) => {
@@ -506,7 +508,7 @@ export function make(o: { /** адрес репозитория для git; те
   async function read<T>(ctx: Ctx, project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе памяти проекта, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
     const p = await placeFor(project), got = fetched(p.repo);
-    return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))));
+    return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))), "screen");
   }
   /** Папка — общая папка флота, а не папка проекта. */
   const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
