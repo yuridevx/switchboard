@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, utcOf, within, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -237,8 +237,12 @@ export async function holding(d: Db, project: string, def: WorkshopDef): Promise
   return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, t) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
 }
 
-/** Ожидания тикета: открытые ссылки и срок. */
-export type Waits = { waits: string[]; term?: WsTerm };
+/** Ожидания тикета: открытые ссылки и срок. till — час, раньше которого не ответит проверка: ожидание → час; ни одна не назвала — поля нет. */
+export type Waits = { waits: string[]; term?: WsTerm; till?: Record<string, number> };
+/** Час в начале слов «рано» — тем видом, каким службы пишут сроки: «до 2026-12-24 14:50 UTC: прошло 4 ч из 24». */
+const TILL = /(?<=^check:.* — рано: )до \d{4}-\d\d-\d\d \d\d:\d\d UTC(: |$)/;
+/** Слова ожидания без часа — там, где он сказан числом. */
+export const bare = (wait: string): string => wait.replace(TILL, "").replace(/: $/, "");
 /** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
  *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
  *  одно доске, панели, такту и «сделано». */
@@ -260,7 +264,8 @@ export async function waiting(d: Db, project: string, def: WorkshopDef, held: { 
       if (kind === "check") return !def.checks[name]?.every || (a && a.word !== "early") ? [] : [a ? `${l} — рано${a.text ? `: ${a.text}` : ""}` : l];
       return (kind === "pr" ? !decided.has(name) : alive.has(l)) ? [l] : [];
     });
-    return [t.n, { waits, ...(term ? { term } : {}) }];
+    const till = Object.fromEntries(waits.flatMap((w) => { const at = utcOf(TILL.exec(w)?.[0] ?? ""); return at === undefined ? [] : [[w, at]]; }));
+    return [t.n, { waits, ...(term ? { term } : {}), ...(Object.keys(till).length ? { till } : {}) }];
   }));
 }
 
