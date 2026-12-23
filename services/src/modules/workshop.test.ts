@@ -1,6 +1,6 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
@@ -525,20 +525,18 @@ describe("мастерская: доски и тикет", () => {
       for (const k of ["gist", "by", "asker", "due"]) expect(plain).not.toHaveProperty(k);
     });
 
-    it("full: у закрытого слитым запросом — час слияния, первый: ссылка на слитый запрос, данная позже, его не сдвигает", async () => {
+    // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»
+    it("full: у закрытого слитым запросом — час слияния у GitHub, а не час ссылки: слит вчера, ссылка сегодня — вчерашний; без запроса поля нет", async () => {
       const { s } = await shop();
       await apply(s);
-      const net = s.state.net;
-      s.state.net = (url, init) => (url.endsWith("/repos/team/site/installation") ? Response.json({ id: 5 }) : url.endsWith("/repos/team/site/pulls/7") ? Response.json({ merged: true }) : net(url, init));
+      const net = s.state.net, at = "2026-12-22T09:05:00Z";
+      s.state.net = (url, init) => (url.endsWith("/repos/team/site/installation") ? Response.json({ id: 5 }) : url.endsWith("/repos/team/site/pulls/7") ? Response.json({ merged: true, merged_at: at, closed_at: at }) : net(url, init));
       const id = await post(s, "Дверь арены", { links: ["team/site#7"] }), other = await post(s, "Без запроса");
       await close(s, id);
       await close(s, other);
-      const at = row(await read(s, { full: true }), id)!.merged!;
-      expect(at).toBeGreaterThan(Date.now() - 60_000);
-      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(at));
-      await post(s, "Засов арены", { links: ["team/site#7"] });
-      expect(row(await read(s, { full: true }), id)!.merged).toBe(at);
-      expect(row(await read(s, { full: true }), other)).not.toHaveProperty("merged");
+      const all = await read(s, { full: true });
+      expect(row(all, id)!.merged).toBe(Date.parse(at));
+      expect(row(all, other)).not.toHaveProperty("merged");
     });
 
     it("поиск: закрытое месяц назад, слово с большой и с маленькой буквы, по сути и по номеру — коротким и полным; прочего на досках нет", async () => {
