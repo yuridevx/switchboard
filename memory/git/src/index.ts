@@ -258,9 +258,9 @@ export async function branch(r: Repo, roots: string[], signal?: AbortSignal): Pr
 /** Коммит истории ветки: кто (имя автора), когда (мс), слова целиком и изменённые им пути репозитория; gone — файл убран. */
 export type Commit = { commit: string; at: number; name: string; words: string; files: { path: string; gone: boolean }[] };
 
-/** История путей репозитория на ветке клона, новое первым, — один проход git log. limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
-export async function history(r: Repo, paths: string[], o: { limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
-  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), END, tip(r), "--", ...paths.map((p) => p || ".")])).out;
+/** История путей репозитория на ветке клона, новое первым, — один проход git log. limit — не больше стольких коммитов, since — не старше этого часа, мс. Слияния своих путей не называют: ветка памяти идёт без них. */
+export async function history(r: Repo, paths: string[], o: { limit?: number; since?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), ...(o.since ? [`--since=${new Date(o.since).toISOString()}`] : []), END, tip(r), "--", ...paths.map((p) => p || ".")])).out;
   return out.split("\x01").slice(1).map((c) => {
     const [commit, at, name, words, rest] = c.split("\x02") as [string, string, string, string, string];
     // за словами коммита: «знак\0путь\0» на файл

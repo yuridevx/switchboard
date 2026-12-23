@@ -417,6 +417,29 @@ describe("гонка правок и остановка", () => {
     expect(tip()).toBe(theirs);
   });
 
+  // чьё: тикет pmx6r0757-w876 — чужая правка встаёт в копию под сессией; файл, записанный целиком из прежнего текста, стирал её, и не знал никто
+  it("старый текст целиком поверх свежей чужой правки: принят, а автору сказано, чью правку он отменил; та же строка, переписанная иначе, — без замечания", async () => {
+    const laptop = await machine("laptop"), desk = await machine("desk"), FILE = "site/memory/ports.md";
+    const a = await open(laptop, "a"), b = await open(desk, "b"), old = PORTS;
+    await b.turn("поправь прод");
+    b.edit(FILE, PORTS.replace("порт 443", "порт 8443"));
+    await written(b, "sent");
+    const theirs = tip();
+    await until(() => a.told("changed", { at: theirs }).length === 1, "правка в копии a");
+    await a.turn("допиши тест");
+    a.edit(FILE, `${old}\n## Тест\nпорт 1\n`);
+    await written(a, "sent");
+    await until(() => a.letters().length === 1, "замечание у автора");
+    expect(a.letters()[0]).toContain(`- отмена · ${FILE}: запись целиком отменила свежую правку ${b.cs} (${theirs.slice(0, 8)})`);
+    a.edit(FILE, `${PORTS.replace("порт 443", "порт 8443")}\n## Тест\nпорт 1\n`);
+    await written(a, "sent", 2);
+    await until(() => b.told("changed").length === 2, "b получила обе");
+    b.edit(FILE, readFileSync(join(b.dir, FILE), "utf8").replace("порт 8443", "порт 9443"));
+    await written(b, "sent", 2);
+    await desk.settle(b.cs);
+    expect(b.letters()).toHaveLength(0);
+  });
+
   // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
   it("запись убрана автором и поправлена другим, рядом правка другой записи: письмо называет обе, а файл автор оставил — с концом хода уходит всё", async () => {
     const st = await machine(), a = await open(st, "a"), theirs = PORTS.replace("порт 443", "порт 8443");

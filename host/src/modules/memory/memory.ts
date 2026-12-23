@@ -18,7 +18,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
-import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
+import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, type Note, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, undoes, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, write, type Writing } from "@memory/git";
 import { CALL_MS, writesMemory, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
@@ -30,6 +30,8 @@ import { dictionaryOf } from "../work/contract.ts";
 const BRANCH = "main";
 /** Отметка Given.torn: автору сказано, что в файлах его копии метки несведённой правки. */
 const MARKED = "метки";
+/** Правка другого автора свежая, пока моложе суток. */
+const FRESH_MS = 86_400_000;
 /** Имя вложения памяти в очереди ввода. */
 const ATTACH = "memory";
 /** Разделы памяти целиком: по этому перечню она собирается, он же — в метке целого (fullOf). */
@@ -412,6 +414,21 @@ export function make(o: { /** адрес репозитория для git; те
     return all;
   }
 
+  /** Свежие правки других авторов, которые запись отменяет целиком, — замечаниями: чужая правка встаёт в копию под сессией, и файл, записанный из
+   *  прежнего текста, стёр бы её молча. Отказа нет: чаще отмена — решение. */
+  async function undone(c: Copy, w: Writing): Promise<Note[]> {
+    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === undefined || now === e.text ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
+    if (!files.size) return [];
+    const edits = (await history(c, [...files.keys()], { since: host.clock.now() - FRESH_MS }, host.signal)).filter((x) => x.name !== c.author.name)
+      .flatMap((x) => x.files.map(({ path }) => ({ path, by: x.name, commit: x.commit })));
+    const got = await textsAt(c, edits.flatMap((e) => [`${e.commit}^:${e.path}`, `${e.commit}:${e.path}`]), host.signal);
+    return edits.flatMap(({ path, by, commit }, i): Note[] => {
+      const was = got[2 * i], text = got[2 * i + 1], at = files.get(path)!;
+      return was !== undefined && text !== undefined && undoes({ was, text }, at.base, at.now)
+        ? [{ sign: "отмена", path, text: `запись целиком отменила свежую правку ${by} (${commit.slice(0, 8)}). Писала по прежнему тексту файла — верни её правку; отменила намеренно — делать ничего не нужно` }] : [];
+    });
+  }
+
   /** Что запись положила — для сигнала службе: изменённые пути от корня репозитория, положенные записи (имя и вид из шапки) и сайты
    *  папки проекта, чьи файлы она тронула. Сайт общей папки флота адреса сигналом не получает: имя сайта общее на флот, а проект у сигнала один. */
   function putOf(w: Writing, p: Place): Put {
@@ -445,7 +462,11 @@ export function make(o: { /** адрес репозитория для git; те
     let put: Put = { paths: [], records: [], sites: [] };
     const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
-      judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
+      judge: async (w) => {
+        put = putOf(w, g);
+        const v = await judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word);
+        return v.ok ? { ...v, notes: [...v.notes, ...(await undone(c, w))] } : v;
+      },
       signal: host.signal, ...(g.held && g.held.word === word?.words ? { held: g.held.tree } : {}),
     }));
     const set = (p: Partial<Given>) => void s.store<Given>().update((cur) => cur && { ...cur, ...p });

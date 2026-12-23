@@ -60,6 +60,14 @@ function measure(s: Section): { lines: string[]; figs: Figure[]; out: number } {
   };
 }
 
+/** Отменяет ли запись base → now правку файла was → text целиком: строки, которые правка положила, в base стоят, а в now их нет; строки, которые она
+ *  убрала, вернулись. Так ложится старый текст, записанный поверх свежего. Пустые строки не в счёт. */
+export function undoes(edit: { was: string; text: string }, base: string, now: string): boolean {
+  const [was, text, had, has] = [edit.was, edit.text, base, now].map((t) => new Set(t.split("\n").map((l) => l.trim()).filter(Boolean))) as [Set<string>, Set<string>, Set<string>, Set<string>];
+  const put = [...text].filter((l) => !was.has(l)), cut = [...was].filter((l) => !text.has(l));
+  return put.length + cut.length > 0 && put.every((l) => had.has(l) && !has.has(l)) && cut.every((l) => !had.has(l) && has.has(l));
+}
+
 /** Что проверка записи знает о папке вокруг записи. */
 export type Around = {
   /** закреплённые секции других записей — для признака «копия» */
