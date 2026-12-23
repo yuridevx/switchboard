@@ -105,12 +105,8 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 /** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
-/** Раздел ядра на машину: разговоры харнесов убранных сессий, чья память ещё на диске. talk и seq — разговор флота и его последняя запись:
- *  память уходит, когда эта запись в истории флота. */
-export const GONE = "core.gone";
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
-export type Gone = { id: string; key?: string; callsign: string; talk?: string; seq?: number };
 export type Kept = { start: number; keep: unknown };
 
 /** Версия схемы базы: другая — Host не стартует, базу переносит агент. */

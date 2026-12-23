@@ -430,9 +430,8 @@ export function make(): Module {
 
   return {
     name: NAME,
-    // память из точки ложится на диск раньше, чем её назовёт запись сессии: всё это время память убранных сессий не удаляется
-    source: (ask, ctx) => host.memory.laid(() => source(ask, ctx)),
-    claim: (list) => host.memory.laid(() => claim(list)),
+    source,
+    claim,
     row(s) {
       const error = markOf(s).get()?.error;
       return error ? { archiveError: error } : {};
