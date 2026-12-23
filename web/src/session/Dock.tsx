@@ -59,7 +59,7 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
           <span className={`trunc${agent ? "" : " mono"}`} title={desc}>{desc}</span>
           {doing && <span className="trunc muted run-now">{doing}</span>}
         </button>
-        <span className="muted run-n steps">{steps > 0 ? nSteps(steps) : ""}</span>
+        <span className="muted run-n did">{steps > 0 ? nSteps(steps) : ""}</span>
         <span className="muted run-n time">{runTime(run, now)}</span>
         {task?.bg ? <span className="muted run-n bgw">в фоне</span> : tool ? <EnvAct method="tasks" id={tool.id} className=" bgw">в фон</EnvAct> : <span className="bgw" />}
         {task && <EnvAct method="taskStop" id={task.id}>стоп</EnvAct>}

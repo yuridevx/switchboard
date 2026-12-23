@@ -13,7 +13,7 @@ import "./model-picker.css";
 
 /** Модель в списке: провайдер (claude или имя ключа флота), имя каталога, название и семейство из каталога; group — заголовок группы. */
 /** efforts и line — как в каталоге: уровни модели параметром либо её место в линии Antigravity. */
-export type Offer = Found & { group: string; label: string; window?: number; efforts?: string[]; line?: Model["line"] };
+export type Offer = Found & { group: string; label: string; window?: number; line?: Model["line"] } & Pick<Model, "efforts" | "effortDefault">;
 export const offerId = (o: { key: string; model: string }) => `${o.key}/${o.model}`;
 /** Закреплённые модели — личная настройка: одна на всех устройствах человека. */
 export const PINS = "models.pins";
@@ -26,7 +26,7 @@ export function offersOf(catalogs: Array<{ key: string; models: Model[] }>): Off
     key, model: m.id, ...(m.name ? { name: m.name } : {}),
     // группа — провайдер и семейство страницы (слово набора значков в имени модели); слова нет — модели провайдера идут одной группой
     group: familyWord(m.id) ? `${providerWord(key)} · ${familyWord(m.id)}` : providerWord(key), label: m.line?.name ?? m.name ?? m.id, ...(m.window ? { window: m.window } : {}),
-    ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.line ? { line: m.line } : {}),
+    ...(m.efforts ? { efforts: m.efforts, effortDefault: m.effortDefault } : {}), ...(m.line ? { line: m.line } : {}),
   })));
 }
 
@@ -62,7 +62,7 @@ export function useModelWord(): (model?: string) => string {
   return (model) => offerWord(offers, model);
 }
 
-export function ModelPicker({ value, onPick, face, title, field, loud, ask, ...rest }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
+export function ModelPicker({ value, onPick, face, title, field, className, ask, ...rest }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** вид кнопки ряда — у того, чей ряд */ className?: string; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
   const offers = useOffers();
   const { pins, toggle } = usePins(PINS);
   const [open, setOpen] = useState(false);
@@ -98,7 +98,7 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask, ...r
       <Popover.Target>
         {field
           ? <InputBase component="button" type="button" label="Модель" pointer onClick={() => setOpen(!open)} aria-haspopup="listbox">{face}</InputBase>
-          : <button {...rest} ref={button} type="button" className={`docval${loud ? " loud" : ""}`} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
+          : <button {...rest} ref={button} type="button" className={className} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
       </Popover.Target>
       <Popover.Dropdown p={6}>
         <TextInput size="xs" autoFocus aria-label="Найти модель" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
@@ -116,12 +116,13 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask, ...r
 
 /** Каталог провайдера key в форме договора — вход правил уровня effortsOf, effortPick, effortCarry. */
 export const catalogOf = (offers: Offer[], key: string): Model[] =>
-  offers.filter((o) => o.key === key).map((o) => ({ id: o.model, ...(o.efforts ? { efforts: o.efforts } : {}), ...(o.line ? { line: o.line } : {}) }));
+  offers.filter((o) => o.key === key).map((o) => ({ id: o.model, ...(o.efforts ? { efforts: o.efforts, effortDefault: o.effortDefault } : {}), ...(o.line ? { line: o.line } : {}) }));
 
 /** Каталог провайдера модели и её уровни усилия — правилом договора effortsOf. */
-/** at — уровень, на котором модель идёт сейчас: у линии — уровень самой модели, у модели с параметром — effort документа. */
+/** at — уровень, на котором модель идёт сейчас: у линии — уровень самой модели, у модели с параметром — effort документа, а не выбран — тот,
+ *  что назвал каталог; не назвал — нет. */
 export function useEfforts(key: string | undefined, model: string | undefined, effort?: string): { models: Model[]; levels: Array<{ level: string; model: string }>; at?: string } {
   const models = catalogOf(useOffers(), key ?? CLAUDE);
-  const at = models.find((m) => m.id === model)?.line?.level ?? effort;
+  const m = models.find((x) => x.id === model), at = m?.line?.level ?? effort ?? m?.effortDefault;
   return { models, levels: model ? effortsOf(models, model) : [], ...(at ? { at } : {}) };
 }

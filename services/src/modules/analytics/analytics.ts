@@ -99,9 +99,10 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 }
 
 /** Слово человека в разговоре сессии по номеру его сообщения или вопроса, на который он ответил: кто и что сказал — из самой записи истории, её
- *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. */
+ *  пишет ядро Host. Записи нет или в ней не слово человека (wordOf) — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному
+ *  позывному читал бы историю всего флота; и слово, сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
 export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND (kind = 'in' OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
   const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
   if (!row) return null;
   const word = wordOf(JSON.parse(row.data) as TalkRecord);
@@ -119,7 +120,8 @@ export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string },
   return said;
 }
 
-/** Беды сессии за время отрезка: строки журнала машины о ней уровня warn и error. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
+/** Беды сессии за время отрезка: строки её Host уровня warn и error — те же, что он шлёт в живую ленту. Посредник и службы пишут о том же отказе
+ *  своими строками: их место — журнал. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
  *  Отрезок с конца разговора берёт беды до нынешнего часа; отрезок из середины — до первой записи после него. */
 async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean): Promise<TroubleAt[]> {
   const first = seg.records[0], last = seg.records.at(-1);
@@ -131,7 +133,7 @@ async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment
     if (Number(next[0]?.n ?? 0) > 0) (upto = " AND at < fromUnixTimestamp64Milli({to:Int64})"), (params.to = String(next[0]!.ms));
   }
   const rows = await rowsOf(env, f, LOG, `SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
-    WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
+    WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND part = 'host' AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
     ORDER BY at LIMIT {limit:UInt32}`, params);
   return rows.map((r) => {
     const at = Number(r.ms);

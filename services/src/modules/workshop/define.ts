@@ -1,5 +1,5 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, NAME_FITS, type Note, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -115,11 +115,11 @@ export const defineHandlers: Bound[] = [
     const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
     const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
     const def = check(got.text, project, open, { machines, members });
-    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны — определение
-    // не принято; каталог не ответил — определение принято, работника откроет его первая побудка
+    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны или такого уровня усилия
+    // у модели нет — определение не принято; каталог не ответил — определение принято, работника откроет его первая побудка
     const sh = shopOf(p, def);
     const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(sh, r)] as const)));
-    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
+    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.${x.bad}: ${x.why}`] : []));
     if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
     const home = { repo: from.repo, folder: folder?.folder ?? "", commit: got.commit };
     const persist = def.persist === undefined ? undefined : await named(ctx, home, "persist", def.persist);
@@ -156,19 +156,33 @@ export const defineHandlers: Bound[] = [
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
+    const renamed: string[] = [];
     for (const { callsign, role, r } of want) {
-      if (have.has(callsign)) continue;
+      if (have.has(callsign)) {
+        // роль назвали заново — так же зовутся все её работники; имя, данное работнику отдельно, заменено и названо в ответе
+        const old = was?.def.roles[role]?.title, own = sessions.find((s) => s.callsign === callsign)!.spec.title;
+        if (old === r.title || own === r.title) continue;
+        const got = await toMachine({ type: "session.update", to: callsign, patch: { title: r.title } });
+        if (!got.ok) failed.push({ worker: callsign, why: `имя роли не дошло: ${got.why}` });
+        else if (own && own !== old) renamed.push(`${sessionName(callsign)} — «${own}»`);
+        continue;
+      }
       const why = taken(project, sessions, callsign);
       if (why) { failed.push({ worker: callsign, why }); continue; }
       const x = exacts.get(role)!;
       if (!("model" in x)) { failed.push({ worker: callsign, why: x.why }); continue; }
-      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, model: x.model }) });
+      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, ...x }) });
       if (got.ok) opened.push(callsign);
       else failed.push({ worker: callsign, why: got.why });
     }
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
     ctx.after(said(p));
-    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed };
+    const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);
+    const notes: Note[] = [
+      ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
+      ...(renamed.length ? [{ sign: "имя" as const, text: `заменила отдельные имена: ${renamed.join(", ")}. Нужно прежнее — session_update {to, patch: {title}}` }] : []),
+    ];
+    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed, ...(notes.length ? { notes } : {}) };
   }),
 
   handle(workshopGet, async (i, ctx) => {

@@ -1,6 +1,6 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
+  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, replyLevel, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
@@ -9,6 +9,7 @@ import type { Spent } from "./records.ts";
 import { send } from "./machine.ts";
 import { withLate } from "./modules/builds/contract.ts";
 import { note } from "./modules/obs/contract.ts";
+import { machineFor, member } from "./project.ts";
 
 /** Обработчики по имени запроса: у имени один модуль. */
 export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> & { gone: { module: string; run: NonNullable<Module["gone"]> }[] } {
@@ -124,7 +125,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      reply = (await send({ platform }, fleet, { ...input, to: String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
+      const project = def.target === "project" ? (await member({ platform, fleet, who: who! }, String(input.project))).id : undefined;
+      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);
@@ -148,10 +150,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         .catch((e) => log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) })),
     );
   }
-  const done = reply.ok;
   // работа после ответа добавляет свою (запрос к провайдеру дожил после отказа — строка истории о нём): ждём, пока список растёт
   const drained = async () => { for (let n = 0; n < later.length; ) await Promise.all(later.slice(n, (n = later.length))); };
-  exec.waitUntil(drained().then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
+  exec.waitUntil(drained().then(() => log[replyLevel(reply)](line.ok ? "запрос" : "отказ", { ...line, ...spent })));
   return reply;
 }
 

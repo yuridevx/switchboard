@@ -37,27 +37,48 @@ export async function ringless(sh: Pick<Shop, "d" | "project" | "def">, self: nu
   if (path) throw new Refusal("bad_input", `ссылка ${path[1]} замыкает кольцо ожиданий: ${path.join(" → ")} — тикеты ждали бы друг друга вечно. Справку о тикете пиши в часть для машин (machine), а не в ссылки; нужно именно это ожидание — сними встречную ссылку: do "add", ticket "${path[path.length - 2]}", unlink ["${path[0]}"]`);
 }
 
-/** Исход запроса на слияние из ссылки тикета: он ложится фактом, и тикет запроса больше не ждёт. */
-export type Fact = { link: string; word: "merged" | "closed" };
-
-/** Запись исхода открытым тикетам, которых называет условие which. */
-export const factOf = (f: Fact, now: number, [which, ...params]: Op): Op =>
-  [`INSERT INTO facts (n, link, word, at) SELECT n, ?, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n, link) DO UPDATE SET word = excluded.word, at = excluded.at`, f.link, f.word, now, ...params];
+/** Исход запроса на слияние — один на все тикеты с этой ссылкой: лёг — запроса они больше не ждут; запрос открыт снова (null) — ждут опять.
+ *  Слитый открытым не бывает: «открыт» о нём — прежний ответ GitHub в первые секунды, и исход остаётся. */
+export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, word, Date.now()];
 
 /** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; кольца ожиданий ссылка не замыкает. Запрос читается у GitHub в
- *  момент записи; у слитого и закрытого исход — ответом: события о нём уже не будет, и тикет ждал бы вечно. GitHub не ответил о репозитории —
- *  ссылка принята: это видно в отказе «сделано». */
-export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, sh: Pick<Shop, "d" | "project" | "def">, self: number | null, links: string[], gone?: number): Promise<Fact[]> {
-  const bad = (why: string) => new Refusal("bad_input", why), facts: Fact[] = [], { d, project } = sh;
+ *  момент записи; у слитого и закрытого исход — ответом: события о нём уже не будет, и тикет ждал бы вечно. Исход ложится сразу и остаётся,
+ *  даже когда само действие потом отказано: он о запросе, а не о тикете. GitHub не ответил о репозитории — ссылка принята: это видно в отказе
+ *  «сделано». */
+export async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, sh: Pick<Shop, "d" | "project" | "def">, self: number | null, links: string[], gone?: number): Promise<void> {
+  const bad = (why: string) => new Refusal("bad_input", why), { d, project } = sh;
   for (const l of links) {
     if (l.startsWith("wait:")) throw bad(`ссылка ${l}: такое событие никто не пришлёт. Срок — in и or; чужая работа — её тикет в links; условие снаружи — check:имя с расписанием; слово человека — вопрос на его доску`);
     const n = ownOf(project, l), link = prOf(l), pr = link?.split("#");
     if (n !== undefined && !(await d.first("SELECT n FROM tickets WHERE n = ?", n))) throw bad(`тикета ${l} нет`);
-    const word = pr && (await prOutcome(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); return null; }));
-    if (word) facts.push({ link: link!, word });
+    const word = pr ? await prOutcome(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); return undefined; }) : undefined;
+    if (word !== undefined) await d.batch([decide(link!, word)]);
   }
   if (self !== null) await ringless(sh, self, links, gone);
-  return facts;
+}
+
+/** Чего тикету не хватает до «сделано»: число книги, ожидание (waiting) или проверка без «да». */
+export type Lack = { kind: "number" | "wait" | "check"; link: string; text: string };
+/** Условие «сделано» — одно держателю, книге, проверке и строке о ссылке: у каждого из тикетов названо, чего не хватает. met — что зовущий уже
+ *  выполнил или спросит сам. Проверку без расписания спрашивают в миг «сделано», до него её «да» нет ни у кого. */
+export async function lacks({ d, project, def }: Pick<Shop, "d" | "project" | "def">, tickets: { n: number; links: string }[], met: (link: string, n: number) => boolean): Promise<Map<number, Lack[]>> {
+  const waits = await waiting(d, project, def, tickets), WORD: Record<string, string> = { no: "нет", failed: "не запущена", lost: "не запущена" };
+  const said = new Map((tickets.length ? await d.all<{ n: number; name: string; word: string; text: string }>("SELECT n, name, word, text FROM answers WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(tickets.map((t) => t.n))) : []).map((a) => [`${a.n} ${a.name}`, a]));
+  return new Map(tickets.map((t) => {
+    const held = waits.get(t.n)!.waits.map((text): Lack => ({ kind: "wait", link: text.split(" ")[0]!, text })), of = new Map(held.map((x) => [x.link, x]));
+    return [t.n, (JSON.parse(t.links) as string[]).flatMap((link): Lack[] => {
+      const { kind, name } = linkOf(link), a = said.get(`${t.n} ${name}`), wait = of.get(link);
+      if (met(link, t.n)) return [];
+      if (wait) return [wait];
+      if (kind === "number") return def.numbers[name] ? [{ kind, link, text: link }] : [];
+      return kind === "check" && a?.word !== "yes" ? [{ kind, link, text: a ? `${link} — ${WORD[a.word]}${a.text ? `: ${a.text}` : ""}` : link }] : [];
+    })];
+  }));
+}
+/** Число закрывает книга, а проверку без расписания спрашивает держатель своим «сделано»: вместе тикет не закрыл бы никто. */
+export function closable(def: WorkshopDef, links: string[]): void {
+  const number = numberOf(def, links), check = checksOf(links).find((c) => def.checks[c] && !def.checks[c].every);
+  if (number && check) throw new Refusal("bad_input", `${number} и check:${check} вместе тикет не закроют: число закрывает книга метрик, а проверку без расписания спрашивает держатель. Оставь одну ссылку либо дай проверке расписание (every) в определении`);
 }
 
 /** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
@@ -78,11 +99,11 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
   if (number) throw book();
   const waits: string[] = [];
   // ответа проверки «сделано» не ждёт: держатель спрашивает её сам, этим же действием
-  for (const l of (await waiting(d, project, def, [t])).get(t.n)!.waits.filter((l) => linkOf(l).kind !== "check")) {
+  for (const { link: l } of (await lacks({ d, project, def }, [t], (l) => linkOf(l).kind === "check")).get(t.n)!) {
     const pr = prOf(l), at = pr?.split("#");
     // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
     const is = at ? await prOutcome(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return { why: e.why ?? e.word }; throw e; }) : null;
-    if (typeof is === "string") await d.batch([factOf({ link: pr!, word: is }, Date.now(), ["n = ?", t.n])]);
+    if (typeof is === "string") await d.batch([decide(pr!, is)]);
     else waits.push(is ? `${l} (${is.why})` : l);
   }
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
@@ -99,7 +120,7 @@ export async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform
     passed.push(`проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`);
   }
   if (passed.length) return { fact: passed.join("; "), way: "check" };
-  const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
+  const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE word = 'merged' AND link IN (SELECT value FROM json_each(?)) ORDER BY at DESC", JSON.stringify(links.map(prOf).filter(Boolean)));
   if (pr) return { fact: `запрос ${pr.link} слит`, way: "pr" };
   const ns = [...new Set(links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n);
   // открытым среди них бывает только вопрос человеку: он не держит и куском не считается

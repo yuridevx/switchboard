@@ -2,7 +2,7 @@
 import { boardGet, panelGet, type PanelRow, Refusal, type SessionRow, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsTicket } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Db } from "../../records.ts";
-import { applied, boardIn, holderName, idOf, ours, ownOf, parse, placeIn, roleIn, type Row, ROW, shop, type Stored, waiting, type Waits } from "./base.ts";
+import { applied, boardIn, full, holderName, idOf, ours, ownOf, parse, placeIn, roleIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
@@ -30,8 +30,8 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 }
 
 export const readHandlers: Bound[] = [
-  handle(boardGet, async (i, ctx) => {
-    const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
+  handle(boardGet, async (said, ctx) => {
+    const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
     const p = placeIn(ctx, project), { d } = p, sessions = await crew(p);
     if (i.ticket !== undefined) {
       const { n } = parse(i.ticket);

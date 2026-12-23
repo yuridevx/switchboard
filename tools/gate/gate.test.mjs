@@ -231,3 +231,22 @@ test("таблица «действие → фича»: запрос стран�
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: факт 23 дек. — дата в «Документах» держалась на .fwhen «Мастерской», а счётчик в разговоре красило .steps экранов: перепишут один экран — поедет другой
+test("чужой класс: css другого модуля красит его сам, хотя бы свой его и поминал, или своего нет вовсе — правило красное; свой, общий, сравнение и чужое внутри чужого же блока — нет", () => {
+  const base = tree({
+    "web/package.json": pkg("@sb/web"),
+    "web/src/styles.css": ".trunc { overflow: hidden; }\n",
+    "web/src/screens/workshop.css": "/* .note */ .fwhen { font-size: 12px; }\n.wrow .n, .wrow :is(.x, .tag, .y) { color: red; }\n.wrow.only { color: red; }\n",
+    "web/src/screens/docs/docs.css": ".drow .fwhen { margin: 0; }\n@media (max-width: 860px) { .drow .n, .drow .tag { margin: 0; } }\n",
+    "web/src/screens/docs/place.tsx": 'export const A = ({ s }: { s: string }) => <div className={`drow trunc${s === "only" ? " only" : ""}`}>\n  <span className="fwhen" /><b className="n tag note" />\n</div>;\n',
+    "web/src/screens/Workshop.tsx": 'export const B = () => <span className="wrow fwhen" />;\n',
+    "web/src/lib/new.css": ".q { color: red; }\n",
+  });
+  assert.deepEqual(check(base), [
+    "web/src/lib/new.css: чьи это стили, не сказано — впиши хозяина в STYLES",
+    "web/src/screens/docs/place.tsx:1: класс only — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
+    "web/src/screens/docs/place.tsx:2: класс fwhen — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

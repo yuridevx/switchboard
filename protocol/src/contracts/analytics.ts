@@ -6,9 +6,19 @@ import { Done, Empty, Person, request, z } from "../define.ts";
 /** Цены моделей флота: доллары за миллион токенов по видам; модель без цены в стоимость не идёт. */
 export const Prices = z.record(z.string(), z.object({ input: z.number().min(0).optional(), output: z.number().min(0).optional(), cacheRead: z.number().min(0).optional(), cacheWrite: z.number().min(0).optional() }));
 export type Prices = z.infer<typeof Prices>;
-export const pricesGet = request("prices.get", { owner: "analytics", target: "service", reads: true, input: Empty, output: z.object({ prices: Prices }) });
-/** Запись заменяет цены целиком. Пишет админ со своего устройства. */
-export const pricesSet = request("prices.set", { owner: "analytics", target: "service", admin: true, deviceOnly: true, input: z.object({ prices: Prices }), output: Done });
+export const pricesGet = request("prices.get", {
+  owner: "analytics", target: "service", reads: true,
+  tool: "Цены моделей флота: доллары за миллион токенов по видам; по ним считается стоимость расхода. Бери на вопрос о цене и перед prices_set.",
+  example: {},
+  input: Empty, output: z.object({ prices: Prices }),
+});
+/** Запись заменяет цены целиком. */
+export const pricesSet = request("prices.set", {
+  owner: "analytics", target: "service", admin: true,
+  tool: "Поменять цены моделей — по просьбе админа. Запись заменяет все цены: возьми prices из prices_get, поправь своё и пошли всё. Ключ — имя модели или его начало; input, output, cacheRead, cacheWrite — доллары за миллион токенов. Модель без цены в стоимость не идёт.",
+  example: { prices: { "claude-opus": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } } },
+  input: z.object({ prices: Prices }), output: Done,
+});
 
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 
@@ -44,7 +54,7 @@ export type LogRow = z.infer<typeof LogRow>;
 /** Чтение истории из ClickHouse, новые первыми. msg — имя строки или его начало: call — вызов модели, route — решение о выборе аккаунта, account. — события аккаунтов. */
 export const logQuery = request("log.query", {
   owner: "analytics", target: "service",
-  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true,
+  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true, long: { list: "lines" },
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
 });
@@ -73,7 +83,7 @@ export const USES = {
   "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
   "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
   // проект и записи
-  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.project.say": "memory-word",
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.say": "memory-word",
   // ресурсы
   "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
   "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
@@ -93,8 +103,8 @@ export const USES = {
   "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
   // страница шлёт сама
   "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
-  "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.project.book": null,
-  "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
+  "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.book": null,
+  "memory.grep": null, "memory.log": null, "memory.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
   "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
   "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "use.add": null, "use.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,

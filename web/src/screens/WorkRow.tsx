@@ -122,3 +122,6 @@ function Handle({ c, label, on, menu }: { c: string; label: string; on: RowActs;
     </span>
   );
 }
+
+/** Строки сессий на чужом экране: без отступа стрелки и ручек списка. */
+export const RowList = ({ children }: { children: ReactNode }) => <div className="here">{children}</div>;

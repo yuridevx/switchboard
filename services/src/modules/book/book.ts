@@ -49,6 +49,8 @@ const WORKERS = (def: WorkshopDef): string => `[${Object.entries(def.roles).flat
 /** Что сказала мера: значение и ответ целиком; «рано» — данных мало, судить нечего; не ответила — почему. */
 type Measured = { value: number; raw: string } | { early: true; why: string } | { failed: true; why: string };
 const EARLY = "мера сказала «рано»";
+/** Чем кончился последний спрос, если значения он не дал: «рано» или молчание; значение было — пусто. */
+const quietOf = (r: Pick<Stored, "asked" | "why"> | null): "early" | "silent" | undefined => (!r || r.asked === null ? undefined : (r.why ?? "").startsWith(EARLY) ? "early" : "silent");
 
 /** Значение — первое слово ответа меры; не число — мера не ответила. */
 function valueOf(first: unknown, raw: string): Measured {
@@ -122,7 +124,9 @@ on(PASS, async (env, fleet, input, w) => {
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
   if (!("value" in got)) {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
-    await history("early" in got ? "early" : "silent", got.why);
+    // строка истории — на смену: замолчала или стало «рано»; что заговорила, скажет строка снимка
+    const kind = "early" in got ? "early" : "silent";
+    if (quietOf(was) !== kind) await history(kind, got.why);
   } else {
     const out = !inGoal(got.value, x.goal);
     crossed = out !== !!was?.out;
@@ -202,7 +206,7 @@ export const book: Module = {
       // подключение: когда последний раз ответило мере (снимок или «рано») и не молчит ли сейчас — из записей его чисел, в момент чтения
       const connections = Object.entries(a.def.connections).map(([name, c]): BookConnection => {
         const mine = rows.filter((r) => a.def.numbers[r.name]?.from === name);
-        const early = (r: Stored) => r.asked !== null && (r.why ?? "").startsWith(EARLY);
+        const early = (r: Stored) => quietOf(r) === "early";
         const at = Math.max(0, ...mine.map((r) => (early(r) ? r.asked! : r.at ?? 0)));
         const quiet = mine.filter((r) => r.asked !== null && !early(r)).sort((x, y) => y.asked! - x.asked!)[0];
         return { name, kind: c.kind, url: c.url, user: c.user, ...(at ? { at } : {}), ...(quiet && quiet.asked! > at ? { silent: { at: quiet.asked!, why: quiet.why ?? "" } } : {}) };

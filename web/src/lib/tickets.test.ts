@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { WsRow } from "@sb/protocol";
 import { ticketLines, ticketsSay, waitHuman, whyStands } from "./tickets.ts";
+import type { St } from "./state.tsx";
 import { resetWord } from "./time.ts";
 import { handsOf } from "./worklist.ts";
 
@@ -20,12 +21,18 @@ describe("тикет словами", () => {
     ["срок — до какого часа и что будет", { term: { at: NOW, or: "сниму леса" } }, `ждёт до ${at}: сниму леса`],
     ["взят, а чего ждёт, не записано", {}, "дела по нему нет, а чего ждёт, держатель не сказал"],
     ["никем не взят", { state: "free" }, "никто не взял"],
-  ] as Array<[string, Partial<WsRow>, string]>)("почему стоит: %s", (_what, more, words) => {
-    expect(whyStands(row("w1", more), titles)).toBe(words);
+    // чьё: приёмка code-front 23 дек. — на рабочем флоте многие тикеты держат сессии, остановленные неделю назад, а стояло «держатель не сказал»
+    ["держатель остановлен", {}, "держит остановленная сессия", "stopped"],
+    ["держатель упал", {}, "держит упавшая сессия", "failed"],
+    ["машина держателя без связи", {}, "держит сессия без связи", "off"],
+    ["держатель свободен, а чего ждёт, не записано", {}, "дела по нему нет, а чего ждёт, держатель не сказал", "idle"],
+    ["держатель остановлен, но ожидание названо", { waits: ["site-w9"] }, "ждёт: Склад переезжает", "stopped"],
+  ] as Array<[string, Partial<WsRow>, string, St?]>)("почему стоит: %s", (_what, more, words, seat) => {
+    expect(whyStands(row("w1", more), titles, { seat })).toBe(words);
   });
 
   it("на доске человека — ждёт его, а не «никто не взял»", () => {
-    expect(whyStands(row("w1", { state: "free" }), titles, undefined, true)).toBe("ждёт ответа человека");
+    expect(whyStands(row("w1", { state: "free" }), titles, { human: true })).toBe("ждёт ответа человека");
   });
 
   it("мера — её именем из определения, когда оно прочитано", () => {
@@ -38,6 +45,7 @@ describe("тикет словами", () => {
     const say = (state: "idle" | "busy") => ticketsSay(handsOf([board], { "a@m": { state } as never }).get("a@m")!, titles).split("\n");
     expect(say("idle")).toEqual([`«Дело w1» — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал`, "«Дело w2» — ждёт: Склад переезжает", "«Дело w3» — в работе"]);
     expect(say("busy")).toEqual(["«Дело w2» — ждёт: Склад переезжает", "«Дело w1» — в работе", "«Дело w3» — в работе"]);
+    expect(ticketsSay({ stuck: [stuck], holds: [] }, titles, "stopped")).toBe(`«Дело w1» — стоит с ${at}: держит остановленная сессия`);
     expect(ticketLines({ stuck: [stuck], holds: [holds, free] }, titles)).toEqual([
       { id: "w1", stuck: true, text: `Дело w1 — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал` }, { id: "w2", stuck: false, text: "Дело w2 — ждёт: Склад переезжает" }, { id: "w3", stuck: false, text: "Дело w3" }]);
   });

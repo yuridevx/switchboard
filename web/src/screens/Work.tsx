@@ -280,13 +280,13 @@ export function Work() {
 
   const line = (group: string, s: SessionRow, depth: number, under: SessionRow[] = NONE, shut = false) => {
     const c = s.callsign, mine = hands.get(c), st = stOf(s), name = labels.get(c);
-    return <Row s={s} st={st} group={group} depth={depth} on={on} shows={view} label={name?.label ?? nameOfRow(s)} tag={name?.tag} says={saysOf(s, st)} time={timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles)}
+    return <Row s={s} st={st} group={group} depth={depth} on={on} shows={view} label={name?.label ?? nameOfRow(s)} tag={name?.tag} says={saysOf(s, st)} time={timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)}
       under={under.length ? under.map(stOf) : undefined} jam={shut && stands([s, ...under])} shut={shut} selected={c === callsign} dragging={drag.dragging === c} target={drag.over?.into === c} free={!asked}
       acts={wide && !asked} menu={menu === c ? <RowItems s={s} flush={!depth} hands={mine} on={on} admin={admin} /> : undefined} />;
   };
   const head = (b: Block) => {
     const s = b.root, st = s && stOf(s), mine = s && hands.get(s.callsign), shut = b.shut || !!lift.lifted;
-    return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles)} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
+    return <ProjectHead id={b.id} word={b.name} on={on} shows={view} root={s} st={st} says={s && st && saysOf(s, st)} time={s && st && timeOf(s, st)} stuck={mine?.stuck} holds={mine?.holds} tells={mine && ticketsSay(mine, titles, st)} sts={b.rows.map(stOf)} jam={shut && stands(s ? [s, ...b.rows] : b.rows)} shut={shut}
       asks={humanOf(boards.get(b.id))} selected={!!s && s.callsign === callsign} target={drag.over?.into === b.id} found={asked ? b.rows.length : undefined} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />;
   };
   /** Ветка: сессия и под ней её строки; под свёрнутой — только открытая сейчас сессия. */
@@ -317,7 +317,7 @@ export function Work() {
           {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
-      {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles)} owner={ownerOf(carded, me)} at={card} />}
+      {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={ownerOf(carded, me)} at={card} />}
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}

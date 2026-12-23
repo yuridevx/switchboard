@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, NO_REPLY, Refusal, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -33,12 +33,14 @@ import { seated, useCrown, useRoots } from "../lib/roots.ts";
 import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
+/** Значение ряда под полем ввода — кнопкой; loud — не обычное: лицо цветом. */
+const valClass = (loud?: boolean) => `docval${loud ? " loud" : ""}`;
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
 function Chip({ label, head, word, value, options, later, onPick, face, item, loud, ...rest }: { label: string; /** заголовок меню, когда нынешнего значения среди вариантов нет */ head?: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
   return (
     <Menu position="top-start" withinPortal>
       <Menu.Target>
-        <button {...rest} type="button" className={`docval${loud ? " loud" : ""}`} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
+        <button {...rest} type="button" className={valClass(loud)} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{head ?? label}</Menu.Label>
@@ -72,7 +74,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
       <Chip label="Режим" word={modeWord} value={mode} options={MODES.filter(([m]) => modeOn(s.spec.key, m) === true)} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
         face={<><ModeIcon size={15} />{mode !== "all" && <span className="w">{modeWord}</span>}</>}
         item={(v) => { const I = MODE_ICON[v as keyof typeof MODE_ICON]; return <span className="menu-face"><I size={15} />{MODES.find(([m]) => m === v)![1]}</span>; }} />
-      <ModelPicker data-use="open:model" value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
+      <ModelPicker data-use="open:model" value={s.spec} className={valClass(!!s.answers)} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
       {levels.length > 0 && <Chip data-use="open:effort" label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
@@ -294,12 +296,13 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   const [files, setFiles] = useState(false);
   // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы». Пока показ не
   // пришёл, вернутся ли файлы, неизвестно: выбранные заранее, они получили бы отказ вместе с разговором
-  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true });
+  // начался или кончился ход — ответ другой: счёт ходов изменился, а Gemini место находит только между ходами
+  const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true }, { while: inTurn(s.state) });
   const d = dry.data;
   return (
     <Stack gap="sm">
       <SegmentedControl value={files ? "both" : "talk"} onChange={(v) => setFiles(v === "both")} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !d || !!d.nofiles }]} aria-label="Что откатить" />
-      {dry.error ? <Failed error={dry.error} /> : !d ? <Loader size="sm" /> : (
+      {dry.error ? <Failed error={dry.error} say={dry.error instanceof Refusal && !NO_REPLY.has(dry.error.word) ? dry.error.why : undefined} /> : !d ? <Loader size="sm" /> : (
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
           <Text size="sm">Из разговора уйдёт ходов: <b>{d.gone}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>

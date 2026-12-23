@@ -177,7 +177,7 @@ export function createMock(o: MockOptions = {}) {
     ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: buttons("plan") }, 22) }));
   add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
   add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
-  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
+  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", halt: { why: "stop", by: "lead@laptop" }, archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
   add(row("landing@anya-pc", "busy", "site", { title: "Новый первый экран", doing: "Собирает снимки на 390 и 1440", by: ANYA, last: T - 2 * MIN, account: "anya@example.com" }));
   add(row("design@anya-pc", "idle", "site", { title: "Палитра и сетка", by: ANYA, unread: [ME, ANYA], result: "Тёмный вариант готов: фон #0F1413, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один.", last: T - 41 * MIN, account: "anya@example.com" }));
   add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com",
@@ -288,7 +288,7 @@ export function createMock(o: MockOptions = {}) {
   // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const REJECTED = "вызов модели отклонён (400): xai rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
   emit("cipher@server", [
-    trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
+    trouble("error", "sdk.init", "серверы инструментов не поднялись: fleet", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
     // модели Meta из флота ушли, а прошлые разговоры с ними читаются и называют модель
     reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),
@@ -398,7 +398,7 @@ export function createMock(o: MockOptions = {}) {
       ["claude-sonnet-5-5-low", "Claude Sonnet 5.5", "low"], ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5", "medium"], ["claude-sonnet-5-5-high", "Claude Sonnet 5.5", "high"],
     ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level, ...(level === "high" ? { main: true } : {}) } })) },
     // каталог Codex: уровни — supported_reasoning_levels модели
-    [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"] }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5) }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4) }] },
+    [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"], effortDefault: "low" }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5), effortDefault: "medium" }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4), effortDefault: "medium" }] },
     // каталог Claude: уровни — capabilities.effort модели (живой каталог 21 дек.)
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", 5, 1_000_000], ["claude-fable-5-1", "Fable 5.1", 5, 1_000_000], ["claude-fable-5", "Fable 5", 5, 1_000_000],
@@ -896,8 +896,8 @@ export function createMock(o: MockOptions = {}) {
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...said.now, ...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: [...said.later, ...slow] };
     },
-    "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
+    "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", halt: { why: "stop", by: MY_ADDR }, doing: undefined, ask: null }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", halt: undefined, error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
     "session.remove": (f) => {
       const c = String(f.to);
       if (sessions[c]) keepRoot(sessions[c]);
@@ -933,7 +933,7 @@ export function createMock(o: MockOptions = {}) {
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
       if (f.method === "interrupt") {
         live.delete(c);
-        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
+        emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "asked", by: MY_ADDR }, at: now() }]);
         setRow(c, { state: "idle", doing: undefined, ask: null });
         turnover(c);
         return {};
@@ -999,7 +999,7 @@ export function createMock(o: MockOptions = {}) {
       const waits = s.state === "busy";
       if (waits) {
         live.delete(c);
-        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
+        emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "message", by: MY_ADDR }, at: now() }]);
       }
       emit(c, [rec]);
       startLive(c, String(f.text).slice(0, 40), undefined, String(f.text));
@@ -1289,7 +1289,7 @@ export function createMock(o: MockOptions = {}) {
     /** процесс сессии умер, пока ждал ответа человека: вопрос остаётся в строке и в ленте */
     die(c: string) {
       const q = sessions[c].ask!;
-      emit(c, [{ kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
+      emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "died", by: `@${machineOf(c)}`, text: "код null, сигнал SIGKILL" }, at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
       setRow(c, { state: "idle", ask: { ...q, gone: true }, doing: undefined });
     },
     /** память проекта в git не отвечает: нет машины на связи */

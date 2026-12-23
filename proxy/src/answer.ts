@@ -58,7 +58,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
       const gpt = c.kind === CHATGPT, window = gpt ? undefined : closed(r.headers), after = Number(r.headers["retry-after"]);
       if (window) {
         line(KIND[window.name]);
-        o.log.warn("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} — всё потрачено${window.resets ? `, закрыто до ${clock(window.resets)}` : ""}` });
+        o.log.info("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} — всё потрачено${window.resets ? `, закрыто до ${clock(window.resets)}` : ""}` });
         await o.ladder.report(name, { ...fresh, [window.name]: { used: 1, resets: window.resets, at: t } });
         return { act: "next" };
       }
