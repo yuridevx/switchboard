@@ -69,7 +69,7 @@ it("список «Режим» — только режимы программы
 });
 
 it("форма новой сессии: выбранный план у Codex становится «спрашивать», у Claude возвращается", async () => {
-  page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
+  page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
   const model = async (key: Key) => { fireEvent.click(await screen.findByRole("button", { name: /Модель/ })); await pick(key); };
   const mode = () => screen.getByLabelText<HTMLInputElement>("Режим", { selector: "input" });
   await model("claude");

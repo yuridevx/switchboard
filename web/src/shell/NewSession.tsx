@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать.
-import { CallError, CLAUDE, effortCarry, effortPick, githubApp, harnessOf, hireGet, hireOrder, hireRelease, keysList, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -119,13 +119,18 @@ export function NewForm() {
   const missing = !!leaf && !!inside.data && inside.data.path === parent && !inside.data.dirs.includes(leaf);
   // набрано не то — компьютер заказали бы, а код взять было бы неоткуда
   const code = repoOf(repo), badRepo = !!code && !Repo.safeParse(code).success, folder = seat ? `~/${code.split("/")[1] || "work"}` : cwd;
-  /** Какой код взять, сессии на пустом компьютере узнать неоткуда: строка о нём встаёт в поле задачи первой, меняется вместе с выбором, и человек её правит. */
-  const seated = (seat: string | null, repo: string) => { const line = seat && Repo.safeParse(repo).success ? codeLine(repo) : "", bare = prompt.replace(codeLine(code), "").trimStart(); setPrompt([line, bare].filter(Boolean).join("\n")); };
+  // какой код взять, сессии на пустом компьютере узнать неоткуда: строка о нём уходит с сообщением, после задачи — заголовком сессии остаётся она
+  const said = [prompt.trim(), seat && code && !badRepo ? codeLine(code) : ""].filter(Boolean).join("\n\n");
   /** Своя машина вместо отдельного места: выбор на экране один. */
-  const home = (machine: string, cwd: string) => { setSeat(null); seated(null, code); setMachine(machine); setCwd(cwd); };
+  const home = (machine: string, cwd: string) => { setSeat(null); setMachine(machine); setCwd(cwd); };
   const finalName = name || nameOf(folder);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, mates, machine, pins);
+  // модель по подписке идёт на аккаунтах, данных проекту: нет таких — сессия встала бы и отказала на первом ходу. Список не прочитан — не судим
+  const keys = providers.data, grant = keys && isAccount(model?.key) ? grantOf({ routes: keys.routes ?? [], pools: keys.pools }, project ?? undefined) : null;
+  const poor = !grant || !isAccount(model?.key) ? undefined
+    : grant.kind === "none" ? (project ? "Проекту не даны аккаунты" : "Аккаунты даны только проектам")
+    : keys!.keys.some((k) => k.protocol === model.key && (grant.kind === "all" || grant.names.has(k.name))) ? undefined : `У проекта нет аккаунтов ${KIND_WORD[model.key]}`;
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
   const { models, levels } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);
@@ -139,7 +144,7 @@ export function NewForm() {
   // второй Enter приходит раньше, чем busy перерисует форму: пока на просьбу не ответили, новой нет
   const asked = useRef(false);
   /** Есть ли где открыть. Место выбрано, а провайдеры ещё не прочитаны — ждём их: на своей машине эту сессию не просили. */
-  const can = seat ? !!driver && !badRepo : !!machine && !!cwd;
+  const can = !poor && (seat ? !!driver && !badRepo : !!machine && !!cwd);
   const start = async () => {
     if (asked.current || !can || !model) return;
     setBusy(asked.current = true);
@@ -150,7 +155,7 @@ export function NewForm() {
     const r = await act(sessionOpen, {
       to: "@" + at,
       spec: { name: finalName, cwd: folder, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
-      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing || driver ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ /* спящий имён не знает */ ...(awake && (number || !name) ? { number: true } : {}),
+      ...(said ? { prompt: said } : {}), ...(missing || driver ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ /* спящий имён не знает */ ...(awake && (number || !name) ? { number: true } : {}),
     }, undefined, (e) => { silent = unsaid(e); });
     // открыть отказали словом — место заказано зря: сессии на нём не было, и убрать его, кроме нас, некому, а час его оплачен.
     // Ответа не было — сессия могла и открыться: что с ней, покажет её страница, имя спящему компьютеру мы назвали сами
@@ -174,7 +179,7 @@ export function NewForm() {
           {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" checked={!seat && p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => home(p.machine, p.cwd)}><span className="mono">{p.machine} · {p.cwd}</span></Chip>)}
         </Group>
       )}
-      <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? (setSeat(v.slice(1)), setSize(null), seated(v, code)) : home(v, "")}>
+      <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? (setSeat(v.slice(1)), setSize(null)) : home(v, "")}>
         <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" maw="100%" styles={{ label: { maxWidth: "100%" } }} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
         {!!hire.data?.drivers.length && (
           <div>
@@ -185,7 +190,7 @@ export function NewForm() {
       </Chip.Group>
       {seat ? (
         <Group gap="sm" align="end">
-          <Autocomplete label="Репозиторий" className="mono" style={{ flex: "2 1 220px" }} placeholder="владелец/имя" data={known} value={repo} onChange={(v) => (seated(seat, repoOf(v)), setRepo(v))}
+          <Autocomplete label="Репозиторий" className="mono" style={{ flex: "2 1 220px" }} placeholder="владелец/имя" data={known} value={repo} onChange={setRepo}
             onFocus={() => setTyping(true)} onBlur={() => (setTyping(false), setRepo(code))} error={badRepo && !typing ? "Нужен репозиторий GitHub: владелец/имя" : undefined} />
           {sizes.length > 1 && <Select label="Размер" style={{ flex: "1 1 220px" }} allowDeselect={false} value={size ?? sizes[0][0]} onChange={setSize} data={sizes.map(([name, x]) => ({ value: name, label: `${name} · ${x.cpu} ${plural(x.cpu, "ядро", "ядра", "ядер")}, ${x.ram} ГБ · ${priceWord(x.price)}` }))} />}
         </Group>
@@ -221,7 +226,7 @@ export function NewForm() {
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
         <Select label="Непрерывно" placeholder="выключено" clearable data={TERMS.map(([value, label]) => ({ value, label }))} value={term} onChange={setTerm} />
         <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && setMode(v)} allowDeselect={false} />
-        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} />
+        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} error={poor} />
         {own && <TextInput label="Стиль ответа" placeholder="обычный" value={style} onChange={(e) => setStyle(e.currentTarget.value)} />}
       </SimpleGrid>
       <Group gap="lg">
@@ -232,7 +237,7 @@ export function NewForm() {
       {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты» или «Флот → Провайдеры».</Text>}
       <Group justify="space-between">
         <Text size="sm" className="mono muted">{seat ? `${finalName} · ${seat}` : `${finalName}@${machine}`}</Text>
-        <Button loading={busy} disabled={!can || !model} onClick={start}>{missing && !seat ? "Создать папку и открыть" : prompt.trim() ? "Открыть и отправить" : "Открыть сессию"}</Button>
+        <Button loading={busy} disabled={!can || !model} onClick={start}>{missing && !seat ? "Создать папку и открыть" : said ? "Открыть и отправить" : "Открыть сессию"}</Button>
       </Group>
     </Stack>
   );
