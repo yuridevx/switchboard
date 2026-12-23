@@ -119,9 +119,10 @@ export const catalogOf = (offers: Offer[], key: string): Model[] =>
   offers.filter((o) => o.key === key).map((o) => ({ id: o.model, ...(o.efforts ? { efforts: o.efforts, effortDefault: o.effortDefault } : {}), ...(o.line ? { line: o.line } : {}) }));
 
 /** Каталог провайдера модели и её уровни усилия — правилом договора effortsOf. */
-/** at — уровень, на котором модель идёт сейчас: у линии — уровень самой модели, у модели с параметром — effort документа. */
-export function useEfforts(key: string | undefined, model: string | undefined, effort?: string): { models: Model[]; levels: Array<{ level: string; model: string }>; at?: string; /** на каком уровне модель идёт, когда он не выбран: слово её каталога; не назвал — нет */ usual?: string } {
+/** at — уровень, на котором модель идёт сейчас: у линии — уровень самой модели, у модели с параметром — effort документа, а не выбран — тот,
+ *  что назвал каталог; не назвал — нет. */
+export function useEfforts(key: string | undefined, model: string | undefined, effort?: string): { models: Model[]; levels: Array<{ level: string; model: string }>; at?: string } {
   const models = catalogOf(useOffers(), key ?? CLAUDE);
-  const m = models.find((x) => x.id === model), at = m?.line?.level ?? effort;
-  return { models, levels: model ? effortsOf(models, model) : [], ...(at ? { at } : {}), ...(m?.effortDefault ? { usual: m.effortDefault } : {}) };
+  const m = models.find((x) => x.id === model), at = m?.line?.level ?? effort ?? m?.effortDefault;
+  return { models, levels: model ? effortsOf(models, model) : [], ...(at ? { at } : {}) };
 }

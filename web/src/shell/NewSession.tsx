@@ -154,7 +154,7 @@ export function NewForm() {
     : grant.kind === "none" ? (project ? "Проекту не даны аккаунты" : "Аккаунты даны только проектам")
     : keys!.keys.some((k) => k.protocol === model.key && (grant.kind === "all" || grant.names.has(k.name))) ? undefined : `У проекта нет аккаунтов ${KIND_WORD[model.key]}`;
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
-  const { models, levels, usual } = useEfforts(model?.key, model?.model);
+  const { models, levels, at: usual } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);
   // выбранный уровень идёт с моделью, только если она его берёт: модель сменилась сама (другая машина) — правило договора его снимает
   const kept = model ? effortCarry(models, model.model, effort ?? undefined).effort : null;
