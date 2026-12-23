@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { partIn } from "@sb/protocol";
 import { place } from "../box/programs.mjs";
+import { buildDir } from "../build/out.mjs";
 import { fleetEnv } from "../dev.mjs";
 import { check, Failed, local, root } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
@@ -19,7 +20,7 @@ await check(async (t) => {
   const win = process.platform === "win32";
   const machine = "svc" + t.tag;
   const build = (await t.must("builds.list", {})).stable;
-  const keeper = path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64");
+  const keeper = path.join(buildDir(root, build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64");
   const home = path.join(os.homedir(), ".switchboard2", t.fleet);
   /** keeper с аргументами и строками stdin; ответ — код выхода и вывод. Ждём выхода самого процесса. */
   const run = (args, lines = [], file = keeper) => new Promise((done, fail) => {
