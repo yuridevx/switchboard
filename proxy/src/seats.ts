@@ -132,8 +132,8 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       for (const s of sessions) {
         if (all.has(s.serial)) continue;
         // сессия ждала сброса у прежнего экземпляра посредника: ждёт и у этого — до того же часа; посадит её лестница (turned)
-        if (s.wait !== undefined) all.set(s.serial, { ...(s.seat ? { account: s.seat.account } : {}), at: s.seat?.at ?? o.now(), waiting: true, ...(s.wait ? { wait: s.wait } : {}) });
-        else if (s.seat) all.set(s.serial, { account: s.seat.account, at: s.seat.at });
+        if (s.wait !== undefined) all.set(s.serial, { at: o.now(), ...s.seat, waiting: true, ...(s.wait ? { wait: s.wait } : {}) });
+        else if (s.seat) all.set(s.serial, { ...s.seat });
       }
       return sessions.map((s) => {
         const seat = all.get(s.serial);

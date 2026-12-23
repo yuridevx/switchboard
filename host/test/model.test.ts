@@ -197,6 +197,25 @@ describe("место сессии от посредника", () => {
     expect(row().account).toBe(A);
   });
 
+  // чьё: секция 🔒 «Правило выбора» — тёплая остаётся на своём аккаунте; факт прода 9–23 дек.: посредник после перезапуска считал тепло от посадки
+  it("посредник перезапущен: место уходит ему с часом последнего ответа — и посреди работы, и после подмены Host", async () => {
+    await fleet();
+    const { s } = await st!.open("site", claude(OPUS));
+    st!.proxy.seat({ serial: s.rec.serial, account: A });
+    await until(() => kept().seat?.account === A, "место в записи сессии");
+    const at = kept().seat!.at, seat = () => shot(CS)!.seat;
+    st!.clock.advance(3 * 3_600_000);
+    await st!.turn(CS, [{ ...said(OPUS), message: { ...said(OPUS).message, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 9000 } } }]);
+    const told = st!.clock.now();
+    await st!.kernel.snapshot();
+    expect(seat()).toEqual({ account: A, at, touched: told });
+    const home = st!.home;
+    await st!.stop();
+    await fleet({ home });
+    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "site поднята новым Host");
+    expect(st!.proxy.of("proxy.sessions")[0]).toMatchObject({ sessions: [{ seat: { account: A, at, touched: told } }] });
+  });
+
   /** Запись ответа разговора в истории флота: аккаунт вызова и счёт со сроком кэша в час. */
   const answered = (talk: string, seq: number, at: number, account: string) => ({ talk, seq, at, session: CS, kind: "out", harness: "claude", model: OPUS, account, parts: [{ t: "text", text: "сделано" }], usage: { in: 10, out: 5, cached: 9000, written: 100, ttl: 3600 } });
 
