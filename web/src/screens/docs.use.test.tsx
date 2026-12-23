@@ -58,12 +58,14 @@ describe("обзор «Чем пользуются люди»", () => {
     answers({ of: 3, rows: [{ page: "gone-page", sign: "none", ...none, people: [] }] });
     docs("/docs/sb/page/use");
     await waitFor(() => expect(names("none")).toEqual(["gone-page"]));
+    expect(one(".tphead .tkindw")!.textContent).toBe("обзор · за 3 дня");
     expect(one<HTMLButtonElement>('[data-page="gone-page"]')!.disabled).toBe(true);
   });
   it("счёта ещё нет — так и сказано, «никто» не названо; служба отказала — причина и «Повторить»", async () => {
     answers({ of: 0, rows: [{ page: "fork", sign: "none", ...none, people: [] }] });
     const { unmount } = docs("/docs/sb/page/use");
     await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("Действий пока не записано"));
+    expect(one(".tphead .tkindw")!.textContent).toBe("обзор");
     expect(all("[data-sign]")).toEqual([]);
     unmount();
     reads.clear();

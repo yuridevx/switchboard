@@ -8,7 +8,7 @@ import { useLog, useText } from "./book.ts";
 import { Deck } from "./deck.tsx";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
-import { UseLine, UsePage } from "./use.tsx";
+import { UseLine, UsePage, UsePeriod } from "./use.tsx";
 import { Crumbs, FEATURE, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs, useStill } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
@@ -45,7 +45,7 @@ export function OverviewPage({ v, bind, side }: { v: Overview; bind: (tell: ((m:
   return (
     <>
       <PageHead up={[v.place]} title={v.title}>
-        <span className="tkindw">обзор</span>
+        <span className="tkindw">обзор{v.spec.view === "use" && <UsePeriod />}</span>
         <span className="grow" />
         {side}
       </PageHead>
