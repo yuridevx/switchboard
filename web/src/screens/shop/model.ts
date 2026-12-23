@@ -1,8 +1,8 @@
 // Модель «Мастерской»: из чтения досок — дела и доски строками одной сетки, у каждого тикета — что с ним и когда он кончится.
 // Срок, корень цепочки и «стоит» называют службы: здесь их только раскладывают.
-import { forHuman, pileOf, roleSessions, standsNow, type WorkshopDef, type WsBoard, type WsPause, type WsRow } from "@sb/protocol";
-import { type St, stIn } from "../../lib/state.tsx";
-import { titlesOf, waitHuman, waitWord } from "../../lib/tickets.ts";
+import { atWork, forHuman, pileOf, roleSessions, standsNow, type WorkshopDef, type WsBoard, type WsPause, type WsRow } from "@sb/protocol";
+import { AT_WORK, stIn } from "../../lib/state.tsx";
+import { DOWN, titlesOf, waitHuman, waitWord } from "../../lib/tickets.ts";
 import { lasts } from "../../lib/time.ts";
 import { machineOfCall, type Picture } from "../../store/fleet.ts";
 import { nameOf } from "./words.ts";
@@ -11,7 +11,7 @@ import { nameOf } from "./words.ts";
 export type Fate = "done" | "cut" | "work" | "wait" | "held" | "free" | "stuck" | "you";
 export const FATE_WORD: Record<Fate, string> = { done: "сделано", cut: "снято", work: "в работе", wait: "ждёт", held: "за вашим ответом", free: "никто не взял", stuck: "стоит", you: "ждёт вас" };
 /** Не двинется, хоть и ждёт ничего: проект на паузе; у всех, кто держит тикет или взял бы его, машина без связи или они остановлены. */
-export type Down = { hold: "pause" | "off" | "stopped"; machine?: string; since?: number };
+export type Down = { hold: "pause" | "off" | "stopped"; /** что с сессией — словом */ brief?: string; machine?: string; since?: number };
 export type Item = { t: WsRow; fate: Fate; down?: Down; /** раньше не кончится; закрыт — когда закрыт */ at?: number; /** стоит с этого часа */ since?: number; /** тикет, на котором всё держится */ root?: Item };
 export type Line = { id: string; title: string; deed?: Item; board?: WsBoard; done: Item[]; open: Item[] };
 /** Что держит работу: ваш ответ; пауза, машина или остановленные сессии; никто не берёт; взяли и молчат; один тикет, которого ждут другие; свой час. */
@@ -24,13 +24,20 @@ export type Shop = {
   /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
-/** Сессия в деле; она же — вне игры. */
-export const LIVE = new Set<St>(["busy", "pack", "starting"]);
-const DOWN = new Set<St>(["off", "stopped", "failed"]);
 /** Свободный тикет — и тот, что уже стоит: взять можно оба. */
 export const isFree = (x: Item) => x.fate === "free" || (x.fate === "stuck" && !x.t.holder);
 
-export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machines" | "you">, now: number, { def, prod, paused }: { def?: WorkshopDef; prod?: number; paused?: WsPause } = {}): Shop {
+type Fleet = Pick<Picture, "sessions" | "machines" | "you">;
+/** Чьё состояние меняет картину: держатели открытых тикетов и работники ролей. */
+export const seatsOf = (boards: WsBoard[], def: WorkshopDef): string[] => [...new Set([...boards.flatMap((b) => b.tickets.flatMap((t) => t.holder ?? [])), ...Object.entries(def.roles).flatMap(([name, r]) => roleSessions(name, r))])];
+/** Картина флота для них: пока у них ничего не сменилось, отдаётся прежняя, сколько бы кадров о чужих ни пришло, — и дела заново не считаются. */
+export function seatsIn(who: string[]): (f: Fleet) => Fleet {
+  let key: string | undefined, was: Fleet;
+  return (f) => { const now = seatsNow(f, who); if (now !== key) ((key = now), (was = f)); return was; };
+}
+const seatsNow = (f: Fleet, who: string[]): string => who.map((c) => { const r = f.sessions[c]; if (!r) return ""; const st = stIn(f, r); return st === "off" ? `off${f.machines[machineOfCall(c)]?.since}` : `${st}${atWork(r)}`; }).join();
+
+export function shopOf(boards: WsBoard[], f: Fleet, now: number, { def, prod, paused }: { def?: WorkshopDef; prod?: number; paused?: WsPause } = {}): Shop {
   const rows = new Map<string, WsRow>(), human = new Set<string>(), titles = titlesOf(boards);
   for (const b of boards) for (const t of [...(b.ended ?? []), ...b.tickets]) { rows.set(t.id, t); if (t.state !== "closed" && forHuman(b, t)) human.add(t.id); }
   // цепочка держится на вопросе человеку, у которого нет «идём так»
@@ -38,9 +45,10 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   /** Кому двигать: держатель, у ничьего — работники ролей этой доски. Все без связи или остановлены — тикет стоит за этим, служба скажет о нём позже. */
   const downOf = (t: WsRow): Down | undefined => {
     const who = t.holder ? [t.holder] : Object.entries(def?.roles ?? {}).filter(([, r]) => r.boards.includes(t.board)).flatMap(([name, r]) => roleSessions(name, r)), st = who.flatMap((c) => f.sessions[c] ?? []).map((r) => stIn(f, r)), machine = machineOfCall(who[0] ?? "");
-    if (paused) return t.holder && st.some((w) => LIVE.has(w)) ? undefined : { hold: "pause", since: paused.at };
-    if (!st.length || !st.every((w) => DOWN.has(w))) return undefined;
-    return st.every((w) => w === "off") ? { hold: "off", machine, since: f.machines[machine]?.since } : { hold: "stopped" };
+    if (paused) return t.holder && st.some((w) => AT_WORK.has(w)) ? undefined : { hold: "pause", since: paused.at };
+    if (!st.length || !st.every((w) => DOWN[w])) return undefined;
+    const own = st.find((w) => w !== "off") ?? "off", { brief } = DOWN[own]!;
+    return own === "off" ? { hold: "off", brief, machine, since: f.machines[machine]?.since } : { hold: "stopped", brief };
   };
   const items = new Map<string, Item>();
   for (const t of rows.values()) {
@@ -80,7 +88,7 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   /** Мера — своими последними словами: чем она называется, скажет страница тикета. */
   const say = (w: string) => { const said = /^check:\S+ — (?:рано:? ?)*(.*)$/s.exec(w)?.[1]; return said ? `меру: ${said.replace(/ *\([^)]*\)/g, "")}` : waitHuman(w, def?.checks); };
   const why = (x: Item): string => {
-    if (x.down) return x.down.hold === "off" ? `нет связи ${lasts(x.down.since!, now)}` : x.t.holder ? `${nameOf(x.t.holder)}${x.down.hold === "stopped" ? " остановлена" : ""}` : x.down.hold === "stopped" ? "сессии остановлены" : "никто не взял";
+    if (x.down) return x.down.hold === "off" ? `${x.down.brief} ${lasts(x.down.since!, now)}` : x.t.holder ? `${nameOf(x.t.holder)}${x.down.hold === "stopped" ? ` ${x.down.brief}` : ""}` : x.down.hold === "stopped" ? "сессии остановлены" : "никто не взял";
     if (x.t.round && x.t.state !== "closed") return `круг ${x.t.round}: ${why({ ...x, t: { ...x.t, round: undefined } }) || FATE_WORD[x.fate]}`;
     switch (x.fate) {
       case "stuck": return `${x.t.holder ? `${nameOf(x.t.holder)} молчит` : "никто не берёт"} ${lasts(x.since!, now)}`;

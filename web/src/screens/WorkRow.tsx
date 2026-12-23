@@ -7,7 +7,7 @@ import { type CSSProperties, memo, type PointerEvent, type ReactNode } from "rea
 import { Link } from "react-router";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { haltSays } from "../lib/names.tsx";
-import { type St, ST_WORD, StateMark } from "../lib/state.tsx";
+import { AT_WORK, type St, ST_WORD, StateMark } from "../lib/state.tsx";
 import { hhmm } from "../lib/time.ts";
 import { askWord, isFolder } from "../lib/work.ts";
 import { branchId } from "../lib/worklist.ts";
@@ -15,7 +15,7 @@ import { spoken, ticketPath } from "../session/index.ts";
 import "./work.css";
 
 /** Кто под свёрнутой веткой зовёт человека — по порядку важности — и кто в деле. */
-const CALLS: Array<[St, string]> = [["ask", "ждут вас"], ["failed", "упали"], ["done", "закончили"]], AT_WORK = new Set<St>(["busy", "back", "pack", "starting"]);
+const CALLS: Array<[St, string]> = [["ask", "ждут вас"], ["failed", "упали"], ["done", "закончили"]];
 /** Насколько строка видна: стоит без процесса или связи — бледно, свободна и отдыхает — спокойно; чьё время важно — тёмным. */
 const COLD = new Set<St>(["off", "stopped"]), CALM = new Set<St>(["idle", "rest", "asleep", "stopping"]), TIMED = new Set<St>(["ask", "failed", "done", "limit", "rest"]);
 

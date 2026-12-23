@@ -4,15 +4,16 @@ import { boardDo, CallError, type InputOf, isQuestion, type WsRow } from "@sb/pr
 import { notifications } from "@mantine/notifications";
 import { IconArrowUp, IconCheck, IconFlag, IconFlagFilled, IconX } from "@tabler/icons-react";
 import { create } from "zustand";
-import { act } from "../../api.ts";
+import { act, sayWord } from "../../api.ts";
 import { later, usePending } from "../../common.tsx";
 import { nameOf } from "./words.ts";
 
 type Do = Omit<InputOf<typeof boardDo>, "ticket">;
 /** Набранное к тикету, пока служба его не приняла: отмена, отказ и уход с экрана его не стирают. */
 const useSaid = create<{ said: Record<string, string>; put: (id: string, text: string) => void }>((set) => ({ said: {}, put: (id, text) => set((s) => { const said = { ...s.said, [id]: text }; if (!text) delete said[id]; return { said }; }) }));
-/** Между чтением и нажатием тикет закрыли или изменили: карточку обновит кадр, а человеку — что случилось. */
-const REFUSED: Record<string, string> = { closed: "Тикет уже закрыт", changed: "Тикет изменился — нажмите ещё раз", no_ticket: "Такого тикета уже нет" };
+/** Между чтением и нажатием тикет закрыли, изменили или слили: карточку обновит кадр, а человеку — что случилось. У слов closed и changed в общем
+ *  словаре другой смысл — заметка к тикету и архив, — здесь они о тикете. */
+const REFUSED: Record<string, string> = { closed: "Тикет уже закрыт", changed: "Тикет изменился — нажмите ещё раз", no_ticket: sayWord("no_ticket") };
 const told = (e: unknown) => { const say = e instanceof CallError ? REFUSED[e.word] : undefined; if (say) notifications.show({ message: say, color: "red", autoClose: 7000 }); return !!say; };
 
 /** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». done — ответ ушёл: свернуть карточку. */
@@ -25,7 +26,7 @@ export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (line && !waits) asked ? answer(line) : void now({ do: "add", line }, "Записано"); }}>
       <fieldset className="act" disabled={waits}>
-        {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
+        {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="act-yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
         <span className="say">
           <input value={text} onChange={(e) => put(t.id, e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответить") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" autoFocus={auto} enterKeyHint="send" />
           <button type="submit" aria-label="Отправить" disabled={!line}><IconArrowUp size={16} stroke={2.2} /></button>

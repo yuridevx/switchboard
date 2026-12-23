@@ -137,7 +137,7 @@ const COMMON = "web/src/styles.css";
 const STYLES = {
   [COMMON]: /./, "web/src/screens/screens.css": /^web\/src\/screens\//, "web/src/screens/work.css": /^web\/src\/screens\/Work(?!shop)/, "web/src/screens/workshop.css": /^web\/src\/screens\/Workshop/,
   "web/src/screens/docs/docs.css": /^web\/src\/screens\/(docs\/|Docs\.)/, "web/src/screens/fleet/fleet.css": /^web\/src\/screens\/(fleet\/|Fleet\.|Machine\.)/,
-  "web/src/session/session.css": /^web\/src\/session\//, "web/src/lib/model-picker.css": /^web\/src\/lib\/ModelPicker\./,
+  "web/src/screens/shop/shop.css": /^web\/src\/screens\/shop\//, "web/src/session/session.css": /^web\/src\/session\//, "web/src/lib/model-picker.css": /^web\/src\/lib\/ModelPicker\./,
 };
 /** Классы css: все и те, что красят сами, без соседа в селекторе, — такой достаёт до любого экрана. */
 function classesOf(text) {

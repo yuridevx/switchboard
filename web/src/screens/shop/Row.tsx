@@ -10,8 +10,9 @@ import { dueWord, nameOf } from "./words.ts";
 
 /** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
 export function Who({ holder }: { holder?: string }) {
-  const f = useFleet((x) => x), r = holder ? f.sessions[holder] : undefined;
-  return <span className="who" data-session={r?.callsign}>{r && <StateMark st={stIn(f, r)} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
+  // только состояние своей сессии: кадр о чужой строку не трогает
+  const st = useFleet((f) => { const r = f.sessions[holder ?? ""]; return r && stIn(f, r); });
+  return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
 }
 export function TicketRow({ x, s }: { x: Item; s: Shop }) {
   const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = fate === "work" && !t.round ? "" : fate === "you" ? (t.term ? `без ответа — ${t.term.or}` : "") : s.why(x);

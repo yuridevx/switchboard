@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { UNDO_MS } from "../../common.tsx";
+import { day as dayOf } from "../../lib/time.ts";
 import { reads } from "../../reads.ts";
 import { FailedBar } from "../../shell/FailedBar.tsx";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
@@ -212,7 +213,7 @@ describe("действия человека", () => {
     open(57);
     await read();
     type("сперва дверь");
-    for (const [w, say] of [["closed", "Тикет уже закрыт"], ["changed", "Тикет изменился — нажмите ещё раз"]]) {
+    for (const [w, say] of [["closed", "Тикет уже закрыт"], ["changed", "Тикет изменился — нажмите ещё раз"], ["no_ticket", "Такого тикета нет"]]) {
       word = w;
       fireEvent.click(button("Сделано"));
       await vi.advanceTimersByTimeAsync(UNDO_MS);
@@ -224,9 +225,19 @@ describe("действия человека", () => {
 });
 
 // чьё: page/d-shop — «ночью день по Гринвичу другой»: час в словах сессий переводится вместе с датой
-it("слова сессий глазами человека: час — местный, запрос, тикет и адрес нажимаются", () => {
-  const local = new Date(Date.UTC(2026, 11, 10, 22, 30)), hh = `${String(local.getHours()).padStart(2, "0")}:30`;
-  const { container } = render(<MemoryRouter><Words text="Жду до 2026-12-10 22:30 UTC: acme/site#612, потом arena-w57 и https://example.com/a/." /></MemoryRouter>);
-  expect(container.textContent).toBe(`Жду до ${local.getDate()} дек. ${hh}: № 612, потом w57 и example.com/a.`);
-  expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/site/pull/612", "/workshop/arena/t/arena-w57", "https://example.com/a/"]);
+describe("слова сессий глазами человека", () => {
+  const show = (text: string) => render(<MemoryRouter><Words text={text} /></MemoryRouter>).container;
+  const says = (at: number, day?: boolean) => { const d = new Date(at), two = (n: number) => String(n).padStart(2, "0"); return `${day ? `${dayOf(at)} ` : ""}${two(d.getHours())}:${two(d.getMinutes())}`; };
+
+  it("час — местный, запрос, тикет и адрес нажимаются; точка в конце — не часть адреса", () => {
+    const el = show("Жду до 2026-12-10 22:30 UTC: acme/site#612, потом arena-w57 и https://example.com/a/.");
+    expect(el.textContent).toBe(`Жду до ${says(Date.UTC(2026, 11, 10, 22, 30), true)}: № 612, потом w57 и example.com/a.`);
+    expect([...el.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/site/pull/612", "/workshop/arena/t/arena-w57", "https://example.com/a/"]);
+  });
+  // чьё: приёмка code-front 23 дек. — «через 10 мин 14:30 UTC» читалось как «10 ноября»
+  it("дата — только с месяцем: «10 мин» перед часом остаётся словами; 31 декабря ночью — уже 1 января", () => {
+    expect(show("через 10 мин 14:30 UTC").textContent).toBe(`через 10 мин ${says(Date.UTC(2026, 11, 10, 14, 30))}`);
+    expect(show("выложу 31 декабря 22:30 UTC").textContent).toBe(`выложу ${says(Date.UTC(2026, 11, 31, 22, 30), true)}`);
+    expect(show("5 мая, 09:00 UTC").textContent).toBe(says(Date.UTC(2026, 4, 5, 9), true));
+  });
 });

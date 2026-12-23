@@ -11,6 +11,8 @@ export const ST_WORD: Record<St, string> = {
   ask: "ждёт вас", failed: "сбой", done: "закончила — не прочитано", busy: "работает", back: "ход кончен, фон идёт", pack: "сжимает контекст", starting: "запускается", other: "ждёт ответа не от вас",
   limit: "ждёт сброса лимита", rest: "отдыхает до часа", stopping: "останавливается", asleep: "компьютер спит — сообщение разбудит", off: "нет связи", stopped: "остановлена", idle: "свободна",
 };
+/** В деле: ход, сжатие, запуск — и фоновая работа после хода. */
+export const AT_WORK: ReadonlySet<St> = new Set<St>(["busy", "back", "pack", "starting"]);
 /** link — что с её машиной (linkOf). */
 export function stateOf(s: SessionRow, me: string, link?: Link): St {
   if (link === "off") return "off";

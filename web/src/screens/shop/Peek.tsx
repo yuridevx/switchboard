@@ -8,8 +8,8 @@ import { FATE_WORD, type Shop } from "./model.ts";
 import { nameOf } from "./words.ts";
 
 export function Peek({ s, children }: { s?: Shop; children: ReactNode }) {
-  const f = useFleet((x) => x), { card: at, watch } = usePeek({ sel: "[data-ticket], [data-session]", rest: 140, at: (el, e) => { const r = el.getBoundingClientRect(), { ticket, session } = el.dataset; return { c: ticket ?? session ?? "", ticket, session, x: r.width > 120 ? e.clientX : r.left + r.width / 2, top: r.top, bottom: r.bottom }; } });
-  const item = at?.ticket ? s?.items.get(at.ticket) : undefined, row = f.sessions[at?.session ?? item?.t.holder ?? ""], st = row && stIn(f, row), up = at && at.bottom > innerHeight - 190;
+  const { card: at, watch } = usePeek({ sel: "[data-ticket], [data-session]", rest: 140, at: (el, e) => { const r = el.getBoundingClientRect(), { ticket, session } = el.dataset; return { c: ticket ?? session ?? "", ticket, session, x: r.width > 120 ? e.clientX : r.left + r.width / 2, top: r.top, bottom: r.bottom }; } });
+  const item = at?.ticket ? s?.items.get(at.ticket) : undefined, who = at?.session ?? item?.t.holder ?? "", row = useFleet((f) => f.sessions[who]), st = useFleet((f) => { const r = f.sessions[who]; return r && stIn(f, r); }), up = at && at.bottom > innerHeight - 190;
   return (
     <div {...watch}>
       {at?.ticket && <style>{`.shop .tmk:is([data-root="${at.ticket}"], [data-ticket="${at.ticket}"]) { outline: 2px solid var(--mantine-color-text); outline-offset: 1px; }`}</style>}
