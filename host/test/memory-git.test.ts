@@ -15,7 +15,7 @@ import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -505,6 +505,39 @@ describe("после сжатия и когда ветка ушла вперёд
     // сигналов было два: второй мог застать первое получение ещё не начатым
     expect([...new Set(warned().map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify([undefined, "no_net", "правки ветки не получены — no_net: ветка не отвечает"])]);
     expect(warned().length).toBeLessThanOrEqual(2);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — три сессии ждали одного получения и давали три строки о его сбое
+  it("сессий три, получение упало один раз — строка о сбое одна; следующий сигнал доводит правку", async () => {
+    await fleet();
+    await open(CLAUDE);
+    for (const name of ["two", "three"]) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    vi.mocked(git.fetch).mockRejectedValueOnce(new Refusal("no_net", "ветка не отвечает"));
+    changed();
+    const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why);
+    await until(() => warned().length > 0, "раздача назвала отказ");
+    changed();
+    await until(() => givenTo() === tip, "копия на последнем коммите");
+    expect(warned()).toEqual(["правки ветки не получены — no_net: ветка не отвечает"]);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — текст записи был от одного коммита, а номер от следующего
+  it("ветка ушла посреди чтения экрана: ответ весь об одном коммите", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const { branch } = await vi.importActual<typeof git>("@memory/git");
+    const was = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === was, "первая правка");
+    vi.mocked(git.branch).mockImplementationOnce(async (...a) => {
+      const got = await branch(...a), next = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s2.") });
+      changed();
+      await until(() => givenTo() === next, "правка дошла посреди чтения");
+      return got;
+    });
+    const r = await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    expect((r.result as { docs: { id: string; hash: string }[] }).docs.find((d) => d.id === "stand")).toMatchObject({ hash: was, rev: 1 });
   });
 
   it("остановка Host: раздача, ждавшая в очереди клона, отпадает молча — строки «правки ветки не получены» в журнале нет", async () => {

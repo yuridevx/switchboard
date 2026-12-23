@@ -126,8 +126,9 @@ export function make(o: { /** адрес репозитория для git; те
     const waits = key === undefined ? undefined : line.waits.get(key);
     if (waits) return waits as Promise<T>;
     const answer = line.tail.then(() => (key !== undefined && line.waits.delete(key), fn()));
-    line.tail = answer.catch(() => {});
     if (key !== undefined) line.waits.set(key, answer);
+    // ответа очередь не держит, а кончилась — её нет: копии убирают
+    const tail = (line.tail = answer.then(() => {}, () => {}).then(() => void (line.tail === tail && lines.delete(what))));
     return answer;
   }
   /** Что git уже ответил о ветке клона: копий у репозитория десятки, стоят они почти всегда на одном коммите, и вопрос у них один. Ответы живут,
@@ -313,16 +314,22 @@ export function make(o: { /** адрес репозитория для git; те
       const at = s.store<Given>().get()?.repo;
       if (!at || (repo && at !== repo) || !isReady(s.state)) continue;
       (due.get(at) ?? due.set(at, new Map()).get(at)!).set(s.callsign, s);
-      void inLine(`news/${at}`, async () => {
-        const who = due.get(at)!;
-        due.delete(at);
-        // Host останавливается: раздача отпадает молча — сессия получит разницу с тем, что ей дано, после запуска
-        if (host.signal.aborted) return;
-        await fetched(at);
-        for (const x of who.values()) if (!host.signal.aborted) await inLine(dirOf(x), () => told(x)).catch(warn(x, "правки ветки не получены"));
-        known.delete(at);
-      }, "news").catch((e: unknown) => host.log.warn("memory", { word: (e as Refusal).word ?? "error", why: `правки ветки не получены — ${(e as Error).message}`, repo: at }));
+      void inLine(`news/${at}`, () => deal(at), "news");
     }
+  }
+  /** Раздача: клон получает ветку, ждущие сессии — свою разницу. Сбой получения один на всех — и строка о нём одна. */
+  async function deal(repo: string): Promise<void> {
+    const who = due.get(repo)!;
+    due.delete(repo);
+    // Host останавливается: раздача отпадает молча — сессия получит разницу с тем, что ей дано, после запуска
+    if (host.signal.aborted) return;
+    try {
+      await fetched(repo);
+    } catch (e) {
+      return host.log.warn("memory", { word: (e as Refusal).word ?? "error", why: `правки ветки не получены — ${(e as Error).message}`, repo });
+    }
+    for (const s of who.values()) if (!host.signal.aborted) await inLine(dirOf(s), () => told(s)).catch(warn(s, "правки ветки не получены"));
+    known.delete(repo);
   }
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
@@ -555,11 +562,11 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона, за
    *  открытием и записью. Одинаковое, кто бы его ни спросил, ждёт одно: страница, которой сказали «изменилось» посреди чтения, бросает его и
-   *  спрашивает снова; ответ не старше последнего вопроса. Участие спросившего в проекте сверил вход служб: другой дороги у запроса о проекте нет. */
+   *  спрашивает снова; ответ не старше последнего вопроса и весь — об одном коммите. Участие спросившего в проекте сверил вход служб: другой дороги у запроса о проекте нет. */
   async function read<T>(project: string, what: unknown[], fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     const p = await placeFor(project);
     await fetched(p.repo);
-    return inLine(`screen/${p.repo}`, () => fn(p, local(p.repo)), JSON.stringify([p, what]));
+    return inLine(`screen/${p.repo}`, async () => fn(p, { ...local(p.repo), at: await tipOf(local(p.repo), host.signal) }), JSON.stringify([p, what]));
   }
   /** Папка — общая папка флота, а не папка проекта. */
   const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
