@@ -176,7 +176,7 @@ export const defineHandlers: Bound[] = [
     const got = await saved(ctx.env, ctx.fleet, project);
     if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено, действует встроенное — доска «Задачи»: применить своё — workshop_apply {project}`);
     const { def, row } = got;
-    return { project, repo: row.repo, commit: row.sha, at: row.at, paused: await paused(db(ctx.env, ctx.fleet, project)), def };
+    return { project, repo: row.repo, commit: row.sha, at: row.at, paused: (await paused(db(ctx.env, ctx.fleet, project))) ?? undefined, def };
   }),
 
   handle(workDictionary, async (i, ctx) => dictionary(ctx.env, ctx.fleet, await shop(ctx, i.project))),
