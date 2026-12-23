@@ -241,11 +241,12 @@ export function Work() {
   // открытая сессия видна в списке: прокрутка к её строке
   const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
   useEffect(() => showHeld(), [held, callsign]);
-  // порядок проектов приходит после картины: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
+  // порядок проектов и их имена приходят после картины, кто первый — неизвестно: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
+  const settled = prefs.ready && !!people.data;
   useEffect(() => {
     box.current?.scrollTo?.({ top: 0 });
     showHeld();
-  }, [prefs.ready]);
+  }, [settled]);
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
