@@ -949,12 +949,12 @@ describe("движок Codex: действия над разговором", () 
     expect(await st!.request("session.rewind", { to: CS, upto: "нет-такого" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
     expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
-    // страница спрашивает показ всегда с файлами: их харнес не возвращает — причина в ответе, а не отказ; откат с файлами отказывает, разговор цел
+    // файлов харнес не возвращает: причина — о файлах, в ответе показа и отката; разговор откатывается
     expect(await st!.request("session.rewind", { to: CS, upto: second, files: true, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два", nofiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет" } });
-    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint", why: expect.stringContaining("снимков файлов Codex не ведёт: его откат разговора файлы не меняет") });
     expect([cx.of("thread/revert"), st!.holders.spawns.length]).toEqual([[], 1]);
-    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, nofiles: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет" } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
+    expect(st!.talk().findLast((r) => r.kind === "mark" && r.what === "open")).toMatchObject({ text: "Откат к «два» · файлы не возвращены: снимков файлов Codex не ведёт: его откат разговора файлы не меняет" });
     cx = st!.codex(CS);
     // тред тот же; убраны ход второго сообщения и всё после него — память кончается первым ходом
     expect(cx.of("thread/resume")).toMatchObject([{ threadId: was }]);

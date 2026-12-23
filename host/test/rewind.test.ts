@@ -138,16 +138,31 @@ describe("откат разговора", () => {
     expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBe("a1");
   });
 
-  it("снимка файлов нет — отказ no_checkpoint, разговор и процесс прежние", async () => {
+  // чьё: закреплённая секция «Не умеет — отказ с причиной, без обходов» (page/d-harness-parity) — отказ только о файлах, разговор откатывается
+  it("снимка файлов нет — разговор откатан, причина о файлах в ответе и в отметке отката; возврата файлов не просили", async () => {
     st = await stand({ modules: [chat()] });
     const { q } = await st.open("site");
     withTalk(st, SIX);
-    (q as any).rewindFiles = async () => ({ canRewind: false, error: "no checkpoint" });
-    // показ называет причину и не отказывает: разговор откатить можно и без файлов
-    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual({ gone: 2, text: "Теперь подвал", nofiles: "no checkpoint" });
-    expect(await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint" });
-    expect(st.sdk.of(CS)).toHaveLength(1);
-    expect(q.closed).toBe(false);
+    (q as any).rewindFiles = async (...args: unknown[]) => (q.calls.push({ name: "rewindFiles", args }), { canRewind: false, error: "no checkpoint" });
+    await st.request("session.watch", { to: CS }, PULT);
+    const said = { gone: 2, text: "Теперь подвал", nofiles: "no checkpoint" };
+    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual(said);
+    expect([st.sdk.of(CS).length, q.closed]).toEqual([1, false]);
+    expect(await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT)).toMatchObject({ ok: true, result: said });
+    expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBe("a1");
+    expect(q.calls.filter((c) => c.name === "rewindFiles").map((c) => (c.args[1] as any).dryRun)).toEqual([true, true]);
+    await st.clock.due(WINDOW_MS);
+    expect(events(st).find((e) => e.kind === "mark" && e.what === "open").text).toBe("Откат к «Теперь подвал» · файлы не возвращены: no checkpoint");
+  });
+
+  // чьё: код — снимок был, а возврат сорвался: это сбой, а не «не умеет»
+  it("возврат файлов сорвался — отказ no_checkpoint, разговор и процесс прежние", async () => {
+    st = await stand({ modules: [chat()] });
+    const { q } = await st.open("site");
+    withTalk(st, SIX);
+    (q as any).rewindFiles = async (_at: string, o: { dryRun: boolean }) => (o.dryRun ? { canRewind: true, filesChanged: ["/w/a.ts"], insertions: 1, deletions: 1 } : { canRewind: false, error: "disk" });
+    expect(await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint", why: expect.stringContaining("disk") });
+    expect([st.sdk.of(CS).length, q.closed]).toEqual([1, false]);
   });
 
   it("идущий ход прерывается до отката", async () => {

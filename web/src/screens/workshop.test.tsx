@@ -276,6 +276,18 @@ describe("«Мастерская»", () => {
     expect([...row.querySelectorAll("[data-out]")].map((x) => x.textContent)).toEqual(["Окна играют✕ 68 %цель ≥ 95 %", "Вех на героя из 14✕ 6,2цель ≥ 14"]);
     expect([...document.querySelectorAll("[data-wall]")].map((x) => x.getAttribute("data-wall"))).toEqual(["crowd-deaths"]);
   });
+  // чьё: закреплённая секция «Обзор отвечает на вопросы владельца» — «стена: круг, кто ведёт, чего ждёт»
+  it("беда в блоке «Стоит» говорит круг, чего ждёт — словами человека — и кто ведёт; кругов не было и не ждёт — слов нет", async () => {
+    boarded((t) => (t.id === "arena-w60" ? { stands: Date.now() - 5 * 3_600_000 } : t.id === "arena-w52" ? { behind: 1, round: 4 } : {}));
+    open("/workshop/arena");
+    const row = (id: string) => document.querySelector(`[data-stands="${id}"]`), text = (id: string, at: string) => row(id)!.querySelector(`[${at}]`)?.textContent;
+    await waitFor(() => expect(row("arena-w60")).toBeTruthy());
+    await waitFor(() => expect(text("arena-w60", "data-waits")).toBe("ждёт меру «смертей в час после правки» — рано: 12 минут из 30"));
+    expect([...row("arena-w60")!.querySelectorAll("[data-round]")].map((x) => x.textContent)).toEqual(["круг 2"]);
+    expect(text("arena-w60", "data-says")).toMatch(/^crowd-owner: сверяю стаи/);
+    expect([text("arena-w52", "data-round"), text("arena-w52", "data-waits"), text("arena-w52", "data-says")]).toEqual(["круг 4", "ждёт example/arena#612", expect.stringMatching(/^move-owner/)]);
+    expect([text("arena-w62", "data-round"), text("arena-w62", "data-waits"), text("arena-w62", "data-says")]).toEqual([undefined, undefined, "никто не взял"]);
+  });
   it("«Ждёт вас»: первым — вопрос, за которым ждут больше, потом старшие; остаток — ссылкой на доски", async () => {
     const q = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "human", title: `Вопрос ${n}`, state: "free", since: Date.now() - n * 1000, moved: 1, ...more });
     boarded(() => ({}), { human: [q(901), q(902), q(903), q(904, { behind: 7, stands: Date.now() - 86_400_000 })] });

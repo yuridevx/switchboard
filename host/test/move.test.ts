@@ -1,6 +1,7 @@
 // Перевод разговора между харнесами: провайдер другого харнеса в документе сессии или открытие разговора другим харнесом. Новый харнес начинает
 // свой разговор, история прежнего идёт вложением в его первый ход; разговор флота тот же, в нём отметка «открыт историей».
 // На стенде — настоящее ядро, модуль «модель сессии» и чат, посредник стенда, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -978,6 +979,30 @@ describe("своя память до места, остальное — из р�
     await told("Назови оба");
     const got = JSON.stringify(first());
     expect([got.includes(VIEW_HEAD), got.includes("Слово: ГРАНАТ"), got.includes("БЕРЁЗА")]).toEqual([true, true, true]);
+  });
+
+  // чьё: договор смены, «Правило» — одно на копию и на пропавшие файлы памяти; случай рабочего флота — сессия на ChatGPT, память которой от Claude Code
+  it.each([["Claude Code", CLAUDE], ["Antigravity", GEMINI], ["Codex", GPT]] as const)("копия остановленной сессии на %s, памяти которой у программы нет: свой разговор, вид с начала", async (_name, doc) => {
+    const { s } = await start();
+    if (doc === GEMINI) {
+      await to(doc);
+      await toldAgy("Слово два: БЕРЁЗА", 1);
+      st!.agy(CS).end();
+    } else if (doc === GPT) {
+      await to(doc);
+      await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
+    }
+    await until(() => s.state === "idle" && recordsOf(s.rec.talk).at(-1)?.kind === "end", "ход кончен");
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    s.edit(() => (s.rec.sessionId = randomUUID()));
+    (st!.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = "copy@laptop", rec = st!.kernel.sessions.get(copy)!.rec;
+    expect(marksOf(rec.talk)).toMatchObject([{ seq: 1, way: "history", from: s.rec.talk, upto: s.rec.seq }]);
+    const heard = () => JSON.stringify(doc === CLAUDE ? st!.proc(copy).inputs : doc === GEMINI ? st!.agy(copy).prompts : st!.codex(copy).turns);
+    expect((await st!.request("message", { to: copy, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => heard().includes("Какое слово?"), "сообщение у копии");
+    expect(heard()).toContain("Слово: ГРАНАТ");
   });
 
   // чьё: приёмка 22 дек. — очистка, нажатая, пока прежняя модель пишет суть, терялась: новая получала весь прежний разговор

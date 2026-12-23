@@ -1,6 +1,6 @@
 // «Флот → Выпуски»: два вида — «По машинам» (что где стоит, выбор галочками и закрепление пачкой, перезапуск Host) и «Сборки»
 // (назначить или откатить флот, закрепить машину); ход раскатки по машинам.
-import { buildsDeploy, buildsList, keeperState, type BuildFile, type MachineRow } from "@sb/protocol";
+import { buildsDeploy, buildsList, dueOf, keeperState, type BuildFile, type MachineRow } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
@@ -9,7 +9,7 @@ import { useNavigate } from "react-router";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
-import { dueOf, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
+import { filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
 import { restartHost } from "./restart.ts";
