@@ -300,7 +300,7 @@ export function make(): Module {
   }
   /** Память харнеса из точки — на диск; ответ — номер разговора, под которым она встала. */
   async function lay(got: Got, dir: string, key: string | undefined): Promise<string> {
-    const memory = host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
+    const memory = await host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
     writeFiles(memory.root, memory.files);
     return memory.id;
   }
@@ -455,7 +455,7 @@ export function make(): Module {
       by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
-        : { memory: { id: memory!, copy: !same }, opened: { way: "memory" as const, ...place } }),
+        : { memory: { id: memory!, copy: !same, laid: true as const }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;

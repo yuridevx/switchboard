@@ -208,8 +208,8 @@ export interface Module {
 export type OpenOpts = {
   by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** имя занято — к нему первый свободный номер */ number?: boolean;
   /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
-   *  upto — номер сообщения харнеса, которым память кончается */
-  memory?: { id: string; copy?: boolean; upto?: string };
+   *  upto — номер сообщения харнеса, которым память кончается; laid — ради этой сессии её только что положили на диск из архива */
+  memory?: { id: string; copy?: boolean; upto?: string; laid?: true };
   /** отметка открытия в разговоре: способ (own — своя память харнеса на этой машине, memory — память из снимка), исходный разговор копии
    *  и место, до которого он взят */
   opened?: { way: "own" | "memory" | "history"; from?: string; upto?: number; /** место читается в момент отметки, перед самым запуском процесса: копия памяти харнеса берёт разговор источника, какой он в этот миг */ at?: () => number | undefined; was?: string };
@@ -230,6 +230,9 @@ export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => 
 export type Left = { id: string; serial: string; root: string; files: MemoryFile[]; rows: ReturnType<SessionApi["rows"]> };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
+
+/** Места отправки журнала: файл → сколько его байт пройдено. skipped — файлы, где пройденное в историю флота ушло не всё: строка длиннее пачки. */
+export type Shipped = { sent: Record<string, number>; skipped?: string[] };
 
 /** Host глазами модуля. */
 export interface HostApi {
@@ -268,15 +271,15 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed;
+  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
     /** положить память и открыть на ней сессию: пока идёт work, память убранных сессий с диска не удаляется */
     laid<T>(work: () => Promise<T>): Promise<T>;
     /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
     settled(named: { talk?: string; session?: string }): Promise<void>;
     /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
     left<T>(serial: string): Store<T>;
-    /** слать истории нечего: память убранных сессий, которую подтвердил архив, — с диска */
-    clean(): void };
+    /** пачки журнала ушли: память убранных сессий — с диска. Чьей последней записи история ещё не видела, судят по местам отправки */
+    clean(shipped: Shipped): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
