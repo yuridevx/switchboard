@@ -9,7 +9,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
+import { FakeHolders, stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import * as git from "@memory/git";
 import { Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
@@ -49,7 +49,8 @@ const push = (files: Record<string, string>) => commit(["seed", "правка", 
 
 /** Определение проекта, каким его отдают службы: оно есть только у проекта «site»; папку проекта называет запись проекта. */
 
-async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
+/** before — что в ответах служб другое ещё до старта Host. */
+async function fleet(o: Parameters<typeof stand>[0] = {}, before: (h: Stand["services"]["handlers"]) => void = () => {}): Promise<Stand> {
   st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), memory({ url: () => remote })], start: false, ...o });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [
@@ -61,6 +62,7 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
+  before(h);
   await st.kernel.start();
   return st;
 }
@@ -595,6 +597,31 @@ describe("ключ, проект и копия", () => {
     expect(existsSync(join(copy(), "site", "memory", "ports.md"))).toBe(true);
     expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([expect.stringContaining("папка памяти проекта не узнана")]);
     st!.services.handlers["people.list"] = people;
+  });
+
+  // чьё: опыт в коробке 23 дек. 2026 (98af269e) — после перезагрузки машины, пока флот молчал, такая сессия встала без памяти проекта, и модель её не видела
+  it("флот не назвал проекты, а памяти сессии ещё не давали: после перезагрузки она failed со словами, а не без памяти; запуск после ответа флота поднимает её с её разговором и с памятью; сессия без проекта встаёт", async () => {
+    const holders = new FakeHolders(), NONE = "none@laptop", silent = () => { throw new Refusal("offline", "службы не ответили"); };
+    // папки у проекта пока нет: разговор сессии начат без памяти
+    const old = await fleet({ holders }, (h) => { h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] }); });
+    await open(CLAUDE);
+    await st!.open("none", CLAUDE, PULT);
+    await said("привет");
+    await old.turn(CS);
+    expect(old.stored("host-memory").sessions[CS]).toBeUndefined();
+    const talk = session().rec.sessionId;
+    await old.kernel.shutdown("перезагрузка машины");
+    await holders.reboot();
+    let answer: unknown;
+    await fleet({ home: old.home, holders }, (h) => { answer = h["people.list"]; h["people.list"] = silent; });
+    await until(() => st!.kernel.sessions.get(NONE)!.state === "idle" && session().state !== "starting", "сессии подняты или отказали");
+    expect([session().state, session().rec.error]).toEqual(["failed", expect.stringContaining("службы не ответили")]);
+    st!.services.handlers["people.list"] = answer as typeof silent;
+    expect(await st!.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => session().state === "idle", "сессия поднята");
+    // разговор прежний, память в нём — перед первым же сообщением
+    expect((st!.sdk.of(CS).at(-1)!.options as { resume?: string }).resume).toBe(talk);
+    expect((await said("порт?")).map((c) => c.text).join("\n")).toContain("порт 8799");
   });
 
   // чьё: тикет pmx6r0757-w477 — в сохранённых записях сессий остались ключи memory и pieces, хозяина у них больше нет
