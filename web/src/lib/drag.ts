@@ -1,6 +1,7 @@
 // Перетаскивание строк списка мышью и пальцем: палец — после удержания, Esc отменяет, у края список прокручивается сам, место показывает линия.
 // Группы могут стоять колонками: строка падает в ту, над которой указатель.
 // Строки помечены data-drag-id и data-drag-group, группы — data-drop-group: на заголовках внутри списка или на самом списке, когда группа одна.
+// data-drag-into — то, на что только кладут: заголовок группы, имя — её же.
 import { useEffect, useRef, useState } from "react";
 import { dropTarget } from "./work.ts";
 
@@ -38,9 +39,9 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     const measure = () => {
       const boxRect = box.getBoundingClientRect();
       const top = boxRect.top - box.scrollTop;
-      const rows = [...box.querySelectorAll<HTMLElement>("[data-drag-id]")].map((el) => {
-        const r = el.getBoundingClientRect();
-        return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom, whole: el.dataset.dragWhole !== undefined };
+      const rows = [...box.querySelectorAll<HTMLElement>("[data-drag-id], [data-drag-into]")].map((el) => {
+        const r = el.getBoundingClientRect(), into = el.dataset.dragInto;
+        return { id: into ?? el.dataset.dragId!, group: into ?? el.dataset.dragGroup!, top: r.top, bottom: r.bottom, whole: into !== undefined };
       }).filter((r) => r.id !== id && (o.group === undefined || r.group === o.group));
       // группа одна — её несёт сам список: он тоже в счёт
       const all = o.group !== undefined ? [{ group: o.group, top: boxRect.top, bottom: boxRect.bottom, left: boxRect.left, right: boxRect.right }] : [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {

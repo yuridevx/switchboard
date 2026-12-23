@@ -14,6 +14,7 @@
 .proj > .grp.sel { --face: color-mix(in srgb, var(--st-busy) 12%, var(--surface)); }
 .proj > .grp.target { --face: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); border-radius: 6px; }
 .proj.dragging > .grp { opacity: .4; }
+.grp.target > .grp-acts { visibility: hidden; }
 .grp .name { font-weight: 700; }
 .grp .name .n { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
 /* действия проекта — под рукой, между словами и клетками: клетки видны и под мышью */

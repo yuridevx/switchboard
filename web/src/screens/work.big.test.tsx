@@ -86,13 +86,13 @@ describe("список стоит, занятость — знаком", () => {
     expect(signs(lead())).toEqual(["", "работает"]);
     change(kid, { state: "waiting", ask: ask() });
     expect(signs(lead())).toEqual(["ждёт вас", ""]);
-    // проект: свёрнут — те же знаки; сколько в нём сессий — при имени
+    // проект — такая же ветка: свёрнут — те же знаки и сколько в нём сессий; раскрыт — числа нет
     const top = () => project().querySelector(".grp")!, total = Object.values(useFleet.getState().sessions).filter((s) => s.spec.project === "stock").length;
-    expect(top().querySelector(".n")!.textContent).toBe(String(total));
-    expect(top().querySelector(".lit")).toBeNull();
-    fireEvent.click(top().querySelector(".grp-name")!);
-    expect([rows().length, signs(top())[0]]).toEqual([0, "ждёт вас"]);
-    expect(top().querySelector(".lit")!.textContent).toBe("");
+    expect(top().querySelector(".tm")!.textContent).toBe("");
+    fireEvent.click(top().querySelector(".chev")!);
+    expect([rows().length, top().querySelector(".tm")!.textContent]).toEqual([0, String(total)]);
+    // первой — клетка вопросов человеку с досок, за ней — кто зовёт
+    expect(signs(top()).slice(0, 2)).toEqual([expect.stringContaining("Вопросы вам"), "ждёт вас"]);
   });
   it("вставший тикет под свёрнутой веткой светит в первой клетке — после тех, кто зовёт человека", async () => {
     work();
