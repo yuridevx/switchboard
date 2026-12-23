@@ -5,7 +5,7 @@ import { day, hhmm } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 
 const MONTH = ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-const PART = /(https?:\/\/[^\s)»"',]+)|\b([\w.-]+\/[\w.-]+)#(\d+)|\b([a-z0-9]+-w\d+)\b|(?:\b(\d{4})-(\d\d)-(\d\d)[ T]|\b(\d{1,2}) ([а-я]{3})[а-я]*\.?,? )?\b(\d{1,2}):(\d{2}) ?(?:UTC|Z)\b/g;
+const PART = /(https?:\/\/[^\s)»"',]+)|\b([\w.-]+\/[\w.-]+)#(\d+)|(?<![\w-])([a-z0-9]+-w\d+)\b|(?:\b(\d{4})-(\d\d)-(\d\d)[ T]|\b(\d{1,2}) ([а-я]{3})[а-я]*\.?,? )?\b(\d{1,2}):(\d{2}) ?(?:UTC|Z)\b/g;
 /** Час по Гринвичу — местным: ночью сменится и день, поэтому дата переводится вместе с часом; даты не было — только час. */
 function local(y?: string, mo?: string, d?: string, dd?: string, mm?: string, h = "0", min = "0"): string {
   const now = new Date(), month = mo ? Number(mo) - 1 : mm ? MONTH.findIndex((x) => mm.startsWith(x)) : now.getUTCMonth(), at = Date.UTC(Number(y ?? now.getUTCFullYear()), month, Number(d ?? dd ?? now.getUTCDate()), Number(h), Number(min));

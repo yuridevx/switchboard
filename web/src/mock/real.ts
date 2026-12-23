@@ -38,7 +38,8 @@ export function realMock(r: Real, { H, machines, sessions, projects, ME, changed
   Object.assign(H, {
     "board.get": (f: { project?: string; ticket?: string; find?: string }) => {
       if (f.ticket !== undefined) return { ticket: of(f.ticket).t };
-      const s = shop(f.project), boards = dated(s.boards, r.at);
+      const saidOf = (t: WsRow) => s.tickets[t.id]?.lines.filter((l) => !l.sys && !l.by.startsWith(".") && l.at > t.since + 60_000).at(-1);
+      const s = shop(f.project), boards = dated(s.boards, r.at).map((b) => (b.owner === HUMAN ? { ...b, tickets: b.tickets.map((t) => ({ ...t, said: saidOf(t) })) } : b));
       if (f.find === undefined) return { boards };
       const hit = (t: WsRow) => hasWords(`${t.title} ${s.tickets[t.id]?.gist ?? ""} ${t.id.split("-").at(-1)}`, f.find!), old = new Map((s.past ?? []).map((t) => [t.id, t]));
       return { boards: boards.map((b) => ({ ...b, tickets: [...b.tickets, ...(b.ended ?? []), ...[...old.values()].filter((t) => t.board === b.name)].filter((t, i, l) => hit(t) && l.findIndex((x) => x.id === t.id) === i).slice(0, 60), ended: undefined })) };

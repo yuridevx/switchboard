@@ -28,8 +28,6 @@ export type Shop = {
 /** Сессия в деле — и когда ход кончен, а её команды ещё идут, как в списке «Работы»; она же — вне игры. */
 export const LIVE = new Set<St>(["busy", "back", "pack", "starting"]);
 const DOWN = new Set<St>(["off", "stopped", "failed"]);
-/** Свободный тикет — и тот, что уже стоит: взять можно оба. */
-export const isFree = (x: Item) => x.fate === "free" || (x.fate === "stuck" && !x.t.holder);
 
 export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machines" | "you">, now: number, { def, prod, paused }: { def?: WorkshopDef; prod?: number; paused?: WsPause } = {}): Shop {
   const rows = new Map<string, WsRow>(), human = new Set<string>(), titles = titlesOf(boards);

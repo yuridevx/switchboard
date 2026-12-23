@@ -54,11 +54,11 @@ export function WorkshopTicket() {
       <Peek s={s}>
         <div className="shop tp">
           <div className="tp-state">
-            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{me.down && `: ${downWord(me.down)}`}{closed ? ` ${lasts(t.moved, s.now)} назад` : me.since !== undefined ? ` ${lasts(me.since, s.now)}: ${whyStands(t, titlesOf(boards), def.checks, human)}` : ""}</span>
+            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{me.down && `: ${downWord(me.down)}`}{closed ? ` ${lasts(t.moved, s.now)} назад` : human ? ` ${lasts(t.since, s.now)}` : me.since !== undefined ? ` ${lasts(me.since, s.now)}: ${whyStands(t, titlesOf(boards), def.checks)}` : ""}</span>
             {!closed && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
-            {!closed && !t.asker && t.by && !t.by.startsWith(".") && t.by !== t.holder && <span>{human ? "спрашивает" : "завела"} {nameOf(t.by)}</span>}
+            {!closed && !t.asker && t.by && !t.by.startsWith(".") && t.by !== t.holder && <span>{human ? "спрашивает" : "завела"} {t.by.startsWith("~") ? nameOf(t.by) : <Link to={`/work/${t.by}`} data-session={t.by}>{nameOf(t.by)}</Link>}</span>}
             {t.asker && <span>{t.asker === t.holder ? "принимает" : "поручил"} {nameOf(t.asker)}</span>}
             {!!t.round && <span className="hot">круг {t.round}: правка не удержала число</span>}
             {!human && <Link to={`${home}/boards?b=${t.board}`}>{board?.title ?? t.board}</Link>}

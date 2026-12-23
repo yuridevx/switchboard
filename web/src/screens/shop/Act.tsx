@@ -18,13 +18,13 @@ export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "
     <form className="act" onSubmit={(e) => { e.preventDefault(); if (line) asked ? answer(line) : void now({ do: "add", line }, "Записано"); }}>
       {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
       <span className="say">
-        <input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответить") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" autoFocus={auto} enterKeyHint="send" />
+        <input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответ — он закроет вопрос") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" autoFocus={auto} enterKeyHint="send" />
         <button type="submit" aria-label="Отправить" disabled={!line}><IconArrowUp size={16} stroke={2.2} /></button>
       </span>
       {asked && t.term && <button type="button" onClick={() => void now({ do: "add", in: "1d", or: t.term!.or }, "Час сдвинут на сутки").then(done)}>Ещё сутки</button>}
       {!human && <button type="button" aria-pressed={!!t.urgent} onClick={() => void now({ do: "urgent", urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>}
       {!asked && <button type="button" onClick={() => over("done", "Сделано")}><IconCheck size={15} stroke={2} />Сделано</button>}
-      {!asked && <button type="button" onClick={() => over("dropped", "Снято")}><IconX size={15} stroke={2} />Снять</button>}
+      <button type="button" onClick={() => over("dropped", "Снято")}><IconX size={15} stroke={2} />{asked ? "Уже не нужно" : "Снять"}</button>
     </form>
   );
 }

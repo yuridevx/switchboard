@@ -12,14 +12,14 @@ export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} classN
 
 const RANK: Fate[] = ["you", "stuck", "held", "work", "free", "wait", "done", "cut"];
 /** Тикеты одной клетки: помещаются — штуками, нет — пачками по состоянию с числом. Пачек больше, чем влезает, — последние сложены в одну: янтарная впереди всегда. */
-export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; to: string; packs?: number }) {
+export function Cell({ list, cap, to, packs = 3 }: { list: Item[]; cap: number; /** куда ведёт пачка: туда, где видны именно её тикеты */ to: string | ((f: Fate) => string); packs?: number }) {
   if (list.length <= cap) return <>{[...list].sort((a, b) => RANK.indexOf(a.fate) - RANK.indexOf(b.fate)).map((x) => <Mark key={x.t.id} x={x} />)}</>;
   const by = RANK.map((f) => ({ f, l: list.filter((x) => x.fate === f) })).filter((x) => x.l.length), tail = by.length > packs ? by.splice(packs - 1) : [];
   if (tail.length) by.push({ f: tail.some((x) => x.f === "wait") ? "wait" : tail[0].f, l: tail.flatMap((x) => x.l) });
-  return <>{by.map(({ f, l }) => (l.length === 1 ? <Mark key={f} x={l[0]} /> : <Link key={f} to={to} className={`tmk pack ${f}`} title={(tail.length && l === by.at(-1)!.l ? tail : [{ f, l }]).map((x) => `${FATE_WORD[x.f]} ${x.l.length}`).join(", ")}>{l.length}</Link>))}</>;
+  return <>{by.map(({ f, l }) => (l.length === 1 ? <Mark key={f} x={l[0]} /> : <Link key={f} to={typeof to === "string" ? to : to(f)} className={`tmk pack ${f}`} title={(tail.length && l === by.at(-1)!.l ? tail : [{ f, l }]).map((x) => `${FATE_WORD[x.f]} ${x.l.length}`).join(", ")}>{l.length}</Link>))}</>;
 }
 /** Дни справа от «сейчас»: каждый тикет — в своём. */
-export const Days = ({ list, now, near, to }: { list: Item[]; now: number; near: number; to: string }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={near === WIDE && (i < 2 || i > near) ? 3 : 2} to={to} /></span>)}</>;
+export const Days = ({ list, now, near, to }: { list: Item[]; now: number; near: number; to: string | ((f: Fate) => string) }) => <>{Array.from({ length: near + 2 }, (_, i) => <span key={i} className={kind(i, near)}><Cell list={list.filter((x) => colOf(x.at, now, near) === i)} cap={i < 2 || i > near ? 3 : 2} packs={near === WIDE && (i < 2 || i > near) ? 3 : 2} to={to} /></span>)}</>;
 
 /** Сколько дней столбцами на этом экране. */
 export const useNear = () => (useMediaQuery("(max-width: 860px)", undefined, { getInitialValueInEffect: false }) ? NARROW : WIDE);
@@ -29,7 +29,9 @@ const dayName = (i: number, now: number, near: number): ReactNode => { const t =
 /** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
 const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
 /** Сколько сделано за сутки — полосой с числом. */
-const Bar = ({ n, most }: { n: number; most: number }) => (n > 0 ? <><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></> : null);
+const Bar = ({ n, most, to }: { n: number; most: number; to: string }) => (n > 0 ? <Link to={to} className="rr-bar" title={`Сделано за сутки: ${n}`}><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></Link> : null);
+/** Отбор «Досок», под которым лежат тикеты такого вида. */
+const pickOf = (f: Fate) => (f === "held" ? "stuck" : f);
 /** В проде: слитое — после выкладки, сделанное без кода — сразу. */
 const isOut = (x: Item, prod: number) => x.t.merged === undefined || x.t.merged <= prod;
 
@@ -37,7 +39,7 @@ const isOut = (x: Item, prod: number) => x.t.merged === undefined || x.t.merged 
 const openWord = (l: Item[]) => (l.length && l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}`);
 
 function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
-  const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), to = d ? ticketPath(d.t.id) : `${home}/boards${l.board ? `?b=${l.id}` : ""}`, at = d?.at;
+  const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), to = d ? ticketPath(d.t.id) : `${home}/boards${l.board ? `?b=${l.id}` : ""}`, pack = d ? to : (f: Fate) => `${home}/boards?${l.board ? `b=${l.id}&` : ""}p=${pickOf(f)}`, at = d?.at;
   const own = ownWait(l) ? [d!] : [], over = d && !l.open.length && !own.length;
   const block = l.open.find((x) => x.fate === "you") ?? l.open.find((x) => x.fate === "held" || x.fate === "stuck") ?? (d?.fate === "stuck" ? d : undefined), slow = at === undefined ? block ?? l.open.find((x) => x.at === undefined) ?? own[0] : undefined;
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, prod)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, prod)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
@@ -45,10 +47,10 @@ function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number
   return (
     <div className={`rr${d ? "" : " flow"}${over ? " over" : ""}`} data-line={l.id}>
       <Link to={to} className={`rr-name${tail ? "" : " whole"}`} title={l.title}><b>{name}</b>{tail && <span> {tail}</span>}</Link>
-      {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} />}</span>}
-      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} /> : <Cell list={fresh(made)} cap={3} to={`${home}/boards?${l.board ? `b=${l.id}&` : ""}p=done`} />}</span>
-      <span className="rr-now"><Cell list={held} cap={3} to={to} /></span>
-      <Days list={[...rest, ...own]} now={now} near={near} to={to} />
+      {prod !== undefined && <span className="rr-live">{d ? out.map((x) => <Mark key={x.t.id} x={x} />) : <Bar n={fresh(out).length} most={most} to={`${home}/boards?${l.board ? `b=${l.id}&` : ""}p=done`} />}</span>}
+      <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} to={`${home}/boards?${l.board ? `b=${l.id}&` : ""}p=done`} /> : <Cell list={fresh(made)} cap={3} to={pack} />}</span>
+      <span className="rr-now"><Cell list={held} cap={3} to={pack} /></span>
+      <Days list={[...rest, ...own]} now={now} near={near} to={pack} />
       <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>
     </div>
   );
@@ -66,7 +68,7 @@ export function Sum({ s, short }: { s: Shop; /** без последнего ч�
 /** Первой строкой — весь проект: что в руках сейчас, видно сразу, хотя в дела входит не вся работа. Под ним дела, за ними доски. */
 export function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean }) {
   const near = useNear(), boards = deedsOnly ? [] : s.boards.filter((b) => b.open.length || b.done.length), heads = [...s.deeds, ...boards].map((l) => nameParts(l.title)[0]), twice = new Set(heads.filter((h, i) => heads.indexOf(h) !== i));
-  const all: Line[] = s.deeds.length && boards.length ? [{ id: "all", title: "Весь проект", done: boards.flatMap((b) => b.done), open: boards.flatMap((b) => b.open) }] : [], most = Math.max(1, ...[...all, ...boards].map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
+  const all: Line[] = s.deeds.length && boards.length ? [{ id: "all", title: "Весь проект", done: boards.flatMap((b) => b.done), open: s.open.filter((x) => x.fate !== "you") }] : [], most = Math.max(1, ...[...all, ...boards].map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
   const rows = (list: Line[]) => list.map((l) => <Row key={l.id} l={l} s={s} near={near} most={most} home={home} whole={twice.has(nameParts(l.title)[0])} />);
   return (
     <div className={`road${s.prod === undefined ? "" : " has-live"}`} aria-label="Роадмап">

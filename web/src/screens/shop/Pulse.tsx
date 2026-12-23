@@ -1,8 +1,8 @@
 // Пульс проекта или доски — одна полоса над роадмапом: кто и над чем в деле, с какой скоростью, сколько осталось или главное число, и что держит работу.
-import { type BookNumber, crewOf, goalOf, HUMAN, type SessionRow, type WorkshopDef, type WsPause } from "@sb/protocol";
+import { type BookNumber, crewOf, goalOf, HUMAN, termMs, type SessionRow, type WorkshopDef, type WsPause } from "@sb/protocol";
 import { Link } from "react-router";
 import { ST_WORD, STATES, type St, StateMark, stIn } from "../../lib/state.tsx";
-import { count, lasts, plural } from "../../lib/time.ts";
+import { count, day, lasts, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { type Cause, downWord, type Item, LIVE, type Shop } from "./model.ts";
@@ -52,10 +52,12 @@ export function Crew({ hands, s, home, owner }: { hands: Hand[]; s: Shop; home: 
   );
 }
 
+/** Работа — всё, кроме доски человека: его ответ на вопрос — не сделанная работа. */
+const workOf = (s: Shop) => { const ours = new Set(s.boards.map((b) => b.id)); return [...s.items.values()].filter((x) => ours.has(x.t.board)); };
 /** Одно слово о проекте: идёт, стоит — и за чем, на паузе, всё сделано. */
 export function verdict(s: Shop, hands: Hand[], paused?: WsPause): { word: string; tone: "go" | "stop" | "ok" } {
   // стоит с последнего сделанного; за двое суток такого нет — с последнего движения на досках
-  const all = [...s.items.values()], done = all.filter((x) => x.fate === "done"), last = Math.max(0, ...(done.length ? done : all).map((x) => x.t.moved)), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
+  const all = workOf(s), done = all.filter((x) => x.fate === "done"), last = Math.max(0, ...(done.length ? done : all).map((x) => x.t.moved)), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
   if (paused) return { word: s.now - paused.at < 60_000 ? "на паузе" : `на паузе ${lasts(paused.at, s.now)}`, tone: "stop" };
   if (hands.some((h) => h.live)) return { word: "идёт", tone: "go" };
   if (!s.open.length) return { word: "всё сделано", tone: "ok" };
@@ -66,20 +68,21 @@ export function verdict(s: Shop, hands: Hand[], paused?: WsPause): { word: strin
 const HOLD_WORD: Partial<Record<Cause["hold"], string>> = { you: "ждёт вас", off: "нет связи", stopped: "сессии остановлены" };
 
 /** Скорость: сколько закрыто (вверх) и сколько пришло (вниз) по часам двух суток. */
-export function Speed({ s, deeds }: { s: Shop; /** главное число названо, и дела счётом стоят здесь */ deeds?: boolean }) {
+export function Speed({ s, to, deeds }: { s: Shop; /** список сделанного */ to: string; /** главное число названо, и дела счётом стоят здесь */ deeds?: boolean }) {
   const N = 48, W = 6, end = Math.ceil(s.now / HOUR) * HOUR, bins = Array.from({ length: N }, () => [0, 0] as [number, number]);
   const put = (t: number, k: 0 | 1) => { const i = N - 1 - Math.floor((end - t) / HOUR); if (i >= 0 && t <= s.now) bins[i][k]++; };
-  let day = 0, was = 0, came = 0;
-  for (const x of s.items.values()) { put(x.t.since, 1); if (x.t.since > s.now - DAY) came++; if (x.fate === "done") { put(x.at!, 0); if (x.at! > s.now - DAY) day++; else if (x.at! > s.now - 2 * DAY) was++; } }
+  let made = 0, was = 0, came = 0;
+  const work = workOf(s), last = Math.max(0, ...work.map((x) => x.t.moved));
+  for (const x of work) { put(x.t.since, 1); if (x.t.since > s.now - DAY) came++; if (x.fate === "done") { put(x.at!, 0); if (x.at! > s.now - DAY) made++; else if (x.at! > s.now - 2 * DAY) was++; } }
   const top = Math.max(1, ...bins.flat()), zero = new Date(s.now).setHours(0, 0, 0, 0);
   return (
     <section className="ps" aria-label="Скорость">
-      <h2><b>{day}</b> {day ? "сделано за сутки" : "за сутки"}</h2>
-      {bins.some(([d, n]) => d || n) && <svg className="ps-chart" viewBox={`0 0 ${N * W} 46`} preserveAspectRatio="none" role="img" aria-label={`За сутки сделано ${day}, пришло ${came}`}>
+      <h2><Link to={to}><b>{made}</b> {made ? "сделано за сутки" : "за сутки"}</Link></h2>
+      {bins.some(([d, n]) => d || n) && <svg className="ps-chart" viewBox={`0 0 ${N * W} 46`} preserveAspectRatio="none" role="img" aria-label={`За сутки сделано ${made}, пришло ${came}`}>
         {[zero, zero - DAY].map((t) => { const x = (N - (end - t) / HOUR) * W; return <line key={t} x1={x} x2={x} y1={0} y2={46} />; })}
         {bins.map(([d, n], i) => <g key={i}>{d > 0 && <rect x={i * W + 0.7} y={30 - (d / top) * 29} width={W - 1.4} height={(d / top) * 29} className="b-done" />}{n > 0 && <rect x={i * W + 0.7} y={31.5} width={W - 1.4} height={(n / top) * 14} className="b-came" />}</g>)}
       </svg>}
-      <p>было {was} · пришло {came}{came > day * 1.15 && came - day > 4 && " ↑"}</p>
+      <p>{made + was + came ? <>было {was} · пришло {came}{came > made * 1.15 && came - made > 4 && " ↑"}</> : last > 0 && `последнее — ${day(last)}`}</p>
       {deeds && s.deeds.length > 0 && <><p><Sum s={s} short /></p><First s={s} /></>}
     </section>
   );
@@ -88,6 +91,8 @@ export function Speed({ s, deeds }: { s: Shop; /** главное число н�
 export const valueWord = (n: BookNumber, v = n.value!) => [v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), goalOf(n.goal).unit].filter(Boolean).join(" ");
 /** В цели число или нет — знаком, а не одним цветом. */
 export const Sign = ({ n }: { n: BookNumber }) => (n.value === undefined ? null : <i className="sign">{n.out ? "✕" : "✓"}</i>);
+/** Мера молчит: не ответила или снимок старше двух сроков. Такое число ни в цели, ни вне её — оно прошлое. */
+export const quiet = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined && now - n.at > 2 * termMs(n.every));
 /** Цель рядом со значением: единица у них одна, она стоит у значения. */
 export const goalWord = (n: BookNumber) => { const { sign, at } = goalOf(n.goal); return `${sign} ${at.toLocaleString("ru-RU")}`; };
 export type Points = Record<string, Array<[number, number]>>;
@@ -107,14 +112,14 @@ export function Spark({ n, points, w = 288, h = 46 }: { n: BookNumber; points: P
 /** Дело, которое кончится раньше всех: час и имя. */
 function First({ s }: { s: Shop }) {
   const d = [...s.deeds].filter((x) => x.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0];
-  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b>{dueWord(d.deed!.at!, s.now)}</b> <span className="trunc">{nameParts(d.title)[0]}</span></Link></p> : null;
+  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b>не раньше {dueWord(d.deed!.at!, s.now)}</b> <span className="trunc">{nameParts(d.title)[0]}</span></Link></p> : null;
 }
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
-  const n = list.find((x) => x.main), bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
+  const n = list.find((x) => x.main), old = n && quiet(n, s.now), bad = list.filter((x) => x.out && !quiet(x, s.now)).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
   if (n) return (
     <section className="ps" aria-label="Главное число">
-      <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
+      <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={old ? "past" : n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}{!old && <Sign n={n} />}</b> <span>{old && n.at ? `снято ${day(n.at)}` : `цель ${goalWord(n)}`}</span></Link></h2>
       {(points[n.name]?.length ?? 0) > 1 && <Spark n={n} points={points} />}
       <p className="trunc" title={n.title}>{n.title}</p>
       {off}
@@ -147,7 +152,8 @@ function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: strin
     case "pause": return [`кто поставил — ${nameOf(paused!.by)}`, down("stopped") && `остановлены ${down("stopped")} из ${of}`].filter(Boolean).join(" · ");
     case "off": return `${owner === "ваша" ? "включите её: машина ваша" : `машина — ${owner}`} · на ней ${hands.filter((h) => h.st === "off" && h.s.callsign.endsWith(`@${c.machine}`)).length} из ${of}`;
     case "stopped": return `остановлены ${down("stopped")} из ${of}`;
-    case "free": return `доски: ${top2(c.list.map((y) => `«${def.boards[y.t.board]?.title ?? y.t.board}»`), (n) => `ещё ${n}`)}`;
+    // кто мог бы взять: работники этих досок, свободные — первыми
+    case "free": { const at = new Set(c.list.map((y) => y.t.board)), may = hands.filter((h) => h.role && def.roles[h.role]?.boards.some((b) => at.has(b)) && !["off", "stopped", "failed"].includes(h.st)).sort((a, b) => Number(a.live) - Number(b.live)).slice(0, 3).map((h) => nameOf(h.s.callsign)); return [at.size > 1 && `доски: ${top2(c.list.map((y) => `«${def.boards[y.t.board]?.title ?? y.t.board}»`), (n) => `ещё ${n}`)}`, may.length > 0 && `взять могут ${may.join(", ")}`].filter(Boolean).join(" · "); }
     case "silent": return `у кого: ${top2(c.list.flatMap((y) => nameOf(y.t.holder) || []), (n) => `ещё у ${n}`)}`;
     case "you": { const q = s.you[0]; return q ? `больше всего — ${q.t.behind ?? 1} — за «${nameParts(q.t.title)[0]}»` : ""; }
     case "ticket": case "hour": return [x!.t.holder && `ведёт ${nameOf(x!.t.holder)}`, x!.fate === "wait" ? `само ${x!.t.waits?.length ? s.why(x!) : `ждёт: ${x!.t.term?.or}`}` : x!.fate === "stuck" ? s.why(x!) : ""].filter(Boolean).join(" · ");
