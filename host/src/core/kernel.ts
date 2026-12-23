@@ -675,7 +675,8 @@ export class Kernel {
   }
 
   /** Снимок живых сессий посреднику: сессии, у которых есть или поднимается процесс и известна пара. Обещание — посредник применил снимок,
-   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Места из ответа — хозяину кадра proxy.seat:
+   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Строку сессии даёт и выключенный в ней хозяин
+   *  пары: без строки посредник перестал бы пускать живой процесс. Места из ответа — хозяину кадра proxy.seat:
    *  форма та же, что у кадра. Канала нет или посредник молчит — отказ словом. */
   snapshot(): Promise<void> {
     if (!this.snapping) return (this.snapping = this.snap().finally(() => (this.snapping = null)));
@@ -686,7 +687,7 @@ export class Kernel {
     if (!this.via) throw new Refusal("no_proxy", "посредник машины не на связи");
     const m = this.sole("proxied");
     const sessions: ProxySession[] = [...this.sessions.values()].filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => {
-      const line = m && this.guard(m, "proxied", s, () => m.proxied!(s.facade(m)));
+      const line = m && this.guard(m, "proxied", undefined, () => m.proxied!(s.facade(m)));
       return line ? [{ serial: s.rec.serial, callsign: s.callsign, ...(s.rec.spec.project ? { project: s.rec.spec.project } : {}), harness: s.harness, pair: line.pair, ...(line.seat ? { seat: line.seat } : {}), ...(line.wait !== undefined ? { wait: line.wait } : {}) }] : [];
     });
     const { seats } = await this.via.call(proxySessions, { sessions });
@@ -973,7 +974,7 @@ export class Kernel {
       await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
       // сессия создана и ведёт свой сбой сама: отказ называет её — открывший знает позывной
-      throw new OpenFailed(errFields(e).why, s);
+      throw new OpenFailed(say(e), s);
     }
     return s;
   }

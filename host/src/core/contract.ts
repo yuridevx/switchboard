@@ -56,7 +56,7 @@ export type InputOpts = {
 /** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
 export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
 
-/** Сессия глазами модуля. */
+/** Сессия глазами модуля. Чего сессия или её процесс не смогли — отказ словом (Refusal): ошибка выключила бы в сессии модуль, который просил. */
 export interface SessionApi {
   readonly callsign: string;
   /** постоянный номер сессии: позывной — имя, номер — ключ */
