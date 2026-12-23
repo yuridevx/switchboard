@@ -57,11 +57,11 @@ export const memoryUnsent = request("memory.unsent", {
 
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
- *  коммитов его правили.
+ *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
-  page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), shared: z.boolean().optional(),
+  page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —

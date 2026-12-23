@@ -213,11 +213,16 @@ async function settle(env: Env, label: string, next: (was?: Site) => Site): Prom
   throw new Refusal("busy", `запись сайта ${label} меняют слишком часто: правка не встала за ${AMEND_TRIES} попыток — повторите`);
 }
 
+const busy = (env: Env, label: string) => new Refusal("taken", `адрес ${label}${env.SITES_HOST} занят другим сайтом`);
+
 /** Адрес имени: есть — прежний, нет — названный либо с секретом. Адрес у имени один: двое просят разом — выдаёт та вставка, что успела, вторая
- *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись. */
+ *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись.
+ *  Адрес, выданный другому имени, второй раз не выдаётся, хоть записи под ним ещё нет, — отказ. */
 async function issued(env: Env, fleet: string, name: string, label = `${name}-${secret()}`): Promise<string> {
-  await names(env, fleet).run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", name, label);
-  return (await labelIn(env, fleet, name))!;
+  await names(env, fleet).run("INSERT INTO sites (name, label) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM sites WHERE label = ?2) ON CONFLICT(name) DO NOTHING", name, label);
+  const at = await labelIn(env, fleet, name);
+  if (!at) throw busy(env, label);
+  return at;
 }
 
 /** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
@@ -252,17 +257,20 @@ export async function dropGitSite(env: Env, fleet: string, i: { name: string; pr
   return true;
 }
 
-/** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
- *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
+/** Файл сайта из git по пути запроса: байты и, если это текст записи проекта, её имя. Сайт записей: <место>/<имя>.md — файл записи
+ *  memory/<место>/<имя>.md, .html — страница рядом с ним, нарисованная сессией, а нет её — тот же файл записи; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
 async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
   const records = s.name === docsSite(s.project ?? "");
-  const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
-  if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
-  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
-  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+  const sub = `${records ? "memory" : `sites/${s.name}`}/${path}`, at = layout(sub);
+  if (records && at.kind !== "record" && at.kind !== "page") return null;
+  // страницу и текст записи спрашивают разом: у большинства записей страницы нет, и её отсутствие ответа не задерживает. Папка решает раньше
+  // вида: страница общей записи не встаёт под именем записи проекта
+  const names = at.kind === "page" ? [sub, sub.replace(/\.html$/, ".md")] : [sub];
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => names.map((n) => (f ? `${f}/${n}` : n))), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && got.path.endsWith(".md") ? { record: (at as { name: string }).name } : {}) };
 }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
@@ -378,7 +386,7 @@ export const sites: Module = {
       // адрес записей проекта ведёт служба памяти: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
       // занятый адрес не берётся: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
-      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw new Refusal("taken", `адрес ${i.address}${host} занят другим сайтом`);
+      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw busy(ctx.env, i.address);
       const project = await projectOf(ctx, i.callsign);
       // страницы сайта — глазами человека: замечания — подсказка автору, их сбой выкладку не останавливает
       const seen = await pageNotes(ctx, i.files).catch((e: Error) => void ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, why: e.message }));

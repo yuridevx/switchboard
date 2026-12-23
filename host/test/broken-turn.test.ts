@@ -310,7 +310,7 @@ describe("процесс умер посреди хода", () => {
     const background = async (st: Stand) => {
       const id = `bg-${st.holders.spawns.length}-${st.talk().length}`;
       st.proc(CS).send({ type: "system", subtype: "task_started", task_id: id, description: "отчёт" });
-      await until(() => !!row(st).rec.tasks?.includes(id), "команда в фоне");
+      await until(() => !!row(st).rec.tasks?.some((x) => x.id === id), "команда в фоне");
     };
     const over = async (st: Stand) => {
       st.proc(CS).play("tool", (m) => m.type === "result", {});
@@ -612,6 +612,26 @@ describe("процесс умер посреди хода", () => {
     await busy(st, next);
     await until(() => !row().ask, "вопрос снят");
     expect(marks()).toHaveLength(1);
+  });
+
+  // чьё: приёмка code-trim 23 дек. — запись не легла, а весть считалась взятой: следующему процессу о ней не сказали бы
+  it.each(["запись", "курсор"])("база отказала, когда ход брал весть (%s): весть не взята, пока записи нет", async (where) => {
+    const st = await working(), next = await killed(st), { rec } = st.kernel.sessions.get(CS)! as any, { boundary } = st.kernel.sessions.get(CS)! as any;
+    await until(() => next.inputs.length === 1 && rec.broken?.told, "весть у нового процесса");
+    const was = structuredClone([rec.broken, rec.lone, rec.seq]), at = where === "запись" ? st.kernel.talk : boundary, name = where === "запись" ? "append" : "seen", real = at[name].bind(at);
+    let seen: unknown;
+    at[name] = (...x: unknown[]) => {
+      real(...x);
+      if (seen || (where === "курсор" && rec.broken)) return;
+      queueMicrotask(() => (seen ??= structuredClone([rec.broken, rec.lone, rec.seq])));
+      seen = undefined;
+      at[name] = real;
+      throw new Error("database or disk is full");
+    };
+    next.send(running);
+    next.send({ type: "assistant", uuid: randomUUID(), user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => !!seen, "отказ был");
+    expect(seen).toEqual(was);
   });
 
   it("новый умер, не кончив хода, — второй сбой подряд: сессия стоит с причиной, третьего процесса нет", async () => {

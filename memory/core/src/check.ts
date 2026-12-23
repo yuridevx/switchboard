@@ -32,6 +32,8 @@ export type Refusal = {
 
 export type Verdict = { ok: false; refusal: Refusal } | { ok: true; notes: Note[] };
 
+/** Файл текста записи, чью страницу держит путь: тот же путь с .md. */
+const textOf = (page: string) => page.replace(/\.html$/, ".md");
 const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
 
 export function check(w: Write): Verdict {
@@ -56,7 +58,7 @@ export function check(w: Write): Verdict {
   const all = w.now.filter(isRecord).map((e) => layout(e.path) as { place: string; name: string });
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place === dest.slice(3) || r.place.startsWith(`${dest.slice(3)}/`)));
   // файл вне раскладки запись не держит: автор узнаёт, что читатели его не получат
-  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, скил — skills/имя/SKILL.md" }));
+  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, её страница для человека — имя.html рядом, скил — skills/имя/SKILL.md" }));
   if (w.shared) notes.push({ sign: "общая", path: w.paths[0]!, text: `правка в общей папке флота (${w.paths.join(", ")}): её получат сессии всех проектов. Знание своего проекта клади в его папку` });
   for (const r of records) {
     const head = r.rec.head!, place = (layout(r.path) as { place: string }).place;
@@ -65,6 +67,8 @@ export function check(w: Write): Verdict {
     if (!head.tags.length && !isDirection(r.path)) notes.push({ sign: "тег", path: r.path, text: "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)" });
     notes.push(...recordNotes(r.path, { ...r.rec, head }, { known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [] }));
   }
-  for (const e of touched) { const p = layout(e.path); if (p.kind === "site" && p.page) notes.push(...siteNotes(e.text, e.path)); }
+  for (const e of touched) { const p = layout(e.path); if (p.kind === "page" || (p.kind === "site" && p.page)) notes.push(...siteNotes(e.text, e.path)); }
+  // страница записи живёт рядом с её текстом: текста нет — открыть её неоткуда
+  for (const e of w.now) if (layout(e.path).kind === "page" && !w.now.some((x) => x.path === textOf(e.path)) && [e.path, textOf(e.path)].some((p) => w.paths.includes(p))) notes.push({ sign: "раскладка", path: e.path, text: `рядом нет записи ${textOf(e.path)}: страницу без текста никто не увидит. Положи запись под этим именем или убери страницу` });
   return { ok: true, notes };
 }

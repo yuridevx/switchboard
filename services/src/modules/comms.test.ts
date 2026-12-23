@@ -54,6 +54,8 @@ describe("знание о флоте", () => {
     for (const kind of ["task", "message", "result", "news", "wake"]) expect(RULES).toContain(`- ${kind}`);
     // файл и сайт человеку — инструментами: правила называют оба
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
+    // чьё: проба 23 дек. (page/d-direction) — без этой строки «слова моего не ждать» читалось и как «выложи» или «закажи платное»: 9 ответов из 43
+    expect(RULES).toContain("Необратимое — по слову человека");
   });
 
   // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
@@ -158,8 +160,7 @@ describe("ответ инструмента — только нужное мод
   });
 
   // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
-  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
-    expect(RECORD_SERVICE).toContain("src");
+  it("история записями: любое служебное поле из списка договора пропадает из ответа", () => {
     const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
     expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
@@ -223,7 +224,7 @@ describe("ответ инструмента — только нужное мод
 
   it("список, который укорачивают, есть в ответе своего запроса", () => {
     const long = contract.tools().filter((d) => d.long);
-    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "obs.recent", "points.list", "session.history"]);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
     for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 

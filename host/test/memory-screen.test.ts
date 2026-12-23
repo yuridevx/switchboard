@@ -74,6 +74,19 @@ describe("машина читает память проекта из клона"
     expect(book.docs.map((d: any) => d.id)).toContain("stand");
   });
 
+  // чьё: задание code-design-shop 23 дек. — у записи, рядом с которой лежит страница, реестр называет час её последней правки
+  it("страница рядом с записью: час её последней правки — у записи; правка текста его не двигает; страницы нет — поля нет; журнал записи о ней молчит", async () => {
+    const st = await machine(), of = async () => { const d = (await ask(st, "memory.book")).docs.find((x: any) => x.id === "drawn"); return [d.at, d.drawn, d.rev]; };
+    commit(["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "раз"), "site/memory/drawn.html": "<h1>раз</h1>" }]);
+    // час коммита у стенда — его место в пачке: первый — at(0)
+    expect(await of()).toEqual([at(0), at(0), 1]);
+    commit(["a@laptop", "a@laptop: old", { "site/memory/old2.md": record("old2", [], "рядом") }], ["a@laptop", "a@laptop: drawn", { "site/memory/drawn.md": record("drawn", [], "два") }]);
+    expect(await of()).toEqual([at(1), at(0), 2]);
+    commit(["a@laptop", "a@laptop: drawn.html", { "site/memory/drawn.html": null }]);
+    expect(await of()).toEqual([at(1), undefined, 2]);
+    expect((await ask(st, "memory.log", { record: "drawn" })).log).toHaveLength(2);
+  });
+
   it("журнал записи — история git её файла: кто, когда и какими словами её положил", async () => {
     const st = await machine();
     const { log, more } = await ask(st, "memory.log", { record: "ports" });

@@ -68,6 +68,17 @@ describe("сайты: одна запись — один путь", () => {
     expect((await put(s, { address: "report" })).result?.url ?? "отказ").toBe(`https://report${TAIL}/`);
   });
 
+  // чьё: приёмка code-triage 23 дек. — имя встаёт раньше записи, и по одному хранилищу такой адрес кажется свободным
+  it("выкладка на названный адрес оборвалась, когда имя уже встало, а запись ещё нет: другому имени этот адрес занят, повтор первого доводит своё", async () => {
+    const s = await fleet();
+    let left = 1;
+    s.disk.put = async (key) => { if (key.startsWith("sites/") && left-- > 0) throw new Error("хранилище молчит"); };
+    expect((await put(s, { address: "given" })).error).toBe("module_failed");
+    expect(await put(s, { name: "other", address: "given" })).toMatchObject({ ok: false, error: "taken" });
+    expect((await put(s, { address: "given" })).result?.url ?? "отказ").toBe(`https://given${TAIL}/`);
+    expect((await put(s, { name: "other" })).result?.url).toMatch(/^https:\/\/other-/);
+  });
+
   it("удаление оборвалось на базе: повтор хозяина его доводит, новый сайт под именем начинает с пустой базы", async () => {
     const s = await fleet();
     await put(s);

@@ -25,6 +25,7 @@ describe("раскладка папки памяти", () => {
   test("по одному пути каждого вида: запись, скил и файл рядом, файл сайта, инструкции, определение, прочее (чьё: дизайн — раскладку знает ядро)", () => {
     expect(layout("memory/fight/dodge/plan.md")).toEqual({ kind: "record", place: "fight/dodge", name: "plan" });
     expect(layout("memory/charter.md")).toEqual({ kind: "record", place: "", name: "charter" });
+    expect(layout("memory/fight/dodge/plan.html")).toEqual({ kind: "page", place: "fight/dodge", name: "plan" });
     expect(layout("skills/report/SKILL.md")).toEqual({ kind: "skill", name: "report", main: true });
     expect(layout("skills/report/lib/run.mjs")).toEqual({ kind: "skill", name: "report", main: false });
     expect(layout("sites/board/index.html")).toEqual({ kind: "site", name: "board", file: "index.html", page: true });
@@ -69,6 +70,18 @@ describe("отказы проверки записи", () => {
     const was = [at(PLAN, file("Бой."))];
     const v = ok(put(was, was, { paths: ["notes.txt", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
     expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.txt", text: expect.stringContaining("memory/место/имя.md") }]);
+  });
+
+  // чьё: задание code-design-shop 23 дек. — запись в двух формах: рядом с имя.md лежит имя.html
+  test("страница рядом с записью — файл памяти: замечания те же, что у сайта, замок и шапка её не касаются; без записи — «раскладка»", () => {
+    const text = at(PLAN, file("Бой.")), page = at(PLAN.replace(".md", ".html"), "<h1 id=a>Бой</h1><p id=a>идёт</p>");
+    expect(ok(put([text], [text, page])).notes.map((n) => [n.sign, n.path])).toEqual([["повтор", page.path]]);
+    expect(refused(put([text], [text, page], { writes: false }))).toBe("no_writer");
+    const clean = { ...page, text: "<h1>Бой</h1>" };
+    expect(ok(put([text], [text, clean])).notes).toEqual([]);
+    // запись убрали, а страница осталась — её не откроет никто; чужая правка об этом не напоминает
+    expect(ok(put([text, clean], [clean])).notes).toMatchObject([{ sign: "раскладка", path: page.path, text: expect.stringContaining(PLAN) }]);
+    expect(ok(put([clean], [clean, at("memory/other.md", file("Бой."))])).notes.map((n) => n.path)).not.toContain(page.path);
   });
 
   test("метки несведённой правки в тронутом файле — conflict с его путём; те же метки в нетронутом файле проверка не судит (чьё: дизайн)", () => {

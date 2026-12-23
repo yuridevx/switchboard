@@ -63,9 +63,9 @@ describe("сайт записей проекта: страница записи 
     expect(html).toContain("<h1>Очередь выкладки</h1>");
     expect(html).toContain('<section data-block id="one">');
     expect(html.endsWith(KIT_LINE)).toBe(true);
-    // чьё: код — замер тикета: открытие страницы записи — один запрос к GitHub, сам файл: токен экземпляр уже выпустил (первым
+    // чьё: код — замер тикета: открытие страницы записи — один ряд запросов к GitHub, страница и текст записи разом: токен экземпляр уже выпустил (первым
     // открытием), голову ветки отдельно не спрашивают
-    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/contents/site/memory/code/d-queue.md"]);
+    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["html", "md"].map((x) => `/repos/team/roles/contents/site/memory/code/d-queue.${x}`));
     // копии нет: коммит сменил файл — страница уже новая
     files["site/memory/code/d-queue.md"] = RECORD.replace("Очередь выкладки одна.", "Очередей выкладки две.");
     expect(await (await get(s, url, "/code/d-queue.html")).text()).toContain("Очередей выкладки две.");
@@ -73,8 +73,23 @@ describe("сайт записей проекта: страница записи 
     files["fleet/memory/rules.md"] = "---\nname: Правила флота\ndescription: Общее\ntype: rules\ntags: []\n---\nОбщее правило.\n";
     calls.length = 0;
     expect(await (await get(s, url, "/rules.html")).text()).toContain("<h1>Правила флота</h1>");
-    expect(calls).toEqual(["site/memory/rules.md", "fleet/memory/rules.md"]);
+    expect(calls).toEqual(["site/memory/rules.html", "site/memory/rules.md", "fleet/memory/rules.html", "fleet/memory/rules.md"]);
     expect((await get(s, url, "/code/nope.html")).status).toBe(404);
+  });
+
+  // чьё: задание code-design-shop 23 дек. — запись в двух формах: текст сессиям, нарисованная страница человеку
+  it("эталон 15 · рядом с записью лежит её страница — отдаётся она как есть, со строкой панели; .md — прежний текст; убрали — снова рисуется из текста", async () => {
+    const drawn = "<!doctype html><h1>Нарисовано</h1>", files: Record<string, string | Uint8Array> = { "site/memory/code/d-queue.md": RECORD, "site/memory/code/d-queue.html": drawn, "fleet/memory/code/d-queue.html": "чужая" };
+    const { s, calls } = await fleet(files), url = await address(s, { name: "docs-site" });
+    const page = await get(s, url, "/code/d-queue.html"), mark = page.headers.get("etag")!;
+    expect([page.status, page.headers.get("content-type"), await page.text()]).toEqual([200, "text/html; charset=utf-8", drawn + KIT_LINE]);
+    expect(await (await get(s, url, "/code/d-queue.md")).text()).toBe(RECORD);
+    calls.length = 0;
+    expect((await get(s, url, "/code/d-queue.html", { "if-none-match": mark })).status).toBe(304);
+    expect(calls).toContain("site/memory/code/d-queue.html = 304");
+    // страницу убрали: в папке проекта остался текст, страница общей папки под его именем не встаёт
+    delete files["site/memory/code/d-queue.html"];
+    expect(await (await get(s, url, "/code/d-queue.html", { "if-none-match": mark })).text()).toContain("<h1>Очередь выкладки</h1>");
   });
 
   it("эталон 2 · тот же путь с .md — сам файл записи текстом", async () => {
@@ -87,13 +102,13 @@ describe("сайт записей проекта: страница записи 
     expect((await get(s, url, "/code/d-queue.html")).headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("эталон 8 · файлы подряд — один выпуск токена на экземпляр: файл стоит один запрос к GitHub", async () => {
+  it("эталон 8 · файлы подряд — один выпуск токена на экземпляр: страница записи стоит два запроса к GitHub — нарисованная и текст разом", async () => {
     const { s, issued } = await fleet({ "site/memory/code/d-queue.md": RECORD, "site/memory/stand.md": "Стенд на первой машине.\n" });
     const url = await address(s, { name: "docs-site" });
     s.seen.net.length = 0;
     expect((await get(s, url, "/code/d-queue.html")).status).toBe(200);
     expect((await get(s, url, "/stand.html")).status).toBe(200);
-    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/installation", "/app/installations/5/access_tokens", "/repos/team/roles/contents/site/memory/code/d-queue.md", "/repos/team/roles/contents/site/memory/stand.md"]);
+    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/installation", "/app/installations/5/access_tokens", ...["code/d-queue", "stand"].flatMap((n) => ["html", "md"].map((x) => `/repos/team/roles/contents/site/memory/${n}.${x}`))]);
     // два файла — токен выпущен один раз, первым из них
     expect(issued()).toBe(1);
   });
@@ -137,7 +152,7 @@ describe("сайт из папки проекта в git", () => {
     const docs = await address(s, { name: "docs-site" });
     calls.length = 0;
     for (const path of ["/secret.txt", "/..%2fsecret.md", "/sites/report/index.html"]) expect([path, (await get(s, docs, path)).status]).toEqual([path, 404]);
-    expect(calls).toEqual(["site/memory/sites/report/index.md", "fleet/memory/sites/report/index.md"]);
+    expect(calls).toEqual(["site", "fleet"].flatMap((f) => ["html", "md"].map((x) => `${f}/memory/sites/report/index.${x}`)));
   });
 
   it("эталон 6 · повторный запрос с отпечатком — условный запрос к GitHub и 304 браузеру без чтения файла; файл сменился — новая страница", async () => {
@@ -151,8 +166,9 @@ describe("сайт из папки проекта в git", () => {
       calls.length = 0;
       const same = await get(s, at, path, { "if-none-match": etag });
       expect([path, same.status, same.headers.get("etag"), await same.text()]).toEqual([path, 304, etag, ""]);
-      // GitHub спрошен условно и ответил «не изменилось»: считаемых в предел запросов — ни одного
-      expect(calls).toEqual([file + " = 304"]);
+      // GitHub спрошен условно и ответил «не изменилось». В предел запросов идёт один вопрос и только у записи: не появилась ли её страница
+      const beside = file.endsWith(".md") ? [file.replace(".md", ".html")] : [];
+      expect(calls).toEqual([...beside, file + " = 304"]);
       // браузер за сжатием называет отпечаток слабым — тот же ответ
       expect((await get(s, at, path, { "if-none-match": "W/" + etag })).status).toBe(304);
       // рисовка сборки другая (версия в отпечатке не та) — страница отдаётся заново, хотя файл тот же
@@ -161,7 +177,7 @@ describe("сайт из папки проекта в git", () => {
       calls.length = 0;
       const fresh = await get(s, at, path, { "if-none-match": etag });
       expect([path, fresh.status, fresh.headers.get("etag") === etag]).toEqual([path, 200, false]);
-      expect(calls).toEqual([file]);
+      expect(calls).toEqual([...beside, file]);
       expect(typeof next === "string" ? await fresh.text() : new Uint8Array(await fresh.arrayBuffer())).toEqual(typeof next === "string" ? expect.stringContaining(next.trim()) : next);
     }
   });
