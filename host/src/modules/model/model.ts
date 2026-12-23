@@ -338,7 +338,7 @@ export function make(): Module {
       const was = seatOf(s).get();
       const live = isReady(s.state);
       // окружение пары (окно сжатия) процесс берёт при запуске: поднят с другим — пара ждёт нового целиком
-      const waits = live && launchSig(pair) !== was?.ran, later = waits ? ["model", "key"] : undefined;
+      const waits = live && launchSig(pair) !== was?.ran, later = waits ? keys.filter((key) => key === "model" || key === "key") : undefined;
       // та же пара, что уже в документе: ни команды, ни перезапуска
       if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair })), later;
       // разговор живой сессии больше окна новой модели: она его не прочтёт. Отказ словом — ядро сначала сжимает разговор прежней моделью
