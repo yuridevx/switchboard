@@ -1,5 +1,5 @@
 // Аналитика (analytics): цены моделей, запросы к ClickHouse, история журналов.
-import { Done, Empty, request, z } from "../define.ts";
+import { Done, Empty, Person, request, z } from "../define.ts";
 
 /* ===== Цены моделей (analytics) ===== */
 
@@ -47,4 +47,87 @@ export const logQuery = request("log.query", {
   tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true,
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
+});
+
+/* ===== Чем пользуются люди (analytics) — действия человека на странице, сложенные по фичам ===== */
+
+/** Строка таблицы: запись фичи; again — второй раз за полминуты значит «не увидел, что сработало»; long — долгое ожидание здесь норма.
+ *  null — действия человека нет: страница шлёт запрос сама. */
+type Use = string | null | { page: string; again?: true; long?: true };
+/** Действие → запись фичи: таблица одна, и имена в ней — закрытый список: содержания имя не несёт. Ключ — запрос страницы, где нужно точнее —
+ *  с полем или методом после двоеточия; действия без запроса: screen — открытый раздел, open — форма, после которой ждут действия,
+ *  tap — нажатие. Имя берёт первая подошедшая строка: точные стоят выше общей. Строка есть у каждого запроса, который зовёт страница, и
+ *  у каждой её метки data-use — держит гейт (tools/gate). */
+export const USES = {
+  // разговор
+  "message": "talk-input", "message.cancel": "talk-input", "answer": "questions", "files.put": "session-files",
+  "session.call:interrupt": "talk-input", "session.call:sideQuestion": { page: "talk-input", long: true }, "session.call:compact": "context", "session.call:restart": "session-stop",
+  "session.call:tasks": "session-work", "session.call:taskStop": "session-work", "session.call:mcpToggle": "session-work", "session.call:mcpReconnect": "session-work", "session.call:mcpAuthenticate": "session-work",
+  "session.call": null,
+  "session.rewind": { page: "rewind", again: true }, "session.rest": "persist",
+  // сессия
+  "session.open:stopped": "work-list", "session.open:point": "archive", "session.open:move": "session-move", "session.open:talk": "archive", "session.open:session": "fork", "session.open": "session-open",
+  "session.update:model": { page: "model-switch", again: true }, "session.update:persist": { page: "persist", again: true }, "session.update:effort": { page: "session-values", again: true },
+  "session.update:mode": { page: "session-values", again: true }, "session.update:place": "work-list", "session.update": "session-values",
+  "session.start": { page: "session-stop", again: true }, "session.stop": { page: "session-stop", again: true }, "session.remove": "session-stop",
+  "points.save": { page: "archive", again: true }, "points.delete": "archive", "talk.find": "history-search",
+  // проект и записи
+  "project.set": "projects", "project.remove": "projects", "workshop.pause": "workshop-screen", "memory.project.say": "memory-word",
+  // ресурсы
+  "keys.set": "accounts", "keys.remove": "accounts", "keys.fresh": "accounts", "keys.pool": "pools", "keys.route": "pools", "strategy.set": "plan", "strategy.bill": "plan",
+  "prices.set": "spend", "rewrite.set": "rewrite", "rules.test": "rewrite",
+  // флот
+  "invite": "people", "revoke": "people", "people.set": "people", "people.remove": "people", "consent": "oauth", "builds.keeper": "keeper-install", "builds.deploy": "deploy", "part.restart": "keeper",
+  "hire.order": { page: "hire", long: true }, "hire.release": "hire", "repos.set": "github", "github.setup": "github", "alerts.set": "alerts",
+  // человек
+  "prefs.set": "prefs", "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
+  // без запроса
+  "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
+  "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
+  "open:new": "session-open", "open:model": "model-switch", "open:effort": "session-values", "open:persist": "persist", "open:rewind": "rewind",
+  "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
+  // страница шлёт сама
+  "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
+  "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.project.book": null,
+  "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
+  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prices.get": null, "reach.devices": null,
+  "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
+  "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
+} as const satisfies Record<string, Use>;
+export type UseKey = keyof typeof USES;
+const USE_KEYS = Object.keys(USES) as UseKey[];
+/** Действия, у которых запроса нет: о них страница говорит сама. */
+type SeenKey = Extract<UseKey, `${"screen" | "open" | "tap"}:${string}`>;
+const SEEN = USE_KEYS.filter((k) => /^(screen|open|tap):/.test(k)) as [SeenKey, ...SeenKey[]];
+
+/** Имя действия по запросу и его вводу — правило одно на вход служб и всех, кому нужно имя. Точнее имя делают метод и названные поля
+ *  ввода, правки (patch) и источника (source). Проба (dry) — не действие; строка null — тоже. */
+export function actionOf(type: string, input: Record<string, unknown>): UseKey | undefined {
+  if (input.dry) return undefined;
+  const named = (v: unknown): string[] => (v && typeof v === "object" ? Object.entries(v).filter(([, x]) => x !== undefined && x !== false).map(([k]) => k) : []);
+  const parts = [input.method, ...named(input), ...named(input.patch), ...named(input.source)];
+  const key = USE_KEYS.find((k) => k === type || (k.startsWith(`${type}:`) && parts.includes(k.slice(type.length + 1))));
+  return key && USES[key] ? key : undefined;
+}
+
+/** Действия, у которых запроса нет, — пачкой: раз в полминуты и при уходе. Кто — из пропуска; не ушло — потеряно. */
+export const useAdd = request("use.add", {
+  owner: "analytics", target: "service", deviceOnly: true,
+  input: z.object({ rows: z.array(z.object({ action: z.enum(SEEN), at: z.number() })) }), output: Done,
+});
+/** Один человек и одна фича за период: n — раз, days — в скольких днях, phone — из раз с телефона, last — последний. */
+export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(), phone: z.number(), last: z.number() });
+/** Фича и люди. sign: stuck — с запинкой прошёл каждый пятый раз или чаще, и таких раз хотя бы два; none — за период никто; ok — пользуются.
+ *  stuck — раз с запинкой; по видам: refused — отказ, again — то же действие ещё раз за полминуты, slow — ждал дольше 3 с, left — открыл и
+ *  ничего не сделал; stuckAt — последний. page — имя записи фичи. */
+export const UseRow = z.object({
+  page: z.string(), sign: z.enum(["stuck", "none", "ok"]), people: z.array(UseBy),
+  stuck: z.number(), refused: z.number(), again: z.number(), slow: z.number(), left: z.number(), stuckAt: z.number().optional(),
+});
+export type UseRow = z.infer<typeof UseRow>;
+/** Чем пользуются люди: строка на каждую запись из таблицы действий; of — за сколько последних дней есть данные, не больше спрошенного.
+ *  Админу — все люди, остальным и их сессиям — только свои действия. */
+export const useGet = request("use.get", {
+  owner: "analytics", target: "service", reads: true,
+  input: z.object({ days: z.number().int().min(1).max(90).optional() }), output: z.object({ of: z.number(), rows: z.array(UseRow) }),
 });
