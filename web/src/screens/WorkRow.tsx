@@ -64,17 +64,17 @@ export type RowActs = { open: (c: string) => void; fold: (id: string, self?: boo
 export type RowProps = {
   s: SessionRow; st: St; label: string; /** чем тёзки различаются */ tag?: string; depth: number; says?: string; time: string; shows: Shows; on: RowActs;
   /** состояния всех, кто под ней: она верхняя */ under?: St[]; /** у неё или у кого-то под ней стоит тикет */ jam?: boolean; shut?: boolean;
-  selected?: boolean; dragging?: boolean; /** на неё кладут */ target?: boolean; /** строку можно взять */ free?: boolean; group?: string; stuck?: WsRow[]; holds?: WsRow[];
+  selected?: boolean; dragging?: boolean; /** на неё кладут */ target?: boolean; /** строку можно взять */ free?: boolean; group?: string; stuck?: WsRow[]; holds?: WsRow[]; /** что это за тикеты и почему стоят — подсказкой знака */ tells?: string;
   /** под рукой у строки ручка: потянуть — перенести, нажать — меню */ acts?: boolean; /** меню открыто — его пункты */ menu?: ReactNode;
 };
 /** Куда ведут тикеты сессии: один — на свою страницу, несколько — на доски проекта. */
 export const ticketsPath = (project: string | undefined, all: WsRow[]): string => (all.length > 1 ? `/workshop/${project ?? ""}/boards` : ticketPath(all[0].id));
-const Ticket = ({ s, stuck = [], holds = [] }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[] }) => {
+const Ticket = ({ s, stuck = [], holds = [], tells }: { s: SessionRow; stuck?: WsRow[]; holds?: WsRow[]; tells?: string }) => {
   const all = stuck.length ? stuck : holds;
-  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} title={all.length > 1 ? `тикетов: ${all.length}` : undefined} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
+  return all.length ? <Link className={stuck.length ? "tk stands" : "tk"} title={tells} to={ticketsPath(s.spec.project, all)} aria-label={stuck.length ? "тикет стоит" : "держит тикет"} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link> : null;
 };
 
-export const Row = memo(function Row({ s, st, label, tag, depth, says, time, shows, on, under, jam, shut, selected, dragging, target, free, group, stuck, holds, acts, menu }: RowProps) {
+export const Row = memo(function Row({ s, st, label, tag, depth, says, time, shows, on, under, jam, shut, selected, dragging, target, free, group, stuck, holds, tells, acts, menu }: RowProps) {
   const c = s.callsign, folder = isFolder(s), lit = !!under && !!shut, colon = label.indexOf(": "), role = colon > 0 && colon < 48 ? colon + 1 : 0;
   const Shape = under && !shut ? IconFolderOpen : IconFolder;
   return (
@@ -89,7 +89,7 @@ export const Row = memo(function Row({ s, st, label, tag, depth, says, time, sho
         </span>
         {/* клетки — по включённым выключателям: выключенное отдаёт место имени. От состояния их число не зависит. У свёрнутой две клетки свои: кто зовёт и кто работает */}
         <span className="end">
-          {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic"><Ticket s={s} stuck={stuck} holds={holds} /></span>}{shows.model && <span className="ic">{!folder && <ModelIcon model={s.spec.model} />}</span>}</>}
+          {lit ? <Lit sts={under} jam={jam} /> : <>{shows.ticket && <span className="ic"><Ticket s={s} stuck={stuck} holds={holds} tells={tells} /></span>}{shows.model && <span className="ic">{!folder && <ModelIcon model={s.spec.model} />}</span>}</>}
           {(shows.when || lit) && <span className={`tm${TIMED.has(st) ? " hot" : ""}`}>{lit ? under.length : folder ? "" : time}</span>}
         </span>
         {acts && <Handle c={c} label={label} on={on} menu={menu} />}

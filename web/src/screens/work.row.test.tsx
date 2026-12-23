@@ -126,6 +126,10 @@ describe("строка", () => {
     draw({ stuck: [ticket("w1")], holds: [ticket("w3")] });
     expect([at(".tk")!.getAttribute("aria-label"), at(".tk")!.classList.contains("stands"), line().querySelectorAll(".tk").length]).toEqual(["тикет стоит", true, 1]);
   });
+  it("подсказка знака — готовые слова о тикетах", () => {
+    draw({ stuck: [ticket("w1")], tells: "«Дело w1» — стоит" });
+    expect(at(".tk")!.getAttribute("title")).toBe("«Дело w1» — стоит");
+  });
   it("нажатие и Enter открывают; шеврон только сворачивает", () => {
     const on = draw({ under: ["idle"], shut: true });
     fireEvent.click(line());
@@ -145,9 +149,9 @@ describe("карточка строки", () => {
   const text = (card: HTMLElement, css: string) => [...card.querySelectorAll(css)].map((x) => x.textContent);
   it("говорит то, что в строку не влезло: путь, полное имя, состояние словами, фразу с возрастом, тикеты, модель и позывной", () => {
     const over = [one({ title: "Ведущая" }), one({ title: "Хозяйка приёмки" })], s = one({ title: "склад · кодер: паллеты", state: "busy", now: { text: "жду весов", at: NOW - 9 * MIN } });
-    const card = peek(s, { above: over, hands: { stuck: [ticket("w1")], holds: [ticket("w2")] } });
+    const card = peek(s, { above: over, tickets: [{ id: "w1", stuck: true, text: "Дело w1 — стоит" }, { id: "w2", stuck: false, text: "Дело w2" }] });
     expect([text(card, ".pk-path"), text(card, ".pk-name"), text(card, ".pk-st"), text(card, ".pk-says")]).toEqual([["Ведущая › Хозяйка приёмки"], ["склад · кодер: паллеты"], ["работает · 3 мин"], ["жду весов · 9 мин"]]);
-    expect([...card.querySelectorAll(".pk-tk")].map((x) => [x.textContent, x.classList.contains("stands")])).toEqual([["Дело w1", true], ["Дело w2", false]]);
+    expect([...card.querySelectorAll(".pk-tk")].map((x) => [x.textContent, x.classList.contains("stands")])).toEqual([["Дело w1 — стоит", true], ["Дело w2", false]]);
     expect(text(card, ".pk-foot > span")).toEqual(["Opus 5.5", "dock@m"]);
   });
   it("фраза не повторяется дважды; у ждущей лимита — до какого часа; в корне пути нет", () => {
@@ -156,7 +160,7 @@ describe("карточка строки", () => {
     expect(text(peek(one(SAMPLE.limit[0])), ".pk-st")).toEqual(["ждёт сброса лимита — 13:35 · 3 мин"]);
   });
   it("папка названа папкой: ни состояния, ни часа у неё нет; тикеты — словами, открывают их из строки и её меню", () => {
-    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true }), { hands: { stuck: [], holds: [ticket("w2")] } });
+    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true }), { tickets: [{ id: "w2", stuck: false, text: "Дело w2" }] });
     expect([text(card, ".pk-st"), text(card, ".pk-tk"), card.querySelectorAll("a, button").length]).toEqual([["папка"], ["Дело w2"], 0]);
   });
   it("чужая сессия подписана владельцем, несохранённая точка названа; у своей и целой — ни того ни другого", () => {

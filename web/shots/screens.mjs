@@ -219,6 +219,9 @@ export const SCREENS = [
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  // стоящий тикет говорит, почему: ждёт запроса; чего ждёт, не записано
+  ["workshop-ticket-stands", "path:/?still&stock#/workshop/stock/t/stock-w43"],
+  ["workshop-ticket-silent", "path:/?still&stock#/workshop/stock/t/stock-w41"],
   // цепочка ожиданий: чем держится; вопрос человеку — «идём так» и час
   ["workshop-chain", "/workshop/arena/t/arena-w64"],
   ["workshop-question", "/workshop/arena/t/arena-w41"],

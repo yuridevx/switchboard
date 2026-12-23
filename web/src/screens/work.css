@@ -82,7 +82,7 @@ button.chev:hover { color: var(--mantine-color-text); }
 .pk-name { font-size: 14px; line-height: 19px; font-weight: 600; }
 .pk-st { display: flex; align-items: center; gap: 6px; }
 .pk-says { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.pk-tk { display: flex; gap: 5px; align-items: center; }
+.pk-tk { display: flex; gap: 5px; align-items: flex-start; }
 .pk-tk.stands { color: var(--st-waiting); }
 .pk-foot { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11.5px; }
 
