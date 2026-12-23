@@ -17,6 +17,9 @@ const silent = (gist = "") => /(?:^|[.\n] ?)((?:Без|Не ответите) [^
 const last = ({ t }: Item) => t.said && `${nameOf(t.said.by)}: ${t.said.text}`;
 const cost = ({ t }: Item, now: number) => (t.term ? `без ответа — ${t.term.or}, ${resetWord(t.term.at, now)}` : silent(t.gist) ?? (t.behind ? `без ответа ${plural(t.behind, "стоит", "стоят", "стоят")} ${count(t.behind, "тикет", "тикета", "тикетов")}` : t.gist?.split(/(?<=[.!?])\s|\n/)[0] || `ждёт ${lasts(t.since, now)}`));
 
+/** Есть и срок, и последнее слово — по строке каждому; одно из двух — оно на две строки. */
+const Foot = ({ said, cost, term }: { said?: string; cost: string; term: boolean }) => (said && term ? <small className="both" title={`${said}\n${cost}`}><span className="trunc">{said}</span><span className="trunc">{cost}</span></small> : <small title={said ?? cost}>{said ?? cost}</small>);
+
 export const You = memo(function You({ list, now, home }: { list: Item[]; now: number; home: string }) {
   // отвеченный уходит сразу; пока ответ можно отменить, о нём говорит уведомление
   const sent = usePending((p) => p.items), all = list.filter((x) => !sent[x.t.id]), [open, set] = useState<string>(), at = all.find((x) => x.t.id === open), show = useNear() < WIDE ? 12 : 3;
@@ -35,7 +38,7 @@ export const You = memo(function You({ list, now, home }: { list: Item[]; now: n
         ) : all.slice(0, show).map((x) => (
           <div key={x.t.id} className="you-card">
             <Link to={ticketPath(x.t.id)} className="clamp2" title={x.t.title}>{x.t.title}</Link>
-            <span className="you-foot"><small title={last(x) ?? cost(x, now)}>{(!x.t.term && last(x)) || cost(x, now)}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : x.t.asker ? "Ответить" : "Открыть"}</button></span>
+            <span className="you-foot"><Foot said={last(x)} cost={cost(x, now)} term={!!x.t.term} /><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : x.t.asker ? "Ответить" : "Открыть"}</button></span>
           </div>
         ))}
         {!at && all.length > show && <Link to={`${home}/boards?b=human`} className="you-more">все {all.length}</Link>}

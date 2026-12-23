@@ -109,6 +109,12 @@ describe("«Ждёт вас»", () => {
     expect(screen.getByLabelText("Слово к тикету").getAttribute("placeholder")).toBe("Ответ — он закроет вопрос");
     expect(screen.getByRole("button", { name: "Уже не нужно" })).toBeTruthy();
   });
+  it("есть и срок, и последнее слово — карточка говорит оба, слово первым", async () => {
+    boarded((t) => (t.id === "arena-w41" ? { said: { at: Date.now() - 20 * 60_000, by: "vizmem-lead@server", text: "Владелец ответил: снять" } } : {}));
+    open("/workshop/arena");
+    await seen(".qs");
+    expect(text(".you-foot small > span")).toEqual(["vizmem-lead: Владелец ответил: снять", "без ответа — добор оставлен: акт длиннее, но бой живее, завтра 14:00"]);
+  });
   // чьё: стык дизайнов 22 дек. — тикет доски человека, который держит сессия, человека не ждёт
   it("взяла сессия — человека не ждёт: полосы нет, тикет в работе у держателя", async () => {
     boarded((t) => (t.id === "arena-w41" ? { state: "taken", holder: "coder@server", term: undefined } : {}));
