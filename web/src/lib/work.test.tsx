@@ -5,11 +5,11 @@ import { type Frame, type SessionRow } from "@sb/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { rowMark, SessionLine } from "../common.tsx";
+import { heldMark, rowMark, SessionLine } from "../common.tsx";
 import { createMock } from "../mock/fleet.ts";
 import { applyFrame, emptyPicture, type Picture } from "../store/fleet.ts";
 import { nudge, Sortable } from "./Sortable.tsx";
-import { BUILTIN, dropTarget, groupsByMachine, groupsOf, holderOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
+import { BUILTIN, dropTarget, groupsOf, holderOf, litOf, matches, reorder, rowsOf, treeOf, whyMine } from "./work.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -145,8 +145,20 @@ describe("«Работа»: дерево", () => {
     expect(whyMine(p, p.sessions["alien@server"], ["alien@server"])).toBe("вы закрепили");
     expect(whyMine(p, p.sessions["alien@server"], [])).toBe("");
   });
-  it("группы по машинам", () => {
-    expect(groupsByMachine(rows).map((g) => [g.project, g.name, g.rows.length])).toEqual([["@server", "server", 1], ["@laptop", "laptop", 4]].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru")));
+  // чьё: слово владельца 23 дек. — занятость есть визуал поверх сессии, а не её место
+  it("порядок строк: закреплённые, свой порядок, остальные по позывному — числа по величине; занятость и время ничего не двигают", () => {
+    const calls = ["job-10@m", "job-2@m", "zeta@m", "alfa@m", "mine@m"], all = BUILTIN[1];
+    const at = (o: Partial<SessionRow> = {}) => rowsOf(picture(calls.map((c, i) => row(c, { last: i, ...(c === "zeta@m" || c === "job-10@m" ? o : {}) }))), all, ["zeta@m"], ["mine@m"]).map((s) => s.callsign);
+    expect(at()).toEqual(["zeta@m", "mine@m", "alfa@m", "job-2@m", "job-10@m"]);
+    for (const o of [{ state: "busy" }, { state: "failed" }, { state: "waiting", ask: { id: "q", kind: "question", text: "?", at: 1, to: ME } }, { unread: [ME], last: 99 }] as Array<Partial<SessionRow>>) expect(at(o)).toEqual(at());
+  });
+  it("свёрнутое светит восемью: ждущая ответа и упавшая — первыми, сколько бы ни работало; за ними работающие по порядку", () => {
+    const busy = Array.from({ length: 9 }, (_, i) => row(`run-${i}@m`, { state: "busy" })), ask = { id: "q", kind: "question" as const, text: "?", at: 1, to: ME };
+    expect(calls(litOf([...busy, row("calm@m"), row("asks@m", { state: "waiting", ask }), row("fell@m", { state: "failed" })]))).toEqual(["asks@m", "fell@m", ...calls(busy).slice(0, 6)]);
+  });
+  it("знак свёрнутого — самый важный из тех, кто под ним: «?», затем точка; чужие вопрос и непрочитанное — не в счёт", () => {
+    const ask = (to: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, to } }), fresh = row("b@m", { unread: [ME] });
+    expect([[row("a@m", ask(ME)), fresh], [fresh, row("a@m")], [row("a@m", ask("lead@m")), row("c@m", { unread: ["~anya@example.com"] })], []].map((x) => heldMark(x, ME))).toEqual(["ask", "new", null, null]);
   });
   it("знак строки: «?» у ждущей ответа, точка у непрочитанной, у прочитанной — ничего", () => {
     expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1, to: "pult" + ME }, unread: [ME] }), ME)).toBe("ask");

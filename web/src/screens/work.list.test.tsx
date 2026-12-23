@@ -58,7 +58,7 @@ describe("«Работа» — экран", () => {
     expect(getLocal<string[]>("work.closed", [])).toEqual(["site"]);
     expect(document.querySelectorAll(".grp .lamps .lamp").length).toBeGreaterThan(0);
     setLocal("work.filter", "all");
-    setLocal("work.closed", ["+site/~free"]);
+    setLocal("work.closed", []);
     await waitFor(() => expect(list().getByText("Новый первый экран")).toBeTruthy());
     // чужая сессия подписана владельцем
     expect(screen.getAllByText("anya@example.com").length).toBeGreaterThan(0);

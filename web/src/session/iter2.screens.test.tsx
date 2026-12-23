@@ -29,7 +29,7 @@ let mock: Mock;
 beforeEach(async () => {
   mock = await fleetUp("sample");
   // настройки устройства — как у нового человека
-  for (const [k, v] of [["work.filter", "mine"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "mine"], ["work.closed", []]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 

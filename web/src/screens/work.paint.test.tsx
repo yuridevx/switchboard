@@ -17,11 +17,12 @@ vi.mock("../lib/ModelIcon.tsx", async (load) => ({ ...await load<object>(), Mode
 const talk = vi.hoisted(() => ({ n: 0 }));
 vi.mock("../session/index.ts", async (load) => ({ ...await load<object>(), Conversation: () => (talk.n++, createElement("main")) }));
 
+import { setLocal } from "../lib/local.ts";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Work } from "./Work.tsx";
 
-beforeEach(() => fleetUp());
+beforeEach(async () => { await fleetUp(); setLocal("work.closed", ["+site/live"]); });
 afterEach(() => (fleetDown(), vi.useRealTimers()));
 
 const N = 40, name = (i: number) => `live-${i}@laptop`, line = (i: number) => document.querySelector<HTMLElement>(`[data-call="${name(i)}"]`)!;
@@ -46,14 +47,17 @@ it("сменилось дело одной сессии — нарисована
   expect(talk.n).toBe(0);
 });
 
-it("сессия кончила ход и ушла к другим — соседи не перерисованы, место у неё новое, клетка карты своя", async () => {
+// чьё: слово владельца 23 дек. — занятость есть визуал поверх сессии: строка на месте, меняются её знаки
+it("сессия кончила ход — нарисована одна её строка, и стоит она там же; клетка карты своя", async () => {
+  setLocal("work.row", { map: true } as never);
   const rows = await list();
-  const at = () => [...document.querySelectorAll<HTMLElement>("[data-call^=live-]")].map((x) => x.dataset.call);
-  expect(at()).toContain(name(7));
+  const at = () => [...document.querySelectorAll<HTMLElement>("[data-call^=live-]")].map((x) => x.dataset.call), was = at();
+  expect(was).toHaveLength(N);
   drawn.length = 0;
   await send([{ ...rows[7], state: "idle", doing: undefined, unread: [useFleet.getState().you!.person], result: "Готово" }]);
-  expect(at()[0]).toBe(name(7));
+  expect(at()).toEqual(was);
   expect(drawn).toEqual(["m-7"]);
+  expect(line(7).querySelector(".newdot")).toBeTruthy();
   expect(document.querySelector(`[data-of="${name(7)}"]`)!.getAttribute("data-cell")).toBe("new");
   expect(document.querySelectorAll('[data-of^="live-"][data-cell="run"]')).toHaveLength(N - 1);
 });
