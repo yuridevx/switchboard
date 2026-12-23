@@ -635,7 +635,8 @@ describe("процесс умер посреди хода", () => {
     next.exit(null, "", "SIGKILL");
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "failed", "сессия стоит");
-    expect(s.rec.error).toMatch(/второй раз подряд/);
+    // человеку — словами: код, сигнал и хвост вывода стоят в журнале
+    expect(s.rec.error).toBe(`ход оборвался второй раз подряд: ${KILLED}`);
     expect(st.holders.spawns).toHaveLength(2);
   });
 });

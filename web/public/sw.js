@@ -22,7 +22,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 /** Тег уведомления: то же событие заменяет себя, другое встаёт рядом. У сессии — она и вид; у оповещения без сессии — вид и его предмет. */
 const tagOf = (n) => (n.callsign ? n.callsign + ":" + (n.kind ?? "") : (n.kind ?? "fleet") + (n.subject ? ":" + n.subject : ""));
 
-/** Пуш флота: { title, text, callsign?, kind?, ask?, options? }. У вопроса — до двух вариантов кнопками. */
+/** Пуш флота: { title, text, callsign?, kind?, subject?, path?, ask?, options? }; path — адрес страницы, о которой оно. У вопроса — до двух вариантов кнопками. */
 self.addEventListener("push", (e) => {
   let n = { title: "Switchboard", text: "" };
   try {
@@ -40,8 +40,8 @@ self.addEventListener("push", (e) => {
 });
 
 function route(n) {
-  // нажатие на уведомление ведёт прямо в сессию: вопрос с кнопками ответа стоит внизу её разговора
-  return n.callsign ? "/#/work/" + n.callsign : n.kind === "alert" ? "/#/observe" : "/#/work";
+  // нажатие ведёт туда, о чём уведомление: на названную страницу либо прямо в сессию — вопрос с кнопками ответа стоит внизу её разговора
+  return n.path ? "/#" + n.path : n.callsign ? "/#/work/" + n.callsign : n.kind === "alert" ? "/#/observe" : "/#/work";
 }
 
 async function show(n) {
@@ -60,14 +60,14 @@ async function show(n) {
 /** Предел ожидания флота на ответ из уведомления. */
 const ANSWER_MS = 15000;
 
-/** Ответ на вопрос сессии — запрос answer договора флота: { to, ask, answer, via }. */
+/** Ответ на вопрос сессии — запрос answer договора флота: { to, ask, answer, via }; hand — метка человека, её кладёт страница рядом с пропуском. */
 async function answer(n, label) {
-  const [key, base] = await Promise.all([kv("key"), kv("base")]);
+  const [key, base, hand] = await Promise.all([kv("key"), kv("base"), kv("hand")]);
   if (!key || !base) throw new Error("нет пропуска на этом устройстве");
   const id = "sw" + Date.now().toString(36);
   const res = await fetch(base + "/call", {
     method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key },
-    body: JSON.stringify({ type: "answer", id, trace: "t" + id, to: n.callsign, ask: n.ask, answer: label, via: "push" }),
+    body: JSON.stringify({ type: "answer", id, trace: "t" + id, to: n.callsign, ask: n.ask, answer: label, via: "push", ...(hand && { hand }) }),
     signal: AbortSignal.timeout(ANSWER_MS),
   }).catch((err) => {
     throw err.name === "TimeoutError" ? new Error("флот не ответил за " + ANSWER_MS / 1000 + " с") : err;

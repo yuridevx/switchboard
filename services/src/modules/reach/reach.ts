@@ -25,8 +25,9 @@ const SCHEMA = [
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 type Device = { id: string; kind: "webpush" | "telegram"; person: string; label: string | null; at: number; kid: string | null; endpoint: string | null; p256dh: string | null; auth: string | null; chat: number | null };
-/** subject — о чём оповещение без сессии (часть и машина, уход машины): по нему страница отличает одно уведомление от другого. */
-type Note = { title: string; text: string; callsign?: string; kind?: string; subject?: string; ask?: string; options?: string[] };
+/** subject — о чём оповещение без сессии (часть и машина, уход машины): по нему страница отличает одно уведомление от другого. path — адрес страницы,
+ *  которую открывает нажатие; не назван — сессия, а без неё общий экран вида. */
+type Note = { title: string; text: string; callsign?: string; kind?: string; subject?: string; path?: string; ask?: string; options?: string[] };
 type Bot = { token: string; name: string };
 
 const B64U = /^[A-Za-z0-9_-]+$/;
@@ -343,7 +344,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
 /* ===== Отправка ===== */
 
 /** Позвать человека на все его устройства. На связи и не force — не слать. Отозванный пропуск — устройство убирается. */
-export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ online: boolean; devices: string[] }> {
+export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; path?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ online: boolean; devices: string[] }> {
   const online = await c.platform.online(c.fleet, i.to);
   if (online && !i.force) return { online, devices: [] };
   const d = db(c.env, c.fleet);
@@ -359,7 +360,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
     devices = devices.filter((x) => !x.kid || alive.has(x.kid));
   }
   const n: Note = {
-    title: i.title, text: i.text, ...(i.callsign ? { callsign: i.callsign } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.subject ? { subject: i.subject } : {}),
+    title: i.title, text: i.text, ...(i.callsign ? { callsign: i.callsign } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.subject ? { subject: i.subject } : {}), ...(i.path ? { path: i.path } : {}),
     ...(i.ask ? { ask: i.ask } : {}), ...(i.options?.length ? { options: i.options } : {}),
   };
   const plain = c.env.VAPID_PRIVATE ? fit(n) : null;
@@ -381,7 +382,10 @@ export const reach: Module = {
   handlers: [
     handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
-      return sendTo(ctx, { ...i, ...(i.callsign === undefined && kindOf(ctx.who.addr) === "session" ? { callsign: ctx.who.addr } : {}) });
+      const from = ctx.who.addr, own = kindOf(from) === "session";
+      const title = i.title ?? ((own && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === from)?.title) || from);
+      // открытую страницу проверяет только зов машины: сессия и человек назвали адресата нарочно
+      return sendTo(ctx, { ...i, title, force: kindOf(from) !== "machine", ...(i.callsign === undefined && own ? { callsign: from } : {}) });
     }),
 
     handle(reachKey, async (_i, ctx) => {
