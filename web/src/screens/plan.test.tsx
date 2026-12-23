@@ -30,7 +30,7 @@ beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("новая сессия", () => {
-  const AT = "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site");
+  const AT = "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site");
 
   it("3 · имя и Enter — сессия открыта с этим именем, страница уходит в её разговор", async () => {
     // источник: слово пользователя «имя самое важное и 1 поле»
@@ -74,7 +74,7 @@ describe("новая сессия", () => {
 
   it("7 · папки нет — кнопка «Создать папку и открыть», запрос уходит с mkdir", async () => {
     // источник: чьё: код
-    page(<><At /><NewForm /></>, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/brand-new"));
+    page(<><At /><NewForm /></>, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/brand-new"));
     const spy = vi.spyOn(apiModule.api, "call");
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Создать папку и открыть" }).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Создать папку и открыть" }));

@@ -50,7 +50,7 @@ describe("эталоны страницы «Усилие у каждого ха�
     // чьё: слово владельца 21 дек. — «в юай должны быть видны уровни мылшения только под модель без мусора»; у Codex и Antigravity машина на них отказывает
     const own = ["Размышлять перед ответом", "Быстрый режим", "Стиль ответа"];
     const shown = () => own.filter((label) => screen.queryByLabelText(label));
-    page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
     for (const [offer, want] of [["chatgpt/gpt-6.3-astra", []], ["claude/claude-opus-5-5", own], ["gemini/gemini-4-neon-low", []]] as const) {
       fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
       const list = await screen.findByRole("listbox", { name: "Модели" });
@@ -131,7 +131,7 @@ describe("эталоны страницы «Усилие у каждого ха�
 
   it("6 · форма новой сессии даёт то же, что кнопка: уровень линии — модель, уровень параметром — effort", async () => {
     // чьё: дизайн — кнопка и форма зовут одно правило договора
-    page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
     const list = await screen.findByRole("listbox", { name: "Модели" });
@@ -177,7 +177,7 @@ describe("эталоны страницы «Усилие у каждого ха�
     // последняя сессия server — на модели провайдера без уровней: её модель форма и возьмёт
     mock.state.sessions["audit@server"].last = Date.now() + 3_600_000;
     await frame();
-    page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
     const spy = vi.spyOn(apiModule.api, "call");
     const effort = await waitFor(() => { const el = screen.getAllByLabelText("Усилие").find((x) => x.tagName === "INPUT"); expect(el).toBeTruthy(); return el!; });
     fireEvent.click(effort);

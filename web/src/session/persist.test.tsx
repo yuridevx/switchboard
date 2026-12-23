@@ -60,7 +60,7 @@ describe("знак ∞", () => {
     expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
   });
   it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
-    page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
     const send = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Открыть|открыть$/ });
     await waitFor(() => expect(send().disabled).toBe(false));
     fireEvent.click(screen.getByRole("combobox", { name: "Непрерывно" }));

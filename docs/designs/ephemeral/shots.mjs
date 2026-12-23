@@ -34,7 +34,7 @@ for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
     const go = async (to) => { await page.evaluate((x) => void (location.hash = x), to); await page.waitForTimeout(200); };
     const step = async (what, act) => { try { await act(); done++; } catch (e) { problems.push(`${tag}: ${what} — ${String(e.message).split("\n")[0]}`); await shot(`fail-${what.replace(/\W+/gu, "-")}`); } };
     const chip = (name) => page.locator("label", { hasText: name }).first(), field = page.getByLabel("Сообщение сессии"), task = page.getByLabel("Первое сообщение"), order = (n) => page.locator(`[data-order="${n}"]`);
-    const project = async () => { await press(page.getByRole("combobox", { name: "Проект" })); await press(page.getByRole("option", { name: "Сайт", exact: true })); };
+    const project = async (name) => { await press(page.getByRole("combobox", { name: "Проект" })); await press(page.getByRole("option", { name, exact: true })); };
     const open = () => press(page.getByRole("button", { name: /^Открыть/ }));
 
     await page.goto(`http://localhost:${port}/?still&hired#/fleet/machines`);
@@ -51,7 +51,7 @@ for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
     await task.fill("Разбери прайс");
     await page.getByLabel("Имя", { exact: true }).fill("price");
     // модель по подписке без проекта: причина у поля, открыть нельзя
-    await step("проект", async () => { await page.getByText("Аккаунты даны только проектам").waitFor(); if (await page.getByRole("button", { name: /^Открыть/ }).isEnabled()) throw new Error("открыть можно"); await page.getByText("Аккаунты даны только проектам").scrollIntoViewIfNeeded(); await shot("no-project"); await project(); await page.getByText("Аккаунты даны только проектам").waitFor({ state: "detached" }); });
+    await step("проект", async () => { /* подставлен по машине; то же имя ещё раз — снят */ await project(await page.getByRole("combobox", { name: "Проект" }).inputValue()); await page.getByText("Аккаунты даны только проектам").waitFor(); if (await page.getByRole("button", { name: /^Открыть/ }).isEnabled()) throw new Error("открыть можно"); await page.getByText("Аккаунты даны только проектам").scrollIntoViewIfNeeded(); await shot("no-project"); await project("Сайт"); await page.getByText("Аккаунты даны только проектам").waitFor({ state: "detached" }); });
     await shot("form");
     await step("открыть — поднимается — разговор", async () => { await open(); await page.getByText("Компьютер поднимается").waitFor(); await shot("rising"); await page.getByText("Сессия открывается").waitFor(); await field.waitFor(); await page.locator(".feed .me").getByText("Код: https://github.com/acme/site").waitFor(); await shot("talk"); });
     await go("#/new?project=site");

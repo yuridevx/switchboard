@@ -26,9 +26,18 @@ export type Place = { machine: string; cwd: string };
 /** Недавние места: новое — в начало, без повторов, не больше восьми. */
 export const pushPlace = (list: Place[], p: Place): Place[] => [p, ...list.filter((x) => x.machine !== p.machine || x.cwd !== p.cwd)].slice(0, 8);
 
+/** Сессии машины, последние раньше. */
+const lately = (sessions: Record<string, SessionRow>, machine: string) => Object.values(sessions).filter((s) => s.callsign.endsWith("@" + machine)).sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since));
+
+/** Проект новой сессии, пока человек не выбрал сам: как у последней сессии в этой папке, иначе — на этой машине; проекта нет среди известных — не он. */
+export function projectFor(projects: string[], sessions: Record<string, SessionRow>, machine: string, cwd: string): string | null {
+  const dir = (path: string) => path.replace(/[\\/]+$/, ""), own = lately(sessions, machine).filter((s) => s.spec.project && projects.includes(s.spec.project));
+  return ((cwd && own.find((s) => dir(s.spec.cwd) === dir(cwd))) || own[0])?.spec.project ?? null;
+}
+
 /** Модель новой сессии, пока человек не выбрал сам: как у последней сессии той же машины — если она есть в списке; иначе первая закреплённая; иначе выбирать человеку. */
 export function modelFor(offers: Offer[], sessions: Record<string, SessionRow>, machine: string, pins: string[]): Offer | undefined {
-  const mate = Object.values(sessions).filter((s) => s.callsign.endsWith("@" + machine) && s.spec.model).sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since))[0];
+  const mate = lately(sessions, machine).find((s) => s.spec.model);
   const same = mate && offers.find((o) => o.key === (mate.spec.key ?? CLAUDE) && o.model === mate.spec.model);
   return same ?? pins.map((id) => offers.find((o) => offerId(o) === id)).find(Boolean);
 }
@@ -102,7 +111,8 @@ export function NewForm() {
   const [thinking, setThinking] = useState(was?.thinking ?? true);
   const [style, setStyle] = useState(was?.style ?? "");
   const [number, setNumber] = useState(false);
-  const [project, setProject] = useState<string | null>(was?.project ?? preset?.project ?? null);
+  // undefined — не выбирали: проект подскажут соседки; null — очистили, и пусто остаётся пустым
+  const [picked, setPicked] = useState<string | null | undefined>(was?.project !== undefined ? was.project : preset.project);
   const [busy, setBusy] = useState(false);
   const { parent, leaf } = splitPath(cwd), here0 = !seat && machineRows[machine]?.online ? machine : "";
   const dirs = useCall(machineDirs, here0 ? { to: "@" + here0 } : null);
@@ -111,7 +121,8 @@ export function NewForm() {
   // у флота нет ни аккаунта Claude, ни провайдера — сессии не на чем идти
   const providers = useCall(keysList, {});
   const noModels = !!providers.data && !providers.data.keys.length;
-  const people = useCall(peopleList, {});
+  const people = useCall(peopleList, {}), told = picked !== undefined || !!people.data || !!people.error;
+  const project = picked !== undefined ? picked : projectFor((people.data?.projects ?? []).map((p) => p.id), mates, machine, seat ? "" : cwd);
   useEffect(() => { if (!cwd && dirs.data?.recent?.[0]) setCwd(dirs.data.recent[0]); }, [dirs.data, cwd]);
   const here = places.filter((p) => p.machine === machine).map((p) => p.cwd);
   const recent = [...new Set([...here, ...(dirs.data?.recent ?? [])])].slice(0, 8);
@@ -128,7 +139,7 @@ export function NewForm() {
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, mates, machine, pins);
   // модель по подписке идёт на аккаунтах, данных проекту: нет таких — сессия встала бы и отказала на первом ходу. Список не прочитан — не судим
-  const keys = providers.data, grant = keys && isAccount(model?.key) ? grantOf({ routes: keys.routes ?? [], pools: keys.pools }, project ?? undefined) : null;
+  const keys = told ? providers.data : undefined, grant = keys && isAccount(model?.key) ? grantOf({ routes: keys.routes ?? [], pools: keys.pools }, project ?? undefined) : null;
   const poor = !grant || !isAccount(model?.key) ? undefined
     : grant.kind === "none" ? (project ? "Проекту не даны аккаунты" : "Аккаунты даны только проектам")
     : keys!.keys.some((k) => k.protocol === model.key && (grant.kind === "all" || grant.names.has(k.name))) ? undefined : `У проекта нет аккаунтов ${KIND_WORD[model.key]}`;
@@ -145,7 +156,7 @@ export function NewForm() {
   // второй Enter приходит раньше, чем busy перерисует форму: пока на просьбу не ответили, новой нет
   const asked = useRef(false);
   /** Есть ли где открыть. Место выбрано, а провайдеры ещё не прочитаны — ждём их: на своей машине эту сессию не просили. */
-  const can = !poor && (seat ? !!driver && !badRepo : !!machine && !!cwd);
+  const can = told && !poor && (seat ? !!driver && !badRepo : !!machine && !!cwd);
   const start = async () => {
     if (asked.current || !can || !model) return;
     setBusy(asked.current = true);
@@ -227,7 +238,7 @@ export function NewForm() {
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
         <Select label="Непрерывно" placeholder="выключено" clearable data={TERMS.map(([value, label]) => ({ value, label }))} value={term} onChange={setTerm} />
         <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && setMode(v)} allowDeselect={false} />
-        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} error={poor} />
+        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setPicked} error={poor} />
         {own && <TextInput label="Стиль ответа" placeholder="обычный" value={style} onChange={(e) => setStyle(e.currentTarget.value)} />}
       </SimpleGrid>
       <Group gap="lg">
