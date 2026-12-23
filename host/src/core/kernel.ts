@@ -30,9 +30,9 @@ import { Removed } from "./removed.ts";
 import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
-/** Предел вызова модуля на старте и при сборке опций. */
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
 const LINK_WHY: Record<string, string> = { ping: "на ping нет ответа: молчала сеть или стоял главный поток Host", open: "соединение не открылось за два такта" };
+/** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
 const SHUTDOWN_MS = 30_000;
 /** Сон компьютера: дослать историю и снимки. Меньше, чем ждёт ответа служба: отказ должен дойти. */
@@ -192,7 +192,7 @@ export class Kernel {
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
-    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.clock), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.clock, this.log), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
       this.disk = new Disk(join(o.home, "store"));
       this.removed = new Removed(this);

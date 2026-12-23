@@ -16,8 +16,8 @@ export type Pair = {
 
 /** Суффикс Claude Code у имени модели в каталоге провайдера: знак широкого окна. */
 const WIDE = "[1m]";
-/** Окно, которое Claude Code даёт имени без суффикса и с ним. */
-const NAME_WINDOW = 200_000, WIDE_WINDOW = 1_000_000;
+/** Окно, по которому Claude Code сжимает разговор, шире не бывает: порог он ставит сам, на 33 тысячи раньше. Меньше число — сжатие чаще. */
+const COMPACT_WINDOW = 1_000_000;
 /** Сжатие при простое: за столько до конца срока кэша; разговор от стольких токенов. */
 export const COMPACT_BEFORE_MS = 6 * 60_000, COMPACT_FROM = 200_000;
 /** Срок кэша Claude, когда ответ его не назвал: пять минут. */
@@ -27,12 +27,10 @@ const SHORT_MS = 300_000;
  *  и провайдер знает модель без него (факт живой проверки: OpenRouter на имя с суффиксом отвечает 404). */
 export const wireModel = (model: string): string => (model.endsWith(WIDE) ? model.slice(0, -WIDE.length) : model);
 
-/** Точный предел окна при запуске: нужен Claude Code, когда окно каталога не совпадает ни с одним из двух окон по имени. Codex и Antigravity
+/** Окно модели при запуске — всегда, когда каталог его назвал: с названным Claude Code сжимает разговор заранее. Имя, которого он не знает (модель
+ *  вышла позже него), без этого окна растёт до отказа провайдера, а узкому имени он даёт миллион (проба 23 дек. 2026, 2.1.353). Codex и Antigravity
  *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. */
-export function capOf(p: Pick<Pair, "key" | "window">): number | undefined {
-  const w = p.window;
-  return harnessOf(p.key) !== CLAUDE || w === undefined || w === NAME_WINDOW || w >= WIDE_WINDOW ? undefined : w;
-}
+export const capOf = (p: Pick<Pair, "key" | "window">): number | undefined => (harnessOf(p.key) !== CLAUDE || p.window === undefined ? undefined : Math.min(p.window, COMPACT_WINDOW));
 
 /** Окружение запуска, которое зависит от пары: предел окна и окружение ключа. Процесс с другим окружением перезапускают после хода. */
 export function launchEnv(p: Pair): Record<string, string> {
