@@ -1,7 +1,7 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
 import { aboveOf, atBefore, atLast, boardDo, byPlace, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
-import { type Ctx, type Module, type OpenAsk, type SessionApi, shared, unseen } from "./contract.ts";
+import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
@@ -66,7 +66,7 @@ export function coreModule(k: Kernel): CoreModule {
   }
   type Spot = Pick<Spec, "under" | "at">;
   /** Место запроса — в поля документа. me — сессия, которую ставят; у новой её нет. Верхняя и сосед — того же проекта; под саму себя и под тех, кто стоит
-   *  под ней, не ставят. Верхняя не названа — нынешняя. Сосед не назван — последней. */
+   *  под ней, не ставят. */
   async function spotOf({ under, before }: Place, project: string | undefined, me?: Session): Promise<Spot> {
     const rows = await mates(project, me), over = overOf(rows), self = me && rows.find((x) => x.serial === me.rec.serial);
     const find = (callsign: string): SessionRow => {
@@ -74,9 +74,9 @@ export function coreModule(k: Kernel): CoreModule {
       if (!row) throw new Refusal("not_found", `${callsign}: такой сессии в ${project ? `проекте ${project}` : "корне без проекта"} нет — место бывает только в своём проекте`);
       return row;
     };
-    const next = before ? find(before) : undefined, top = under ? find(under) : self && under === undefined ? over(self) : undefined;
-    if (next && (next === self || over(next) !== top)) throw new Refusal("bad_input", next === self ? `${before}: перед самой собой не встать` : `${before} стоит ${over(next) ? `под ${over(next)!.callsign}` : "в корне проекта"}, а место названо ${top ? `под ${top.callsign}` : "в корне"}`);
-    if (self && top && (top === self || aboveOf(rows, top).includes(self))) throw new Refusal("bad_input", `${under ?? top.callsign} стоит под ${self.callsign}: кольца в дереве не бывает`);
+    const next = before ? find(before) : undefined, top = next ? over(next) : under ? find(under) : undefined;
+    if (next && next === self) throw new Refusal("bad_input", `${before}: перед самой собой не встать`);
+    if (self && top && (top === self || aboveOf(rows, top).includes(self))) throw new Refusal("bad_input", `${top.callsign} ${top === self ? "сама под собой не стоит" : `стоит под ${self.callsign}`}: кольца в дереве не бывает`);
     const peers = rows.filter((x) => x !== self && over(x) === top);
     return { ...(top ? { under: top.serial } : {}), at: next ? atBefore(peers, next) : atLast(peers, k.clock.now()) };
   }
@@ -350,16 +350,16 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, source, place }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; place?: Place }, ctx) {
+    async "session.open"({ spec, prompt, mkdir, number, source, place, stopped }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; place?: Place; stopped?: boolean }, ctx) {
       // сессия, открытая сессией, — её дочь. Чего дочери не назвали, ставят хозяева ключей по документу открывшей:
       // проект — ядро, теги — память; выдумывать проект модели не приходится
       if (spec.ram !== undefined) countsRam();
       const bySession = kindOf(ctx.from) === "session";
       let row: Promise<SessionRow | undefined> | undefined;
       const mother = () => (row ??= rowOf(ctx.from)), opener = async () => (await mother())?.spec, ask = bySession ? { opener } : {};
-      // место: названное; у копии — рядом с исходной; у дочери — под открывшей, последней; у переезжающей — прежнее
-      const copyOf = source && !source.move ? source.session : undefined;
-      const want = place && bySession && place.under === undefined ? { ...place, under: ctx.from } : place;
+      if (stopped && (prompt !== undefined || source)) throw new Refusal("bad_input", "stopped — сессия без процесса: задачу (prompt) ей не взять, а прошлого (source) у неё нет");
+      // место: названное; у дочери, и у копии тоже, — под открывшей, последней; форк человека — рядом с исходной; у переезжающей — прежнее
+      const forked = !bySession && source && !source.move ? source.session : undefined;
       /** Проект, в котором ищут место: названный; у копии и переноса — исходной сессии, у новой — открывшей. */
       const field = async (): Promise<string | undefined> => {
         if (spec.project !== undefined) return spec.project;
@@ -368,8 +368,8 @@ export function coreModule(k: Kernel): CoreModule {
         if (!from) throw new Refusal("bad_input", "исходной сессии во флоте нет, и проекта, в котором искать место, она не называет: назовите его — spec.project");
         return from.spec.project;
       };
-      // новая в корне и без соседа — последняя по часу открытия: картина ей не нужна
-      const spot: Spot = want ? (want.under || want.before ? await spotOf(want, await field()) : {}) : copyOf ? await nearby(copyOf, spec.project) : bySession && !source ? { under: (await mother())?.serial } : {};
+      // новая в корне — последняя по часу открытия: картина ей не нужна
+      const spot: Spot = place ? (place.under === null ? {} : await spotOf(place, await field())) : forked ? await nearby(forked, spec.project) : bySession && !source?.move ? { under: (await mother())?.serial } : {};
       const child: Partial<Spec> = { ...spec, ...spot };
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
@@ -380,7 +380,7 @@ export function coreModule(k: Kernel): CoreModule {
       try {
         opened = source
           ? await openFrom(source, child, { mkdir, number, title: prompt, ...(place ? { placed: true } : {}), ...ask }, ctx)
-          : { callsign: (await k.open(child as Spec, { by: ctx.from, title: prompt, mkdir, number, ...ask })).callsign };
+          : { callsign: (await k.open(child as Spec, { by: ctx.from, title: prompt, mkdir, number, ...(stopped ? { stopped } : {}), ...ask })).callsign };
       } catch (e) {
         if (!(e instanceof OpenFailed)) throw e;
         opened = { callsign: e.session.callsign };
@@ -388,11 +388,11 @@ export function coreModule(k: Kernel): CoreModule {
       }
       const s = session(opened.callsign);
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
-      // задача дочери — поручение: тикет сразу у неё, она вернёт его с ответом. От человека, в корень проекта, вне проекта и в чужой проект задача
-      // идёт тем же путём, что любое сообщение
+      // задача своей — поручение: тикет сразу у неё, она вернёт его с ответом. От человека, в корень проекта, под другую сессию, вне проекта и в чужой
+      // проект задача идёт тем же путём, что любое сообщение
       const give = async (text: string): Promise<string | undefined> => {
-        const { project, under } = s.rec.spec;
-        if (bySession && under && project && (await opener())?.project === project) {
+        const { project, under } = s.rec.spec, by = bySession ? await mother() : undefined;
+        if (by && ownKid({ by: s.rec.by, under }, by) && project && by.spec.project === project) {
           await k.known(s);
           return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
         }
@@ -400,26 +400,25 @@ export function coreModule(k: Kernel): CoreModule {
         return undefined;
       };
       const ticket = prompt ? await give(prompt).catch((e: unknown) => fell("задача не доставлена", e)) : undefined;
-      return { callsign: s.callsign, ...(place ? { now: ["place"] } : {}), ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
+      return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
 
     "session.update"({ to, patch, place, ...input }: { to: string; patch: SpecEdit; place?: Place }, ctx) {
       const s = session(to);
       return inLine(to, async () => {
-        // место проверено до правки: отказ не оставляет её половину. Сменили проект без места — under остаётся: ветка переезжает по одной, и в новом
-        // проекте она складывается снова, когда доедет верхняя; до того нижние видны в корне (правило overOf)
         // смена модели ждёт конца хода, сути прежней модели или сжатия, а с ней и проект: место в нём заняла бы сессия, которой там ещё нет
         const turned = (["key", "model"] as const).some((x) => patch[x] !== undefined && patch[x] !== s.rec.spec[x]);
         if (place && patch.project !== undefined && turned) throw new Refusal("bad_input", "смена ждёт конца хода: место назови отдельным вызовом после неё");
+        // место проверено до правки и ложится с ней одной записью; рядом со сменой модели — своей, следом: ждать её месту незачем. Сменили проект без места — under остаётся: ветка переезжает по одной, и в новом проекте
+        // она складывается снова, когда доедет верхняя; до того нижние видны в корне (правило overOf)
         const spot = place && (await spotOf(place, patch.project === undefined ? s.rec.spec.project : patch.project ?? undefined, s));
-        const done = Object.keys(patch).length || !place ? await update({ to, patch, ...input }, ctx).finally(() => { if (s.rec.after?.prior !== "gist") s.pause("move", false); }) : { now: [] as string[], later: [] as string[] };
-        if (spot) {
-          const { under: _under, at: _at, ...rest } = s.rec.spec;
-          s.edit(() => (s.rec.spec = { ...rest, ...spot }));
-          done.now.push("place");
-          ledger("session.placed", to, `${to} — ${spot.under ? "под другой сессией" : "в корне проекта"}: ${ctx.from}`);
-        }
-        return done;
+        // пока ждали очередь или картину, сессию могли убрать
+        if (k.sessions.get(to) !== s) throw new Refusal("not_found", `session.update: сессии ${to} нет на ${k.machine}`);
+        const seat = (spot ? { under: spot.under ?? null, at: spot.at } : {}) as SpecEdit;
+        const done = await update({ to, patch: turned ? patch : { ...patch, ...seat }, ...input }, ctx).finally(() => { if (s.rec.after?.prior !== "gist") s.pause("move", false); });
+        if (!spot) return done;
+        if (turned) await update({ to, patch: seat }, ctx);
+        return { ...done, now: [...done.now.filter((x) => x !== "under" && x !== "at"), "place"] };
       });
     },
 

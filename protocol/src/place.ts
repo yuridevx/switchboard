@@ -10,10 +10,17 @@ export const byPlace = (a: Seated, b: Seated): number => atOf(a) - atOf(b) || ((
 
 /** Пока сессию переносят, строк с её номером две — на новой машине и остановленная на прежней: берётся живая, за ней остановленная, упавшая — последней. */
 const rank = (s: { state?: string }): number => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
-/** Строка сессии с этим постоянным номером. */
-export function bySerial<T extends { serial?: string; state?: string }>(rows: T[], serial?: string | null): T | undefined {
-  return serial ? rows.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
+/** Номер → строка сессии. */
+function serials<T extends { serial?: string; state?: string }>(rows: T[]): Map<string, T> {
+  const by = new Map<string, T>();
+  for (const s of rows) {
+    const was = s.serial && by.get(s.serial);
+    if (s.serial && (!was || rank(s) < rank(was))) by.set(s.serial, s);
+  }
+  return by;
 }
+/** Строка сессии с этим постоянным номером. */
+export const bySerial = <T extends { serial?: string; state?: string }>(rows: T[], serial?: string | null): T | undefined => (serial ? serials(rows).get(serial) : undefined);
 
 /** Узел дерева: сессия и те, кто под ней. */
 export type Branch<T> = { s: T; kids: Branch<T>[]; /** все под ней, на любую глубину */ all: T[] };
@@ -34,7 +41,8 @@ export function treeOf<T extends Seated>(rows: T[]): Branch<T>[] {
 }
 /** Кто стоит прямо над сессией — из тех же строк. */
 export function overOf<T extends Seated>(rows: T[]): (s: T) => T | undefined {
-  return (s) => { const top = bySerial(rows, s.spec?.under); return top && top !== s && top.spec?.project === s.spec?.project ? top : undefined; };
+  const by = serials(rows);
+  return (s) => { const top = s.spec?.under ? by.get(s.spec.under) : undefined; return top && top !== s && top.spec?.project === s.spec?.project ? top : undefined; };
 }
 /** Все над сессией, от корня. */
 export function aboveOf<T extends Seated>(rows: T[], s: T): T[] {

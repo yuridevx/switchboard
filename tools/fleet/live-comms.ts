@@ -57,7 +57,7 @@ await check(async (t: any) => {
   });
 
   // чьё: слова владельца 23 дек. («управлять папками и сессиями изнутри мсп самой сессией»), page/d-session-tree — порядок, шаг 4
-  await stepTalk("сессия инструментом ставит другую под третью и перед соседом: картина флота — ветка и порядок; под нижнюю — отказ, место прежнее", async () => {
+  await stepTalk("сессия инструментом ставит другую под третью и перед соседом, папку открывает остановленной: картина флота — ветка и порядок; под нижнюю — отказ, место прежнее", async () => {
     const [top, a, b] = [await t.session({ name: "cm-top" }), await t.session({ name: "cm-a" }), await t.session({ name: "cm-b" })];
     const put = (to: string, place: object) => parent.turn(script(TOOLS.fleet("session_update", { to, place }), say("поставлено")));
     const branch = async (): Promise<string[]> => (await t.must("fleet.list", { under: top.callsign })).sessions.map((x: any) => `${x.callsign} под ${x.under}`);
@@ -71,7 +71,11 @@ await check(async (t: any) => {
     await stands([b, a]);
     const folded = ((await t.must("fleet.list", { fold: true })).sessions as any[]), row = folded.find((x) => x.callsign === top.callsign);
     if (row?.below?.sessions !== 2 || folded.some((x) => x.callsign === a.callsign)) throw new Failed(`свёрнутая картина: ${JSON.stringify(row).slice(0, 200)}`);
-    return `${b.callsign}, ${a.callsign} под ${top.callsign} · кольцо — ${no.error} · под верхней ${row.below.sessions}`;
+    const name = "cm-folder" + t.tag, made = t.own(`${name}@${t.machine}`, parent.cwd), { key, model } = (await parent.row()).spec;
+    await parent.turn(script(TOOLS.fleet("session_open", { to: "@" + t.machine, spec: { name, cwd: parent.cwd, key, model }, stopped: true, place: { under: top.callsign } }), say("заведена")));
+    await stands([b, a, made]);
+    if ((await made.row()).state !== "stopped") throw new Failed(`папка не остановлена: ${(await made.row()).state}`);
+    return `${b.callsign}, ${a.callsign} под ${top.callsign} · папка ${name} · кольцо — ${no.error} · под верхней ${row.below.sessions}`;
   });
 
   // чьё: стык дизайнов — инструмент session_call держали только пары, которых больше нет: другую сессию сжимают и очищают им

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { byPlace, type Place, type Seated } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Module } from "../src/core/contract.ts";
-import { make as points } from "../src/modules/points/points.ts";
+import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { serialOf, stand, until, type Stand } from "../stand/index.ts";
 
@@ -18,7 +18,7 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const at = (name: string) => `${name}@laptop`;
 const one = (name: string) => st!.kernel.sessions.get(at(name))!;
-const doc = (name: string) => one(name).rec.spec as { under?: string; at?: number; project?: string };
+const doc = (name: string) => one(name).rec.spec as { under?: string; at?: number; project?: string; title?: string };
 /** Под кем стоит: имя верхней по номеру в записи; null — в корне. */
 const under = (name: string) => {
   const s = doc(name).under;
@@ -72,7 +72,7 @@ describe("под кем стоит", () => {
   it("открыть сразу на названном месте: под третьей и перед соседом", async () => {
     await fleet("lead", "a", "b");
     for (const n of ["a", "b"]) await move(n, { under: at("lead") });
-    expect((await open("c", { place: { under: at("lead"), before: at("b") } })).ok).toBe(true);
+    expect((await open("c", { place: { before: at("b") } })).ok).toBe(true);
     expect(row("lead", "a", "b", "c")).toEqual(["a", "c", "b"]);
   });
 
@@ -156,7 +156,7 @@ describe("под кем стоит", () => {
   it("место переживает подмену Host и остановку сессии", async () => {
     await fleet("lead", "a", "b");
     for (const n of ["a", "b"]) await move(n, { under: at("lead") });
-    await move("b", { under: at("lead"), before: at("a") });
+    await move("b", { before: at("a") });
     const { home, holders } = st!, was = [doc("a"), doc("b")].map(({ under: u, at: n }) => [u, n]);
     await st!.request("session.stop", { to: at("lead") }, PULT);
     old = st;
@@ -184,24 +184,28 @@ describe("место среди соседей", () => {
     const all = () => row(null, "a", "b", "c");
     const kept = () => [doc("a").at, doc("b").at];
     const was = kept();
-    await move("c", { under: null, before: at("a") });
+    await move("c", { before: at("a") });
     expect(all()).toEqual(["c", "a", "b"]);
-    await move("c", { under: null, before: at("b") });
+    await move("c", { before: at("b") });
     expect(all()).toEqual(["a", "c", "b"]);
     expect(kept()).toEqual(was);
     await move("a", { under: null });
     expect(all()).toEqual(["c", "b", "a"]);
   });
 
-  it("before называет сессию под другой верхней — отказ bad_input, место прежнее; under не назван — соседи под нынешней верхней", async () => {
+  it("before ведёт под верхнюю соседа; сосед из другого проекта — not_found; оба поля сразу и пустое место — bad_input; место прежнее", async () => {
     await fleet("lead", "a", "b");
+    await st!.open("far", { project: "docs" }, PULT);
     await move("a", { under: at("lead") });
     const was = { ...doc("b") };
-    for (const place of [{ under: null, before: at("a") }, { before: at("a") }]) expect(await move("b", place)).toMatchObject({ ok: false, error: "bad_input" });
+    for (const place of [{ under: null, before: at("a") }, { under: at("lead"), before: at("a") }, {}]) expect(await move("b", place)).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await move("b", { before: at("far") })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await move("b", { before: at("b") })).toMatchObject({ ok: false, error: "bad_input" });
     expect(doc("b")).toEqual(was);
-    await move("b", { under: at("lead") });
     expect(await move("b", { before: at("a") })).toMatchObject({ ok: true });
     expect(row("lead", "a", "b")).toEqual(["b", "a"]);
+    // под собственную нижнюю не увести и соседом
+    expect(await move("lead", { before: at("a") })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
   it("последней — после всех соседей, даже если часы машины соседа спешат", async () => {
@@ -210,6 +214,43 @@ describe("место среди соседей", () => {
     away(next);
     expect(await move("c", { under: null })).toMatchObject({ ok: true });
     expect(byPlace(seat("c"), { ...next, since: 1, spec: { at: next.at } })).toBeGreaterThan(0);
+  });
+
+  it("сессию убрали, пока место ждало картину флота, — отказ not_found: и одному месту, и вместе с правкой", async () => {
+    for (const patch of [undefined, { title: "шапка" }]) {
+      await st?.stop();
+      await fleet("lead", "kid");
+      let go!: () => void, asked = false;
+      const gate = new Promise<void>((r) => (go = r));
+      st!.services.handlers["fleet.list"] = async () => ((asked = true), await gate, { machines: [], people: [], sessions: [] });
+      const moved = st!.request("session.update", { to: at("kid"), place: { under: at("lead") }, ...(patch ? { patch } : {}) }, PULT);
+      await until(() => asked, "место ждёт картину");
+      expect(await st!.request("session.remove", { to: at("kid") }, PULT)).toMatchObject({ ok: true });
+      go();
+      expect(await moved).toMatchObject({ ok: false, error: "not_found" });
+    }
+  });
+
+  // чьё: договор page/d-session-tree — «место — правка документа, как любая: от хозяев ключей о ней узнаёт архив»
+  it("перенос даёт точку архива с новым местом: на новом компьютере дерево встанет таким же", async () => {
+    st = await stand({ modules: [chat(), points()] });
+    away();
+    const puts: Array<{ callsign: string; spec: { under?: string } }> = [];
+    st.services.handlers["points.put"] = (f) => (puts.push(f as never), { upload: {}, done: true });
+    for (const n of ["lead", "kid"]) await st.open(n, {}, PULT);
+    // первая точка — при открытии
+    await until(() => puts.some((p) => p.callsign === at("kid")), "первая точка");
+    const n = puts.length;
+    await move("kid", { under: at("lead") });
+    await st.clock.due(SAVE_MS);
+    await until(() => puts.slice(n).some((p) => p.callsign === at("kid")), "точка после переноса");
+    expect(puts.findLast((p) => p.callsign === at("kid"))!.spec.under).toBe(one("lead").rec.serial);
+  });
+
+  it("место и смена имени — одной правкой: ответ называет оба", async () => {
+    await fleet("lead", "kid");
+    expect(await st!.request("session.update", { to: at("kid"), patch: { title: "Новое" }, place: { under: at("lead") } }, PULT)).toMatchObject({ ok: true, result: { now: ["title", "place"], later: [] } });
+    expect([doc("kid").title, under("kid")]).toEqual(["Новое", "lead"]);
   });
 
   it("место меняется посреди хода сразу: ход идёт, процесс тот же", async () => {
@@ -225,7 +266,7 @@ describe("место среди соседей", () => {
     await fleet("top", "a", "b", "end");
     for (let i = 0; i < 20; i++) {
       const who = i % 2 ? "a" : "b";
-      expect(await move(who, { under: null, before: at("end") })).toMatchObject({ ok: true });
+      expect(await move(who, { before: at("end") })).toMatchObject({ ok: true });
       expect(row(null, "top", "a", "b", "end").slice(-2)).toEqual([who, "end"]);
     }
   });
@@ -235,7 +276,7 @@ describe("место среди соседей", () => {
     // номера соседей меньше любого настоящего: при равном месте третья встала бы после них
     const pair = [{ callsign: "x@server", serial: "s-00000000-0000-4000-8000-000000000001", at: 5 }, { callsign: "y@server", serial: "s-00000000-0000-4000-8000-000000000002", at: 5 }];
     away(...pair);
-    expect(await move("c", { under: null, before })).toMatchObject({ ok: true });
+    expect(await move("c", { before })).toMatchObject({ ok: true });
     const next = pair.find((p) => p.callsign === before)!;
     expect(byPlace(seat("c"), { ...next, since: 1, spec: { at: next.at } })).toBeLessThan(0);
   });
@@ -277,7 +318,7 @@ describe("копия и переезд", () => {
     await fleet();
     for (const n of ["lead", "a"]) await st!.open(n, { project: "site" }, PULT);
     const copy = (name: string, source: object, spec: object = {}) => st!.request("session.open", { to: "@laptop", spec: { name, ...spec }, source, place: { under: at("lead") } }, PULT);
-    expect(await copy("fork", { session: at("a") })).toMatchObject({ ok: true, result: { now: ["place"] } });
+    expect(await copy("fork", { session: at("a") })).toMatchObject({ ok: true });
     expect([doc("fork").project, under("fork")]).toEqual(["site", "lead"]);
     expect(await copy("talk", { talk: one("a").rec.talk })).toMatchObject({ ok: true });
     expect(under("talk")).toBe("lead");
@@ -291,7 +332,7 @@ describe("копия и переезд", () => {
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "fork" }, source: { session: at("a") } }, PULT)).toMatchObject({ ok: true });
     expect(under("fork")).toBeNull();
     expect(st!.journal().filter((l) => l.msg === "place")).toMatchObject([{ level: "warn", callsign: at("a"), why: expect.stringContaining("не достаёте") }]);
-    expect(await open("root", { place: { under: null } }, at("a"))).toMatchObject({ ok: true, result: { now: ["place"] } });
+    expect(await open("root", { place: { under: null } }, at("a"))).toMatchObject({ ok: true });
     expect(under("root")).toBeNull();
     expect(await open("kid", { place: { under: at("lead") } })).toMatchObject({ ok: false, error: "forbidden" });
     expect(st!.kernel.sessions.has(at("kid"))).toBe(false);
@@ -306,11 +347,11 @@ describe("копия и переезд", () => {
     expect(under("a")).toBeNull();
   });
 
-  it("форк, который сделала сессия, стоит рядом с исходной, а не под открывшей", async () => {
+  it("копия, которую открыла сессия, стоит под открывшей, как любая дочь, а не рядом с исходной", async () => {
     await fleet("lead", "a", "boss");
     await move("a", { under: at("lead") });
     expect((await st!.request("session.open", { to: "@laptop", spec: { name: "fork" }, source: { session: at("a") } }, at("boss"))).ok).toBe(true);
-    expect([under("fork"), one("fork").rec.by]).toEqual(["lead", at("boss")]);
+    expect([under("fork"), one("fork").rec.by]).toEqual(["boss", at("boss")]);
   });
 });
 
@@ -337,15 +378,43 @@ describe("место прав и обязанностей не даёт", () => 
     expect((await leave("lead")).deny).toBeUndefined();
   });
 
-  it("задача открытой сессии — поручение от открывшей, под кем бы она ни стояла; в корне — сообщение", async () => {
+  it("задача своей — открытой и стоящей под открывшей, и копии тоже, — поручение; открытой в папку и в корень — сообщение", async () => {
     await fleet();
     st!.services.handlers["board.do"] = () => ({ id: "site-w7", state: "taken", board: "code" });
     for (const n of ["boss", "side"]) await st!.open(n, { project: "site" }, PULT);
-    expect(await open("kid", { place: { under: at("side") }, prompt: "проверь" }, at("boss"))).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
-    expect(st!.services.of("board.do")).toMatchObject([{ to: at("kid"), asker: at("boss") }]);
-    const r = await open("free", { place: { under: null }, prompt: "проверь" }, at("boss"));
-    expect(r.result).not.toHaveProperty("ticket");
-    await until(() => st!.proc(at("free")).inputs.length === 1, "задача сообщением");
-    expect(st!.services.of("board.do")).toHaveLength(1);
+    expect(await open("kid", { prompt: "проверь" }, at("boss"))).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: at("side") }, prompt: "проверь" }, at("boss"))).toMatchObject({ ok: true, result: { ticket: "site-w7" } });
+    expect(st!.services.of("board.do")).toMatchObject([{ to: at("kid"), asker: at("boss") }, { to: at("copy"), asker: at("boss") }]);
+    for (const [name, place] of [["foldered", { under: at("side") }], ["free", { under: null }]] as const) {
+      const r = await open(name, { place, prompt: "проверь" }, at("boss"));
+      expect(r).toMatchObject({ ok: true });
+      expect(r.result).not.toHaveProperty("ticket");
+      await until(() => st!.proc(at(name)).inputs.length === 1, "задача сообщением");
+    }
+    expect(st!.services.of("board.do")).toHaveLength(2);
+  });
+});
+
+// чьё: договор page/d-session-tree — «папку заводит один session.open с stopped: true: запись есть, процесса не было»
+describe("сессия, которую не запускали", () => {
+  it("открыта остановленной: запусков ноль, под неё ставят, подмену Host переживает; запустили — работает", async () => {
+    await fleet("a");
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "folder", cwd: st!.dir }, stopped: true }, PULT)).toMatchObject({ ok: true, result: { callsign: at("folder") } });
+    expect([one("folder").state, st!.sdk.of(at("folder")).length]).toEqual(["stopped", 0]);
+    expect(await move("a", { under: at("folder") })).toMatchObject({ ok: true });
+    const { home, holders } = st!;
+    old = st;
+    await st!.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat(), work()] });
+    expect([one("folder").state, st.sdk.of(at("folder")).length, under("a")]).toEqual(["stopped", 0, "folder"]);
+    expect(await st.request("session.start", { to: at("folder") }, PULT)).toMatchObject({ ok: true });
+    await until(() => one("folder").state === "idle", "запущена");
+    expect(st.sdk.of(at("folder"))).toHaveLength(1);
+  });
+
+  it("с задачей или с прошлым — отказ: сессии нет", async () => {
+    await fleet("a");
+    for (const more of [{ prompt: "проверь" }, { source: { session: at("a") } }]) expect(await st!.request("session.open", { to: "@laptop", spec: { name: "folder", cwd: st!.dir }, stopped: true, ...more }, PULT)).toMatchObject({ ok: false, error: "bad_input" });
+    expect(st!.kernel.sessions.has(at("folder"))).toBe(false);
   });
 });
