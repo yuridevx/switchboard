@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -168,6 +168,15 @@ it("правка, которой в ветке нет, встаёт в копи�
   expect(sh(remote, "ls-tree", "-r", "--name-only", "main", "shared")).toBe("");
 });
 
+// видимое · чьё: тот же случай — в точке сессии заплатка есть, только когда есть что везти: пустую git на новом компьютере не поставит
+it("запись не ушла из-за сбоя, и автор вернул файлу прежний текст: неотправленного нет", async () => {
+  put(a, NOTE, PORTS.replace("порт 443", "порт 8443"));
+  await expect(write({ ...a, env: { ...ENV, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(root, "нет")}.insteadOf`, GIT_CONFIG_VALUE_0: remote } }, { message: () => "запись a", judge: yes })).rejects.toThrow("git fetch");
+  expect(await waiting(a)).toEqual([NOTE]);
+  put(a, NOTE, PORTS);
+  expect([await unsent(a), await waiting(a)]).toEqual([undefined, []]);
+});
+
 // видимое · чьё: тот же случай; копия после отправки ждёт на своём коммите, которого у удалённого репозитория нет
 it("правка поверх отправленной, пока копия не взяла ветку: другой клон ставит её; спор о той же строке — автору метками, текст цел", async () => {
   const line = (text: string) => PORTS.replace("порт 8080", text);
@@ -255,6 +264,48 @@ it("правки в одном месте: автору сказано, како
   expect(remoteFile(NOTE)).toContain("порты 9090 и 7070");
   expect(remoteFile("memory/code/stand.md")).toContain("адрес стенда");
   expect(sh(remote, "log", "-1", "--format=%an", "main")).toBe("b");
+});
+
+// видимое · чьё: тикет pmx6r0757-w877 — письмо предлагает оставить файл, а оставленный не уходил никогда, и вместе с ним правка другой записи
+it("удаление спорит с чужой правкой, рядом правка другой записи: письмо её называет; автор файл оставил — следующая запись несёт всё", async () => {
+  const MORE = "memory/code/more.md", kept = PORTS.replace("порт 8080", "порт 7070");
+  put(b, NOTE, kept);
+  await write(b, { message: () => "чужая правка", judge: clean });
+  rmSync(join(a.dir, NOTE));
+  put(a, MORE, record("more", "соседняя правка\n"));
+  const torn = await write(a, { message: () => "запись a", judge: clean });
+  expect(torn).toMatchObject({ state: "conflict", why: expect.stringContaining(`ждут остальные правки копии: ${MORE}`) });
+  expect(torn).not.toHaveProperty("held");
+  expect((await write(a, { message: () => "оставила", judge: clean })).state).toBe("sent");
+  expect([remoteFile(NOTE), remoteFile(MORE).includes("соседняя правка")]).toEqual([kept.trim(), true]);
+});
+
+it("правка спорит с чужим удалением: автор файл оставил — запись снова в ветке с его правкой; убрал — удаление в силе", async () => {
+  const mine = PORTS.replace("порт 8080", "порт 7070");
+  rmSync(join(b.dir, NOTE));
+  await write(b, { message: () => "убрала", judge: clean });
+  put(a, NOTE, mine);
+  expect((await write(a, { message: () => "запись a", judge: clean })).state).toBe("conflict");
+  expect((await write(a, { message: () => "оставила", judge: clean })).state).toBe("sent");
+  expect(remoteFile(NOTE)).toBe(mine.trim());
+  await receive(b);
+  rmSync(join(b.dir, NOTE));
+  await write(b, { message: () => "убрала снова", judge: clean });
+  put(a, NOTE, mine.replace("порт 443", "порт 444"));
+  expect((await write(a, { message: () => "запись a", judge: clean })).state).toBe("conflict");
+  rmSync(join(a.dir, NOTE));
+  expect(await write(a, { message: () => "убрала и я", judge: clean })).toMatchObject({ state: "clean" });
+  expect(() => remoteFile(NOTE)).toThrow();
+});
+
+// видимое · чьё: чтение w877 — в памяти оставались две копии одной записи, а письмо прежнего имени не называло
+it("одну запись переименовали по-разному: письмо называет оба новых имени и прежнее", async () => {
+  for (const [c, name] of [[b, "bb"], [a, "aa"]] as const) {
+    put(c, `memory/code/${name}.md`, PORTS);
+    rmSync(join(c.dir, NOTE));
+  }
+  await write(b, { message: () => "переименовала", judge: clean });
+  expect(await write(a, { message: () => "запись a", judge: clean })).toMatchObject({ state: "conflict", why: expect.stringContaining(`memory/code/aa.md, memory/code/bb.md (прежнее имя ${NOTE}: из новых имён оставь одно)`) });
 });
 
 // видимое · чьё: закреплённая секция «Слово человека — в истории git» — «такая правка не уходит дальше рабочей копии сессии; причина приходит ей
@@ -614,4 +665,31 @@ describe("устройство записи: копия своих коммит�
     expect(await say("порт 3")).toMatchObject({ state: "conflict", why: expect.stringContaining(NOTE) });
     expect(remoteFile(NOTE)).toContain("порт 2");
   });
+});
+
+// чьё: тикет pmx6r0757-w878 (23 дек.) — сессии называют её строки, которых больше нет: кто заменил и что было
+it("чьи строки ушли между коммитами: автор, прежний и новый текст, кто менял; переставленная строка, чужая папка и переименованный файл не в счёт", async () => {
+  const at = (who: string, change: () => void) => {
+    change();
+    sh(seed, "add", "-A");
+    sh(seed, "commit", "-q", "-m", who, `--author=${who} <${who}@test>`);
+    return sh(seed, "rev-parse", "HEAD");
+  };
+  const seed = join(root, "seed2"), file = (path: string, text: string) => writeFileSync(join(seed, path), text);
+  sh(root, "clone", "-q", remote, seed);
+  const from = at("x", () => file(NOTE, record("ports", "## Стенд\nпорт 1\nпорт 2\n\n## Прод\nпорт 443\n")));
+  const moved = at("y", () => {
+    file(NOTE, record("ports", "## Стенд\nпорт 2\nпорт 9\n\n## Прод\nпорт 80\n"));
+    file("other/memory/rule.md", record("rule", "новое правило\n"));
+    sh(seed, "mv", "sbdev/memory/rule.md", "sbdev/memory/renamed.md");
+  });
+  const r = { ...a, clone: seed };
+  expect(await replaced(r, [""], from, moved)).toEqual([
+    { author: "x", path: NOTE, was: ["порт 1"], now: [], by: ["y"] },
+    { author: "seed", path: NOTE, was: ["порт 443"], now: ["порт 80"], by: ["y"] },
+  ]);
+  expect(await replaced(r, ["sbdev"], from, moved)).toEqual([]);
+  // файл убран целиком: его строки ушли, взамен ничего
+  const gone = at("z", () => rmSync(join(seed, "sbdev/memory/renamed.md")));
+  expect(await replaced(r, ["sbdev"], moved, gone)).toEqual([{ author: "seed", path: "sbdev/memory/renamed.md", was: expect.arrayContaining(["правило sbdev"]), now: [], by: ["z"] }]);
 });

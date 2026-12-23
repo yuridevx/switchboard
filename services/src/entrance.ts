@@ -1,12 +1,13 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
+  CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
 import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
 import { send } from "./machine.ts";
+import { withLate } from "./modules/builds/contract.ts";
 import { note } from "./modules/obs/contract.ts";
 
 /** Обработчики по имени запроса: у имени один модуль. */
@@ -107,6 +108,12 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       reply = ok(id, await within(h.run(input, ctx), CALL_MS, `${def.name} не уложился в предел`));
     } else if (def.target === "fleet") {
       reply = await asked(platform.fleetCall(fleet, who, { ...input, type: def.name, id, trace }), "объект флота не ответил");
+      // сборку назначает каталог, а не платформа: слова об отставших кладутся здесь. Каталог не ответил — картина без них
+      if (def.name === fleetList.name && reply.ok) {
+        const got = reply.result as { machines: MachineRow[] };
+        const machines = await within(withLate(env, fleet, got.machines), READ_MS, "каталог сборок молчит").catch((e: unknown) => (log.warn("слов об отставших машинах в картине нет", { trace, fleet, ...errFields(e) }), got.machines));
+        reply = { ...reply, result: { ...got, machines } };
+      }
       // проект убран: модули служб стирают своё о нём — после ответа, каждый сам. Не стёрлось — строка журнала с модулем; повторный
       // project.remove админа стирает снова (объект флота на убранный проект отвечает «ок»), повторов в системе нет
       if (def.name === projectRemove.name && reply.ok)

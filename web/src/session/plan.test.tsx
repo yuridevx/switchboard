@@ -98,6 +98,7 @@ describe("шаг отката", () => {
     // источник: слово пользователя «откатить файл и чат»
     talkAt("docs@laptop");
     await openRewind();
+    await screen.findByText(/Из разговора уйдёт ходов/);
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(screen.getByRole("radio", { name: "Разговор и файлы" }));
     await screen.findByText("src/components/Header.tsx");
@@ -129,6 +130,23 @@ describe("шаг отката", () => {
     expect(await screen.findByText("Файлы к этому сообщению не вернуть: снимка файлов у этого сообщения нет")).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>("radio", { name: "Разговор и файлы" }).disabled).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("radio", { name: "Только разговор" }).disabled).toBe(false);
+  });
+
+  it("6а · показ ещё грузится — «Разговор и файлы» не выбрать: иначе «Откатить» получила бы полный отказ; пришёл — можно, если файлы вернутся", async () => {
+    // источник: факт — машина отказывает откату с файлами целиком, если снимка файлов нет (host/src/core/sessions.ts, rewind)
+    const both = () => screen.getByRole<HTMLInputElement>("radio", { name: "Разговор и файлы" }), talk = () => screen.getByRole<HTMLInputElement>("radio", { name: "Только разговор" });
+    for (const nofiles of ["снимка файлов нет", undefined]) {
+      let come!: (r: object) => void;
+      const spy = stubRewind("dry", () => new Promise((r) => (come = r)));
+      talkAt("docs@laptop");
+      await openRewind();
+      expect([both().disabled, talk().checked, screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled]).toEqual([true, true, true]);
+      flush(() => come({ gone: 3, text: "проверь ссылки", ...(nofiles ? { nofiles } : { files: [] }) }));
+      await screen.findByText(/Из разговора уйдёт ходов/);
+      expect([both().disabled, talk().checked]).toEqual([!!nofiles, true]);
+      cleanup();
+      spy.mockRestore();
+    }
   });
 
   it("7 · откат отклонён — шаг остаётся открытым, разговор и поле ввода прежние", async () => {

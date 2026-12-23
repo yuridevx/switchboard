@@ -81,6 +81,14 @@ describe("память проекта: события из сигнала о к�
     expect((await ticket(s, open[0]!.id)).machine).toMatch(/машина laptop, копия \/data\/copy-unsent-1\nФайлы: site\/memory\/plan\.md/);
   });
 
+  it("правка остановленной сессии: тикет говорит, что автор остановлен, и копию не велит убирать", async () => {
+    const s = await fleet();
+    expect(await s.ask("memory.unsent", { project: "site", by: AUTHOR, dir: "/data/copy", files: ["site/memory/plan.md"], stands: true }, "klaptop")).toMatchObject({ ok: true });
+    const open = await board(s);
+    expect(open).toMatchObject([{ title: "Правка памяти не ушла в ветку, а её автор остановлен" }]);
+    expect((await ticket(s, open[0]!.id)).machine).not.toContain("worktree remove");
+  });
+
   // чьё: слово пользователя 12 дек. — «ключ события от причины, а не один на наблюдателя»: закрепление одного дизайна легло строкой в тикет другого
   it("эталон 4а · события двух записей — два тикета, и в одном коммите, и в разных; повтор о той же записи — строка в её тикете", async () => {
     const s = await fleet();

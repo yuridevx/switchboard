@@ -201,6 +201,70 @@ describe("запись сессии уходит в ветку и приходи
   });
 });
 
+// чьё: тикет pmx6r0757-w878 (опыт code-4, 23 дек.): строку сессии заменили, и её автор об этом не узнавал — строка индекса прежняя, разницы нет
+describe("автор узнаёт, что его строку заменили", () => {
+  /** Что сессия получила со следующим сообщением, строками «Твои строки …»; ответ — и текст целиком. */
+  async function next(st: Stand, a: Seat) {
+    const had = st.proc(a.cs).inputs.length;
+    expect((await st.request("message", { to: a.cs, text: "что нового?" }, PULT)).ok).toBe(true);
+    await until(() => st.proc(a.cs).inputs.length > had, "сообщение у автора");
+    const c = st.proc(a.cs).inputs[had]!.message.content;
+    return (typeof c === "string" ? c : (c as Array<{ text: string }>).map((x) => x.text).join("\n")).split("\n").filter((l) => l.startsWith("- Твои строки"));
+  }
+  const two = async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    await a.turn("запиши порт");
+    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
+    await written(a, "sent");
+    await a.end();
+    await until(() => b.told("changed", { at: tip() }).length === 1, "правка у второй");
+    return { st, a, b, mine: tip() };
+  };
+
+  it("другая сессия заменила её строку по свежему тексту: заметка — вместе со следующим сообщением, с прежним и новым текстом и именем; хода и письма нет", async () => {
+    const { st, a, b, mine } = await two(), had = st.proc(a.cs).inputs.length;
+    await b.turn("поправь порт");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    await st.settle(a.cs);
+    expect([st.proc(a.cs).inputs.length, a.s.state, a.letters().length]).toEqual([had, "idle", 0]);
+    expect(await next(st, a)).toEqual([`- Твои строки заменены (файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443». Прежний текст целиком: git show ${mine.slice(0, 8)}:site/memory/ports.md`]);
+    // заметка одна: следующее сообщение её не повторяет
+    await st.turn(a.cs);
+    expect(await next(st, a)).toEqual([]);
+  });
+
+  it("спор за одну строку: вторая получила обе стороны и оставила свою — первой пришла та же заметка", async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    // сигнал о коммите первой ко второй не дошёл: правки встречаются при отправке
+    const pushed = st.services.handlers["memory.pushed"]!;
+    st.services.handlers["memory.pushed"] = () => ({ sites: [] });
+    await a.turn("запиши порт");
+    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
+    await written(a, "sent");
+    await a.end();
+    st.services.handlers["memory.pushed"] = pushed;
+    await b.turn("поправь порт");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "conflict");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    expect(await next(st, a)).toEqual([expect.stringContaining(`(файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443».`)]);
+    expect(await next(st, b)).toEqual([]);
+  });
+
+  it("заменены строки третьей стороны, а своя строка цела — заметки нет", async () => {
+    const { st, a, b } = await two();
+    await b.turn("поправь запись");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443").replace("## Прод", "## Боевой флот"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "правка у автора");
+    expect(await next(st, a)).toEqual([]);
+  });
+});
+
 describe("судья записи: кто вправе писать и слово человека", () => {
   // чьё: слово владельца 16 дек. — «доступ к памяти всем моделям по матчу из конфига вайтлиста мастерской»; дизайн «Семейство модели», эталон 4.
   // Здесь же — запись с видом из словаря мастерской принята
@@ -417,6 +481,57 @@ describe("гонка правок и остановка", () => {
     expect(tip()).toBe(theirs);
   });
 
+  // чьё: тикет pmx6r0757-w876 — чужая правка встаёт в копию под сессией; файл, записанный целиком из прежнего текста, стирал её, и не знал никто
+  it("старый текст целиком поверх свежей чужой правки: принят, а автору сказано, чью правку он отменил; та же строка, переписанная иначе, — без замечания", async () => {
+    const laptop = await machine("laptop"), desk = await machine("desk"), FILE = "site/memory/ports.md";
+    const a = await open(laptop, "a"), b = await open(desk, "b"), old = PORTS;
+    await b.turn("поправь прод");
+    b.edit(FILE, PORTS.replace("порт 443", "порт 8443"));
+    await written(b, "sent");
+    const theirs = tip();
+    await until(() => a.told("changed", { at: theirs }).length === 1, "правка в копии a");
+    await a.turn("допиши тест");
+    a.edit(FILE, `${old}\n## Тест\nпорт 1\n`);
+    await written(a, "sent");
+    await until(() => a.letters().length === 1, "замечание у автора");
+    expect(a.letters()[0]).toContain(`- отмена · ${FILE}: запись целиком отменила свежую правку: ${b.cs} (${theirs.slice(0, 8)}).`);
+    a.edit(FILE, `${PORTS.replace("порт 443", "порт 8443")}\n## Тест\nпорт 1\n`);
+    await written(a, "sent", 2);
+    await until(() => b.told("changed").length === 2, "b получила обе");
+    b.edit(FILE, readFileSync(join(b.dir, FILE), "utf8").replace("порт 8443", "порт 9443"));
+    await written(b, "sent", 2);
+    await desk.settle(b.cs);
+    expect(b.letters()).toHaveLength(0);
+    // удаление записи со свежей чужой правкой
+    const MORE = "site/memory/more.md";
+    for (const n of [1, 2]) {
+      b.edit(MORE, record("more", ["ui"], `Правка ${n}.`));
+      await written(b, "sent", 2 + n);
+    }
+    await until(() => existsSync(join(a.dir, MORE)) && readFileSync(join(a.dir, MORE), "utf8").includes("Правка 2."), "запись в копии a");
+    await a.turn("прибери");
+    rmSync(join(a.dir, MORE));
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await until(() => a.letters().length === 2, "замечание об удалении");
+    expect(a.letters()[1]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
+  });
+
+  // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
+  it("запись убрана автором и поправлена другим, рядом правка другой записи: письмо называет обе, а файл автор оставил — с концом хода уходит всё", async () => {
+    const st = await machine(), a = await open(st, "a"), theirs = PORTS.replace("порт 443", "порт 8443");
+    await a.turn("убери порты");
+    commit(["seed", "чужая правка", { "site/memory/ports.md": theirs }]);
+    rmSync(join(a.dir, "site/memory/ports.md"));
+    a.edit("site/memory/more.md", record("more", ["ui"], "Соседняя правка."));
+    await written(a, "conflict");
+    await until(() => a.letters().length === 1, "письмо о споре");
+    expect(a.letters()[0]).toMatch(/поправлена другой: site\/memory\/ports\.md[^]*ждут остальные правки копии: site\/memory\/more\.md/);
+    await a.end();
+    await written(a, "sent");
+    expect(inBranch("site/memory/more.md")).toContain("Соседняя правка.");
+    expect(inBranch("site/memory/ports.md")).toBe(theirs.trim());
+  });
+
   // чьё: находка pmx6r0757-w583 — 18 дек. сессия простояла так 2 часа 10 минут: 209 строк журнала, автору ни одной
   it("неотправленная правка спорит с чужой: автору сразу — письмо с файлом, одно на спор, а не на каждый коммит; спор кончен — правки идут, новый спор назван снова", async () => {
     const st = await machine();
@@ -498,6 +613,81 @@ describe("гонка правок и остановка", () => {
     expect(told).toMatchObject({ project: "site", by: a.cs, files: ["site/memory/stand.md"] });
     expect(existsSync(a.dir)).toBe(false);
     expect(readFileSync(join(dir, "site/memory/stand.md"), "utf8")).toContain(down ? "Стенд на машине s1." : "без шапки");
+  });
+
+  // чьё: слово владельца 23 дек. о памяти — «потерь и молчания»: сбой назван автору, а не только журналу
+  it("запись не ушла из-за сбоя: автору — одно письмо с файлом, посреди хода и на повторный сбой писем нет; его ход отправляет правку; ушла она или автор её убрал — новый сбой снова назван", async () => {
+    const st = await machine(), a = await open(st, "a");
+    const failed = () => st.journal().filter((l) => String(l.why).startsWith("запись копии в ветку не прошла")).length, off = () => renameSync(remote, `${remote}.off`), on = () => renameSync(`${remote}.off`, remote);
+    /** Всё, что начато с копиями, кончено: сигнал о ветке, которой нет, встаёт в ту же очередь последним и пишет в журнал отказ. */
+    const quiet = async () => {
+      const said = () => st.journal().filter((l) => String(l.why).startsWith("правки ветки не получены")).length, had = said();
+      st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+      await until(() => said() > had, "очередь копий пуста");
+      await st.proc(a.cs).settle();
+    };
+    const stand = (text: string) => writeFileSync(join(a.dir, "site/memory/stand.md"), record("stand", ["ui"], text));
+    /** Письмо стало ходом: процесс взял его. */
+    const reading = async () => {
+      const uuid = st.proc(a.cs).inputs.at(-1)!.uuid as string;
+      st.proc(a.cs).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      await until(() => a.s.state === "busy", "ход идёт");
+      st.proc(a.cs).send({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
+      await st.proc(a.cs).settle();
+    };
+    await a.turn("запиши");
+    off();
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await until(() => failed() === 1, "сбой посреди хода");
+    await quiet();
+    expect(a.letters()).toEqual([]);
+    await a.end();
+    await until(() => a.letters().length === 1, "письмо о сбое");
+    expect(a.letters()[0]).toMatch(/Запись памяти не ушла в ветку: .*сбой связи, а не отказ.*site\/memory\/stand\.md/s);
+    // письмо стало ходом; ветки всё ещё нет — второго письма о том же не будет
+    await reading();
+    await a.end();
+    await until(() => failed() === 3, "повторный сбой");
+    on();
+    await a.turn("дальше");
+    await a.end();
+    await written(a, "sent");
+    expect(a.letters()).toHaveLength(1);
+    await a.turn("ещё");
+    off();
+    stand("Стенд на машине s2.");
+    await a.end();
+    await until(() => a.letters().length === 2, "письмо о новом сбое");
+    // автор вернул файлу прежний текст: отправлять нечего, а следующий сбой — уже о другом
+    await reading();
+    stand("Стенд на машине s1.");
+    await a.end();
+    await quiet();
+    on();
+    await a.turn("и ещё");
+    off();
+    stand("Стенд на машине s3.");
+    await a.end();
+    await until(() => a.letters().length === 3, "письмо о третьем сбое");
+    on();
+  });
+
+  // чьё: то же слово и слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
+  it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("остановили сессию, чья правка не ушла (%s): узнаёт проект, копия на месте; с ушедшей правкой остановка молчит", async (_why, down) => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b"), unsent = () => st.services.of("memory.unsent");
+    await a.turn("запиши");
+    if (down) renameSync(remote, `${remote}.off`);
+    a.edit("site/memory/stand.md", down ? record("stand", ["ui"], "Стенд на машине s1.") : "без шапки");
+    await a.end();
+    for (const x of [b, a]) expect((await st.request("session.stop", { to: x.cs }, PULT)).ok).toBe(true);
+    await until(() => unsent().length > 0, "проект узнал");
+    expect(unsent()).toEqual([expect.objectContaining({ project: "site", by: a.cs, dir: a.dir, files: ["site/memory/stand.md"], stands: true })]);
+    expect(existsSync(join(a.dir, "site/memory/stand.md"))).toBe(true);
+    if (!down) return;
+    renameSync(`${remote}.off`, remote);
+    expect((await st.request("session.start", { to: a.cs }, PULT)).ok).toBe(true);
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
   });
 
   it("ветка не отвечала в последнем ходе, потом ответила: правка свободной сессии уходит с ближайшим сигналом о ветке, хода не ждёт", async () => {

@@ -56,9 +56,9 @@ export type Written<V> =
   | { state: "sent"; commit: string; base: string; verdict: V }
   /** судья не принял: файлы копии как есть; held — снимок отказанной правки */
   | { state: "refused"; held: string; verdict: V }
-  /** правки не свелись: в файлах копии метки git, стоит копия уже на ветке base; held — снимок того, что в ней лежит. Метки судит
-   *  проверка записи — как любой текст файла */
-  | { state: "conflict"; held: string; base: string; why: string }
+  /** правки не свелись, стоит копия уже на ветке base. held — в файлах метки git: снимок того, что в копии лежит; метки судит проверка записи — как
+   *  любой текст файла. Меток нет — одна сторона файл убрала, другая поправила: оставленный автором файл уходит следующей записью */
+  | { state: "conflict"; held?: string; base: string; why: string }
   /** отправку отклонила гонка столько кругов подряд, сколько дано: правка ждёт в копии следующей записи */
   | { state: "race"; why: string };
 
@@ -158,13 +158,20 @@ export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Pro
   return rev(g, "HEAD");
 }
 
+/** Файлы копии с правкой, которой в ветке нет. Файл, которому вернули прежний текст, git status ещё называет: в индексе лежит снимок неушедшей записи. */
+export async function waiting(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<string[]> {
+  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
+  if (!changed.length) return [];
+  await stage(g, c.roots, changed);
+  return names((await g.ok(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", ...only(c.roots)])).out);
+}
+
 /** Правка копии, которой в ветке нет: at — коммит ветки, от которого она, diff — заплатка git (base64). С ней та же копия встаёт в другом клоне. */
 export type Unsent = { at: string; diff: string };
 /** Чего из копии в ветке нет; всё ушло — ничего. */
 export async function unsent(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<Unsent | undefined> {
-  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
-  if (!changed.length) return undefined;
-  await stage(g, c.roots, changed);
+  const g = git(c, c.dir, signal);
+  if (!(await waiting(c, signal)).length) return undefined;
   // после своей отправки копия стоит на своём коммите, пока не взяла ветку: другому клону взять его неоткуда, а общий предок в ветке есть. Правка
   // той же строки поверх отправленной от него — спор: его сведёт автор, текст цел
   const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
@@ -202,6 +209,56 @@ export async function changed(r: Repo, roots: string[], from: string, to: string
   const g = git(r, r.clone, signal);
   const was = await states(g, from, roots), now = await states(g, to, roots);
   return roots.map((root, i) => ({ root, was: was[i]!, now: now[i]! }));
+}
+
+/** Строки одного автора в одном файле, которых между двумя коммитами не стало: was — они, now — что встало на их место (пусто — строки просто
+ *  убраны), by — кто менял файл за это время. path — путь репозитория. */
+export type Replaced = { author: string; path: string; was: string[]; now: string[]; by: string[] };
+/** Чьи строки ушли из файлов папок между двумя коммитами. Автора называет git blame прежнего коммита. Строка, которая в файле осталась на другом
+ *  месте, не ушла; переименованный файл — тот же файл. */
+export async function replaced(r: Repo, roots: string[], from: string, to: string, signal?: AbortSignal): Promise<Replaced[]> {
+  const g = git(r, r.clone, signal), plain = ["-c", "core.quotePath=false"];
+  // куски разницы без соседних строк: «@@ -место,сколько +…», за ним убранные и новые строки
+  const files = (await g.ok([...plain, "diff", "-U0", "-M", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", END, from, to, ...only(roots)])).out.split(/^diff --git /m).slice(1).flatMap((f) => {
+    const path = /^--- a\/(.*?)\t?$/m.exec(f)?.[1], next = /^\+\+\+ b\/(.*?)\t?$/m.exec(f)?.[1];
+    const hunks = f.split(/^(?=@@ -)/m).slice(1).flatMap((h) => {
+      const [, at, n = "1"] = /^@@ -(\d+)(?:,(\d+))? /.exec(h)!, lines = h.split("\n").slice(1);
+      return n === "0" ? [] : [{ at: Number(at), was: lines.filter((l) => l[0] === "-").map((l) => l.slice(1)), now: lines.filter((l) => l[0] === "+").map((l) => l.slice(1)) }];
+    });
+    return path && hunks.length && roots.some((root) => under(root, [path]).some(kept)) ? [{ path, next, hunks }] : [];
+  });
+  if (!files.length) return [];
+  // кто менял каждый файл за это время: «автор\0путь\0…» на коммит
+  const by = new Map<string, Set<string>>();
+  for (const c of (await g.ok(["log", "--format=%x01%an", "--name-only", "--no-renames", "-z", END, `${from}..${to}`, "--", ...files.map((f) => f.path)])).out.split("\x01").slice(1)) {
+    const [author, ...paths] = c.split("\0").map((x) => x.trim()).filter(Boolean) as [string, ...string[]];
+    for (const p of paths) (by.get(p) ?? by.set(p, new Set()).get(p)!).add(author);
+  }
+  const texts = await blobs(g, files.map((f) => `${to}:${f.next ?? f.path}`)), out: Replaced[] = [];
+  for (const [i, { path, hunks }] of files.entries()) {
+    const stays = new Set((texts[i] ?? "").split("\n").map((l) => l.trim()));
+    // порядок строк ответа — порядок кусков: «хэш было стало …», поля коммита (при первой его строке) и «<TAB>строка»
+    const authors = new Map<string, string>(), whose: string[] = [];
+    let commit = "";
+    for (const l of (await g.ok(["blame", "--porcelain", ...hunks.map((h) => `-L${h.at},+${h.was.length}`), from, "--", path])).out.split("\n")) {
+      const head = /^([0-9a-f]{40,64}) \d+ \d+/.exec(l);
+      if (head) commit = head[1]!;
+      else if (l.startsWith("author ")) authors.set(commit, l.slice(7));
+      else if (l[0] === "\t") whose.push(authors.get(commit)!);
+    }
+    const mine = new Map<string, { was: string[]; now: string[] }>();
+    let n = 0;
+    for (const h of hunks) {
+      const gone = h.was.map((line) => ({ line, author: whose[n++]! })).filter(({ line }) => line.trim() && !stays.has(line.trim()));
+      for (const author of new Set(gone.map((x) => x.author))) {
+        const had = mine.get(author) ?? mine.set(author, { was: [], now: [] }).get(author)!;
+        had.was.push(...gone.flatMap((x) => (x.author === author ? [x.line] : [])));
+        had.now.push(...h.now.filter((l) => l.trim()));
+      }
+    }
+    for (const [author, x] of mine) out.push({ author, path, ...x, by: [...(by.get(path) ?? [])] });
+  }
+  return out;
 }
 
 /** Папки в записи: состояния на двух коммитах и все изменённые между ними пути. */
@@ -258,9 +315,9 @@ export async function branch(r: Repo, roots: string[], signal?: AbortSignal): Pr
 /** Коммит истории ветки: кто (имя автора), когда (мс), слова целиком и изменённые им пути репозитория; gone — файл убран. */
 export type Commit = { commit: string; at: number; name: string; words: string; files: { path: string; gone: boolean }[] };
 
-/** История путей репозитория на ветке клона, новое первым, — один проход git log. limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
-export async function history(r: Repo, paths: string[], o: { limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
-  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), END, tip(r), "--", ...paths.map((p) => p || ".")])).out;
+/** История путей репозитория на ветке клона, новое первым, — один проход git log. limit — не больше стольких коммитов, since — не старше этого часа, мс. Слияния своих путей не называют: ветка памяти идёт без них. */
+export async function history(r: Repo, paths: string[], o: { limit?: number; since?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), ...(o.since ? [`--since=${new Date(o.since).toISOString()}`] : []), END, tip(r), "--", ...paths.map((p) => p || ".")])).out;
   return out.split("\x01").slice(1).map((c) => {
     const [commit, at, name, words, rest] = c.split("\x02") as [string, string, string, string, string];
     // за словами коммита: «знак\0путь\0» на файл
@@ -300,13 +357,15 @@ export async function agreed(r: Repo, roots: string[], since: number, signal?: A
    правка читателя, которой в ветке ещё нет. Сведение идёт деревьями, мимо файлов копии: git под читателем посреди шага не сводит. ===== */
 
 const MARKS = /^(<{7}|>{7})( |$)/m;
-/** Слова автору о несведённом: в одних файлах метки, другие одна сторона убрала, а другая поправила — git оставил их с правкой. */
-async function apart(g: Run, tree: string, files: string[]): Promise<string> {
-  const got = await blobs(g, files.map((f) => `${tree}:${f}`)), marked = files.filter((_, i) => MARKS.test(got[i] ?? "")), gone = files.filter((f) => !marked.includes(f));
-  return `правки не свелись — ${[
-    ...(gone.length ? [`запись убрана одной стороной и поправлена другой: ${gone.join(", ")}. Файл оставлен в копии с правкой: убери его, если удаление в силе, или оставь`] : []),
-    ...(marked.length ? [`в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${marked.join(", ")}. Открой файл, оставь один текст из двух и убери метки`] : []),
-  ].join("; ")}`;
+/** Слова автору о несведённом: в одних файлах метки, другие одна сторона убрала или переименовала, а другая поправила — git оставил их с правкой.
+ *  rest — остальные правки копии: они идут одной записью с этими и ждут вместе с ними. */
+async function apart(g: Run, tree: string, files: string[], rest: string[]): Promise<{ marked: boolean; why: string }> {
+  const got = await blobs(g, files.map((f) => `${tree}:${f}`)), marked = files.filter((_, i) => MARKS.test(got[i] ?? "")), gone = files.filter((f, i) => got[i] !== undefined && !marked.includes(f)), old = files.filter((_, i) => got[i] === undefined);
+  return { marked: marked.length > 0, why: `правки не свелись — ${[
+    ...(gone.length ? [`запись убрана одной стороной и поправлена другой: ${gone.join(", ")}${old.length ? ` (прежнее имя ${old.join(", ")}: из новых имён оставь одно)` : ""}. Файл оставлен в копии с правкой: удаление в силе — убери его, иначе он уйдёт в ветку со следующей записью`] : []),
+    ...(marked.length ? [`в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${marked.join(", ")}. Открой файл, оставь один текст из двух и убери метки: до этого из копии не уйдёт ни одна правка`] : []),
+    ...(rest.length ? [`вместе с этим ждут остальные правки копии: ${rest.join(", ")}`] : []),
+  ].join("; ")}` };
 }
 
 /** Исходы записи, которым рабочая копия не нужна. */
@@ -366,7 +425,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
     // в файлы ложится сведённое с метками. Автор правит этот файл прямо сейчас — сведёт запись той правки
     if (!(await move(after, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
     await stand(after, out.base);
-    return { state: "conflict", held: out.tree, base: out.base, why: await apart(after, out.tree, out.files) };
+    const { marked, why } = await apart(after, out.tree, out.files, changed.map((l) => l.slice(3)).filter((f) => !out.files.includes(f)));
+    return { state: "conflict", ...(marked ? { held: out.tree } : {}), base: out.base, why };
   }
   // правка в ветке: копия несёт её своим HEAD, чужое встаёт следом
   await stand(after, mine);
@@ -398,7 +458,7 @@ export async function put<V extends { ok: boolean }>(r: Omit<Copy, "dir">, w: { 
     for (const [path, text] of w.files) await g.ok(["update-index", "--add", "--cacheinfo", `100644,${(await g.ok(["hash-object", "-w", "--stdin"], text)).out.trim()},${path}`]);
     const mine = (await g.ok(["commit-tree", (await g.ok(["write-tree"])).out.trim(), "-p", from, "-F", "-"], w.words)).out.trim();
     const out = await land(r, g, { from, mine, words: w.words, roots: r.roots, judge: w.judge });
-    return out.state === "torn" ? { state: "conflict", why: await apart(g, out.tree, out.files) } : out;
+    return out.state === "torn" ? { state: "conflict", why: `тот же текст поправили другие: ${out.files.join(", ")}` } : out;
   } finally {
     await rm(index, { force: true });
   }

@@ -89,14 +89,15 @@ func TestHolderLeavesWhenOwnerNeverComes(t *testing.T) {
 	}
 }
 
-// Вопрос о плане молчит дольше предела (чьё: код): отказ со словом timeout, соединение то же и живо, следующий вопрос проходит и план
-// исполняется. Предел вопроса задаёт тест.
-func TestSilentPlanAnswerTimesOutAndNextPasses(t *testing.T) {
+// Вопрос о плане молчит дольше предела (чьё: факт — прод, 23 дек. 2026: rog-wsl на связи осталась на прежней сборке, один вопрос не прошёл):
+// отказ со словом timeout, соединение то же и живо; со следующим ответом флота на ping Keeper спрашивает сам, без вести о плане, и план исполняется.
+func TestSilentPlanAnswerTimesOutAndIsAskedAgain(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	s.f.holdPlan() // ответ на вопрос при подключении придержан до конца теста
 	tn := fast
 	tn.planWait = time.Second
+	tn.ping = 5 * time.Second
 	k := s.startWith(tn)
 	s.until("отказ вопросу о плане", func() bool { return s.n("plan_refused") > 0 })
 	if s.n("plan_refused", "word", "timeout") != 1 {
@@ -107,10 +108,35 @@ func TestSilentPlanAnswerTimesOutAndNextPasses(t *testing.T) {
 	if r["ok"] != true {
 		t.Fatalf("ответ Keeper о состоянии: %v", r)
 	}
-	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("Host сборки 1 работает", running(k, 1))
 	if s.f.hellosN() != 1 || s.f.asksN() != 2 || s.n("plan_refused") != 1 {
 		t.Fatalf("подключений %d (ждали 1), вопросов о плане %d (ждали 2), отказов %d (ждали 1)", s.f.hellosN(), s.f.asksN(), s.n("plan_refused"))
+	}
+}
+
+// Служба дважды отказала вопросу временным сбоем (чьё: факт — прод, «records_failed: Network connection lost»): Keeper спрашивает со следующими
+// ответами флота на ping, в журнале одна строка на весь ряд; служба ожила — план исполняется.
+func TestFailedPlanAnswerIsAskedAgainWithOneLine(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	s.f.locked(func() { s.f.planRefuse = "records_failed" })
+	tn := fast
+	tn.ping = 2 * time.Second
+	k := s.startWith(tn)
+	s.until("третий вопрос о плане", func() bool { return s.f.asksN() >= 3 })
+	if s.n("plan_refused") != 1 || s.n("plan_refused", "word", "records_failed") != 1 {
+		t.Fatalf("строк отказа %d, ждали одну: %s", s.n("plan_refused"), journalText(s.home))
+	}
+	s.f.locked(func() { s.f.planRefuse = "" })
+	s.until("Host сборки 1 работает", running(k, 1))
+}
+
+// Отказ «такой сборки нет» — ответ каталога, а не молчание (чьё: код): со связью он не повторяется.
+func TestCatalogRefusalIsAnAnswer(t *testing.T) {
+	for word, again := range map[string]bool{"not_found": false, "bad_input": false, "bad_key": false, "timeout": true, "records_failed": true, "module_failed": true} {
+		if unanswered(word) != again {
+			t.Errorf("%s: спрашивать снова — %v, ждали %v", word, !again, again)
+		}
 	}
 }
 
