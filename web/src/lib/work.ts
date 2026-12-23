@@ -1,6 +1,6 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
 import { type Ask, type SessionRow, works } from "@sb/protocol";
-import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
+import { type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
 import { limitWait, restWord } from "./time.ts";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
@@ -19,26 +19,24 @@ export function matches(p: Pick<Picture, "sessions" | "you">, s: SessionRow, f: 
   return true;
 }
 
-/** Строки списка: закреплённые выше, затем свой порядок, затем срочность. */
+/** Порядок имён: 2 раньше 10. Один на модуль: сортировка идёт на каждый кадр картины. */
+const names = new Intl.Collator("ru", { numeric: true });
+/** Строки списка: закреплённые выше, затем свой порядок, затем позывной. Занятость строку не двигает. */
 export function rowsOf(p: Pick<Picture, "sessions" | "you">, f: Filter, pins: string[], order: string[]): SessionRow[] {
-  const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6, urgency = byUrgency(p.you?.person ?? "");
-  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || urgency(a, b));
+  const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6;
+  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || names.compare(a.callsign, b.callsign));
 }
 
 type Rows = { project: string; name: string; rows: SessionRow[] };
-function grouped(rows: SessionRow[], key: (s: SessionRow) => string, name: (id: string) => string, rank: (id: string) => number): Rows[] {
-  const by = new Map<string, SessionRow[]>();
-  for (const s of rows) by.set(key(s), [...(by.get(key(s)) ?? []), s]);
-  return [...by].map(([project, list]) => ({ project, name: name(project), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
-}
 /** В чьей группе стоит сессия: проект — тот, что в её документе. Во флоте его уже нет — «Без проекта»: документ удаление не правит. names — имена
  *  проектов флота; список ещё не прочитан — как в документе. */
 export const homeOf = (s: SessionRow, names?: Record<string, string>): string => { const id = s.spec.project ?? NO_PROJECT; return names && !(id in names) ? NO_PROJECT : id; };
 /** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
-export const groupsOf = (rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] =>
-  grouped(rows, (s) => homeOf(s, names), (id) => names?.[id] ?? (id || "Без проекта"), (id) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6));
-/** Группы по машинам: тот же список, другой разрез. */
-export const groupsByMachine = (rows: SessionRow[]): Rows[] => grouped(rows, (s) => "@" + machineOfCall(s.callsign), (id) => id.slice(1), () => 0);
+export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] {
+  const by = new Map<string, SessionRow[]>(), rank = (id: string) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6);
+  for (const s of rows) { const id = homeOf(s, names); by.set(id, [...(by.get(id) ?? []), s]); }
+  return [...by].map(([project, list]) => ({ project, name: names?.[project] ?? (project || "Без проекта"), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
+}
 
 /** Переставить: moved встаёт перед before; before null — в конец. */
 export function reorder(list: string[], moved: string, before: string | null): string[] {
@@ -99,8 +97,11 @@ export function treeOf(rows: SessionRow[], nested = true, closed: string[] = [])
   return out;
 }
 
-/** Что светится у свёрнутого — проекта или родителя: работающие сессии и упавшие. */
-export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => works(s) || s.state === "failed").slice(0, 8);
+/** Что светится у свёрнутого — проекта, папки или родителя: упавшие и ждущие ответа, за ними работающие. */
+export function litOf(rows: SessionRow[]): SessionRow[] {
+  const calls = (s: SessionRow) => s.state === "failed" || !!s.ask, lit = rows.filter((s) => works(s) || calls(s));
+  return [...lit.filter(calls), ...lit.filter((s) => !calls(s))].slice(0, 8);
+}
 
 /** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
 export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;

@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, usePins, useUi, useWide, wordOf } from "../common.tsx";
-import { day, hhmm, kilo } from "../lib/time.ts";
+import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { lampOf, isPlace, machineOfCall, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -255,7 +255,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : nowWord(s, offline)}{tree ? ` · ${tree}` : ""}{s.now && !s.ask ? ` · ${s.now.text}` : ""}</span>{s.now && !s.ask && <span className="aged"> · {ago(s.now.at)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}

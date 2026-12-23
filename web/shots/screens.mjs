@@ -25,11 +25,15 @@ const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor
 export const SCREENS = [
   ["work", "/work"],
   ["work-session", "/work/site@laptop"],
-  ["work-board", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
-  ["work-view", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По машинам", { exact: true }).click(); }],
-  ["work-tree", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По проектам", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
-  ["work-search", "/work", async (p) => { await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }],
-  ["work-board-search", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }, "wide"],
+  ["work-view", "/work", async (p) => void (await p.getByLabel("Вид списка").first().click())],
+  ["work-tree", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
+  // строка в одну: закреплённая и та, над которой указатель, — булавка ничего не накрывает
+  ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.getByText(x, { exact: true }).click(); await p.keyboard.press("Escape"); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
+  // большой проект: папки и знаки строк; свёрнут — точка непрочитанного и вопросы с доски; счёт и карта включены
+  ["work-stock", "path:/?still&stock#/work/stock-own-dock@server"],
+  ["work-stock-shut", "path:/?still&stock#/work/site@laptop", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click()), "wide"],
+  ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.getByText(x, { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
+  ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-question", "/work/site-tests@laptop"],
   ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard").getByText("release/2.4", { exact: true }).first().click())],
   ["session-focus", "/work/site@laptop", async (p) => void (await p.getByRole("button", { name: "Фокус" }).click()), "wide"],
@@ -133,7 +137,7 @@ export const SCREENS = [
   ["more", "/work", click("Ещё"), "narrow"],
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
-  ["work-project-menu", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
+  ["work-project-menu", "/work", async (p) => { await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByLabel("Система машины").getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-again", "/machine/base2", click("Поставить заново")],
