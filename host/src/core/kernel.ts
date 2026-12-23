@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
-  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
+  type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
 import type { Ctx, DecideOpts, HostApi, Landing, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CODEX, fleetList, harnessOf, hiddenBy, ledgerAdd, say, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CODEX, fleetList, HALT_WORD, harnessOf, hiddenBy, ledgerAdd, say, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -30,6 +30,8 @@ import { Removed } from "./removed.ts";
 import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
+/** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
+const LINK_WHY: Record<string, string> = { ping: "на ping нет ответа: молчала сеть или стоял главный поток Host", open: "соединение не открылось за два такта" };
 /** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
 const SHUTDOWN_MS = 30_000;
@@ -75,7 +77,7 @@ export type KernelOptions = {
   holders: HolderApi;
   /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
-  connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState) => void }) => Link;
+  connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState, why?: string) => void }) => Link;
   /** провод к службам; по умолчанию — POST /call */
   transport?: Transport;
   clock?: Clock;
@@ -576,7 +578,7 @@ export class Kernel {
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
   private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<boolean> {
     const callsign = [...this.sessions.values()].find((s) => s.rec.serial === f.id)?.callsign;
-    this.log.warn("orphan_kill", { stop: true, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
+    this.log.warn("orphan_kill", { stop: true, by: `@${this.machine}`, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
     // выход подтверждается: держатель уходит сразу, а не ждёт хозяина до своего срока
@@ -596,13 +598,13 @@ export class Kernel {
   private connect(): void {
     const { base, fleet, key } = this.o;
     const onFrame = (f: Frame) => this.onFrame(f);
-    const onState = (st: LinkState) => this.onLink(st);
+    const onState = (st: LinkState, why?: string) => this.onLink(st, why);
     this.link = this.o.connect
       ? this.o.connect({ onFrame, onState })
       : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState });
   }
 
-  private onLink(state: LinkState): void {
+  private onLink(state: LinkState, why?: string): void {
     if (state !== "open") this.accepted = false;
     // соединение закрыто — с правом переподключения или без: ответа ждущие строки уже не получат
     if (state === "closed" || state === "stopped") for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
@@ -610,7 +612,7 @@ export class Kernel {
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
-      this.log.warn("link_closed");
+      this.log.warn("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");
@@ -951,7 +953,7 @@ export class Kernel {
       if (s.past && upto !== undefined) s.past = { ...s.past, upto };
       s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}) });
     }
-    if (o.stopped) return (await s.stop(), s);
+    if (o.stopped) return (await s.stop({ why: "folder", by: o.by }), s);
     try {
       await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
@@ -969,7 +971,7 @@ export class Kernel {
   /** Сессии с другого компьютера встают на своих строках, все или ни одной. Здешнее — позывной, папка, разговор харнеса; процесса, его хода,
    *  работ и сбоя здесь не было: что оборвал переезд, сессия узнаёт от нового процесса. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced). */
   async seat(list: Landing[]): Promise<Session[]> {
-    const ready: Array<{ rec: CoreRecord; cut: boolean; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
+    const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
       const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, ordered: _ordered, broken, fork: _fork, ...was } = rows.session as CoreRecord;
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
@@ -990,7 +992,7 @@ export class Kernel {
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
-        cut: beat ? beat.kind === "in" : !!turn,
+        cut: (beat ? beat.kind === "in" : turn) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
         rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
@@ -1008,7 +1010,7 @@ export class Kernel {
       this.sessions.set(rec.callsign, s);
       // отметка «с человеком» приехала с документом, а журнал ведёт её по позывному, и он здесь новый: по этой строке её находит мера забытых сессий
       if (rec.spec.human) this.log.info("update", { callsign: rec.callsign, keys: ["human"] });
-      if (cut) s.cut();
+      if (cut) s.cut(cut);
       s.sync();
       return s;
     });
@@ -1030,7 +1032,7 @@ export class Kernel {
    *  22 дек.: «удалять с диска») вместе со строками: архив мог последней точки не принять, и дописать её будет не из чего. */
   private erase(rec: CoreRecord, why?: string): void {
     this.removed.add(rec);
-    this.log.info("remove", { callsign: rec.callsign, ...(why ? { why } : {}) });
+    this.log.info("remove", { callsign: rec.callsign, stop: true, word: "remove", by: rec.remove || `@${this.machine}`, why: why ?? HALT_WORD.remove });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
     quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
@@ -1092,7 +1094,7 @@ export class Kernel {
   }
 
   private async down(why: string): Promise<void> {
-    this.log.info("shutdown", { stop: true, why: `остановка: ${why}` });
+    this.log.info("shutdown", { stop: true, by: `.keeper@${this.machine}`, why: `остановка: ${why}` });
     this.abort.abort();
     let waits = "начатые запросы";
     const work = async () => {
@@ -1113,7 +1115,7 @@ export class Kernel {
     this.hooks.close();
     this.holders.close();
     this.disk.close();
-    if (code === 0) this.log.info("exit", { stop: true, why: `выход 0 · ${why}` });
+    if (code === 0) this.log.info("exit", { stop: true, by: `.keeper@${this.machine}`, why: `выход 0 · ${why}` });
     this.o.exit?.(code);
   }
 }

@@ -177,7 +177,7 @@ describe("новый компьютер под прежним именем", () 
     await c.dead(was);
     const now = await c.computer();
     await until(() => heard(now).includes(NOTICE), "уведомление");
-    expect(now.talk().filter((r) => r.kind === "end")).toMatchObject([{ session: CS, stop: "interrupted" }]);
+    expect(now.talk().filter((r) => r.kind === "end")).toMatchObject([{ session: CS, stop: "interrupted", halt: { why: "died", by: "@laptop", text: "прежнего компьютера больше нет" } }]);
     await until(() => now.kernel.sessions.get("calm@laptop")?.state === "idle", "вторая готова");
     await now.settle("calm@laptop");
     expect(heard(now, "calm@laptop")).not.toContain(NOTICE);
