@@ -1,5 +1,5 @@
 // Блок «Стоит» на «Обзоре» мастерской: корни цепочек и вставшие тикеты.
-// чьё: дизайн ожиданий (docs/designs/deadlock/contract.md, принят 22 дек.) и стык дизайнов того же дня: блок один, красное — только то, что стоит.
+// чьё: дизайн ожиданий (page/d-deadlock, принят 22 дек.) и стык дизайнов того же дня: блок один, красное — только то, что стоит.
 import type { SessionRow, WsRow } from "@sb/protocol";
 import { cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
