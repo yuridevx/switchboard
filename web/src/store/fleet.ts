@@ -74,7 +74,9 @@ export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen
   if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
-  const parent = openerOf(p, s);
+  // не openerOf: та на каждый вызов строит карту всех сессий, а здесь вызов на строку в каждом кадре (280 строк — 55 мс). Пока сессия переезжает, строк
+  // с её номером две, но открыл обе один и тот же
+  const parent = s.openerSerial ? Object.values(p.sessions).find((x) => x.serial === s.openerSerial) : p.sessions[s.by];
   return parent ? isMine(p, parent, seen) : false;
 }
 
