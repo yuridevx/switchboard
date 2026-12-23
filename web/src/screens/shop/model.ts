@@ -45,7 +45,7 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   const items = new Map<string, Item>();
   for (const t of rows.values()) {
     if (t.state === "closed") { items.set(t.id, { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }); continue; }
-    const down = human.has(t.id) || t.root ? undefined : downOf(t), since = down ? undefined : standsNow(t, f.sessions[t.holder ?? ""]);
+    const down = human.has(t.id) || (t.root && !paused) ? undefined : downOf(t), since = down ? undefined : standsNow(t, f.sessions[t.holder ?? ""]);
     items.set(t.id, { t, down, fate: human.has(t.id) ? "you" : since !== undefined ? "stuck" : yours(t) ? "held" : down || pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: t.due, since });
   }
   for (const x of items.values()) if (x.t.root) x.root = items.get(x.t.root);
