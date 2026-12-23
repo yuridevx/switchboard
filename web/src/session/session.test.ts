@@ -112,6 +112,8 @@ describe("инструменты и фокус", () => {
   it("правка — счёт строк; субагент — число шагов; список дел — сколько готово", () => {
     expect(editStat({ id: "1", name: "Edit", kind: "edit", input: { old: "a\nb", new: "a\nb\nc" }, steps: [] })).toEqual({ plus: 3, minus: 2 });
     expect(editStat({ id: "1", name: "Write", kind: "edit", input: { content: "x\ny" }, steps: [] })).toEqual({ plus: 2, minus: 0 });
+    expect(editStat({ id: "1", name: "Write", kind: "edit", input: { content: "проба\n" }, steps: [] })).toEqual({ plus: 1, minus: 0 });
+    expect(editStat({ id: "1", name: "Edit", kind: "edit", input: { old: "a\n", new: "a\n\n" }, steps: [] })).toEqual({ plus: 2, minus: 1 });
     expect(editStat({ id: "1", name: "MultiEdit", kind: "edit", input: { edits: [{ old: "a", new: "b\nc" }, { old: "d\ne", new: "f" }] }, steps: [] })).toEqual({ plus: 3, minus: 3 });
     expect(editStat({ id: "1", name: "Bash", kind: "command", input: {}, steps: [] })).toBeNull();
     const v = feed(...researchTurn(T, "Разберись"));

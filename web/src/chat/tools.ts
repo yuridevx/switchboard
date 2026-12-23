@@ -38,10 +38,10 @@ export function editsOf(input: Record<string, unknown>): Array<{ before: string 
   return [];
 }
 
-/** Сколько строк добавила и убрала правка. */
+/** Сколько строк добавила и убрала правка. Перевод строки в конце текста — конец последней строки, а не ещё одна. */
 export function editStat(tool: Tool): { plus: number; minus: number } | null {
   if (tool.kind !== "edit") return null;
-  const lines = (s: string | null) => (s ? s.split("\n").length : 0);
+  const lines = (s: string | null) => (s ? s.replace(/\n$/, "").split("\n").length : 0);
   return editsOf(tool.input ?? {}).reduce((a, e) => ({ plus: a.plus + lines(e.after), minus: a.minus + lines(e.before) }), { plus: 0, minus: 0 });
 }
 
