@@ -413,6 +413,9 @@ describe("сессия, которую не запускали", () => {
     // остановили до первого ответа — рабочая, а не папка
     expect(await st.request("session.stop", { to: at("folder") }, PULT)).toMatchObject({ ok: true });
     expect([one("folder").state, one("folder").row().fresh]).toEqual(["stopped", undefined]);
+    // копия от неё — тоже обычная: процесс у копии был
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: at("folder") } }, PULT)).toMatchObject({ ok: true });
+    expect(one("copy").row().fresh).toBeUndefined();
   });
 
   it("с задачей или с прошлым — отказ: сессии нет", async () => {

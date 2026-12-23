@@ -155,7 +155,7 @@ describe("карточка строки", () => {
     expect(text(peek(one(SAMPLE.limit[0])), ".pk-st")).toEqual(["ждёт сброса лимита — 13:35 · 3 мин"]);
   });
   it("папка названа папкой: ни состояния, ни часа у неё нет; тикеты — словами, открывают их из строки и её меню", () => {
-    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined }), { hands: { stuck: [], holds: [ticket("w2")] } });
+    const card = peek(one({ title: "Прошлый сезон", state: "stopped", last: undefined, fresh: true }), { hands: { stuck: [], holds: [ticket("w2")] } });
     expect([text(card, ".pk-st"), text(card, ".pk-tk"), card.querySelectorAll("a, button").length]).toEqual([["папка"], ["Дело w2"], 0]);
   });
   it("чужая сессия подписана владельцем, несохранённая точка названа; у своей и целой — ни того ни другого", () => {
