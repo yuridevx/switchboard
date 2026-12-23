@@ -100,6 +100,8 @@ async function check([title, file, args, env, , laneOf]) {
   if (end === UNPROVEN) unproven.push({ title, cause: sealed(steps.find((s) => !s.ok).cause) });
   table.push(`| ${MARK[end]} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
 }
+/** Сколько ядер у машины проверок: спрашивается у неё самой. */
+let cores;
 // проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
 // проверки, поэтому её ставит запуск списка, до первой проверки; повтор ничего не меняет
 {
@@ -108,6 +110,11 @@ async function check([title, file, args, env, , laneOf]) {
     const r = await transport.call({ ...fields, type, id: newId("r") });
     if (!r.ok) throw new Error(`проект проверок: ${type} — ${r.error} ${r.why ?? ""}`);
     return r.result;
+  };
+  cores = async () => {
+    const r = await must("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: 'import os from "node:os";process.stdout.write(String(os.availableParallelism()))' }), n = Number(r.out);
+    if (!(n > 0)) throw new Error(`ядра машины ${machine}: ответ «${r.out}»`);
+    return n;
   };
   // второй проект — для сессий, чужих первому: без ресурса проекта сессия на аккаунт не встанет
   for (const [project, name] of [[LIVE_PROJECT, "Живые проверки"], [LIVE_PROJECT_OTHER, "Живые проверки: чужие"]]) {
@@ -130,9 +137,9 @@ const inTurn = async (checks) => { for (const c of checks) await check(c); };
 await inTurn(lane(ALONE));
 /** Строки дорожки разом, но не больше width: взявший строку кончил — берёт следующую. */
 const crowd = (name, width = Infinity) => { const rest = lane(name); return Promise.all(Array.from({ length: Math.min(width, rest.length) }, async () => { for (let c; (c = rest.shift());) await check(c); })); };
-// в коробке и флот, и модель живут на этом же компьютере: тяжёлых разом — не больше, чем у него ядер (22 дек. на Windows одиннадцать тяжёлых
-// дали 17 запусков за 10 секунд, и память сессии готовилась 11 с вместо 0,6). На живом флоте они ждут модели, а не процессор
-const HEAVY_WIDTH = local() ? os.availableParallelism() : Infinity;
+// тяжёлые открывают по нескольку сессий каждая на одной машине: разом — не больше, чем у неё ядер. Все сразу не помещаются нигде: 22 дек. в
+// коробке Windows память сессии готовилась 11 с вместо 0,6, 23 дек. на дев-флоте 41 запуск за десять секунд дал шесть отказов в открытии
+const HEAVY_WIDTH = lane(HEAVY).length ? await cores() : 0;
 await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY))]);
 
 const tight = load();
