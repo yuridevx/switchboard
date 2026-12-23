@@ -1337,6 +1337,33 @@ describe("движок Codex: действия над разговором", () 
     expect(st!.talk().filter((r) => r.under === "call_1").map((r) => r.kind)).toEqual(["out", "tool"]);
   });
 
+  // чьё: pmx6r0757-w1192 — «стоп» у субагента отвечал «уже кончила», а он шёл дальше; как Codex его снимает — проба на настоящей программе 23 дек.
+  it("«стоп» снимает субагента Codex: его ход прерван, его команда снята, работа кончена и держать перезапуск нечему — и после подмены Host", async () => {
+    for (const after of [false, true]) {
+      await fleet();
+      await st!.open("site", CHATGPT);
+      const cx = st!.codex(CS);
+      await say("поручи", 1);
+      await cx.settle();
+      const sub = cx.helper("call_1", "t-sub", "probe");
+      sub.say("начал");
+      sub.began("c-10", "npm test");
+      cx.end();
+      const s = () => st!.kernel.sessions.get(CS)!;
+      await until(() => s().rec.tasks?.length === 1 && s().state === "idle" && st!.talk().some((r) => r.under === "call_1"), "субагент — идущая работа");
+      if (after) {
+        await cx.settle();
+        await swap();
+        await until(() => s().launched === "attach" && s().state === "idle", "подключение");
+      }
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: true });
+      await until(() => !s().rec.tasks, "работы нет");
+      expect([cx.of("turn/interrupt").at(-1), cx.asides.get("t-sub")!.size, s().free]).toEqual([{ threadId: "t-sub", turnId: "turn-t-sub" }, 0, true]);
+      expect(st!.talk().find((r) => r.kind === "tool" && r.id === "call_1")).toMatchObject({ error: true, ...(after ? {} : { text: "начал" }) });
+      expect(await st!.request("session.call", { to: CS, method: "taskStop", args: ["t-sub"] }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    }
+  });
+
   // чьё: приёмка w502 (code-triage, 22 дек.) — прежний тред движок больше не слушает: без конца работа держала бы перезапуск и удаление до 6 часов
   it("очистка у Codex при идущем субагенте: его работа у сессии кончена", async () => {
     await fleet();
