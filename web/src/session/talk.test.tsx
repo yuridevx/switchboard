@@ -171,29 +171,25 @@ describe("лента страницы по местам записей", () => {
   });
 
   // чьё: слово code-front 23 дек. — полоса связи и лента не расходятся (w797); обрывы в коробке: лента молчала ещё до 23 с
-  it("картина ожила, а лента ещё ждёт своей паузы — её соединение открывается сразу; стоит — второго нет", async () => {
+  it("картина ожила, сеть вернулась, страницу снова видно — соединение ленты проверяется сейчас, а не в свой такт; ушли — нет", async () => {
     await grow(20);
-    const seats: Array<{ state: (s: "open" | "closed") => void; closed: boolean }> = [];
+    let wakes = 0;
     const open = mock.transport.open.bind(mock.transport);
-    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
-      if (role !== "watch") return open(role, o);
-      const link = open(role, o), seat = { state: (s: "open" | "closed") => o.onState?.(s), closed: false };
-      seats.push(seat);
-      return { ...link, close: () => ((seat.closed = true), link.close()) };
-    });
-    const { result } = renderHook(() => useTalk(C)), page = (s: "open" | "closed") => act(() => useFleet.getState().setLink(s));
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => (role === "watch" ? { ...open(role, o), wake: () => void wakes++ } : open(role, o)));
+    const { unmount } = renderHook(() => useTalk(C)), page = (s: "open" | "closed") => act(() => useFleet.getState().setLink(s));
     page("open");
     await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
-    // связь моргнула только у картины: соединение ленты стоит
+    wakes = 0;
     page("closed");
+    expect(wakes).toBe(0);
     page("open");
-    expect(seats).toHaveLength(1);
-    page("closed");
-    act(() => seats[0].state("closed"));
-    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
-    page("open");
-    await waitFor(() => expect(seats.map((x) => x.closed)).toEqual([true, false]));
-    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
+    expect(wakes).toBe(1);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(wakes).toBe(3);
+    unmount();
+    window.dispatchEvent(new Event("online"));
+    expect(wakes).toBe(3);
   });
 
   // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями

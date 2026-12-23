@@ -336,6 +336,68 @@ describe("инструменты: одна таблица для страниц�
       vi.useRealTimers();
     }
   });
+  // чьё: слово code-front 23 дек. (w797) — коробка с молчащей сетью: «подключаюсь» висело, пока человек не нажал «Сейчас»
+  it("сокет не открылся за два такта ping — обрыв с причиной open и новое соединение; открылся — предел снят", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; readyState: number; closedWith?: unknown[] }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; readyState = 0; closedWith?: unknown[]; constructor() { made.push(this); } send() {} close(...a: unknown[]) { this.closedWith = a; } addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      vi.advanceTimersByTime(2 * PING_MS - 1);
+      expect(states).toEqual(["connecting"]);
+      vi.advanceTimersByTime(1);
+      expect([states, made[0]!.closedWith]).toEqual([["connecting", "closed:open"], [4000, "open"]]);
+      // запоздалое закрытие отпущенного сокета второго обрыва не даёт
+      made[0]!.on.close!({});
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect([made.length, states.length]).toEqual([2, 3]);
+      made[1]!.readyState = 1;
+      made[1]!.on.open!({});
+      made[1]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      expect(states.at(-1)).toBe("open");
+      link.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  // чьё: слово code-front и условие code-trim 23 дек. (w797) — о сне и сети клиент не знает, повод называет хозяин соединения
+  it("«проверь сейчас»: ждёт паузы — подключается сразу; стоит — ping сейчас, молчит такт — обрыв, ответил — живёт", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], up = (n: number) => (made[n]!.on.open!({}), made[n]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) })), pings = (n: number) => made[n]!.sent.filter((x) => x === "ping").length;
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS });
+      up(0);
+      made[0]!.on.close!({});
+      link.wake!();
+      expect(made.length).toBe(2);
+      // отложенная попытка снята: второго соединения от неё нет
+      vi.advanceTimersByTime(2000);
+      expect(made.length).toBe(2);
+      up(1);
+      link.wake!();
+      expect(pings(1)).toBe(1);
+      made[1]!.on.message!({ data: "pong" });
+      vi.advanceTimersByTime(PING_MS);
+      expect([states.at(-1), pings(1)]).toEqual(["open", 2]);
+      made[1]!.on.message!({ data: "pong" });
+      link.wake!();
+      vi.advanceTimersByTime(PING_MS);
+      expect(states.at(-1)).toBe("closed");
+      link.close();
+      const was = made.length;
+      link.wake!();
+      expect(made.length).toBe(was);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
   it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
     vi.useFakeTimers();

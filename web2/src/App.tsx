@@ -33,7 +33,7 @@ function Desk() {
   useKey("/", (e) => (e.preventDefault(), document.getElementById("find")?.focus()));
   useKey("j", () => step(rooms, r.id, 1));
   useKey("k", () => step(rooms, r.id, -1));
-  if (f.why && f.why !== "proto") return <Enter onDone={() => location.reload()} why={f.why} />;
+  if (f.link === "stopped" && f.why !== "proto") return <Enter onDone={() => location.reload()} why={f.why} />;
   if (!f.you) return <p className="boot">{f.link === "closed" ? "Нет связи с флотом" : "Подключаюсь"}</p>;
   const pane = q ? "list" : r.at === "rooms" ? "rooms" : r.at === "today" || r.at === "room" ? "list" : "main";
   return (

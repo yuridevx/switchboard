@@ -8,6 +8,7 @@ import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
+import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
 export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
@@ -263,30 +264,22 @@ export function useTalk(callsign: string): Talk {
     if (!online) return () => void (alive = false);
     let subscribed = () => {};
     watching.current = new Promise<void>((r) => (subscribed = r));
-    /** соединение зрителя стоит */
-    let up = false;
-    const open = () => api.transport.open("watch", {
+    const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame,
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
       // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
       onState: (s) => {
-        up = s === "open";
-        if (!up) return;
+        if (s !== "open") return;
         const lacking = owed !== undefined;
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
       },
     });
-    let link = open();
     // картина ожила — своим ли ходом или кнопкой «Сейчас» — оживает и лента: у её соединения своя пауза, до которой она молчала бы без слов
-    const off = useFleet.subscribe((f, was) => {
-      if (f.link !== "open" || was.link === "open" || up) return;
-      link.close();
-      link = open();
-    });
+    const wake = () => link.wake?.(), offs = [onWake(wake), useFleet.subscribe((f, was) => void (f.link === "open" && was.link !== "open" && wake()))];
     return () => {
       alive = false;
-      off();
+      offs.forEach((off) => off());
       subscribed();
       link.close();
       quietly(sessionUnwatch, { to: callsign });
