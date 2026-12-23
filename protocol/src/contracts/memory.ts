@@ -1,6 +1,6 @@
 // Договор памяти проекта в git: слово человека для записи памяти, сверка слова по ссылке и сигнал машины о новом коммите ветки.
 // Формат записи, проверку и текст сообщения памяти знает проект памяти (@memory/core); здесь — только то, что ходит между частями флота.
-import { Callsign, MachineAddr, Person, request, z } from "../define.ts";
+import { Callsign, Empty, MachineAddr, Person, request, z } from "../define.ts";
 import { Repo } from "./github.ts";
 import { EntityState } from "./work.ts";
 
@@ -102,6 +102,13 @@ export const memoryPushed = request("memory.pushed", {
     fixed: z.array(Mark), dropped: z.array(Mark), asked: z.array(Mark), broken: z.array(Mark.extend({ broken: z.array(z.string()) })),
   }),
   output: z.object({ sites: z.array(z.object({ name: z.string(), url: z.string().optional(), fresh: z.boolean().optional(), why: z.string().optional() })) }),
+});
+
+/** Сессии by больше нет, а её правка памяти в ветку не ушла: копия отложена на машине — dir, files — файлы правки. Событие проекту: тикет на доске событий. */
+export const memoryUnsent = request("memory.unsent", {
+  owner: "memory", target: "service", machineOnly: true,
+  input: z.object({ project: z.string().min(1), by: Callsign, dir: z.string().min(1), files: z.array(z.string()).min(1) }),
+  output: Empty,
 });
 
 /* ===== Память проекта для экрана: машина читает и пишет свой клон по запросу. Служба реестра и копии текста не держит —
