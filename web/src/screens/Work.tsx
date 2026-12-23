@@ -85,7 +85,7 @@ export const LIST_W = 380, LIST_MIN = 220, TALK_MIN = 420;
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */
 type On = RowActs & ProjectActs & { folder: (project: string, top?: string) => void; place: (c: string) => void; name: (c: string) => void; shift: (c: string, d: -1 | 1) => void; crown: (c: string) => void };
 /** Пункты меню строки: тикет в руках, место в дереве, новое под ней, имя. */
-function RowItems({ s, flush, hands, on, admin }: { s: SessionRow; /** стоит в корне проекта */ flush: boolean; hands?: Hands; on: On; admin: boolean }) {
+function RowItems({ s, flush, hands, on, admin }: { s: SessionRow; /** стоит на верхнем уровне проекта */ flush: boolean; hands?: Hands; on: On; admin: boolean }) {
   const c = s.callsign, project = s.spec.project, tickets = hands ? [...hands.stuck, ...hands.holds] : [];
   return (
     <>
@@ -93,7 +93,7 @@ function RowItems({ s, flush, hands, on, admin }: { s: SessionRow; /** стои�
       <Menu.Item leftSection={<IconCornerDownRight size={15} />} onClick={() => on.place(c)}>Поставить под…</Menu.Item>
       <Menu.Item leftSection={<IconArrowUp size={15} />} onClick={() => on.shift(c, -1)}>Выше</Menu.Item>
       <Menu.Item leftSection={<IconArrowDown size={15} />} onClick={() => on.shift(c, 1)}>Ниже</Menu.Item>
-      {!flush && <Menu.Item leftSection={<IconArrowBarToLeft size={15} />} onClick={() => void putAt(c, { under: null })}>В корень проекта</Menu.Item>}
+      {!flush && <Menu.Item leftSection={<IconArrowBarToLeft size={15} />} onClick={() => void putAt(c, { under: null })}>На верхний уровень проекта</Menu.Item>}
       <Menu.Divider />
       <Menu.Item leftSection={<IconMessagePlus size={15} />} onClick={() => on.go(newPath({ project, under: c }))}>Новая сессия под ней</Menu.Item>
       <Menu.Item leftSection={<IconFolderPlus size={15} />} onClick={() => on.folder(project ?? NO_PROJECT, c)}>Новая папка под ней…</Menu.Item>
@@ -234,7 +234,7 @@ export function Work() {
     // указатель постоял над свёрнутым — оно раскрывается: ветка или проект
     onRest: (id) => { const s = sessions[id]; if (!s) isShut(closed, id) && toggle(id); else if (isShut(closed, branchId(s), true) && belowOf(seats, s).length) toggle(branchId(s), true); },
     onDrop: ({ id, before, group, into }) => {
-      // положили на заголовок проекта — в его корень: сессии с таким позывным нет
+      // положили на заголовок проекта — на его верхний уровень: сессии с таким позывным нет
       const s = sessions[id], next = before ? sessions[before] : undefined, top = into ? sessions[into] : next && overOf(seats)(next);
       // под саму себя и под ту, что стоит под ней, не кладут
       if (!s || top === s || (top && aboveOf(seats, top).includes(s))) return;

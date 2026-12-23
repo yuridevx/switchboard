@@ -27,10 +27,10 @@ const Path = () => ((path = useLocation().pathname), null);
 beforeEach(async () => {
   await fleetUp();
   reads.clear();
-  const { setRow, state } = apiModule.mock!, put = (c: string, top: string) => void setRow(c, { spec: { ...state.sessions[c]!.spec, under: state.sessions[top]!.serial } });
+  const { setRow, state } = apiModule.mock!, put = (c: string, top: string) => void setRow(c, { spec: { ...state.sessions[c].spec, under: state.sessions[top].serial } });
   put(ROOT, "site@laptop");
   put("site-tests@laptop", ROOT);
-  state.projects.find((p) => p.id === "site")!.root = state.sessions[ROOT]!.serial;
+  state.projects.find((p) => p.id === "site")!.root = state.sessions[ROOT].serial;
   setLocal("work.filter", "all" as never);
   setLocal("work.closed", Object.values(state.sessions).map((s) => "+" + s.serial) as never);
 });
@@ -53,7 +53,7 @@ describe("заголовок проекта — его корневая сесс
     fireEvent.click(within(head()).getByRole("button", { name: "Свернуть: Сайт" }));
     expect([rows(), path]).toEqual([[], `/work/${ROOT}`]);
   });
-  it("строки корневой в проекте нет; на заголовке — её состояние, слова и клетки; кто под ней, стоит в корне проекта первым", async () => {
+  it("строки корневой в проекте нет; на заголовке — её состояние, слова и клетки; кто под ней, стоит на верхнем уровне проекта первым", async () => {
     await show(ROOT);
     act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, [ROOT]: { ...f.sessions[ROOT], state: "busy", doing: "сверяет ссылки", now: undefined, unread: undefined, ask: undefined } } })));
     expect(rows().map((x) => x.replace(/^>+/, ""))).not.toContain(name(ROOT));
@@ -62,7 +62,7 @@ describe("заголовок проекта — его корневая сесс
     expect(within(head()).getByRole("img", { name: "работает" })).toBeTruthy();
     expect(head().querySelectorAll(".end .ic")).toHaveLength(group().querySelector(".rowwrap .end")!.querySelectorAll(".ic").length);
   });
-  it("бросили на заголовок — в корень проекта, последней", async () => {
+  it("бросили на заголовок — на верхний уровень проекта, последней", async () => {
     const spy = vi.spyOn(apiModule.api, "call");
     await show(ROOT);
     const inner = rows().find((x) => x.startsWith(">"))!;

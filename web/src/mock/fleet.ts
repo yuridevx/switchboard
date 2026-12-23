@@ -126,8 +126,17 @@ export function createMock(o: MockOptions = {}) {
     };
   };
   const sessions: Record<string, SessionRow> = {};
-  /** Корневую не останавливают и не убирают: назначают другую. */
-  const keepRoot = (s: SessionRow) => { const p = projects.find((x) => x.root && x.root === s.serial); if (p) throw new Refusal("root", `${s.callsign} — корневая проекта ${p.name}: сначала назначьте другую`); };
+  /** Корневая проекта, как у платформы: есть, пока сессия с записанным номером стоит в этом проекте. */
+  const rootIn = (p: Project) => Object.values(sessions).find((s) => !!p.root && s.serial === p.root && s.spec.project === p.id);
+  /** Корневую не останавливают, не убирают и не уводят в другой проект: назначают другую. */
+  const keepRoot = (s: SessionRow) => { const p = projects.find((x) => rootIn(x) === s); if (p) throw new Refusal("root", `${s.callsign} — корневая проекта ${p.name}: сначала назначьте другую`); };
+  /** Корневой нет, а сессия в проекте одна, папки не в счёт, и она работает, — она корневая. */
+  const crownOnly = (id?: string) => {
+    const p = projects.find((x) => x.id === id), own = Object.values(sessions).filter((s) => s.spec.project === id && !(s.fresh && s.state === "stopped"));
+    if (!p || rootIn(p) || own.length !== 1 || own[0]!.state === "stopped" || own[0]!.state === "failed") return;
+    p.root = own[0]!.serial;
+    changed("fleet");
+  };
   const add = (r: SessionRow) => (sessions[r.callsign] = r);
 
   add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", last: T - 1 * MIN, context: 0.42 }));
@@ -800,6 +809,7 @@ export function createMock(o: MockOptions = {}) {
       const title = f.spec.title ?? (f.prompt ? String(f.prompt).slice(0, 60) : undefined);
       sessions[c] = { callsign: c, serial: nextSerial(), state: f.stopped ? "stopped" : "starting", ...(f.stopped ? { fresh: true as const } : {}), spec: { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}), name }, by: MY_ADDR, since: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(title ? { title } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
+      crownOnly(f.spec.project);
       if (f.stopped) return { callsign: c };
       setTimeout(() => {
         if (!sessions[c]) return;
@@ -818,6 +828,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: место проверено до правки и ложится вместе с ней
       const spot = f.place && spotOf(f.place, patch.project === undefined ? s.spec.project : patch.project ?? undefined, s);
       hasMode(patch.key ?? s.spec.key, patch.mode ?? s.spec.mode);
+      if (patch.project !== undefined && patch.project !== (s.spec.project ?? null)) keepRoot(s);
       // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
@@ -863,16 +874,18 @@ export function createMock(o: MockOptions = {}) {
       const live = s.state !== "stopped" && s.state !== "failed";
       const slow = keys.filter((k) => (live && ["cwd", "project"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
       if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
+      if (sessions[c]!.spec.project !== s.spec.project) for (const p of [s.spec.project, sessions[c]!.spec.project]) crownOnly(p);
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: slow };
     },
     "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), crownOnly(sessions[String(f.to)]?.spec.project), {}),
     "session.remove": (f) => {
       const c = String(f.to);
       if (sessions[c]) keepRoot(sessions[c]);
       if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
-      return setRow(c, null), {};
+      const home = sessions[c]?.spec.project;
+      return setRow(c, null), crownOnly(home), {};
     },
     "session.rewind": (f) => {
       const { c, s } = sess(f);

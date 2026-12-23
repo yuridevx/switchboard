@@ -16,7 +16,7 @@ export type ProjectProps = {
   id: string; word: string; on: ProjectActs; shows: Shows;
   /** корневая: её состояние, слова и время; не назначена или не видна — заголовок сворачивает проект */ root?: SessionRow; st?: St; says?: string; time?: string; stuck?: WsRow[]; holds?: WsRow[];
   /** состояния остальных сессий проекта */ sts: St[]; /** у кого-то из них стоит тикет */ jam: boolean; shut: boolean; /** вопросы человеку с досок */ asks: WsRow[];
-  selected?: boolean; /** на него кладут сессию: она встанет в корень проекта */ target?: boolean; /** ищут: сколько найдено в проекте; действий у заголовка тогда нет */ found?: number; menu?: "own" | "admin";
+  selected?: boolean; /** на него кладут сессию: она встанет на верхний уровень проекта */ target?: boolean; /** ищут: сколько найдено в проекте; действий у заголовка тогда нет */ found?: number; menu?: "own" | "admin";
 };
 export const ProjectHead = memo(function ProjectHead({ id, word, on, shows, root, st, says, time, stuck, holds, sts, jam, shut, asks, selected, target, found, menu }: ProjectProps) {
   const c = root?.callsign, press = () => (c ? on.open(c) : found === undefined && on.fold(id)), Chevron = shut ? IconChevronRight : IconChevronDown, tickets = asks.length ? asks : [...(stuck ?? []), ...(holds ?? [])];
