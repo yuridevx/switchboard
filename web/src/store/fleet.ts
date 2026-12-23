@@ -36,6 +36,16 @@ export const lampOf = (s: SessionRow): SessionState | "rest" => { const p = phas
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
 /** Почему заказанный компьютер в прошлый раз не встал. У работающего why — почему он не уснул. */
 export const notUp = (o?: Pick<HireOrder, "state" | "why">): string | undefined => (o?.state === "asleep" ? o.why : undefined);
+/** Что с заказанным компьютером, до которого не достать, — одними словами на всех экранах; на связи — undefined. why — почему не встал: у него, как и
+ *  у заказа, прежняя причина молчит, пока просьба ждёт подъёма. slept — на нём есть сессии: такой просыпается, а новый — поднимается. */
+export type Power = { state: "asleep" | "rising" | "gone"; word: string; why?: undefined } | { state: "failed"; word: string; why: string };
+export const powerOf = (o: Pick<HireOrder, "state" | "why" | "waits"> | undefined, online: boolean, slept: boolean): Power | undefined => {
+  if (!o) return undefined;
+  if (o.state === "rising" || (o.state === "asleep" && o.waits)) return { state: "rising", word: slept ? "просыпается" : "поднимается" };
+  const why = notUp(o);
+  if (why) return { state: "failed", word: "не встал", why };
+  return o.state === "asleep" ? { state: "asleep", word: "спит" } : online ? undefined : { state: "gone", word: "без связи" };
+};
 /** Служба машины (Keeper) на связи: её спрашивают и просят, и когда Host упал. Прежняя служба о себе не говорит — тогда по связи машины. */
 export const keeperOn = (m: Pick<MachineRow, "online" | "keeper">): boolean => m.keeper ?? m.online;
 /** Host упал или не поднят, а служба машины жива: поднять его можно отсюда. Машина для скриптов Host не держит. */

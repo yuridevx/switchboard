@@ -100,7 +100,8 @@ const CATCH_UP = 200;
 /** Пауза перед новой просьбой о подписке, мс. */
 const AGAIN_MS = 1000;
 
-export function useTalk(callsign: string): Talk {
+/** down — почему не встал заказанный компьютер сессии и каким часом страница это узнала. */
+export function useTalk(callsign: string, down?: { why: string; at: number }): Talk {
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -120,6 +121,8 @@ export function useTalk(callsign: string): Talk {
   const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
   const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority; voice?: Voice }>());
+  /** чей разговор в ленте */
+  const whose = useRef("");
   /** прочитать недостающее прошлое открытого разговора */
   const missing = useRef(() => {});
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
@@ -164,7 +167,10 @@ export function useTalk(callsign: string): Talk {
     let busy = 0;
     let line: Promise<void> = Promise.resolve();
     const waiting: Frame[] = [];
-    change(() => []);
+    // машина ушла или вернулась — лента того же разговора собирается заново, а свои строки остаются: о неушедшем и ждущем больше сказать некому
+    const own = whose.current === callsign;
+    whose.current = callsign;
+    change((l) => (own ? l.filter(isLocal) : []));
     setAsides([]);
     setLoading(true);
     setError(null);
@@ -334,6 +340,8 @@ export function useTalk(callsign: string): Talk {
     try {
       await watching.current;
       const r = await api.call(message, { to: callsign, text, uuid: local, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
+      // принято без номера — компьютер сессии спит, и письмо ждёт у службы: не проснётся — его слать снова
+      if (r.queued && !r.uuid) return patch(useFleet.getState().machines[machineOfCall(callsign)]?.online ? { state: "queued" } : { state: "waking", since: Date.now() }), true;
       sent.current.delete(local);
       const state = r.queued ? "queued" : "sent";
       if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
@@ -345,20 +353,30 @@ export function useTalk(callsign: string): Talk {
     }
   }, [callsign, change]);
 
+  // компьютер проснулся — письмо идёт сессии, дальше о нём скажет она; не встал — письмо снято вместе с просьбой о подъёме
+  const woken = useCallback((to: (e: Local) => Partial<Local> | undefined) => {
+    if (list.current.some((e) => isLocal(e) && e.state === "waking")) change((l) => l.map((e) => (isLocal(e) && e.state === "waking" ? { ...e, ...to(e) } : e)));
+  }, [change]);
+  useEffect(() => { if (online) woken(() => ({ state: "queued" })); }, [online, woken]);
+  const { why, at } = down ?? {};
+  useEffect(() => { if (why && at) woken((e) => (at > e.since! ? { state: "lost", why: `компьютер не встал: ${why}` } : undefined)); }, [why, at, woken]);
+
+  const drop = useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const cancel = useCallback(async (id: string) => {
     try {
       const r = await api.call(messageCancel, { to: callsign, uuid: id });
       if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
       // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
-      const was = list.current.find((e) => (isLocal(e) ? e.id === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as { text?: string } | undefined;
+      const was = list.current.find((e) => (isLocal(e) ? (e.id ?? e.local) === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
+      // письмо спящему сняла служба: машина о нём не знала и не скажет
+      if (was && "local" in was && !was.id) drop(id);
       return was?.text || null;
     } catch (err) {
       notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });
       return null;
     }
-  }, [callsign]);
+  }, [callsign, drop]);
 
-  const drop =useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const resend = useCallback((id: string) => {
     const was = sent.current.get(id);
     if (!was) return;

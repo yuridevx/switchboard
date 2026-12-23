@@ -7,8 +7,8 @@ import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
 
 /** Своя строка страницы: сообщение, которое ещё уходит или не ушло. id — номер сообщения у сессии, когда она его приняла:
- *  дальше о нём говорит машина — куском очереди и записью входящего. */
-export type Local = { local: string; id?: string; text: string; state: "sending" | "queued" | "sent" | "lost"; why?: string; files?: FileNote[]; voice?: Voice };
+ *  дальше о нём говорит машина — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
+export type Local = { local: string; id?: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice };
 /** Событие ленты страницы: запись разговора, живой кусок или своя строка. */
 export type Event = FeedEvent | Local;
 export const isLocal = (e: Event): e is Local => "local" in e;
@@ -30,8 +30,8 @@ export type Row =
   | { k: "ban"; key: string; tone: "bad" | "wait"; icon?: string; title: string; body?: string; edit?: string }
   | { k: "res"; key: string; bits: string[] }
   | { k: "sum"; key: string; icon?: string; stats: string; text: string };
-/** Своё сообщение: sending — уходит; queued — ждёт в очереди сессии; sent — принято; cancelled — снято с очереди; lost — не ушло. */
-export type MeState = "sending" | "queued" | "sent" | "cancelled" | "lost";
+/** Своё сообщение: sending — уходит; waking — ждёт, пока проснётся компьютер; queued — ждёт в очереди сессии; sent — принято; cancelled — снято с очереди; lost — не ушло. */
+export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
 export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; note?: string; secs?: number; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };

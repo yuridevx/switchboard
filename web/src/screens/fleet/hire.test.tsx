@@ -1,6 +1,6 @@
 // Заказанные компьютеры на странице: список с тратой, отдельное место в форме, подъём и его неудача. Спящая машина — не потерянная.
 // чьё: договор «Контроллер машин», раздел 4, и слово code-front 22 дек. о раскладке
-import { CallError, hireGet, hireOrder, hireRelease, lost, prefsSet, sessionOpen } from "@sb/protocol";
+import { CallError, hireGet, hireOrder, hireRelease, lost, message, prefsSet, sessionOpen } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +66,60 @@ describe("спящая машина", () => {
     at("/work/train@night");
     expect(await screen.findByLabelText("Сообщение сессии")).toBeTruthy();
     expect(screen.queryByText(/без связи|нет связи/)).toBeNull();
+  });
+
+  // чьё: слово code-front 23 дек. (w857) — пятьдесят секунд молчания под «свободна» выглядели поломкой
+  describe("сообщение спящему", () => {
+    const head = () => document.querySelector(".conv-head")!.textContent, mine = () => [...document.querySelectorAll(".me")].at(-1)!;
+    const say = async (text: string) => {
+      at("/work/audit@p-m4xc");
+      const field = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+      await waitFor(() => expect(head()).toContain("audit@p-m4xc · компьютер спит"));
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() => expect(mine().textContent).toMatch(new RegExp(`^${text}компьютер просыпаетсяОтменить`)));
+      return field;
+    };
+
+    it("спит и просыпается — сказано в шапке и у сообщения; проснулся — слова ушли, сообщение одно", async () => {
+      await say("Проверь ещё раз");
+      await waitFor(() => expect(head()).toContain("компьютер просыпается"));
+      await vi.advanceTimersByTimeAsync(4500);
+      expect([head().includes("компьютер"), mine().textContent.includes("компьютер")]).toEqual([false, false]);
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => expect(mine().getAttribute("data-state")).toBeNull());
+      expect(screen.getAllByText("Проверь ещё раз")).toHaveLength(1);
+    });
+
+    it("не проснулся — «не ушло» с причиной и «Отправить ещё раз»; в шапке — «не встал»", async () => {
+      await say("не проснётся");
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(mine().textContent).toMatch(/не ушло: компьютер не встал: за 10 минут не вышел на связьОтправить ещё раз/));
+      expect(head()).toContain("компьютер не встал");
+      const spy = vi.spyOn(apiModule.api, "call");
+      fireEvent.click(screen.getByRole("button", { name: "Отправить ещё раз" }));
+      await waitFor(() => expect(spy.mock.calls.filter((c) => c[0] === message).map((c) => (c[1] as { text: string }).text)).toEqual(["не проснётся"]));
+    });
+
+    it("«Отменить» снимает письмо: строки нет, текст снова в поле, до сессии оно не дойдёт", async () => {
+      const field = await say("Лишнее");
+      fireEvent.click(screen.getByRole("button", { name: "Отменить" }));
+      await waitFor(() => expect(field.value).toBe("Лишнее"));
+      expect(document.querySelectorAll(".me[data-state]")).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect([...document.querySelectorAll(".me")].filter((x) => x.textContent.includes("Лишнее"))).toHaveLength(0);
+    });
+
+    it("заказы читает только разговор на заказанном компьютере без связи", async () => {
+      const spy = vi.spyOn(apiModule.api, "call"), asked = () => spy.mock.calls.filter((c) => c[0] === hireGet).length;
+      at("/work/bench@build-32");
+      await screen.findByLabelText("Сообщение сессии");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(asked()).toBe(0);
+      cleanup();
+      at("/work/audit@p-m4xc");
+      await waitFor(() => expect(asked()).toBe(1));
+    });
   });
 });
 
@@ -183,7 +237,7 @@ describe("новая сессия на отдельном месте", () => {
       const spy = vi.spyOn(apiModule.api, "call"), go = await screen.findByRole<HTMLButtonElement>("button", { name: /^Открыть/ });
       await waitFor(() => expect(go.disabled).toBe(false));
       fireEvent.click(go);
-      await screen.findByText(/Компьютер поднимается/);
+      await screen.findByText(/Компьютер просыпается/);
       await vi.advanceTimersByTimeAsync(5000);
       expect(await screen.findByText(word)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Вернуться к форме" }));
@@ -230,7 +284,7 @@ describe("новая сессия на отдельном месте", () => {
     const real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => { const r: any = await real(def, input); return (def as unknown) === hireGet ? { ...r, orders: r.orders.map((o: any) => (o.name === "night" ? { ...o, why: "предел флота — $50 в месяц", waits: 1, opens: ["job@night"] } : o)) } : r; }) as never);
     at("/work/job@night");
-    expect(await screen.findByText(/Компьютер поднимается/)).toBeTruthy();
+    expect(await screen.findByText(/Компьютер просыпается/)).toBeTruthy();
     expect(screen.queryByText(/предел флота/)).toBeNull();
   });
 

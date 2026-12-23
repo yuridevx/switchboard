@@ -312,7 +312,7 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
 
 /** Сообщение ждёт в очереди ввода сессии или снято с неё. */
 const QUEUE_NOTE = { queued: "в очереди", cancelled: "снято с очереди" };
-const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", lost: "не ушло", ...QUEUE_NOTE };
+const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", waking: "компьютер просыпается", lost: "не ушло", ...QUEUE_NOTE };
 
 /** Действия с места сообщения, которое сессия получила: откатить разговор к нему и взять копию разговора до него с его текстом в поле ввода.
  *  Нечего — пусто. icons — значками в шапке карточки, иначе словами. */
@@ -344,7 +344,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
           {/* сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа */}
           {r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>}
           {note}{state === "lost" && r.why ? `: ${r.why}` : ""}
-          {state === "queued" && button("Отменить", env.cancel)}
+          {(state === "queued" || state === "waking") && button("Отменить", env.cancel)}
           {state === "lost" && button("Отправить ещё раз", env.resend)}
           {state === "lost" && button("Убрать", env.drop)}
           {acts}

@@ -11,7 +11,7 @@ import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, usePins, useUi, useWide, wordOf } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
-import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
+import { lampOf, isPlace, machineOfCall, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -240,7 +240,13 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
 }
 
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
-function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
+/** Заказанный компьютер сессии, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
+function usePower(callsign: string): { power?: Power; at: number } {
+  const name = machineOfCall(callsign), away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true });
+  return { power: away ? powerOf(got.data?.orders.find((o) => o.name === name), false, true) : undefined, at: got.dataUpdatedAt };
+}
+
+function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   const offline = useOut(s.callsign);
   const tree = s.spec.parent ? `задача от ${s.spec.parent}` : "";
   return (
@@ -249,7 +255,7 @@ function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
+        <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}
@@ -430,12 +436,12 @@ export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.React
 
 /** Один разговор: шапка и лента. */
 function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
-  const own = useTalk(s.callsign);
+  const { power, at } = usePower(s.callsign), own = useTalk(s.callsign, power?.why ? { why: power.why, at } : undefined);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   return (
     <div className="conv" data-conv={s.callsign}>
-      <Header s={s} onBack={onBack} title={slot?.title} more={slot?.more} />
+      <Header s={s} power={power} onBack={onBack} title={slot?.title} more={slot?.more} />
       <FeedPane s={s} talk={talk} insp={insp} onInsp={onInsp} onWhy={onWhy} slot={slot} />
     </div>
   );
@@ -443,12 +449,12 @@ function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBac
 
 /** Строки сессии нет: компьютер, где её открывают, не встал или ещё поднимается, — либо такой сессии нет вовсе. */
 function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
-  const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), why = notUp(o), go = useNavigate(), { state } = useLocation(), typed = !!(state as { form?: unknown } | null)?.form;
+  const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), slept = useFleet((f) => Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o?.name)), power = powerOf(o, false, slept), go = useNavigate(), { state } = useLocation(), typed = !!(state as { form?: unknown } | null)?.form;
   // сессию убрали, пока ей писали: набранное не пропадает — его видно, и оно едет в новую
   const left = typed ? "" : draft.get(callsign).trim();
   // место брали под эту сессию: не открылась — держать его некому, кроме нас, и в списке оно лежало бы красным. Чужие сессии на нём целы;
   // связи нет — картина прежняя, и что на нём никого, страница не знает
-  const spare = useFleet((f) => !!o && !o.opens && f.link === "open" && isPlace({ name: o.name, kind: "hired" }) && !Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o.name));
+  const spare = useFleet((f) => !!o && !o.opens && f.link === "open" && isPlace({ name: o.name, kind: "hired" })) && !slept;
   const back = async () => { if (spare) await act(hireRelease, { name: o!.name }); go("/new", { replace: true, state: left ? { form: { prompt: left } } : state }); };
   const again = <Button variant="default" size="xs" onClick={() => void back()}>{typed ? "Вернуться к форме" : "Новая сессия"}</Button>;
   return (
@@ -457,12 +463,12 @@ function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void
       {onBack && <div className="pane-head narrow-only"><ActionIcon variant="subtle" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon><span className="mono muted trunc">{callsign}</span></div>}
       {/* просьба уже ждёт — прежняя причина ни при чём: в заказе она стоит, пока компьютер не встанет */}
       {o?.opens?.includes(callsign) ? (
-        <div className="hole" role="status"><Group gap={8}><span className="lamp starting" style={{ marginTop: 0 }} />{o.state === "up" ? "Сессия открывается" : "Компьютер поднимается"}</Group></div>
-      ) : why ? (
+        <div className="hole" role="status"><Group gap={8}><span className="lamp starting" style={{ marginTop: 0 }} />{o.state === "up" ? "Сессия открывается" : `Компьютер ${power!.word}`}</Group></div>
+      ) : power?.why ? (
         <div className="hole" role="alert">
           <Stack align="center" gap="xs">
             <Text fw={600} c="red">Сессия не открылась</Text>
-            <Text size="sm" ta="center"><span className="mono">{o!.name}</span>: {why}</Text>
+            <Text size="sm" ta="center"><span className="mono">{o!.name}</span>: {power.why}</Text>
             {again}
           </Stack>
         </div>
