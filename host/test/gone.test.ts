@@ -172,8 +172,6 @@ describe("память разговора ушедшей сессии", () => {
 
   it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
     const st = keep(await stand({ modules: modules() }));
-    // удаление с диска в сборке выключено, его код держат эталоны
-    st.kernel.removed.erasing = true;
     const { s, proc } = await st.open("site");
     const first = s.rec.sessionId, kept = memory(st, first);
     for (const n of [1, 2, 3]) {
