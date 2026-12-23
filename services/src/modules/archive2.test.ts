@@ -193,7 +193,7 @@ describe("архив: место точки в разговоре флота", (
     const d = records(s.env, s.fleet, "archive", [], "laptop");
     const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
     const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
-    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, ends: 0, specs: 0, bases: 0, places: 1, serials: 1 });
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, dying: 0, ends: 0, specs: 0, bases: 0, places: 1, serials: 1 });
   });
 });
 

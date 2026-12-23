@@ -124,6 +124,9 @@ export function make(o: { /** адрес репозитория для git; те
     let l = lines.get(repo);
     if (!l) lines.set(repo, (l = { busy: false, first: [], screen: [], later: [], empty: [] }));
     const line = l;
+    // выбор операции и начало её тела — один такт: тело первым делом снимает себя со списка ждущих (fetching, telling, asked), и пришедший
+    // между выбором и началом подменил бы ей получение ветки тем, что стоит за ней, — очередь встала бы навсегда. По той же причине
+    // свободная очередь начинает со следующего такта: поставивший успевает записать себя в список
     const next = (): void => {
       const job = line.first.shift() ?? line.screen.shift() ?? line.later.shift();
       line.busy = !!job;
@@ -134,8 +137,10 @@ export function make(o: { /** адрес репозитория для git; те
       }
     };
     return new Promise<T>((done, fail) => {
-      line[turn].push(() => Promise.resolve().then(fn).then(done, fail));
-      if (!line.busy) next();
+      line[turn].push(() => (async () => fn())().then(done, fail));
+      if (line.busy) return;
+      line.busy = true;
+      queueMicrotask(next);
     });
   }
 
@@ -498,16 +503,26 @@ export function make(o: { /** адрес репозитория для git; те
     }
   }
 
+  /** чтения экрана, которые ещё ждут своей очереди: одинаковое, кто бы его ни спросил, ждёт одно — страница, которой сказали «изменилось»
+   *  посреди чтения, бросает его и спрашивает снова. branch — последнее получение ветки из спрошенных: ответ не старше последнего вопроса */
+  const asked = new Map<string, { branch: Promise<Branch>; answer: Promise<unknown> }>();
   /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона, за открытием и записью. */
   /** Запросы экрана и слово человека машина принимает только от службы памяти проекта: она сверила, кто просит и его ли это проект.
    *  Машина участия в проекте не сверяет — «достаёт до машины» памяти чужого проекта не открывает. */
   const serviceOnly = (ctx: Ctx, word: string, why: string) => {
     if (ctx.from !== MEMORY) throw new Refusal(word, why);
   };
-  async function read<T>(ctx: Ctx, project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
+  async function read<T>(ctx: Ctx, project: string, what: unknown[], fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе памяти проекта, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
-    const p = await placeFor(project), got = fetched(p.repo);
-    return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))), "screen");
+    const p = await placeFor(project), got = fetched(p.repo), key = JSON.stringify([p, what]), same = asked.get(key);
+    if (same) return (same.branch = got), same.answer as Promise<T>;
+    const mine = { branch: got, answer: inLine(p.repo, async () => {
+      asked.delete(key);
+      await mine.branch;
+      return fn(p, local(p.repo));
+    }, "screen") };
+    asked.set(key, mine);
+    return mine.answer;
   }
   /** Папка — общая папка флота, а не папка проекта. */
   const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
@@ -781,9 +796,9 @@ export function make(o: { /** адрес репозитория для git; те
         return { skills: skillsOf(joined(await readCopy({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal)).skills).map(({ name, about }) => ({ name, about })) };
       },
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает служба. */
-      "memory.book": ({ project }: { project: string }, ctx: Ctx) => read(ctx, project, book),
-      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }, ctx: Ctx) => read(ctx, i.project, (p, r) => journal(p, r, i)),
-      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }, ctx: Ctx) => read(ctx, project, async (p, r) => {
+      "memory.book": ({ project }: { project: string }, ctx: Ctx) => read(ctx, project, ["book"], book),
+      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }, ctx: Ctx) => read(ctx, i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
+      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }, ctx: Ctx) => read(ctx, project, ["grep", pattern, mode], async (p, r) => {
         // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
         try { new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
         const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "record" ? [{ root: f.root, path: e.path, text: e.text }] : [])));
@@ -808,7 +823,7 @@ export function make(o: { /** адрес репозитория для git; те
         return { found, ...(more.docs ? { more } : {}) };
       }),
       /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
-      "memory.text": ({ project, tags }: { project: string; tags?: string[] }, ctx: Ctx) => read(ctx, project, async (p, r) => {
+      "memory.text": ({ project, tags }: { project: string; tags?: string[] }, ctx: Ctx) => read(ctx, project, ["text", tags], async (p, r) => {
         const { folders } = await branch(r, p.roots, host.signal);
         return { text: messageOf(p, joined(folders.map((f) => ({ root: f.root, ...folder(f.entries) }))), { dir: p.repo, writes: true, tags }) };
       }),
