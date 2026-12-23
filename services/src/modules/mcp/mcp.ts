@@ -72,11 +72,13 @@ const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jp
 
 /** Строка, которую модель прочитать не может: подпись размышления, шифрованное содержимое, картинка текстом — длинная, без пробелов, из знаков кодировки. */
 const OPAQUE = /^[A-Za-z0-9+/_=-]{200,}$/;
+/** Поля, где такая строка и есть ответ: содержимое файла, который вернул скрипт, и вывод команды. */
+const CONTENT = ["base64", "out"];
 /** Ответ инструмента — только нужное модели. Одна чистка на любой инструмент; страница ходит мимо сервера инструментов и получает ответ целиком.
- *  Непрозрачные строки уходят, кроме файлов, которые скрипт вернул сам, — поле base64. Запись разговора — без служебных полей: какие они,
+ *  Непрозрачные строки уходят, кроме содержимого (CONTENT). Запись разговора — без служебных полей: какие они,
  *  знает договор разговора. */
 export function lean(v: unknown, key = ""): unknown {
-  if (typeof v === "string") return key !== "base64" && OPAQUE.test(v) ? undefined : v;
+  if (typeof v === "string") return !CONTENT.includes(key) && OPAQUE.test(v) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => lean(x)).filter((x) => x !== undefined);
   if (!v || typeof v !== "object") return v;
   return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
@@ -191,10 +193,9 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         const lap = stopwatch();
         const r = await call(env, exec, handlers, deps, f, { key, as, origin });
         if (!r.ok && r.error === "bad_key") throw new Unauthorized(r.why ?? "bad_key");
-        // вызов прошёл — пропуск сверил вход служб; отказ мог случиться и до сверки: клиенту с номером сессии пропуск сверяется здесь —
-        // отказ по старой схеме инструмента и есть случай, когда ему нужно «список изменился»
-        if (r.ok) known = true;
-        else if (req.headers.get(SESSION)) await checked();
+        // пропуск сверил вход служб — раньше схемы и исполнения: и отказ по старой схеме инструмента несёт «список изменился». Не дождались —
+        // сверки могло и не быть
+        known ||= r.error !== "timeout";
         const content = r.ok ? toolContent(r.result, def, f, room) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
