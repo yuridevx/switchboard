@@ -521,16 +521,16 @@ it("память, которой отказано, не стоит вперед�
 
 // чьё: факт — гонка, найденная под нагрузкой 23 дек. 2026: пачка журнала уже в пути, сессия пишет последнюю запись и уходит; проход после этой пачки
 // конца разговора в истории не находил, и память ждала удаления другой сессии
-it.each(ALL)("сессию убрали, пока пачка журнала в пути · %s: последняя запись уйдет следующей — это не отказ, память уходит сама", async (h) => {
+it.each(ALL)("сессию убрали, пока пачка журнала в пути · %s: последняя запись уйдёт следующей — это не отказ, память уходит сама", async (h) => {
   const f = new Fleet(), st = await f.up(), { s } = await st.open("site", HARNESS[h].doc), id = s.rec.sessionId, file = HARNESS[h].talk(st, id, "начало");
-  s.record({ kind: "end", stop: "done" });
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
   const write = st.services.handlers["log.write"]!;
   let go!: () => void, held = false;
   const passed = new Promise<void>((r) => (go = r));
-  st.services.handlers["log.write"] = async (x: any) => { held = true; signal(); await passed; return write(x); };
-  st.clock.advance(SHIP_MS);
-  await until(() => held, "пачка в пути");
+  st.services.handlers["log.write"] = async (x: any) => { held ||= JSON.stringify(x).includes("пачка в пути"); signal(); await passed; return write(x); };
+  s.record({ kind: "in", from: PULT, text: "пачка в пути" });
+  s.record({ kind: "end", stop: "done" });
+  await until(() => held || (st.clock.advance(SHIP_MS), false), "пачка в пути");
   s.record({ kind: "mark", what: "clear" });
   await remove(f, st);
   go();
