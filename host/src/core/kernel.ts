@@ -22,7 +22,7 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
-import { cutOf } from "./broken.ts";
+import { cutOf, turnOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
@@ -993,7 +993,7 @@ export class Kernel {
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         cut: (beat ? beat.kind === "in" : turn) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
-        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf({ ...(rows.session as CoreRecord), turn: turnOf(turn, this.machine) }, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
     }

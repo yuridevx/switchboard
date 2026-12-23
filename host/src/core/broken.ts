@@ -7,6 +7,9 @@ import type { Halt, SessionState } from "@sb/protocol";
 export type Broken = { why: string; turn?: true; works?: number; human?: "stopped" | "asked"; lost?: Array<{ from?: string; text: string }>; moved?: true; told?: true };
 
 type Rec = { turn?: { stopped?: Pick<Halt, "why"> }; service?: true; ordered?: true; state?: SessionState; tasks?: string[] };
+/** Ход из записи, которую могла сделать сборка 136: о прерванном ходе она писала только «да», и лишь по просьбе прервать; кто просил, не хранила. */
+export const turnOf = <T extends { stopped?: Halt }>(turn: T | undefined, machine: string): T | undefined => ((turn?.stopped as unknown) === true ? { ...turn!, stopped: { why: "asked", by: `@${machine}` } } : turn);
+
 /** Оборванное — по записи сессии, какой она была в этот миг; works — счёт работ, когда запись его уже не несёт. Ход назван в записи с первым ответом
  *  модели; занята, а работ и приказа нет — он идёт и до ответа: с живой работой и за приказом сессия занята и между ходами. */
 export function cutOf({ turn, service, ordered, state, tasks }: Rec, why: string, works = tasks?.length ?? 0): Broken {

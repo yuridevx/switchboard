@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { cutOf, goes } from "./broken.ts";
+import { cutOf, goes, turnOf } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -228,8 +228,7 @@ export class Session {
     this.rec = rec;
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
-    // прежняя сборка о прерванном ходе живого процесса писала только «да», и лишь по просьбе прервать; кто просил, она не хранила
-    if (rec.turn && (rec.turn.stopped as unknown) === true) rec.turn.stopped = { why: "asked", by: `@${k.machine}` };
+    rec.turn = turnOf(rec.turn, k.machine);
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     // ход, начатый при прежнем Host, ещё идёт: его итог впереди
     this.resulted = !rec.turn;

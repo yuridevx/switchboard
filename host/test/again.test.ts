@@ -186,6 +186,32 @@ describe("новый компьютер под прежним именем", () 
     expect(heard(now, "calm@laptop").split(NOTICE)).toHaveLength(2);
   });
 
+  // чьё: совет по выкладке 23 дек. (GPT Astra) — точку мог снять Host сборки 136: о прерванном ходе он писал «да» без причины
+  it.each([["нынешняя запись", { why: "asked", by: PULT }], ["запись сборки 136", true]])("компьютер погиб, а ход человек велел прервать (%s): сессия сама его не продолжает, весть едет с его следующим сообщением", async (_form, stopped) => {
+    const c = await cloud(), was = await c.computer();
+    const { proc, s } = await was.open("site");
+    await was.open("calm");
+    for (const cs of [CS, "calm@laptop"]) {
+      await send(was, "начни", cs);
+      await was.settle(cs);
+      remember(was, cs, "начни");
+    }
+    await was.turn("calm@laptop");
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    s.edit(() => (s.rec.turn = { from: PULT, since: 1, stopped: stopped as never }));
+    for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
+    await snapshot(c, was);
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    await now.settle(CS);
+    expect(heard(now)).not.toContain(NOTICE);
+    await send(now, "что дальше?");
+    await until(() => heard(now).includes("что дальше?"), "сообщение");
+    expect(heard(now).split(NOTICE)).toHaveLength(2);
+  });
+
   // чьё: договор «Машины и места», раздел 2 — «история не ответила — отказ старта словом, картина не тронута»; «прервался — следующий старт начинает заново»
   it("история молчит — Host не стартует и на связь не выходит; следующий старт забирает сессии; забрал — больше не спрашивает", async () => {
     const c = await cloud(), was = await c.computer();
