@@ -17,6 +17,8 @@ export interface Db {
   first<T = Row>(sql: string, ...params: Value[]): Promise<T | null>;
   run(sql: string, ...params: Value[]): Promise<void>;
   batch(ops: Op[]): Promise<Row[][]>;
+  /** Та же пачка с условием в ней же: запрос stop вернул строки — не исполнен ни один, ответ — эти строки. Между сверкой и записью никто не встанет. */
+  batchUnless(stop: Op, ops: Op[]): Promise<{ stopped: Row[] } | { rows: Row[][] }>;
   /** Будильник объекта: at — когда разбудить (мс), null — снять. */
   alarm(at: number | null): Promise<void>;
   /** Стереть объект целиком: таблицы, будильник. */
@@ -35,16 +37,21 @@ export function onAlarm(module: string, run: Bell): void {
 }
 
 /** Вход записей поверх одной пачки: run — пачка объекта с её счётом строк; счёт складывается во входе. */
-const dbOf = (run: (ops: Op[]) => Promise<{ rows: Row[][] } & Spent>, alarm: (at: number | null) => Promise<void>, wipe: () => Promise<void>): Db => {
+const dbOf = (run: (ops: Op[], stop?: Op) => Promise<{ rows: Row[][]; stopped?: Row[] } & Spent>, alarm: (at: number | null) => Promise<void>, wipe: () => Promise<void>): Db => {
   const spent: Spent = { read: 0, written: 0 };
-  const batch = async (ops: Op[]) => {
-    const r = await run(ops);
+  const counted = async (ops: Op[], stop?: Op) => {
+    const r = await run(ops, stop);
     spent.read += r.read;
     spent.written += r.written;
-    return r.rows;
+    return r;
   };
+  const batch = async (ops: Op[]) => (await counted(ops)).rows;
   return {
     batch,
+    batchUnless: async (stop, ops) => {
+      const { stopped, rows } = await counted(ops, stop);
+      return stopped ? { stopped } : { rows };
+    },
     alarm,
     wipe,
     spent,
@@ -61,8 +68,9 @@ export class Records extends DurableObject<Env> {
   /** схемы, уже применённые этим экземпляром */
   private applied = new Set<string>();
 
-  /** Запросы одной пачкой, всё или ничего. Ответ — строки каждого запроса и счёт строк, прочитанных и записанных пачкой. */
-  run(schema: string[], ops: Op[]): { rows: Row[][] } & Spent {
+  /** Запросы одной пачкой, всё или ничего. Ответ — строки каждого запроса и счёт строк, прочитанных и записанных пачкой. stop вернул строки —
+   *  пачка не исполнена, они в ответе stopped. */
+  run(schema: string[], ops: Op[], stop?: Op): { rows: Row[][]; stopped?: Row[] } & Spent {
     const key = schema.join(";");
     if (!this.applied.has(key)) {
       for (const s of schema) this.ctx.storage.sql.exec(s);
@@ -70,17 +78,18 @@ export class Records extends DurableObject<Env> {
     }
     const sql = this.ctx.storage.sql;
     const spent: Spent = { read: 0, written: 0 };
-    const rows = this.ctx.storage.transactionSync(() =>
-      ops.map(([text, ...params]) => {
-        const cursor = sql.exec(text, ...params);
-        const got = cursor.toArray() as Row[];
-        // счёт курсора полон, когда строки дочитаны
-        spent.read += cursor.rowsRead;
-        spent.written += cursor.rowsWritten;
-        return got;
-      }),
-    );
-    return { rows, ...spent };
+    const one = ([text, ...params]: Op): Row[] => {
+      const cursor = sql.exec(text, ...params);
+      const got = cursor.toArray() as Row[];
+      // счёт курсора полон, когда строки дочитаны
+      spent.read += cursor.rowsRead;
+      spent.written += cursor.rowsWritten;
+      return got;
+    };
+    return this.ctx.storage.transactionSync(() => {
+      const stopped = stop ? one(stop) : [];
+      return stopped.length ? { rows: [], stopped, ...spent } : { rows: ops.map(one), ...spent };
+    });
   }
 
   /** Стереть всё, что объект хранит; схема применится заново при следующем обращении. */
@@ -104,7 +113,7 @@ export class Records extends DurableObject<Env> {
     const [fleet, module, scope] = name.split("/");
     const run = BELLS.get(module!);
     if (!run) throw new Error(`будильник ${name}: у модуля нет обработчика в этой сборке`);
-    await run(this.env, fleet!, (schema) => dbOf(async (ops) => this.run(schema, ops), (at) => this.wake(name, at), () => this.wipe()), scope);
+    await run(this.env, fleet!, (schema) => dbOf(async (ops, stop) => this.run(schema, ops, stop), (at) => this.wake(name, at), () => this.wipe()), scope);
   }
 }
 
@@ -120,11 +129,11 @@ export function records(env: Env, fleet: string, module: string, schema: string[
     }
   };
   return dbOf(
-    (ops) =>
+    (ops, stop) =>
       guard(async () => {
-        const r = await stub.run(schema, ops);
+        const r = await stub.run(schema, ops, stop);
         if (env.spent) ((env.spent.read += r.read), (env.spent.written += r.written));
-        return { rows: r.rows, read: r.read, written: r.written };
+        return { rows: r.rows, ...(r.stopped ? { stopped: r.stopped } : {}), read: r.read, written: r.written };
       }),
     (at) => guard(async () => void (await stub.wake(name, at))),
     () => guard(async () => void (await stub.wipe())),
