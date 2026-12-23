@@ -1,6 +1,7 @@
 // Текст сообщения памяти: память целиком (начало разговора, после сжатия) и «память изменилась» (новый шаг).
 // Слова — вариант 4 евала дизайна «память проекта — папка в git»: каждая строка «как пользоваться» закрывает промах, найденный на сессиях.
 // Кто читает, пишет ли, его теги и путь папки приходят параметрами: сессий, моделей и флота ядро не знает.
+import { pieces, plain } from "./figure.ts";
 import { fixed, keyOf, parse, sectionText, words, type Head, type Section } from "./record.ts";
 
 /** Файл памяти: путь от папки памяти и текст. */
@@ -8,6 +9,8 @@ export type Entry = { path: string; text: string };
 
 /** Вид записи «поправка человека»: в индексе такие идут первой группой. */
 const FEEDBACK = "feedback";
+/** Вид записи «дизайн»: как устроена одна часть системы. Нужен тому, кто этой части касается. */
+const DESIGN = "design";
 
 const WHERE = (dir: string) => `Память проекта — папка ${dir}: записи, скилы и сайты проекта файлами. Она общая для всех сессий проекта и живёт в git.`;
 const READS = "Ты её читаешь обычными инструментами файлов. Записывать в неё на твоей модели нельзя: запись не будет принята; файлы своей рабочей папки пиши как обычно.";
@@ -17,14 +20,15 @@ const COLORS = "- Цвет в рисунке называй именем цве�
 const HOW = [
   "- Ниже индекс: строка на запись — путь, имя и о чём она. Перед ответом и перед любой работой пройди индекс глазами и открой записи, которые подходят к делу, даже когда о них не спросили: адрес, порт, ключ, принятый порядок бери из записи, а не из общего знания. Остальные записи не открывай. «В памяти этого нет» говори после того, как проверила индекс. Записанное отделяй от своего вывода: чего в записях прямо не сказано, фактом не пиши — скажи, что в памяти этого нет, или назови это выводом.",
   "- В записи может стоять рисунок (блок svg): подпись узла — текст внутри него, пояснение узла — data-tip. Пояснения читай как текст записи.",
-  "- Секция со знаком 🔒 закреплена словом человека и действует дословно: её текст меняет только он. Закреплённое по твоим тегам стоит ниже целиком.",
+  "- Секция со знаком 🔒 закреплена словом человека и действует дословно: её текст меняет только он. Закреплённое по твоим тегам стоит ниже: правила — своим текстом, дизайны — заголовками. Условия, числа и исключения стоят на рисунке секции в записи: касается она твоей работы — сначала открой её там по заголовку.",
   "- Запись в ответе и в тексте другой записи называй адресом её страницы: page/имя файла без «.md» (code/ports.md — page/ports). Человеку адрес показан ссылкой на страницу записи, путь файла — нет.",
   "- Скил — готовый порядок одной работы. Задача подходит под описание скила или человек написал «/имя» — сначала прочти файл скила целиком и делай по нему. Помощнику (субагенту) это сообщение не приходит: скил для его работы назови ему путём к файлу. После сжатия разговора скил, по которому работаешь, прочти заново.",
 ];
 /** Правило пишущей модели о расхождении: строку «нарушена» пишет любая сессия без слова человека — её видит каждый, кому секция приходит. */
-const BROKEN = "- Видишь в работе, что закреплённая секция расходится с кодом или свежей записью, — впиши сразу под её заголовком строку «нарушена: что и где расходится»: слова человека для этого не нужно, текст секции не трогай. Строку увидит каждый, кому секция приходит; расхождение устранено — убери её.";
+const BROKEN = "- Видишь в работе, что закреплённая секция расходится с кодом или свежей записью, — впиши сразу под её заголовком строку «нарушена: что и где расходится»: слова человека для этого не нужно, текст секции не трогай. Её увидит каждый, кому приходит секция или её заголовок; расхождение устранено — убери её.";
 /** Правило читающей модели: сама она в память не пишет, новое отдаёт строкой. */
 const FOR_MEMORY = "- Человек сказал в разговоре новое, что пригодится и в следующих разговорах, — поправку, постоянное предпочтение («на будущее», «у нас принято», «всегда»), проверенный факт, решение с причиной — закончи ответ строкой «Для памяти: …». Это единственный путь новому попасть в память: строку запишет сильная модель, без неё сказанное пропадёт вместе с разговором. Строка нужна и в коротком ответе. То, что ты узнала из самой памяти, в неё не клади: оно уже записано.";
+const DESIGNS = "### Закреплено в дизайнах — только заголовки\nДизайн говорит, как устроена и должна работать одна часть системы. Касаешься этой части — правишь её код, отвечаешь о ней, меняешь её настройку — сначала открой в записи секцию по её заголовку: она действует дословно, условия и числа стоят там.";
 const FEEDBACK_FIRST = "Поправки человека — действуют на каждый ответ ему, открывать их для этого не нужно:";
 const CHANGED = "Память проекта изменилась:";
 const OPEN = `<fleet kind="memory">`, CLOSE = "</fleet>";
@@ -44,12 +48,31 @@ function listed(records: Entry[], tags: string[] | undefined): Listed[] {
 export const ABOUT_MAX = 200;
 /** Строка записи в индексе: путь, имя и описание из шапки; описание длиннее меры обрезано — целиком оно в файле. */
 export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description.length > ABOUT_MAX ? `${r.head.description.slice(0, ABOUT_MAX)}…` : r.head.description}`;
-const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));
-/** Текст закреплённой секции читателю: строки «нарушена» — расхождение видит каждый, кому секция приходит, — и её текст без разметки. */
-const told = (s: Section) => [...s.broken.map((b) => `нарушена: ${b}`), sectionText(s)].join("\n").trimEnd();
+/** Закреплённая секция и запись, в которой она стоит. */
+type Pin = { path: string; design: boolean; s: Section };
+const fixedOf = (records: Listed[]): Pin[] => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, design: r.head.type === DESIGN, s })));
+/** Короче — у секции нет своих слов: всё сказано рисунком. */
+const GIST_MIN = 60;
+/** Закреплённое читателю: память едет в каждом шаге сессии, поэтому секция дизайна приходит одним заголовком, остальные — своим текстом без рисунка;
+ *  своего текста у секции нет — с рисунком. */
+function gist({ design, s }: Pin): string {
+  if (design) return "";
+  const own = plain(pieces(s.body).filter((p) => typeof p === "string").join(""));
+  return own.replace(/^(Действует|Чем держится|Замена).*$/gm, "").trim().length < GIST_MIN ? sectionText(s) : own;
+}
+/** Расхождение видит каждый, кому секция или её заголовок приходит: у дизайна — заметкой в заголовке, у остальных — строками под ним. */
+const titleOf = ({ design, s }: Pin) => `${s.title}${design && s.broken.length ? ` (нарушена: ${s.broken.join("; ")})` : ""}`;
+const under = (p: Pin, broken: string[], text = "") => [...(p.design ? [] : broken), text].map((x) => `\n${x}`).join("").trimEnd();
+const notesOf = (p: Pin) => p.s.broken.map((b) => `нарушена: ${b}`);
 /** Закреплённое в памяти целиком стоит под заголовком третьего уровня: заголовки внутри его текста уходят глубже — иначе
  *  «## …» записи, закреплённой целиком, читается разделом сообщения рядом с «## Индекс». */
-const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${told(p.s).replace(/^#{1,3} /gm, "#### ")}`.trimEnd();
+const fixedText = (p: Pin) => `### ${p.s.title} (запись ${p.path})${under(p, notesOf(p), gist(p)).replace(/^#{1,3} /gm, "#### ")}`;
+/** Новое или изменённое закреплённое; before — каким оно было. Читателю идёт то же, что в памяти целиком; там этой перемены не видно — сказано,
+ *  где она: у дизайна — всегда, у правила — когда другим стал только рисунок. */
+function news(p: Pin, before?: Pin): string {
+  const text = gist(p), there = !text || (!!before && gist(before) === text);
+  return `(запись ${p.path}${there ? ", текст — в ней" : ""}): ${titleOf(p)}${under(p, notesOf(p), there ? "" : text)}`;
+}
 
 /** Индекс: строка на запись из её шапки. Поправки человека — первой группой: они действуют на каждый ответ. */
 export function index(records: Entry[], tags?: string[]): string[] {
@@ -76,9 +99,10 @@ export type Memory = {
   skills?: Entry[];
 };
 
-/** Сообщение «память целиком»: как пользоваться, инструкции, закреплённое по тегам дословно, индекс из шапок, список скилов. */
+/** Сообщение «память целиком»: как пользоваться, инструкции, закреплённое по тегам, индекс из шапок, список скилов. */
 export function memoryMessage(m: Memory): string {
-  const records = listed(m.records, m.tags);
+  const records = listed(m.records, m.tags), pins = fixedOf(records);
+  const designs = records.flatMap((r) => { const own = pins.filter((p) => p.design && p.path === r.path).map(titleOf); return own.length ? [`- ${r.path}: ${own.join(" · ")}`] : []; });
   return [
     OPEN,
     `# Память проекта «${m.project}»`,
@@ -91,7 +115,8 @@ export function memoryMessage(m: Memory): string {
     ...(m.instructions ? ["", "## Инструкции", ...m.instructions.map((f) => `### ${f.path}\n${f.text.trim()}`)] : []),
     "",
     "## Закреплено",
-    ...fixedOf(records).map((p) => "### " + fixedText(p)),
+    ...pins.filter((p) => !p.design).map(fixedText),
+    ...(designs.length ? [DESIGNS, ...designs] : []),
     "",
     "## Индекс",
     ...index(m.records, m.tags),
@@ -115,20 +140,20 @@ const skillLine = (k: Skill) => `${k.name} — ${k.about} (файл ${k.path})`;
  *  новый, изменённый и убранный скил идут строкой. replaced — строки самого читателя, которые заменили другие: он писал их сам и живёт с
  *  прежним текстом, поэтому о них сказано и при прежней строке индекса, и мимо тегов; at — коммит, где его текст цел. "" — сообщать нечего. */
 export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; writes?: boolean; skills?: { was: Entry[]; now: Entry[] }; replaced?: { at: string; files: { path: string; was: string[]; now: string[]; by: string[] }[] } }): string {
-  const key = (p: { path: string; s: Section }) => `${p.path}#${keyOf(p.s)}`;
+  const key = (p: Pin) => `${p.path}#${keyOf(p.s)}`;
   const now = listed(c.now, c.tags), mine = listed(c.was, c.tags);
-  const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
+  const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p]));
   const had = new Map(listed(c.was, undefined).map((r) => [r.path, line(r)])), has = new Set(now.map((r) => r.path));
   const holds = new Set(fixedOf(now).map(key));
   const lines: string[] = c.writes === undefined ? [] : [`- ${c.writes ? WRITES : READS}`];
   for (const p of fixedOf(now)) {
     const before = old.get(key(p));
-    const fresh = p.s.broken.filter((b) => !before?.broken.includes(b));
-    if (before === undefined) lines.push(`- Теперь действует (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
-    else if (words(before) !== words(p.s)) lines.push(`- Закреплённое изменено (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
-    else if (fresh.length) lines.push(`- Закреплённое названо нарушенным (запись ${p.path}): ${p.s.title}\n${fresh.join("\n")}`);
+    const fresh = p.s.broken.filter((b) => !before?.s.broken.includes(b));
+    if (before === undefined) lines.push(`- Теперь действует ${news(p)}`);
+    else if (words(before.s) !== words(p.s)) lines.push(`- Закреплённое изменено ${news(p, before)}`);
+    else if (fresh.length) lines.push(`- Закреплённое названо нарушенным (запись ${p.path}): ${titleOf(p)}${under(p, fresh)}`);
     // расхождение снято: кто получил «нарушена», узнаёт об этом сейчас, а не с памятью целиком
-    else if (before.broken.length && !p.s.broken.length) lines.push(`- Закреплённое снова держится (запись ${p.path}): ${p.s.title}`);
+    else if (before.s.broken.length && !p.s.broken.length) lines.push(`- Закреплённое снова держится (запись ${p.path}): ${p.s.title}`);
   }
   for (const p of fixedOf(mine)) if (!holds.has(key(p))) lines.push(`- Закреплённое снято (запись ${p.path}): ${p.s.title}`);
   for (const r of now) {
