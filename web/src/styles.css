@@ -1,14 +1,14 @@
 /* Раскладка: панель разделов | список | разговор | инспектор. Цвет — только у состояний. */
 :root {
   --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eaeeec; --line: #dce2df; --muted: #5e6b66;
-  --st-busy: #2f6fde; --st-waiting: #c77700; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692; --tier-5x: #6b4fc4;
+  --st-busy: #2f6fde; --st-waiting: #c77700; /* слова: знаку хватает 3:1, тексту — нет */ --st-waiting-text: #985a00; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692; --tier-5x: #6b4fc4;
   --st-busy-weak: #e4edfc; --st-waiting-weak: #faeed8; --st-failed-weak: #f9e1df; --st-idle-weak: #dff1e8;
   --ic: 14px; --rail: 48px; --list: 384px; --insp: 336px;
   --mantine-color-body: var(--bg);
 }
 [data-mantine-color-scheme="dark"] {
   --bg: #0f1413; --surface: #161d1b; --surface-2: #1d2624; --line: #26302d; --muted: #94a29c;
-  --st-busy: #7aa7ff; --st-waiting: #e8b55e; --st-failed: #ff8a80; --st-idle: #62c897; --st-stopped: #6f7c77; --tier-5x: #b39dff;
+  --st-busy: #7aa7ff; --st-waiting: #e8b55e; --st-waiting-text: #e8b55e; --st-failed: #ff8a80; --st-idle: #62c897; --st-stopped: #6f7c77; --tier-5x: #b39dff;
   --st-busy-weak: #18294a; --st-waiting-weak: #3a2c12; --st-failed-weak: #3f1c19; --st-idle-weak: #14301f;
   --mantine-color-body: var(--bg);
 }
@@ -186,7 +186,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .hljs-keyword, .hljs-built_in, .hljs-type { color: var(--st-busy); }
 .hljs-string, .hljs-attr { color: var(--st-idle); }
 .hljs-comment { color: var(--muted); }
-.hljs-number, .hljs-literal { color: var(--st-waiting); }
+.hljs-number, .hljs-literal { color: var(--st-waiting-text); }
 
 /* шапка разговора: только кто это и чем занят */
 .conv-head { flex-wrap: nowrap; }
@@ -280,7 +280,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .line:first-child { border-top: 0; }
 .line .grow { flex: 1; min-width: 0; }
 /* правка документа ждёт нового процесса; усилие ступеньками; провайдер рядом с моделью */
-.after-turn { font-size: 11.5px; color: var(--st-waiting); white-space: nowrap; }
+.after-turn { font-size: 11.5px; color: var(--st-waiting-text); white-space: nowrap; }
 .after-turn.brief { width: 6px; height: 6px; border-radius: 50%; background: var(--st-waiting); flex: none; }
 .effort rect { fill: var(--line); }
 .effort rect.on { fill: currentColor; }
