@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { clientPath } from "../../core/paths.ts";
@@ -24,8 +24,6 @@ export type FilesApi = {
   /** Файлы сообщения — в папку сессии: скачать, сверить хэш, поставить в uploads/. Ответ — текст сообщения со строкой уведомления о них и сами
    *  файлы с местом каждого от папки сессии. */
   attach(s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<{ text: string; files: FileNote[] }>;
-  /** Содержимое из хранилища по хэшу — в файл на диске: скачать, сверить хэш, поставить на место целым. */
-  take(hash: string, file: string, signal: AbortSignal): Promise<void>;
 };
 
 /** Имя файла на диске: без пути и без знаков, которых не терпит Windows. */
@@ -117,10 +115,6 @@ export function make(): Module {
     });
   }
 
-  async function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
-    await limited(signal, (within) => land(dirname(file), { name: basename(file), hash }, within, () => file));
-  }
-
   /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
   const onDisk = (e: unknown): never => {
     if (e instanceof Refusal || typeof (e as NodeJS.ErrnoException)?.syscall !== "string") throw e;
@@ -203,7 +197,7 @@ export function make(): Module {
       host = h;
     },
     on: { removed: (callsign) => void hashed.delete(callsign) },
-    api: { put, attach: (...a) => attach(...a).catch(onDisk), take: (...a) => take(...a).catch(onDisk) } satisfies FilesApi,
+    api: { put, attach: (...a) => attach(...a).catch(onDisk) } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
         const s = own(to, ctx);

@@ -102,12 +102,6 @@ const over = (status: unknown) => !!status && status !== "running" && status !==
  *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). v — номер формы. */
 export type Kept = { v: 1; held: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
 type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] };
-/** Память переводчика этой формы? Чужую (её писала другая сборка) переводчик не берёт. */
-export const isKept = (x: unknown): x is Kept => {
-  const k = x as Kept | null;
-  return !!k && typeof k === "object" && k.v === 1 && Array.isArray(k.held) && Array.isArray(k.kinds) && k.held.every((h) => Array.isArray(h) && typeof h[0] === "string" && h[1]?.rec?.kind === "out" && Array.isArray(h[1].after));
-};
-
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
 export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept) {
