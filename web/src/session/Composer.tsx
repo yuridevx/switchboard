@@ -114,23 +114,35 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     setAt(0);
   }, [text, s.callsign, commands.data, skills.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** файлы ещё грузятся: второй отправки нет, текст стоит в поле, крестик у файла прерывает */
+  const [loading, setLoading] = useState(false);
+  const load = useRef<AbortController | null>(null);
   const send = async (priority: Priority = "next") => {
+    if (load.current) return;
     const body = text.trim();
     if (!body && !files.length) return;
     const q = sideQuestion(body);
     const model = modelAsk(body);
-    setText("");
+    if (q || model !== null || !files.length) setText("");
     if (q) return talk.aside(q);
     if (model !== null) return onModel?.(model);
-    let attached: FileOut[];
-    try {
-      attached = await Promise.all(files.map(upload));
-    } catch (e) {
-      // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
-      setText(body);
-      return void notifications.show({ color: "red", message: `Файл не загружен: ${sayError(e)}` });
+    let attached: FileOut[] = [];
+    if (files.length) {
+      const stop = (load.current = new AbortController());
+      setLoading(true);
+      try {
+        attached = await Promise.all(files.map((f) => upload(f, stop.signal)));
+      } catch (e) {
+        // файл не загрузился: сообщение не уходит, текст и файлы остаются в поле
+        return void (stop.signal.aborted || notifications.show({ color: "red", message: `Файл не загружен: ${e instanceof TypeError ? "нет связи с хранилищем" : sayError(e)}` }));
+      } finally {
+        load.current = null;
+        setLoading(false);
+      }
+      // пока файл грузился, человек мог дописать: из поля уходит только отправленное
+      if (typed.current === text) setText("");
+      setFiles((l) => l.filter((f) => !files.includes(f)));
     }
-    setFiles([]);
     void talk.send(body, attached.length ? attached : undefined, turn ? priority : undefined);
   };
   const choose = (p: Pick) => {
@@ -156,7 +168,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       {top}
       {files.length > 0 && (
         <div className="attach" style={hint && !text ? { marginTop: 6 } : undefined}>
-          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => setFiles((l) => l.filter((_, j) => j !== i))} />)}
+          {files.map((f, i) => <Attached key={i} file={f} onDrop={() => (load.current?.abort(), setFiles((l) => l.filter((_, j) => j !== i)))} />)}
         </div>
       )}
       <Group gap={8} align="end" wrap="nowrap" mt={hint && !text && !files.length ? 6 : 0}>
@@ -189,8 +201,8 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         />
         {(turn || voice.state === "speaking") && <Tooltip label={turn ? "Прервать ход" : "Замолчать"}><ActionIcon size="lg" variant="default" aria-label={turn ? "Прервать ход" : "Замолчать"} onClick={() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" }))}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
         {/* пока идёт ход, срочностей две и обе — кнопками: молния — сейчас, стрелка — следующим */}
-        {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
-        <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
+        {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty || loading} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
+        <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} loading={loading} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
       </Group>
       </div>
       {/* ряд под полем есть всегда: у стоящей сессии документ правится так же — модель той, что не запустилась, меняют здесь */}

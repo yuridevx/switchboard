@@ -12,6 +12,7 @@ import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { insert, placed, useTalk } from "./talk.ts";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
@@ -167,6 +168,32 @@ describe("лента страницы по местам записей", () => {
     // лента идёт дальше с нового места
     await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 23" })));
     expect(places(result.current.events)).toEqual(range(1, 23));
+  });
+
+  // чьё: слово code-front 23 дек. — полоса связи и лента не расходятся (w797); обрывы в коробке: лента молчала ещё до 23 с
+  it("картина ожила, а лента ещё ждёт своей паузы — её соединение открывается сразу; стоит — второго нет", async () => {
+    await grow(20);
+    const seats: Array<{ state: (s: "open" | "closed") => void; closed: boolean }> = [];
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
+      if (role !== "watch") return open(role, o);
+      const link = open(role, o), seat = { state: (s: "open" | "closed") => o.onState?.(s), closed: false };
+      seats.push(seat);
+      return { ...link, close: () => ((seat.closed = true), link.close()) };
+    });
+    const { result } = renderHook(() => useTalk(C)), page = (s: "open" | "closed") => act(() => useFleet.getState().setLink(s));
+    page("open");
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
+    // связь моргнула только у картины: соединение ленты стоит
+    page("closed");
+    page("open");
+    expect(seats).toHaveLength(1);
+    page("closed");
+    act(() => seats[0].state("closed"));
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    page("open");
+    await waitFor(() => expect(seats.map((x) => x.closed)).toEqual([true, false]));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 21)));
   });
 
   // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями
