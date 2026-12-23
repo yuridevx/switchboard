@@ -48,8 +48,10 @@ type SessionRow = { sid: string; callsign: string; cwd: string | null; project: 
 /** files — раскладка точки, у большой памяти сотни КБ: читается только у одной точки. */
 type PointRow = { sid: string; point: string; at: number; label: string | null; bytes: number | null };
 
-/** Порядок точек линии, последняя первой; двое в одну миллисекунду — по имени. Им же порядок стоит на странице: «последняя» у всех одна. */
-const NEWEST = "ORDER BY at DESC, point DESC";
+/** Порядок точек — по имени, последняя первой: имена в линии только растут, а час ставит тот Worker, который принял точку, и часы у них свои. Им же
+ *  порядок стоит в списке, у подъёма, удаления и сроков: «последняя» у всех одна. */
+const NEWEST = "ORDER BY point DESC";
+const byName = (a: { point: string }, b: { point: string }) => (a.point < b.point ? -1 : 1);
 
 const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string; serial?: string | null } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
@@ -85,7 +87,7 @@ const weekOf = (t: number) => Math.floor((Math.floor(t / DAY) + 3) / 7);
 
 /** Срок каждой точки сессии: null — без срока. Чистая функция над точками одной сессии. */
 export function expiries(points: { point: string; at: number }[]): Map<string, number | null> {
-  const sorted = [...points].sort((a, b) => a.at - b.at || (a.point < b.point ? -1 : 1));
+  const sorted = [...points].sort(byName);
   const lastBy = (group: (at: number) => number) => {
     const last = new Map<number, string>();
     for (const p of sorted) last.set(group(p.at), p.point);
@@ -294,7 +296,7 @@ export const archive: Module = {
         const here = hits.filter((h) => !i.machine || h.machine === i.machine);
         if (i.sid && !here.length) throw new Refusal("not_found", `сессии ${i.sid} в архиве машины ${i.machine} нет`);
         const lines = await Promise.all(here.map(lineOf));
-        return { sessions: await withDoc(ctx, lines.map((l) => l.session)), points: lines.flatMap((l) => l.points).sort((a, b) => b.at - a.at), cut: false };
+        return { sessions: await withDoc(ctx, lines.map((l) => l.session)), points: lines.flatMap((l) => l.points).sort((a, b) => byName(b, a)), cut: false };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
         const d = db(ctx.env, ctx.fleet, m);

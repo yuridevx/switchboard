@@ -234,11 +234,15 @@ it.each([["всю запись", {}], ["одну точку", { point: "p1" }]])
   expect([(await s.ask("points.get", { sid: "one" })).ok, await stored(s, SHARED), await stored(s, OWN)]).toEqual([false, false, false]);
 });
 
-it("две точки в одну миллисекунду: последняя — одна и та же в списке, у подъёма и у удаления", async () => {
+// чьё: стоп совета прода 67 (GPT Astra), 23 дек. 2026 — час точке ставит служба: у прежней он впереди, и удаление с expect снимало свежую
+it.each([["в одну миллисекунду", 0], ["часы службы ушли назад на 10 секунд", 10_000]])("две точки, %s: последняя — по имени, и одна и та же в списке, у подъёма, у разговора и у удаления", async (_how, back) => {
   const s = await stand();
   await lie(s, "p1", SHARED);
   await lie(s, "p2", OWN);
-  await base(s).run("UPDATE points SET at = 1800000000000");
+  await base(s).run("UPDATE points SET at = 1800000000000 - (point = 'p2') * ?", back);
+  await base(s).run("INSERT INTO places (sid, point, talk, seq) VALUES ('one', 'p1', 't-1', 1), ('one', 'p2', 't-2', 2)");
+  expect((await s.ask("points.list", {})).result).toMatchObject({ sessions: [{ talk: "t-2" }] });
+  expect(((await s.ask("points.list", { sid: "one" })).result as { points: { until?: number }[] }).points.map((p) => p.until === undefined)).toEqual([true, false]);
   expect([await names(s), (await s.ask("points.get", { sid: "one" })).result]).toMatchObject([["p2", "p1"], { point: { point: "p2" } }]);
   expect(await s.ask("points.delete", { sid: "one", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
   expect((await s.ask("points.delete", { sid: "one", expect: "p2" })).ok).toBe(true);
