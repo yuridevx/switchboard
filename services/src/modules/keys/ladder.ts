@@ -10,7 +10,7 @@ import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, NAME, optsOf, p
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
 const FIVE = WINDOWS.other.five;
-/** Дрожь часа сброса: ChatGPT называет один и тот же час с разницей до трёх секунд от ответа к ответу. */
+/** Дрожь часа сброса: ChatGPT называет один и тот же час с разницей в секунды, до двадцати трёх, от ответа к ответу. */
 const JITTER_MS = 60_000;
 /** Час сброса окна сменился: у окна другой срок. Нетронутое окно своего часа не имеет — Gemini называет его «сейчас и ещё пять часов», у каждого ответа
  *  новый, — поэтому у нуля после нуля смена одна: прежний час прошёл. */
