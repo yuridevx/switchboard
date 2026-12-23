@@ -373,7 +373,8 @@ describe("после сжатия и когда ветка ушла вперёд
     await fleet();
     await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     const { fetch } = await vi.importActual<typeof git>("@memory/git");
-    for (let shift = -20; shift < 20; shift++) {
+    // без правки очередь встаёт на такте −5; каждый такт — два чтения настоящим git, на Windows сорок тактов идут 13–20 с
+    for (let shift = -8; shift < 4; shift++) {
       let got = () => {}, end = () => {};
       const here = new Promise<void>((r) => (got = r)), gate = new Promise<void>((r) => (end = r));
       vi.mocked(git.fetch).mockImplementationOnce(async (...a) => { const r = await fetch(...a); got(); await gate; return r; });
