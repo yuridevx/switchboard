@@ -34,7 +34,7 @@ function Chain({ t, me, s, checks }: { t: WsTicket; me: Item; s: Shop; checks: R
   if (!waits.length && !after.length) return null;
   return (
     <div className="ch" aria-label="Цепочка">
-      {waits.length > 0 && <><div className="ch-col"><h3>ждёт</h3>{waits}</div><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /></>}
+      {waits.length > 0 && <><div className="ch-col"><h3>{me.fate === "you" && t.term ? "без ответа" : "ждёт"}</h3>{waits}</div><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /></>}
       <div className="ch-col"><h3>это дело</h3><span className={`ch-node self ${me.fate}`}><i className={`tmk ${me.fate}`} /><span className="clamp2">{t.title}</span></span></div>
       {after.length > 0 && <><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /><div className="ch-col"><h3>за ним ждут {all}</h3>{after.slice(0, 5).map((x) => <Node key={x.t.id} x={x} />)}{all > 5 && <small>и ещё {all - Math.min(5, after.length)}</small>}</div></>}
     </div>
