@@ -201,8 +201,8 @@ async function dropKey(name: string, w: { title: string; on: string; none: strin
 function useShelf() {
   const qc = useQueryClient(), keys = useCall(keysList, {});
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
-  const refresh = () => qc.invalidateQueries({ queryKey: ["keys.list"] });
-  return { keys, cols: columns(keys.data?.keys ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] })) };
+  const refresh = () => qc.invalidateQueries({ queryKey: [keysList.name] });
+  return { keys, cols: columns(keys.data?.keys ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: [logQuery.name] })) };
 }
 
 function ResourcesPage() {

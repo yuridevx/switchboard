@@ -1,5 +1,5 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
-import { type Api, CallError, type CallReply, callSession, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
+import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
@@ -22,11 +22,14 @@ export const keyStore = {
   clear: () => { kept.set(KEY, null); void mirror(null); },
 };
 
-/** Копия пропуска и адреса флота для сервис-воркера: он отвечает на вопрос сессии прямо из уведомления. */
-export const mirror = (k: string | null) => Promise.all([kvSet("key", k), kvSet("base", k && !isMock ? fleetBase.replace(/\/$/, "") : null)]);
+/** Копия пропуска и адреса флота для сервис-воркера: он отвечает на вопрос сессии прямо из уведомления. Метка человека — от прежнего пропуска: новый начинает без неё. */
+export const mirror = (k: string | null) => Promise.all([kvSet("key", k), kvSet("base", k && !isMock ? fleetBase.replace(/\/$/, "") : null), kvSet("hand", null)]);
 
 export let mock: Mock | null = null;
 export let api: Api;
+let hand: Frame["hand"];
+/** Метка человека у каждого запроса страницы; нет — запросы идут без неё. Ставит полоса о записи (shell/UseBar.tsx). */
+export const setHand = (h: Frame["hand"]) => void (hand = h);
 
 /** Байты в хранилище по ссылке загрузки. */
 export async function putBytes(url: string, body: Blob, stop?: AbortSignal): Promise<void> {
@@ -47,8 +50,9 @@ export function connect(): void {
   if (isMock) {
     mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, hired: q.get("hired") !== null, noMemory: q.get("nomemory") !== null });
     (window as any).__mock = mock;
-    api = createApi(mock.transport);
-  } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));
+  }
+  const wire = mock?.transport ?? httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() });
+  api = createApi({ open: (role, o) => wire.open(role, o), call: (f, as) => wire.call(hand ? { ...f, hand } : f, as) });
 }
 
 /** Приглашение из адреса, у мока его нет: #invite=… или ?invite=… (так его несёт приложение с экрана «Домой»: iPhone открывает его с адреса из манифеста). */
@@ -104,8 +108,8 @@ async function told<T>(name: string, to: unknown, run: () => Promise<T>, done?: 
   }
 }
 
-/** Запросы, чей отказ человеку не нужен: отчёт о самой ошибке страницы и отписка от ленты при уходе с экрана. Список один. */
-const QUIET = new Set(["obs.report", "session.unwatch"]);
+/** Запросы, чей отказ человеку не нужен: отчёт о самой ошибке страницы, отписка от ленты при уходе с экрана и счёт действий. Список один. */
+const QUIET = new Set(["obs.report", "session.unwatch", "use.add"]);
 export function quietly<D extends RequestDef<any, any>>(def: D, input: InputOf<D>): void {
   if (!QUIET.has(def.name)) throw new Error(`${def.name}: молчать об отказе этого запроса нельзя — act или чтение с кэшем`);
   api.call(def, input).catch(() => {});

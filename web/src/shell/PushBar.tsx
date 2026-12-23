@@ -42,7 +42,7 @@ export function PushBar() {
   if (state !== "off" || hidden) return null;
   return (
     <Bar text={PUSH_WORD.off}>
-      <Button size="compact-xs" onClick={async () => setState(await turnOnPush())}>Включить</Button>
+      <Button size="compact-xs" data-use="tap:push" onClick={async () => setState(await turnOnPush())}>Включить</Button>
       <CloseButton size="sm" aria-label="Скрыть" onClick={() => setHidden(true)} />
     </Bar>
   );
