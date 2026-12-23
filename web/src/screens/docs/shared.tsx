@@ -1,7 +1,7 @@
 // «Документы» — общее для экрана и его страниц: строка части документа и слово человека о ней.
 // Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да» или «снять» — применяется сразу;
 // говорит он его у элемента страницы документа, в разборе и замком в шапке записи. Слова состояний части — из договора.
-import { HELD_WORD, PART_WORD, under, type EntityState, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { HELD_WORD, PART_WORD, under, type EntityState, type KindDef, type MemoryDoc, type MemoryPart, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -85,8 +85,6 @@ export type DocsCtx = {
   tagDefs: TagDef[];
   /** связи: на что ссылаются записи */
   refs: Ref[];
-  /** журнал проекта: что рисовали, предлагали и закрепляли */
-  log: LogEntry[];
   /** комментарий к документу ещё не дошёл до рабочей сессии */
   unsent: (doc: string) => boolean;
   /** слово человека о секции или о документе целиком — применяется сразу */

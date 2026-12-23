@@ -76,7 +76,6 @@ export function Docs() {
   const right = useSplit({ key: "docs.w.chat", initial: 0.26, min: 320, rest: 540, right: true, ratio: true, cssVar: "--tchat", label: "Ширина рабочей сессии" }, wide, space);
   const { bind, tell } = usePage();
 
-  const log = journal.log;
   const talks = useSame(Object.keys(sessions));
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
@@ -87,7 +86,7 @@ export function Docs() {
     const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: words?.tags ?? [], talks,
+      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, kinds, tagDefs: words?.tags ?? [], talks,
       // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
       // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
@@ -104,7 +103,7 @@ export function Docs() {
       kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
     };
-  }, [pick, rows, said, refs, log, words, talks, chat, name, site.data, base, go, tell, setPicked]);
+  }, [pick, rows, said, refs, words, talks, chat, name, site.data, base, go, tell, setPicked]);
 
   const unsent = useNotes(has ? siteName : null, chat, rows, known.pathOf, tell);
   const ctx = useMemo<DocsCtx>(() => ({ ...known, unsent }), [known, unsent]);
