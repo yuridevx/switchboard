@@ -371,6 +371,12 @@ export class FakeCodex extends FakeHeld {
     return this.request("item/commandExecution/requestApproval", { itemId, command, cwd: this.cwd, startedAtMs: 0 });
   }
 
+  /** Правка файлов начата и ждёт разрешения: вопрос называет только её номер. */
+  askPatch(itemId: string, paths: string[], reason?: string): Promise<any> {
+    this.item("item/started", { type: "fileChange", id: itemId, status: "inProgress", changes: paths.map((path) => ({ path, kind: { type: "update" }, diff: "@@" })) });
+    return this.request("item/fileChange/requestApproval", { itemId, startedAtMs: 0, ...(reason ? { reason } : {}) });
+  }
+
   /** Вопрос модели человеку. */
   askUser(itemId: string, questions: Array<{ id: string; header: string; question: string; options?: Array<{ label: string; description: string }> }>): Promise<any> {
     return this.request("item/tool/requestUserInput", { itemId, questions, isBlocking: true });

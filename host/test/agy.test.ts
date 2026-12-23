@@ -233,12 +233,12 @@ describe("движок agy", () => {
     await say("удали x", 1);
     const decided = async (id: string, answer: unknown, options = OPTIONS) => {
       const early: { v?: unknown } = {};
-      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, options);
+      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "cd x\nrm -rf x" } }, options);
       void asked.then((v) => ((early.v = v), signal()));
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", title: "run_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "Команда", text: "cd x\nrm -rf x" });
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };

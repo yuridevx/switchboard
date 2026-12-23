@@ -1,5 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolLook, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
@@ -18,13 +18,12 @@ function actionOf<T extends object>(id: string, answer: unknown, names: readonly
 type Q = { question?: string; multiSelect?: boolean; header?: string; options?: Array<{ label?: string; description?: string }> };
 type Pending = { ask: Ask; settle(answer: unknown, by: string, via?: "push"): void };
 
-/** Правило, которое ляжет навсегда: «Bash(npm test)», режим или папки — одной строкой. */
-export function ruleOf(suggestions: unknown[] | undefined): string | undefined {
-  const line = ((suggestions ?? []) as Array<{ type?: string; mode?: string; directories?: string[]; rules?: Array<{ toolName?: string; ruleContent?: string }> }>)
-    .map((s) => (s.type === "setMode" ? `режим ${s.mode}` : s.type === "addDirectories" ? (s.directories ?? []).join(", ") : (s.rules ?? []).map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : String(r.toolName))).join(", ")))
-    .filter(Boolean)
-    .join("; ");
-  return line || undefined;
+/** О чём спрашивают — целиком: команда всеми строками, путь, у инструмента сервера — все поля. Сокращать нельзя: разрешают ровно то, что
+ *  прочли; уведомление режет по своему пределу и ставит «…» само. */
+function wholeOf({ act }: DecideOpts): string {
+  const { kind, input = {} } = act ?? {}, one = input.command ?? input.path ?? input.url ?? input.query;
+  if (kind !== "other") return typeof one === "string" ? one : "";
+  return Object.entries(input).map(([name, v]) => `${name}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
 }
 /** Почему Claude спросил: строка как есть или поле reason. */
 const reasonOf = (r: unknown): string | undefined => (typeof r === "string" && r ? r : typeof (r as { reason?: unknown })?.reason === "string" ? ((r as { reason: string }).reason || undefined) : undefined);
@@ -130,12 +129,14 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
 
   function permission(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
     const plan = opts.tool === "ExitPlanMode", words = ACTION_WORD[plan ? "plan" : "permission"];
+    // действие — словами ленты: имени инструмента у харнеса человек не знает, а решает он о самой команде, а не о её пересказе
+    const look = toolLook({ name: opts.tool, ...opts.act });
     const ask: Ask = {
-      id: opts.toolUseID, kind: plan ? "plan" : "permission", title: opts.title ?? opts.tool,
-      text: plan ? String(input.plan ?? "") : (opts.description ?? opts.title ?? opts.tool),
+      id: opts.toolUseID, kind: plan ? "plan" : "permission", title: look.word,
+      text: plan ? String(input.plan ?? "") : (wholeOf(opts) || opts.description || opts.title || look.word),
       options: ASK_ACTIONS.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
-      ...(!plan && ruleOf(opts.suggestions) ? { rule: ruleOf(opts.suggestions) } : {}),
+      ...(!plan && opts.rule ? { rule: opts.rule } : {}),
       ...(opts.blockedPath ? { blocked: opts.blockedPath } : {}),
       ...(reasonOf(opts.decisionReason) ? { notes: reasonOf(opts.decisionReason) } : {}),
     };
