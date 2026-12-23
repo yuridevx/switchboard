@@ -53,9 +53,19 @@ export function logger(part: string, sink: Sink = consoleSink, base: Partial<Log
   };
 }
 
+/** Причина ошибки словами. У сбоя сети сообщение fetch одно на все случаи — «fetch failed»; что случилось (сброс, отказ, имя не найдено),
+ *  говорят код и слова в cause. */
+export function whyOf(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const c = e.cause as { code?: unknown; message?: unknown } | undefined;
+  const code = typeof c?.code === "string" ? c.code : "", said = typeof c?.message === "string" ? c.message : "";
+  const more = said.includes(code) ? said : `${code} ${said}`.trim();
+  return more ? `${e.message}: ${more}` : e.message;
+}
+
 /** Ошибку — в поля строки журнала. */
 export function errFields(e: unknown): { why: string; stack?: string } {
-  if (e instanceof Error) return { why: e.message, stack: e.stack };
+  if (e instanceof Error) return { why: whyOf(e), stack: e.stack };
   return { why: String(e) };
 }
 

@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
@@ -530,6 +531,19 @@ describe("провод: отказы словом", () => {
 
   it("сеть упала — отказ offline с причиной", async () => {
     expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
+  });
+
+  // чьё: факт — выкладка 23 дек. 2026: три запроса раннера упали со словами «fetch failed», и чем кончилось соединение, никто не узнал
+  it("соединение оборвалось — отказ offline называет код обрыва: сброс, закрытие другой стороной, отказ в соединении", async () => {
+    let act = (s: Socket) => void s.resetAndDestroy();
+    const server = createServer((s) => void s.on("error", () => {}).once("data", () => act(s)));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const at = () => httpTransport({ base: `http://127.0.0.1:${port}`, key: "f:1:s" }).call(frame), port = (server.address() as AddressInfo).port;
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("ECONNRESET") });
+    act = (s) => void s.end();
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("other side closed") });
+    await new Promise((done) => server.close(done));
+    expect(await at()).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("ECONNREFUSED") });
   });
 });
 
