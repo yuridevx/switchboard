@@ -1,9 +1,9 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  type Branch, changedWhat,
+  type Branch, bySerial, changedWhat,
   contract, fail, type fleetList, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, type OutputOf, overOf, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, treeOf, type Who,
+  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, treeOf, takesMessages, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
@@ -44,6 +44,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos(project TEXT PRIMARY KEY, repo TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS roots(project TEXT PRIMARY KEY, serial TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
@@ -177,6 +178,7 @@ export class FleetObject extends DurableObject<Env> {
         this.q("DELETE FROM members WHERE project = ?", i.project);
         this.q("DELETE FROM projects WHERE id = ?", i.project);
         this.q("DELETE FROM repos WHERE project = ?", i.project);
+        this.q("DELETE FROM roots WHERE project = ?", i.project);
         return { drop: this.access(members) };
       }
     }
@@ -211,7 +213,8 @@ export class FleetObject extends DurableObject<Env> {
     const rows = fold ? branches.map((b) => b.s).filter((s) => fits(s) || below.get(s)!.length) : branches.flatMap((b) => [b.s, ...b.all]).filter(fits);
     const count = (list: SessionRow[]) => ({ sessions: list.length, busy: list.filter((s) => s.state === "busy").length, waiting: list.filter((s) => s.state === "waiting").length });
     // картину читает модель: по умолчанию — короткая строка, чтобы найти сессию и написать ей; документ, вопрос целиком и начало ответа — по full
-    const sessions = rows.map((s) => ({ ...(full ? s : brief(s, over(s)?.callsign)), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
+    const roots = this.roots();
+    const sessions = rows.map((s) => ({ ...(full ? s : { ...brief(s, over(s)?.callsign), ...(s.serial && roots.get(s.spec?.project ?? "") === s.serial ? { root: true as const } : {}) }), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),
@@ -333,7 +336,7 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   private removeMachine(name: string): void {
-    const viewers = this.viewers(name);
+    const viewers = this.viewers(name), were = this.rowsOn((m) => m === name);
     this.q("DELETE FROM sessions WHERE machine = ?", name);
     this.q("INSERT OR REPLACE INTO gone(name, owner) SELECT name, owner FROM machines WHERE name = ?", name);
     this.q("DELETE FROM machines WHERE name = ?", name);
@@ -341,6 +344,48 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM away WHERE name = ?", name);
     this.reachCache.clear();
     for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
+    this.crown(were);
+  }
+
+  /* ===== Корневая сессия проекта ===== */
+
+  /** Корневые проектов: проект → постоянный номер. Есть она, пока строка с этим номером стоит в этом проекте, в каком бы состоянии ни была:
+   *  убрали её машину — корневой нет, и чистить нечего. Правило одно на список проектов, картину и назначение. */
+  private roots(): Map<string, string> {
+    return new Map(this.q<{ project: string; serial: string }>(
+      `SELECT r.project, r.serial FROM roots r WHERE EXISTS
+         (SELECT 1 FROM sessions s WHERE json_extract(s.row, '$.serial') = r.serial AND json_extract(s.row, '$.spec.project') = r.project)`,
+    ).map((r) => [r.project, r.serial]));
+  }
+
+  private setRoot(project: string, serial: string): void {
+    this.q("INSERT INTO roots(project, serial) VALUES(?, ?) ON CONFLICT(project) DO UPDATE SET serial = excluded.serial", project, serial);
+  }
+
+  /** Корневой у проекта нет, а сессия в нём одна — она и корневая. Папка сессией не считается, остановленная и упавшая ждёт запуска. Пока сессию
+   *  переносят, строк с её номером две, а сессия одна. rows — строки, которые легли или ушли: по ним — чьи проекты смотреть. */
+  private crown(rows: SessionRow[]): void {
+    const has = this.roots();
+    let set = false;
+    for (const project of new Set(rows.map((s) => s.spec?.project))) {
+      if (!project || has.has(project) || !this.q("SELECT 1 FROM projects WHERE id = ?", project).length) continue;
+      const all = this.q<{ row: string }>("SELECT row FROM sessions WHERE json_extract(row, '$.spec.project') = ?", project).map((r) => JSON.parse(r.row) as SessionRow).filter((s) => !s.fresh);
+      const one = bySerial(all, all[0]?.serial);
+      if (!one || !takesMessages(one.state) || all.some((s) => s.serial !== one.serial)) continue;
+      this.setRoot(project, one.serial!);
+      set = true;
+    }
+    if (set) this.changed();
+  }
+
+  /** Назначаемая корневая: сессия этого проекта, которая работает. */
+  private rootOf(project: string, callsign: string): string {
+    const s = this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
+    if (s?.spec?.project !== project) throw new Refusal("not_found", `${callsign}: такой сессии в проекте ${project} нет`);
+    if (!s.serial) throw new Refusal("not_found", `${callsign}: постоянного номера у неё нет — на её машине старая сборка`);
+    if (s.fresh) throw new Refusal("stopped", `${callsign} — папка, её ещё не запускали: корневая всегда живая`);
+    if (!takesMessages(s.state)) throw new Refusal("stopped", `${callsign} ${s.state === "failed" ? "упала" : "остановлена"}: корневая всегда живая — сначала запустите её`);
+    return s.serial;
   }
 
   private peopleList(who: Who): { people: PersonRow[]; projects: Project[] } {
@@ -356,11 +401,12 @@ export class FleetObject extends DurableObject<Env> {
     return { people, projects: this.projects() };
   }
 
-  /** Проекты флота — службам и картине людей: имя, участники и папка проекта в git; папка не названа — поля repo нет. */
+  /** Проекты флота — службам и картине людей: имя, участники, папка проекта в git и корневая сессия; папка не названа, корневой нет — нет и поля. */
   projects(): Project[] {
+    const roots = this.roots();
     const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
     return this.q<{ id: string; name: string; repo: string | null }>("SELECT p.id, p.name, r.repo FROM projects p LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
-      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), ...(p.repo ? { repo: p.repo } : {}) }));
+      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), ...(p.repo ? { repo: p.repo } : {}), ...(roots.has(p.id) ? { root: roots.get(p.id)! } : {}) }));
   }
 
   /** Смена доступа: сбросить расчёт и переподключить затронутых — они получат новую картину. */
@@ -413,12 +459,14 @@ export class FleetObject extends DurableObject<Env> {
     return { drop: { kids, persons: drop.persons } };
   }
 
-  private projectSet(i: { project: string; name?: string; members?: string[]; repo?: string }): { drop?: Drop } {
+  private projectSet(i: { project: string; name?: string; members?: string[]; repo?: string; root?: string }): { drop?: Drop } {
     // проверки — до первой записи: отказ не оставляет созданный или переименованный проект
     for (const p of i.members ?? []) if (!this.q("SELECT 1 FROM people WHERE person = ?", p).length) throw new Refusal("not_found", "человека " + p + " нет во флоте");
+    const root = i.root && this.rootOf(i.project, i.root);
     if (i.name !== undefined) this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
     else if (!this.q("SELECT 1 FROM projects WHERE id = ?", i.project).length) throw new Refusal("not_found", "проекта " + i.project + " нет: новому проекту нужно имя — name");
     if (i.repo) this.q("INSERT INTO repos(project, repo) VALUES(?, ?) ON CONFLICT(project) DO UPDATE SET repo = excluded.repo", i.project, i.repo);
+    if (root) this.setRoot(i.project, root);
     if (!i.members) return {};
     const old = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
     const same = old.length === i.members.length && old.every((p) => i.members!.includes(p));
@@ -482,7 +530,7 @@ export class FleetObject extends DurableObject<Env> {
     if (scripts && change.kind !== "keeper") return;
     const now = Date.now();
     if (change.kind === "snapshot") {
-      const was = new Set(this.q<{ callsign: string }>("SELECT callsign FROM sessions WHERE machine = ?", machine).map((r) => r.callsign));
+      const were = this.rowsOn((x) => x === machine), was = new Set(were.map((r) => r.callsign));
       this.q("DELETE FROM sessions WHERE machine = ?", machine);
       for (const s of change.sessions) {
         this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", s.callsign, machine, JSON.stringify(s));
@@ -491,14 +539,19 @@ export class FleetObject extends DurableObject<Env> {
       this.q("UPDATE machines SET online = 1, since = ?, build = ?, sdk = ?, os = ? WHERE name = ?", m.online ? m.since : now, change.build ?? null, change.sdk ?? null, change.os ?? null, machine);
       this.emit(machine, { machines: [machineRow(this.machine(machine)!)], sessions: [...change.sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
       if (!m.online) this.changed();
+      this.crown([...were, ...change.sessions]);
       return;
     }
     if (change.kind === "delta") {
       if (machineOf(change.callsign) !== machine) return;
       const row = change.row && { ...change.row, callsign: change.callsign };
+      const was = this.q<{ row: string }>("SELECT row FROM sessions WHERE callsign = ?", change.callsign).map((r) => JSON.parse(r.row) as SessionRow)[0];
       if (row === null) this.q("DELETE FROM sessions WHERE callsign = ?", change.callsign);
       else this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", change.callsign, machine, JSON.stringify(row));
       this.emit(machine, { sessions: [{ callsign: change.callsign, row }] });
+      // строка ложится на каждую смену состояния, а корневую решает только это
+      const seat = (s?: SessionRow | null) => s && [s.serial, s.spec?.project, !!s.fresh, takesMessages(s.state)].join();
+      if (seat(was) !== seat(row)) this.crown([was, row].filter((s) => !!s));
       return;
     }
     if (change.kind === "offline") {
