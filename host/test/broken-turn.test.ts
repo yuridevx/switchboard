@@ -34,7 +34,7 @@ async function working(holders = new FakeHolders(), from = BOSS): Promise<Stand>
 /** Процесс убит; новый готов. */
 async function killed(st: Stand): Promise<FakeProc> {
   const was = st.proc(CS), s = st.kernel.sessions.get(CS)!;
-  was.exit(null, "", "SIGKILL");
+  was.exit(null, "хвост вывода", "SIGKILL");
   await until(() => st.proc(CS) !== was && s.state !== "starting" && s.state !== "busy", "новый процесс готов");
   return st.proc(CS);
 }
@@ -49,8 +49,9 @@ describe("процесс умер посреди хода", () => {
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     const [news] = texts(next);
     expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился посреди хода: код null, сигнал SIGKILL/);
+    expect(news).not.toContain("хвост вывода");
     expect(news).toContain("Продолжи с места");
-    expect(news).toContain("могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять");
+    expect(news).toContain("могла выполниться или ещё идёт, хотя её результата ты не видела. Сначала проверь это");
     expect(news).toContain(`— ${PULT}: и логи посмотри`);
     expect(news).not.toContain("задача");
     expect(dropped(st)).toEqual([[PULT, "и логи посмотри"]]);
@@ -119,7 +120,7 @@ describe("процесс умер посреди хода", () => {
     await until(() => s.state === "idle", "свободна");
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
-    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Фоновые работы прежнего процесса \(1\) остановлены, итога не будет/);
+    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Итога фоновых работ прежнего процесса \(1\) не будет/);
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
