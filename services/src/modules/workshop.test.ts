@@ -1,10 +1,10 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { FILE, movedAt, type Repo, repoFleet } from "../../test/workshop.ts";
+import { FILE, movedAt, type Repo, repoFleet, serviceLine } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -488,6 +488,7 @@ describe("мастерская: доски и тикет", () => {
 
   // чьё: page/d-shop, «Договор» → «Чтение досок»
   describe("полный ответ досок и поиск", () => {
+    afterEach(() => void vi.useRealTimers());
     const read = async (s: Stand, more: Record<string, unknown> = {}) => ((await s.ask("board.get", { project: "site", ...more })).result as { boards: WsBoard[] }).boards;
     const row = (list: WsBoard[], id: string) => list.flatMap((b) => [...b.tickets, ...(b.ended ?? [])]).find((x) => x.id === id);
     const MONTH = 30 * 86_400_000;
@@ -523,6 +524,24 @@ describe("мастерская: доски и тикет", () => {
       expect(row(all, own)).not.toHaveProperty("asker");
       const plain = row(await read(s), q)!;
       for (const k of ["gist", "by", "asker", "due"]) expect(plain).not.toHaveProperty(k);
+    });
+
+    // чьё: page/d-shop — из 50 вопросов владельцу 16 уже решены в строках тикета, а карточка показывала первую формулировку
+    it("full: последнее слово сессии или человека после постановки — у ждущего человека; строка при постановке, служебная и от службы словом не считаются", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const q = ((await as(s, "coder@laptop", "board.do", { do: "post", board: "human", title: "Брать второй сервер?", line: "цены в тикете", ...TERM })).result as { id: string }).id, own = await post(s, "Дверь арены");
+      const said = async (id: string) => row(await read(s, { full: true }), id)!.said;
+      await serviceLine(s, q, "проверки запроса прошли");
+      expect(await said(q)).toBeUndefined();
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+      await as(s, "coder-2@laptop", "board.do", { do: "add", ticket: q, line: "беру первый, хватит" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: q, line: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "urgent", ticket: q });
+      expect(await said(q)).toEqual({ at: expect.any(Number), by: "coder@laptop", text: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: own, line: "смотрю" });
+      expect(await said(own)).toBeUndefined();
+      expect(row(await read(s), q)).not.toHaveProperty("said");
     });
 
     // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»
