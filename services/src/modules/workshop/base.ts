@@ -63,8 +63,11 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS pauseterm (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL)",
 ];
 export const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
-/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. Ответ — с какого часа и чья. */
-export const paused = (d: Db): Promise<WsPause | null> => d.first<WsPause>("SELECT at, by FROM paused");
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. Ответ — с какого часа, чья и до какого часа. */
+export async function paused(d: Db): Promise<WsPause | null> {
+  const p = await d.first<{ at: number; by: string; till: number | null; word: string | null }>("SELECT p.at, p.by, t.at AS till, t.text AS word FROM paused p LEFT JOIN pauseterm t ON t.one = p.one");
+  return p && { at: p.at, by: p.by, ...(p.till === null ? {} : { till: p.till, or: p.word! }) };
+}
 
 /** Записи проекта и мир вокруг на одно действие. after — что идёт следом за записью: у запроса — после ответа, у срока и события — сразу. */
 export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string; after: (work: Promise<unknown>) => unknown };

@@ -247,8 +247,9 @@ export const workshopApply = request("workshop.apply", {
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })), notes: z.array(Note).optional() }),
 });
 
-/** Пауза мастерской: с какого часа и чья. */
-export const WsPause = z.object({ at: z.number(), by: z.string() });
+/** Пауза мастерской: с какого часа и чья; till и or — до какого часа она обещана и что тогда сделают. Человек с кнопки срока не называет; час
+ *  прошёл, а пауза стоит — срок остаётся: видно, что он вышел. */
+export const WsPause = z.object({ at: z.number(), by: z.string(), till: z.number().optional(), or: z.string().optional() });
 export type WsPause = z.infer<typeof WsPause>;
 
 export const workshopGet = request("workshop.get", {

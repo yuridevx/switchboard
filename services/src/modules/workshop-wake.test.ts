@@ -375,12 +375,12 @@ describe("мастерская: будильники роли", () => {
   // чьё: тикет pmx6r0757-w1091 — 23 дек. забытая пауза стояла полчаса зря, и заметил её владелец
   it("пауза со сроком: в час поставившая разбужена один раз, накопленное ждёт, пауза стоит; повтор меняет час, снятие убирает; без срока сессии — отказ, человеку — можно", async () => {
     const { s } = await shop(), t0 = Date.now(), who = "coder@laptop";
-    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused;
+    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused?: WsPause }).paused;
     await apply(s);
     const mine = await post(s, "move-owner@laptop", "Дверь арены");
     await act(s, who, { do: "take", ticket: mine });
     expect(await pause({ on: true })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("паузе нужен срок") });
-    expect(await standing()).toBe(false);
+    expect(await standing()).toBeUndefined();
     expect(await pause({ on: true, in: "1h", or: "сниму" })).toMatchObject({ ok: true, result: { paused: true, till: expect.any(Number) } });
     expect(await pause({ on: true, in: "2h", or: "сниму, когда выложено" })).toMatchObject({ ok: true });
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
@@ -389,7 +389,8 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), t0 + 121 * MIN);
     expect(wakes(s)).toEqual([{ to: who, lines: [expect.stringContaining("час твоей паузы мастерской проекта site пришёл: сниму, когда выложено")] }]);
-    expect(await standing()).toBe(true);
+    // час вышел, а пауза стоит: срок остаётся виден
+    expect(await standing()).toMatchObject({ by: who, till: expect.any(Number), or: "сниму, когда выложено" });
     await fire(s.env, s.fleet, outside(s), t0 + 5 * 60 * MIN);
     expect(wakes(s)).toEqual([]);
     // снятая пауза своего часа не ждёт
@@ -399,6 +400,8 @@ describe("мастерская: будильники роли", () => {
     expect(await s.ask("workshop.pause", { project: "site", on: true })).toMatchObject({ ok: true, result: { paused: true } });
     await fire(s.env, s.fleet, outside(s), t0 + 7 * 60 * MIN);
     expect(wakes(s)).toEqual([]);
+    // человек с кнопки срока не назвал, прежний ушёл со снятой паузой
+    expect(await standing()).toEqual({ at: expect.any(Number), by: expect.any(String) });
   });
 
   it("час паузы пришёл, а поставившей уже нет — слышат люди мастерской; паузу со сроком ставил человек — слышит он", async () => {
