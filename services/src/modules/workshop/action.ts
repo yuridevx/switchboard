@@ -5,7 +5,7 @@ import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type 
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
-import { applied, asking, boardIn, checksOf, cut, type Edit, errandOp, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, parse, placeIn, roleIn, type Row, ROW, said, shop, type Shop, shopOf, type Stored, termOp, watched } from "./base.ts";
+import { applied, asking, boardIn, checksOf, cut, type Edit, errandOp, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, ownOf, parse, placeIn, roleIn, type Row, ROW, said, shop, type Shop, shopOf, type Stored, termOp, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
 import { factOf, proof, ring, ringless, vetted } from "./links.ts";
@@ -296,6 +296,14 @@ async function answered({ i, sh, me, was, spoke, term }: Case): Promise<ReturnTy
   return closing("done", `ответил человек ${said.by}: ${cut(said.text)}`, `ответил человек ${said.by}`, "human");
 }
 
+/** Ждёт ли держатель слов этой сессии: она дала ему поручение либо держит тикет из его ссылок. Такие слова будят его сразу; прочих соседей он
+ *  слышит своим тактом. Слово человека, срок и снятая ссылка такта тоже не ждут: они меняют дело сейчас. */
+async function awaited({ sh, me, was, errand }: Case): Promise<boolean> {
+  if (errand && errand.asker === me.holder) return true;
+  const ns = linksOf(was).flatMap((l) => ownOf(sh.project, l) ?? []);
+  return ns.length > 0 && !!(await sh.d.first("SELECT n FROM tickets WHERE state = 'taken' AND holder = ? AND n IN (SELECT value FROM json_each(?))", me.holder, JSON.stringify(ns)));
+}
+
 /** Действие с прочитанным тикетом: собрать, что меняется, записать одной правкой, отвезти поручение и сказать кому следует. */
 async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const { i, ctx, sh, sessions, me, id, was, mine, errand, spoke, term } = c, turn = await ACTIONS[what](c);
@@ -308,6 +316,7 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const passed = await change(sh, was, {
     kind: reply?.kind ?? to?.kind ?? what, by: me.addr, source: "ticket", set, lines, data: { ...turn.data, ...reply?.data }, term, ...(to ? { errand: to.errand } : {}),
     also: (done) => [turn, rest].flatMap((x) => x.also?.(done) ?? []), guard: turn.guard, closed: reply?.closed ?? turn.closed, mine,
+    tick: what === "add" && !me.human && !spoke && !term && !rest.lines && !(await awaited(c)),
   });
   if (!passed) {
     // тикет сменился между чтением и записью: второму из двух «взять» — отказ с именем держателя
