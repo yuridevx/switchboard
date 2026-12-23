@@ -151,7 +151,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.project.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
+          agreed: 0, docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },

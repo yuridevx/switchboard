@@ -11,11 +11,11 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { FakeHolders, stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import * as git from "@memory/git";
-import { Refusal } from "@sb/protocol";
+import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -777,6 +777,24 @@ describe("ключ, проект и копия", () => {
     expect(told("changed")[0]).toMatchObject({ from: given.at, at: tip, told: true });
   });
 
+  // чьё: чтение совета 23 дек. 2026 (pmx6r0757-w952) — у ожидания в очереди клона свой предел
+  it("служба не отвечает на вопрос о входе в git: к пределу раздача отказывает словом, а следующая за ней идёт", async () => {
+    await fleet();
+    let hold = false, asked = 0;
+    st!.services.handlers["github.token"] = () => (asked++, hold ? new Promise(() => {}) : { token: "t", expires: 0 });
+    await open(CLAUDE);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") }), n = asked;
+    hold = true;
+    changed();
+    await until(() => asked > n, "вход спрошен");
+    hold = false;
+    st!.clock.advance(READ_MS);
+    await until(() => st!.journal().some((l) => l.msg === "memory" && l.level === "warn"), "отказ в журнале");
+    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn")).toMatchObject([{ word: "timeout", why: expect.stringContaining(`служба не дала вход в ${REPO} в предел`) }]);
+    changed();
+    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+  });
+
   // чьё: замер 23 дек. 2026 — при 40 открытиях разом чтение своих копий по одной занимало до 9 с из 12 с предела вклада
   it("очередь клона стоит на чужом получении ветки: открытие, у которого копия уже есть, читает её и не ждёт", async () => {
     await fleet();
@@ -862,19 +880,19 @@ describe("ключ, проект и копия", () => {
   // которую создал этот вызов»; клон и получение ветки — общие для сессий репозитория — идут дальше
   it("отказ по сроку вклада в запуск: папки копии нет, строка «подготовлено» — с числом процессов git и временем по шагам", async () => {
     await fleet();
-    // вход в git стоит: вклад памяти ждёт его дольше предела ядра
+    // клон идёт дольше предела ядра
     let asked = false, pass!: () => void;
-    const wait = new Promise<void>((r) => (pass = r));
-    st!.services.handlers["github.token"] = async () => {
+    const wait = new Promise<void>((r) => (pass = r)), { clone } = await vi.importActual<typeof git>("@memory/git");
+    vi.mocked(git.clone).mockImplementationOnce(async (...a) => {
       asked = true;
       await wait;
-      return { token: "t", expires: Number.MAX_SAFE_INTEGER };
-    };
+      return clone(...a);
+    });
     const first = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
-    await until(() => asked, "вклад памяти ждёт вход в git");
+    await until(() => asked, "вклад памяти ждёт клон");
     await st!.clock.due(12_000);
     expect(await first).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("host-memory: compose не вернулся") });
-    // вход ответил после отказа: клон доделывается, копию ничьей сессии никто не создаёт. Следующая сессия идёт в очереди клона за ней
+    // клон доделывается после отказа, копию ничьей сессии никто не создаёт. Следующая сессия идёт в очереди клона за ней
     pass();
     const { s } = await st!.open("next", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     expect(readdirSync(join(st!.home, "memory", "copies"))).toEqual([s.rec.serial]);

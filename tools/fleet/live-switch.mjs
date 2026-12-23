@@ -67,7 +67,7 @@ await check(async (t) => {
   });
 
   // что о сменах записал журнал машины — строкой для чтения, не шагом
-  const lines = (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 400 })).lines;
+  const lines = await t.journal({ session: s.callsign, limit: 400 });
   const switches = lines.filter((l) => l.msg === "model_switch");
   const refused = lines.filter((l) => l.msg === "call" && (l.status ?? 200) >= 400);
   console.log(`журнал машины: строк model_switch ${switches.length} (на лету ${switches.filter((l) => l.how === "hot").length}, окружение ждёт нового процесса ${switches.filter((l) => l.how === "waits").length}) · перезапусков процесса ${lines.filter((l) => l.msg === "restart").length} · отклонённых вызовов ${refused.length}`);

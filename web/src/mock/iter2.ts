@@ -26,12 +26,11 @@ export function iter2Handlers(c: MockCtx, base: H): H {
       if (row.kind === "scripts") return { build: 412, os: row.os, host: { build: 0, state: "stopped" }, parts: [{ name: "keeper", state: "ready", build: 412, print: "k412", since: row.since }, { name: "host", state: "none", build: 0, since: row.since }] };
       const until = restarting.get(m) ?? 0;
       const up = until > now();
-      const built = row.build ?? 412;
+      const built = row.build ?? 412, since = up ? now() : until || row.since;
       return {
-        parts: ["keeper", "host", "proxy"].map((name) => ({ name, state: up && name === "host" ? "started" : "ready", build: built, print: name[0] + built, since: row.since })),
+        parts: ["keeper", "host", "proxy"].map((name) => ({ name, state: up && name === "host" ? "started" : "ready", build: built, print: name[0] + built, since: name === "host" ? since : row.since })),
         build: built, os: row.os,
-        host: { build: built, state: up ? "updating" : "running", since: up ? now() : until || row.since, pid: 4000 + (m.length * 137) % 900 },
-        pid: 900 + (m.length * 53) % 700,
+        host: { build: built, state: up ? "updating" : "running", since },
       };
     },
     "builds.keeper": (f) => {

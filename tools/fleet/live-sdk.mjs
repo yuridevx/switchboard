@@ -59,7 +59,7 @@ await check(async (t) => {
     // команду, пережившую kill процесса claude, отпускают ворота
     await g.open();
     // остановка ответила — процесс снят: строка stop_late, если была, уже в журнале машины
-    const late = (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "stop_late");
+    const late = (await t.journal({ session: s.callsign })).find((l) => l.msg === "stop_late");
     if (late) throw new Failed(`остановка ушла в kill: ${short(late.why, 200)}`);
     return "stop_late в журнале машины нет";
   });

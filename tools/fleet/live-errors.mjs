@@ -34,7 +34,7 @@ await check(async (t) => {
 
   await t.step("журнал машины: строка вызова с отказом несёт причину — 1 из 1", async () => {
     const lines = await t.wait("строка вызова с отказом в журнале машины", async () => {
-      const got = (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, level: "warn", limit: 50 })).lines.filter((l) => l.msg === "call");
+      const got = (await t.journal({ session: s.callsign, level: "warn", limit: 50 })).filter((l) => l.msg === "call");
       return got.length && got;
     });
     const withWhy = lines.filter((l) => String(l.why ?? "").startsWith(REFUSED) && String(l.why).includes("): "));

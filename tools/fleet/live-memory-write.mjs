@@ -19,7 +19,7 @@ const PLACE = "memory", NAME = "live-write";
 
 await check(async (t) => {
   let writer, reader, sent;
-  const lines = async (s) => (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.filter((l) => l.msg === "memory");
+  const lines = async (s) => (await t.journal({ session: s.callsign })).filter((l) => l.msg === "memory");
   /** Строка журнала машины о сессии от модуля памяти: why — что он сделал. */
   const told = (s, why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () => (await lines(s)).find((l) => l.why === why && fits(l)));
   // слова в описании записи — по ним читатель находит строку; метка — то, что проверка ждёт в его ответе
