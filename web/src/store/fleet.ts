@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
+import { applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, personOf, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -51,8 +51,6 @@ export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !=
 /** Где сейчас можно открыть или поднять сессию. */
 export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
 
-/** Открыл сессию сам этот человек — с любого своего устройства. */
-export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Номер → строка: одна карта на картину. Новый кадр — новый объект sessions; «Мои» спрашивают открывшую о каждой строке, и карта на вопрос
  *  стоила бы на 280 сессиях десятки миллисекунд кадра. */
 const numbers = new WeakMap<Picture["sessions"], Map<string, SessionRow>>();
@@ -63,13 +61,13 @@ function numbered(sessions: Picture["sessions"]): Map<string, SessionRow> {
 }
 /** Строка сессии, которая открыла эту. Она могла переехать: её находят по номеру, а у открытых до него — по адресу. */
 export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? numbered(p.sessions).get(s.openerSerial) : p.sessions[s.by]);
-/** Моя ли сессия: открыл я или сессия, которую открыл я. */
-export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
-  const me = p.you;
-  if (!me) return false;
-  if (openedBy(me, s)) return true;
-  if (seen.has(s.callsign)) return false;
-  seen.add(s.callsign);
-  const parent = openerOf(p, s);
-  return parent ? isMine(p, parent, seen) : false;
+/** Чья сессия: человек, который открыл её сам или ту, что её открыла. Открывшей уже нет — неизвестно. */
+export function ownerOf(p: Pick<Picture, "sessions">, s: SessionRow): string | undefined {
+  const seen = new Set<SessionRow>();
+  for (let x: SessionRow | undefined = s; x && !seen.has(x); x = openerOf(p, x)) {
+    const person = personOf(x.by);
+    if (person) return person;
+    seen.add(x);
+  }
 }
+export const isMine = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): boolean => !!p.you && ownerOf(p, s) === p.you.person;

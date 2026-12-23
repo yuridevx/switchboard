@@ -6,7 +6,7 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ownerOf, personWord, useCall, usePower } from "../common.tsx";
+import { alienOf, personWord, useCall, usePower } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
@@ -75,7 +75,7 @@ export function Machine() {
             <RowList>{here.map((s) => {
               const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
               return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
-                tag={[s.spec.name, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
+                tag={[s.spec.name, alienOf({ sessions, you }, s)].filter(Boolean).join(" · ")} />;
             })}</RowList>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}

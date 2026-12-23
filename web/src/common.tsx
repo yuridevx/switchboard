@@ -1,5 +1,5 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
-import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import { shortPerson } from "./lib/names.tsx";
-import { type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
+import { ownerOf, type Picture, type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -39,10 +39,10 @@ export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) =
   <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
 );
 
-/** Чья сессия, если не моя: имя человека, который её открыл. */
-export const ownerOf = (s: SessionRow, me: string): string | undefined => {
-  const owner = personOf(s.by);
-  return owner && owner !== me ? shortPerson(owner) : undefined;
+/** Чья сессия, если не моя: имя человека. */
+export const alienOf = (p: Pick<Picture, "sessions" | "you">, s: SessionRow): string | undefined => {
+  const owner = ownerOf(p, s);
+  return owner && owner !== p.you?.person ? shortPerson(owner) : undefined;
 };
 
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */

@@ -9,7 +9,7 @@ import { type CSSProperties, memo, type PointerEvent, type ReactNode, type RefOb
 import { useLocation, useNavigate, useParams } from "react-router";
 import { notifications } from "@mantine/notifications";
 import { act } from "../api.ts";
-import { NONE, ownerOf, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
+import { alienOf, NONE, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { humanOf } from "../lib/boards.ts";
@@ -318,7 +318,7 @@ export function Work() {
           {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
-      {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={ownerOf(carded, me)} at={card} />}
+      {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={alienOf({ sessions, you }, carded)} at={card} />}
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
