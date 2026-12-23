@@ -369,12 +369,14 @@ func TestHolderSaysWhyOwnerLeft(t *testing.T) {
 	o, _ = attachHeld(t, h)
 	putUnit(o.c, wire.WireHoldFrameInput, 2, []byte("мимо\n"))
 	refused(t, o.c)
-	// хозяин не читает: 30 МиБ в буферы соединения не помещаются, запись стоит до срока
+	// хозяин не читает: 30 МиБ в буферы соединения не помещаются, запись стоит до срока. Строки мелкие: тот же срок и у чтения начатого кадра,
+	// большой кадр на медленной машине за него не дошёл бы
 	o, _ = attachHeld(t, h)
 	defer o.c.Close()
-	big := strings.Repeat("1", 15<<20) + "\n"
-	o.input(big)
-	o.input(big)
+	line := strings.Repeat("1", 64<<10-1) + "\n"
+	for range 30 << 20 / len(line) {
+		o.input(line)
+	}
 	for putUnit(o.c, wire.WireHoldFrameAck, 0, nil) == nil {
 	}
 	var got []string
