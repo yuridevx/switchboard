@@ -129,6 +129,18 @@ describe("вызов модели", () => {
     expect(s.provider.seen).toHaveLength(1);
   });
 
+  // чьё: слово владельца 23 дек. 2026 (pmx6r0757-w989) — отказ, после которого разговор сжат и ход идёт дальше, человека не пугает
+  it("разговор длиннее окна: Claude Code справляется сам — ему отказ как есть, в журнале он тихой строкой, Host слов отказа не получает", async () => {
+    const { s, host, secrets } = await model([rung(A)]), said = "prompt is too long: 1000250 tokens > 1000000 maximum", body = JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: said } });
+    const res = ask(s, secrets[0]!);
+    await reply(s, 0, 400, {}, body);
+    const r = await res;
+    expect([r.status, await r.text()]).toEqual([400, body]);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toEqual([expect.not.objectContaining({ why: expect.anything() })]);
+    expect(s.journal.filter((l) => l.msg === "call")).toMatchObject([{ level: "info", status: 400, why: `вызов модели отклонён (400): ${said}` }]);
+  });
+
   it("успешный ответ: окна уходят службе с ok, когда числа изменились, и не реже порога свежести", async () => {
     const { s, secret } = await model([rung(A)]);
     const call = async () => {
