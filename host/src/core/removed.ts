@@ -60,6 +60,7 @@ export class Removed {
       // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
       if (rec.base && !talks.some((t) => t.id === rec.base) && !this.holding(rec.base)) talks.push({ id: rec.base, key, ...(rec.laid ? { laid: true } : {}) });
       disk.removed(serial).set({ ...rows, talks });
+      for (const { session: s } of disk.removedAll()) if (s.callsign === rec.callsign && s.serial !== serial) disk.removed(s.serial).update((r) => r && { ...r, later: true });
     });
     this.owing = true;
   }
@@ -173,11 +174,13 @@ export class Removed {
     await within(m.kept!({ id, serial: r.session.serial, root, files, rows: r }), KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
   }
 
-  /** Последняя точка убранной сессии — в архив: её называет разговор флота или позывной. */
+  /** Последняя точка убранной сессии — в архив: её называет разговор флота или позывной. Имена повторяются: по позывному — та, кто носил его
+   *  последней; живая с этим именем — позже любой убранной. */
   async settled({ talk, session }: { talk?: string; session?: string }): Promise<void> {
+    if (!talk && this.k.sessions.has(session!)) return;
     for (const r of this.k.disk.removedAll()) {
       const { callsign, sessionId: id } = r.session, last = r.talks.find((t) => t.id === id);
-      if (!last || (talk ? r.session.talk !== talk : callsign !== session)) continue;
+      if (!last || (talk ? r.session.talk !== talk : callsign !== session || r.later)) continue;
       await this.kept(r, last).catch((e: unknown) => {
         // память на диске не читается: беречь и дописывать нечего, сессия поднимается из того, что в архиве есть
         if (!(e instanceof Refusal) || e.word !== "memory_broken") throw e;
