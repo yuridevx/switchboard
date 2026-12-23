@@ -101,7 +101,7 @@ export function Docs() {
       toTalk: (session) => { if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
-      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? e.kind),
+      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
     };
   }, [pick, rows, said, refs, log, words, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps

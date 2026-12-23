@@ -271,7 +271,8 @@ describe("строка ресурса", () => {
     expect(res(E("work")).querySelector(".rs-tier")).toBeNull();
     // негодный вход — строка причины без полос
     expect(res(E("team")).querySelector(".rs-bar")).toBeNull();
-    expect(res(E("team")).querySelector(".rs-bad")!.textContent).toBe("Claude не принял токен");
+    // слово — своё, фраза провайдера, часто чужим языком, — в подсказке
+    expect([res(E("team")).querySelector(".rs-bad")!.textContent, res(E("team")).querySelector<HTMLElement>(".rs-bad")!.title]).toEqual(["вход не принят", "Claude не принял токен"]);
   });
 
   // слово владельца 15 дек.: «статические прокси ИП (например ипроял для каждого аккаунта)» — на экране видно, у кого прокси не задан

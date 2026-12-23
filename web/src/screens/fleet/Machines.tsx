@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow } from "@sb/protocol";
+import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { type ReactNode, useState } from "react";
@@ -7,7 +7,7 @@ import { useNavigate } from "react-router";
 import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
-import { ago, usd } from "../../lib/time.ts";
+import { ago, nSessions, usd } from "../../lib/time.ts";
 import { hostDown, isPlace, keeperOn, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
@@ -72,6 +72,13 @@ export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: ()
 /** Имя в строке — ссылкой на её страницу. */
 const NameLink = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={onClick}>{children}</Text>;
 
+/** Сессии машины в её строке: до пяти — именами; больше — числом, список стоит на её странице. */
+function Here({ machine, sessions }: { machine: string; sessions: SessionRow[] }) {
+  const go = useNavigate();
+  const chip = (key: string, word: string, to: string) => <Badge key={key} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(to)}>{word}</Badge>;
+  return <Group gap={4} className="grow">{sessions.length > 5 ? chip("all", nSessions(sessions.length), `/machine/${machine}`) : sessions.map((s) => chip(s.callsign, s.spec.name, `/work/${s.callsign}`))}</Group>;
+}
+
 function MachineCard({ m }: { m: MachineRow }) {
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
@@ -92,7 +99,7 @@ function MachineCard({ m }: { m: MachineRow }) {
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!tended ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!tended ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{osWord(m.os)}</Text>}
-      <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
+      <Here machine={m.name} sessions={here} />
       <Group gap={6} wrap="nowrap">
         {!scripts && <Button size="compact-xs" variant="default" disabled={!m.online} onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
         <Button size="compact-xs" variant="subtle" onClick={() => go(`/machine/${m.name}`)}>{tended ? "Подробнее" : "Что известно"}</Button>
@@ -121,7 +128,7 @@ function OrderRow({ o, price }: { o: HireOrder; price: number }) {
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{o.driver} · {o.size}{place ? "" : ` · ${KEEP[o.keep]}`}</Text>
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>{price ? <>{usd(price)} в час · <b>{usd(o.spent)}</b></> : "бесплатно"}</Text>
       {!why && o.why && <Text size="sm" className="muted" style={{ overflowWrap: "anywhere" }}>{o.why}</Text>}
-      <Group gap={4} className="grow">{!place && here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
+      {place ? <div className="grow" /> : <Here machine={o.name} sessions={here} />}
       {!place && <Button size="compact-xs" variant="default" onClick={() => go(newPath({ machine: o.name }))}>Новая сессия</Button>}
     </div>
   );
