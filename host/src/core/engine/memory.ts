@@ -1,6 +1,6 @@
 // Память харнеса Claude Code на диске: где лежит разговор и что к нему относится. Раскладку знает только движок:
 // модуль, который снимает память точкой и кладёт её на место, получает файлы и место от него.
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
@@ -27,6 +27,50 @@ export function memoryFiles(id: string): { root: string; files: MemoryFile[] } {
   const side = join(root, id);
   const names = existsSync(side) ? readdirSync(side, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : [];
   return { root, files: [`${id}.jsonl`, ...names.sort()].map((path) => ({ path })) };
+}
+
+/** Чья строка, сказано в её начале: дальше стольких байт не ищут — остальное в длинных строках картинки и вывод команд. */
+const HEAD = 4096;
+/** Чтение файлов субагентов — одно на Host: десятки больших файлов разом заняли бы и память, и главный поток. */
+let reading: Promise<unknown> = Promise.resolve();
+type Count = Record<string, unknown>;
+
+/** Счёт вызовов из файлов разговоров субагентов: программа пишет строку ответа с итогом его вызова, и файл только растёт — читается то, что дописано с
+ *  прошлого раза, а счёт, о котором ещё не спросили, ждёт. SDK отдаёт такой файл только целиком и разобранным (замер совета 23 дек. 2026: 30 файлов
+ *  по 25 МБ — остановка потока до 1,4 с, 2,7 ГБ). */
+export function subagentCounts(): (talk: string, agent: string, call: string) => Promise<Count | undefined> {
+  const files = new Map<string, { path: string; pos: number; counts: Map<string, Count> }>();
+  const fileOf = (talk: string, agent: string) => {
+    const name = `agent-${agent}.jsonl`, dir = projectDirs().map((d) => join(d, talk, "subagents")).find((d) => existsSync(join(d, name)));
+    if (dir) files.set(agent, { path: join(dir, name), pos: 0, counts: new Map() });
+    return files.get(agent);
+  };
+  async function read(talk: string, agent: string, call: string): Promise<Count | undefined> {
+    const at = files.get(agent) ?? fileOf(talk, agent);
+    if (!at) return undefined;
+    let rest: Buffer[] = [];
+    if (!at.counts.has(call)) for await (const chunk of createReadStream(at.path, { start: at.pos, highWaterMark: 1 << 18 }) as AsyncIterable<Buffer>) {
+      let from = 0;
+      for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, from)) {
+        const line = Buffer.concat([...rest, chunk.subarray(from, end)]);
+        rest = [];
+        from = end + 1;
+        at.pos += line.length + 1;
+        if (!line.subarray(0, HEAD).includes('"role":"assistant"')) continue;
+        const { message } = JSON.parse(line.toString()) as { message?: { id?: string; stop_reason?: string | null; usage?: Count } };
+        if (message?.id && message.stop_reason && message.usage) at.counts.set(message.id, message.usage);
+      }
+      if (from < chunk.length) rest.push(chunk.subarray(from));
+    }
+    const count = at.counts.get(call);
+    at.counts.delete(call);
+    return count;
+  }
+  return (talk, agent, call) => {
+    const mine = reading.then(() => read(talk, agent, call));
+    reading = mine.catch(() => {});
+    return mine;
+  };
 }
 
 /** Место под память разговора в рабочей папке. Прежние копии того же разговора в памяти других папок удаляются:

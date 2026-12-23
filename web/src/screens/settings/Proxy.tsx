@@ -2,7 +2,7 @@
 // проверка на тексте идёт запросом rules.test — движок на странице не повторяется.
 import { ProxyRule, rewriteGet, rewriteSet, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
-import { IconGripVertical, IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
@@ -11,9 +11,9 @@ import { useModelWord } from "../../lib/ModelPicker.tsx";
 import { useRowDrag } from "../../lib/drag.ts";
 import { Moved, useDraft } from "../../lib/draft.tsx";
 import { day, hhmm } from "../../lib/time.ts";
-import { nudge } from "../../lib/Sortable.tsx";
+import { Grip } from "../../lib/Sortable.tsx";
 import { reorder } from "../../lib/work.ts";
-import { diffLines } from "../../session/index.ts";
+import { Diff } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 type Rule = ProxyRule;
@@ -135,7 +135,7 @@ export function ProxyRules() {
           return (
             <div key={i} style={{ borderTop: i ? "1px solid var(--line)" : 0, touchAction: "pan-y" }} className={drag.dragging === String(i) ? "dragging" : undefined} data-drag-id={String(i)} data-drag-group="rules" onPointerDown={open === i ? undefined : drag.onPointerDown(String(i))}>
               <div className="line" style={{ borderTop: 0 }}>
-                {admin && <span className="grip" role="button" tabIndex={0} aria-label={`Порядок: ${r.name}`} title="Перетащите; с клавиатуры — Alt и стрелки" onKeyDown={(e) => { if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; e.preventDefault(); const j = i + (e.key === "ArrowUp" ? -1 : 1); if (j >= 0 && j < list.length) (setRules(nudge(list, r, e.key === "ArrowUp" ? -1 : 1)), setOpen(null)); }}><IconGripVertical size={14} /></span>}
+                {admin && <Grip ids={list} id={r} label={r.name} onOrder={(next) => (setRules(next), setOpen(null))} />}
                 <Switch aria-label={`Правило «${r.name}» включено`} checked={r.on !== false} disabled={!admin} onChange={(e) => set(i, { on: e.currentTarget.checked })} />
                 <div className="grow">
                   <Group gap={6}><Text size="sm" fw={500}>{r.name}</Text>{flaw && <Badge color="red" variant="light">{flaw}</Badge>}{tested && !flaw && r.on !== false && <Badge variant="default">сработало: {tested.hits[r.name] ?? 0}</Badge>}</Group>
@@ -183,9 +183,7 @@ export function ProxyRules() {
         {tested && (
           <>
             <Text size="sm" fw={500}>{tested.after === probe ? "Правила ничего не изменили" : "Модель увидит"}</Text>
-            <div className="codebox diff" role="group" aria-label="Что изменили правила">
-              {diffLines(probe, tested.after, Number.MAX_SAFE_INTEGER).map((l, i) => l.k !== "fold" && <div key={i} className={l.k}>{l.k === "old" ? "− " : l.k === "new" ? "+ " : "  "}{l.text || " "}</div>)}
-            </div>
+            <div role="group" aria-label="Что изменили правила"><Diff all before={probe} after={tested.after} /></div>
           </>
         )}
       </div>

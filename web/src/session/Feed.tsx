@@ -71,8 +71,8 @@ const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
 const mark = (k: string) => (k === "old" ? "− " : k === "new" ? "+ " : "  ");
 
 /** Правка: было и стало одной лентой; общие куски свёрнуты до числа строк, нажатие раскрывает правку целиком. */
-export function Diff({ before, after }: { before: string; after: string }) {
-  const [whole, setWhole] = useState(false);
+export function Diff({ before, after, all }: { before: string; after: string; /** сразу целиком */ all?: boolean }) {
+  const [whole, setWhole] = useState(!!all);
   const lines = diffLines(before, after, whole ? Number.MAX_SAFE_INTEGER : 2);
   return (
     <pre className="diff">
@@ -319,14 +319,14 @@ const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", 
  *  Нечего — пусто. icons — значками в шапке карточки, иначе словами. */
 function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
   if (!canAct) return [];
-  const act = (word: string, I: typeof IconTool, run: (e: MouseEvent<HTMLButtonElement>) => void) => (icons
-    ? <button key={word} type="button" className="pcard-act byhover" aria-label={word} title={word} onClick={run}><I size={14} stroke={1.7} /></button>
-    : <button key={word} type="button" className="linkbtn byhover" onClick={run}>{word}</button>);
   return [
-    ...(rewind && r.uuid ? [act("Откатить сюда", IconRotate, () => rewind(r.uuid!))] : []),
-    ...(fork && r.seq !== undefined ? [act("Форк отсюда", IconGitFork, (e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget }))] : []),
+    ...(rewind && r.uuid ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => rewind(r.uuid!)} />] : []),
+    ...(fork && r.seq !== undefined ? [<Here key="fork" word="Форк отсюда" I={icons && IconGitFork} onClick={(e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })} />] : []),
   ];
 }
+const Here = ({ word, I, ...rest }: { word: string; /** значком; нет — словами */ I?: false | typeof IconTool; onClick(e: MouseEvent<HTMLButtonElement>): void }) => (I
+  ? <button {...rest} type="button" className="pcard-act byhover" aria-label={word} title={word}><I size={14} stroke={1.7} /></button>
+  : <button {...rest} type="button" className="linkbtn byhover">{word}</button>);
 
 function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const env = useContext(Env);

@@ -5,8 +5,7 @@ import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "../api.ts";
-import { QUIET, useCall, usePins } from "../common.tsx";
+import { QUIET, readOf, useCall, usePins } from "../common.tsx";
 import { kilo } from "./time.ts";
 import { familyWord } from "./ModelIcon.tsx";
 import "./model-picker.css";
@@ -50,7 +49,7 @@ export function useOffers(quiet = false): Offer[] {
   const rows = keys.data?.keys ?? [];
   // провайдеры списка: аккаунты флота одного вида — один провайдер с общим каталогом (claude, gemini); ключ провайдера — сам себе провайдер
   const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...rows.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
-  const lists = useQueries({ queries: names.map((name) => ({ queryKey: ["keys.models", { name }], queryFn: () => api.call(keysModels, { name }), retry: false, staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
+  const lists = useQueries({ queries: names.map((name) => ({ ...readOf(keysModels, { name }), staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }
 
@@ -62,7 +61,7 @@ export function useModelWord(): (model?: string) => string {
   return (model) => offerWord(offers, model);
 }
 
-export function ModelPicker({ value, onPick, face, title, field, className, ask }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** вид кнопки ряда — у того, чей ряд */ className?: string; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
+export function ModelPicker({ value, onPick, face, title, field, className, ask, ...rest }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** вид кнопки ряда — у того, чей ряд */ className?: string; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
   const offers = useOffers();
   const { pins, toggle } = usePins(PINS);
   const [open, setOpen] = useState(false);
@@ -98,7 +97,7 @@ export function ModelPicker({ value, onPick, face, title, field, className, ask 
       <Popover.Target>
         {field
           ? <InputBase component="button" type="button" label="Модель" pointer onClick={() => setOpen(!open)} aria-haspopup="listbox">{face}</InputBase>
-          : <button ref={button} type="button" className={className} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
+          : <button {...rest} ref={button} type="button" className={className} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
       </Popover.Target>
       <Popover.Dropdown p={6}>
         <TextInput size="xs" autoFocus aria-label="Найти модель" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}

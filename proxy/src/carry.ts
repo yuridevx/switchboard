@@ -242,7 +242,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         let verdict: Verdict = { act: "pass" };
         if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why, mends } : {}), line: line(up.status, ms, why) });
         else {
-          o.log[up.status < 400 || mends ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
+          if (model || up.status >= 400) o.log[up.status < 400 || mends ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
           // провайдер не принял ключ: значение забыто — следующий вызов спросит службу
           if (up.status === 401 && route.name) o.keys.refused(route.name, keyTail(route.key!));
         }
