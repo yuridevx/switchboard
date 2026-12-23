@@ -180,6 +180,29 @@ describe("память проекта на экране", () => {
     await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
   });
 
+  // чьё: задание code-design-shop 23 дек. — отстала ли страница, видно до чтения; не отстала — слов нет
+  it("18 · страница записи отстала от текста — под шапкой её день и ход к тексту; правили её вместе с текстом или её рисует сайт — строки нет", async () => {
+    docs("/docs/sb/page/move-plan");
+    expect((await screen.findByRole("note")).textContent).toMatch(/^Страница на \d+ \S+, текст с тех пор правили/);
+    fireEvent.click(screen.getByRole("button", { name: "Показать текст" }));
+    await waitFor(() => expect(one(".tagent")?.textContent).toContain("Проект переносят по записям"));
+    expect(screen.queryByRole("note")).toBeNull();
+    cleanup();
+    docs("/docs/sb/page/d-memory");
+    await frameOf("iframe.siteframe");
+    expect(screen.queryByRole("note")).toBeNull();
+    cleanup();
+    reads.clear();
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
+      const r = await real(def, input) as OutputOf<typeof memoryBook>;
+      return (def as unknown) === memoryBook ? { ...r, docs: r.docs.map((d) => ({ ...d, drawn: d.at ?? undefined })) } : r;
+    }) as never);
+    docs("/docs/sb/page/move-plan");
+    await frameOf("iframe.siteframe");
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("17 · поиск не состоялся — на месте списка его причина и «Повторить», а не «Ничего не найдено»; пустой ответ — «Ничего не найдено»", async () => {
     // чьё: тикет pmx6r0757-w806 — ни одной машины на связи: искать некому
     // отказ — как его шлёт флот: ответ, который прошёл службы, несёт отметки пути; без них обрыв был бы у самой страницы, и слова — о нём

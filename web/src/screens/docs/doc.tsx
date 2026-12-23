@@ -4,6 +4,7 @@ import { IconHistory, IconMarkdown, IconPhoto } from "@tabler/icons-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { Failed } from "../../common.tsx";
+import { day } from "../../lib/time.ts";
 import { useLog, useText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
@@ -85,7 +86,7 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
   const among = (useLocation().state as { among?: string[] } | null)?.among;
   const text = useText(t, row);
   const url = row.page ? t.urlOf(row.page) : undefined;
-  const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, row.hash);
+  const frame = useRef<HTMLIFrameElement>(null), version = useStill(frame, row.id, `${row.hash} ${row.drawn ?? ""}`);
   const [view, setView] = useState<View>("page");
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -119,6 +120,7 @@ export function DocView({ row, bind, back, unsent }: { row: MemoryDoc; bind: (te
         <Views value={view} pick={setView} />
       </PageHead>
       {row.kind === FEATURE && <UseLine id={row.id} />}
+      {!!row.drawn && (row.at ?? 0) > row.drawn && view === "page" && <div className="tuse" role="note"><span>Страница на {day(row.drawn)}, текст с тех пор правили</span><button type="button" className="linkbtn" onClick={() => setView("agent")}>Показать текст</button></div>}
       {!url ? <div className="hole" hidden={view !== "page"} />
         : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}

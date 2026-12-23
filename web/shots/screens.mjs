@@ -286,8 +286,9 @@ export const SCREENS = [
   // «Документы»: структура, запись памяти с ждущей секцией, разбор ждущих, отказ памяти словами
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
+  ["docs-behind", "/docs/sb/page/move-plan", async (p) => { await inRecord("sb-doc")(p); await p.getByRole("note").waitFor(); }],
   // комментарий к строке секции: режим включает клавиша C в пульте, место выбирают на странице записи
-  ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("main section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
+  ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
   ["docs-log", "/docs/sb/page/log", async (p) => void (await p.locator(".jrow").first().waitFor())],
   ["docs-place", "/docs/sb/at/services"],
   // телефон: раздел открывается записями
