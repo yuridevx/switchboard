@@ -71,7 +71,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       return { kid, invite: `home:${kid}:${newId()}${newId()}` };
     },
     passes: (f) => ({ passes: passes.filter((p) => (!f.kind || (f.kind === "machine") === p.addr.startsWith("@")) && (!f.kids || f.kids.includes(p.kid))) }),
-    "people.list": () => ({ people: people.map((p) => ({ ...p, machines: Object.values(machines).filter((m) => p.admin || m.owner === p.person || projects.some((x) => x.members.includes(p.person) && x.members.includes(m.owner))).map((m) => m.name), online: p.person === ME || devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@")), devices: devicesOf(p.person) })), projects }),
+    "people.list": () => ({ people: people.map((p) => ({ ...p, machines: Object.values(machines).filter((m) => p.admin || m.owner === p.person || projects.some((x) => x.members.includes(p.person) && x.members.includes(m.owner))).map((m) => m.name), online: p.person === ME || devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@")), devices: devicesOf(p.person) })), projects: projects.map(({ root, ...p }) => ({ ...p, ...(root && Object.values(sessions).some((s) => s.serial === root && s.spec.project === p.id) ? { root } : {}) })) }),
     "people.remove": (f) => {
       people.splice(people.findIndex((p) => p.person === f.person), 1);
       for (let i = passes.length - 1; i >= 0; i--) if (passes[i]!.person === f.person) passes.splice(i, 1);
