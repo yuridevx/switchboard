@@ -59,25 +59,28 @@ const term = (word) => async (p) => {
   await p.getByRole("menuitem", { name: word, exact: true }).click();
   await mark.locator(".persist-mark.on").waitFor();
 };
-/** Ряд значений в худшем случае: длинное имя модели, правка ждёт нового процесса, усилие, срок датой, контекст и теги — всё в одной строке и друг друга не режет. */
+/** Ряд значений в худшем случае: длинное имя модели, правка ждёт нового процесса, усилие, срок, контекст и теги — всё в одной строке и друг друга не
+ *  режет. Срок — оба длинных: дата и завтрашний час. Ответила другая модель — сжимается только имя выбранной. */
 async function tight(p, quiet) {
-  await p.evaluate(() => {
-    const m = window.__mock, c = "docs@laptop", s = m.state.sessions[c], T = Date.now();
-    m.setRow(c, { state: "busy", answers: undefined, later: ["model", "effort"], cache: { ...s.cache, size: 190_000 }, spec: { ...s.spec, key: "gemini", model: "gemini-4-hydrogen-high", mode: "ask", persist: T + 7 * 86_400_000, project: "bot", tags: ["бой"] } });
-  });
-  await quiet();
-  const bad = await p.evaluate(() => {
-    const row = document.querySelector(".docvals"), all = [...row.children].map((x) => ({ x, r: x.getBoundingClientRect(), name: x.getAttribute("aria-label") })), edge = row.parentElement.getBoundingClientRect().right;
-    if (all.length < 7) return `значений ${all.length}: мерить нечего`;
-    return all.flatMap(({ x, r, name }, i) => [
-      Math.abs(r.top + r.height / 2 - (all[0].r.top + all[0].r.height / 2)) > 2 && `${name}: на второй строке`,
-      i && r.left < all[i - 1].r.right - 0.5 && `${name}: на соседе`,
-      r.right > edge + 0.5 && `${name}: за краем на ${Math.round(r.right - edge)}`,
-      x.scrollWidth > x.clientWidth + 1 && `${name}: обрезано, ${x.scrollWidth} в ${x.clientWidth}`,
-      x.querySelector(".mp-word")?.scrollWidth > x.querySelector(".mp-word")?.clientWidth && `${name}: имя модели обрезано, ${x.querySelector(".mp-word").scrollWidth} в ${x.querySelector(".mp-word").clientWidth}`,
-    ].filter(Boolean)).join("; ");
-  });
-  if (bad) throw new Error(bad);
+  for (const [days, answers] of [[7], [1, "claude-opus-5-5"], [1]]) {
+    await p.evaluate(([days, answers]) => {
+      const m = window.__mock, c = "docs@laptop", s = m.state.sessions[c];
+      m.setRow(c, { state: "busy", answers, later: ["model", "effort"], cache: { ...s.cache, size: 190_000 }, spec: { ...s.spec, key: "gemini", model: "gemini-4-hydrogen-high", mode: "ask", persist: Date.now() + days * 86_400_000, project: "bot", tags: ["бой"] } });
+    }, [days, answers]);
+    await quiet();
+    const bad = await p.evaluate((shrinks) => {
+      const row = document.querySelector(".docvals"), all = [...row.children].map((x) => ({ x, r: x.getBoundingClientRect(), name: x.getAttribute("aria-label"), word: x.querySelector(".mp-word") })), edge = row.parentElement.getBoundingClientRect().right;
+      if (all.length < 7) return `значений ${all.length}: мерить нечего`;
+      return all.flatMap(({ x, r, name, word }, i) => [
+        Math.abs(r.top + r.height / 2 - (all[0].r.top + all[0].r.height / 2)) > 2 && `${name}: на второй строке`,
+        i && r.left < all[i - 1].r.right - 0.5 && `${name}: на соседе`,
+        r.right > edge + 0.5 && `${name}: за краем на ${Math.round(r.right - edge)}`,
+        x.scrollWidth > x.clientWidth + 1 && `${name}: обрезано, ${x.scrollWidth} в ${x.clientWidth}`,
+        word && !shrinks && word.scrollWidth > word.clientWidth && `имя модели обрезано, ${word.scrollWidth} в ${word.clientWidth}`,
+      ].filter(Boolean)).join("; ");
+    }, !!answers);
+    if (bad) throw new Error(`срок через ${days} дн${answers ? ", ответила другая модель" : ""}: ${bad}`);
+  }
 }
 const TERM = "path:/?still&persist#/work/docs@laptop";
 
