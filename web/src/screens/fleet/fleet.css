@@ -173,6 +173,8 @@
 .cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
 .cal-info > b { font-weight: 600; } .cal-info-when { color: var(--muted); font-variant-numeric: tabular-nums; }
 .cal-info .mantine-TextInput-root { width: 190px; }
+/* пояснение нажатого — у нижнего края экрана: календарь длиннее его, и под ним оно открывалось бы невидимым */
+.cal-info.on { position: sticky; bottom: 0; z-index: 7; background: var(--surface); border-top: 1px solid var(--line); padding: 8px 6px; }
 .cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
 .cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-legend .gl-win { position: relative; display: inline-block; width: 30px; height: 12px; cursor: default; }
