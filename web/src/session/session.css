@@ -77,6 +77,8 @@
 .docvals { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: min-content; }
 .docval { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 28px; max-width: 100%; padding: 4px 6px; border-radius: 6px; color: var(--muted); white-space: nowrap; text-decoration: none; }
 .docval:hover, .docval:focus-visible, .docval[aria-expanded="true"], .ctxring:hover:not(:disabled), .ctxring:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); }
+/* нажать нельзя, причина — в подсказке */
+.docvals button:disabled[title] { opacity: .45; background: none; color: var(--muted); cursor: default; }
 .docval svg, .run-main svg, .runs-head svg, .runs-head > span:first-of-type { flex: none; }
 .docval .word, .docval .mp-word { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
 /* в ряду шириной от 600 сжимается только одно — имена тегов */
