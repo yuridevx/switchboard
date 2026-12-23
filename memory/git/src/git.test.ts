@@ -134,6 +134,15 @@ it("запись копии A после получения видна в коп
   expect(sh(b.clone, "worktree", "list").split("\n")).toHaveLength(1);
 });
 
+// видимое · чьё: слово code-chief 23 дек. — неотправленная правка не пропадает вместе с копией
+it("копия с неотправленной правкой не сносится: отложена рядом, названы её папка и файлы", async () => {
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  const aside = await removeCopy(a);
+  expect(aside!.files).toEqual(["memory/code/stand.md"]);
+  expect(existsSync(a.dir)).toBe(false);
+  expect(readFileSync(join(aside!.dir, "memory/code/stand.md"), "utf8")).toContain("адрес стенда");
+});
+
 // видимое · чьё: та же секция; папки проекта и общая — «Память проекта — одна папка в git»
 it("копия с двумя папками: правка в каждой — судья видит обе и путь вне раскладки; папки третьего проекта в копии нет, запись её не меняет", async () => {
   const c = await machine("c", ["sbdev", "shared"]);
@@ -350,7 +359,7 @@ it("после отказа сессия правит файл дальше, в�
   put(a, NOTE, fixed);
   put(b, "memory/code/new.md", record("new", "новое\n"));
   expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
-  expect(await receive(a)).toEqual({ at: remoteTip() });
+  expect(await receive(a)).toEqual({ at: remoteTip(), unsent: true });
   expect(get(a, "memory/code/new.md")).toContain("новое");
   expect(get(a, NOTE)).toBe(fixed);
   expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
@@ -535,7 +544,7 @@ describe("устройство записи: копия своих коммит�
     expect(judged.calls).toBe(1);
     put(b, "memory/code/new.md", record("new", "новое\n"));
     await write(b, { message: () => "запись b", judge: yes });
-    expect(await receive(a)).toEqual({ at: remoteTip() });
+    expect(await receive(a)).toEqual({ at: remoteTip(), unsent: true });
     put(b, NOTE, PORTS.replace("порт 8080", "порт 3"));
     await write(b, { message: () => "запись b", judge: yes });
     expect(await receive(a)).toEqual({ files: [NOTE] });

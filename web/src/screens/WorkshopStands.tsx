@@ -5,6 +5,7 @@ import { type SessionRow, standsNow, type WsRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { day, hhmm } from "../lib/time.ts";
+import { ticketPath } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 
 type Sessions = Record<string, SessionRow>;
@@ -31,7 +32,7 @@ export function Marks({ t }: { t: WsRow }) {
   );
 }
 const today = (t: number) => new Date(t).toDateString() === new Date().toDateString();
-export function Stands({ rows, to, says }: { rows: ReturnType<typeof standing>; to: (id: string) => string; /** кто ведёт и что он сейчас делает */ says: (t: WsRow) => ReactNode }) {
+export function Stands({ rows, says }: { rows: ReturnType<typeof standing>; /** кто ведёт и что он сейчас делает */ says: (t: WsRow) => ReactNode }) {
   if (!rows.length) return null;
   // «стоит» значит одно на всех экранах: в счёт идут только стоящие, те, кто лишь держит других, — рядом
   const still = rows.filter((x) => x.since !== undefined).length, hold = rows.filter((x) => x.t.behind).length, word = still ? "Стоит" : "Держат других";
@@ -39,7 +40,7 @@ export function Stands({ rows, to, says }: { rows: ReturnType<typeof standing>; 
     <section className="wboard" aria-label={word} data-over="stands">
       <header className="wboard-h"><h2>{word}</h2><span className="fnote">{still || hold}</span>{still > 0 && hold > 0 && <span className="fnote" data-hold>держат других {hold}</span>}</header>
       {rows.map(({ t }) => (
-        <Link key={t.id} className="wwall" to={to(t.id)} data-stands={t.id}>
+        <Link key={t.id} className="wwall" to={ticketPath(t.id)} data-stands={t.id}>
           <span className="wwall-h">
             <b>{t.title}</b>
             <Marks t={t} />

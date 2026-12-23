@@ -70,28 +70,14 @@ const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jp
 
 /** Строка, которую модель прочитать не может: подпись размышления, шифрованное содержимое, картинка текстом — длинная, без пробелов, из знаков кодировки. */
 const OPAQUE = /^[A-Za-z0-9+/_=-]{200,}$/;
-/** Служебные поля событий разговора: модели они ничего не говорят. Номер события (uuid) остаётся — по нему историю листают. */
-const SERVICE = new Set(["signature", "usage", "modelUsage", "stop_details", "stop_sequence", "stop_reason", "session_id", "parent_agent_id", "parent_tool_use_id", "iterations", "requestId", "context_management", "container", "caller"]);
-const EVENT_TYPES = new Set(["assistant", "user", "result", "system"]);
-const isEvent = (v: Record<string, unknown>) => typeof v.type === "string" && EVENT_TYPES.has(v.type) && ("message" in v || "subtype" in v || "uuid" in v);
-const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) ? !v.length : typeof v === "object" && !Object.keys(v).length);
-
 /** Ответ инструмента — только нужное модели. Одна чистка на любой инструмент; страница ходит мимо сервера инструментов и получает ответ целиком.
- *  Везде: непрозрачные строки (кроме файлов, которые скрипт вернул сам, — поле base64). В событиях разговора: служебные поля, пустое и блоки размышлений без текста.
- *  Запись разговора — без служебных полей: какие они, знает договор разговора. */
-export function lean(v: unknown, inEvent = false, key = ""): unknown {
+ *  Непрозрачные строки уходят, кроме файлов, которые скрипт вернул сам, — поле base64. Запись разговора — без служебных полей: какие они,
+ *  знает договор разговора. */
+export function lean(v: unknown, key = ""): unknown {
   if (typeof v === "string") return key !== "base64" && OPAQUE.test(v) ? undefined : v;
-  if (Array.isArray(v)) return v.map((x) => lean(x, inEvent)).filter((x) => x !== undefined && !(inEvent && (empty(x) || ((x as { type?: string }).type === "thinking" && !(x as { thinking?: string }).thinking))));
+  if (Array.isArray(v)) return v.map((x) => lean(x)).filter((x) => x !== undefined);
   if (!v || typeof v !== "object") return v;
-  const event = inEvent || isEvent(v as Record<string, unknown>);
-  const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(forModel(v as Record<string, unknown>))) {
-    if (event && SERVICE.has(k)) continue;
-    const y = lean(x, event, k);
-    if (y === undefined || (event && empty(y))) continue;
-    out[k] = y;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
 }
 
 /** Ответ инструмента для модели: текст — результат запроса после чистки; картинки среди файлов результата (скрипт положил их в $SB_OUT) идут блоками изображения, а не строкой base64. */

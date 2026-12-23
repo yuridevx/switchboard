@@ -4,7 +4,7 @@
 // Сессия у себя запускает одну свою проверку — через список, по названию:
 //   SB2_ONLY="смена модели" node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
 // Новая функция добавляет свою проверку строкой в list.mjs — и та идёт на каждом слиянии в коробке.
-// Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
+// Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных и со ждущими.
 // Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел;
 // «ключ/модель» чужого провайдера — SB2_FOREIGN.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
@@ -18,7 +18,7 @@ import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
-import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped } from "./list.mjs";
+import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped, WAITING } from "./list.mjs";
 import { watchLoad } from "./load.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
@@ -60,7 +60,7 @@ const journal = { place: place === BOX ? `коробка ${process.platform === 
 
 const t00 = Date.now();
 const table = [];
-let failed = 0, okAll = 0, badAll = 0;
+let failed = 0, okAll = 0, badAll = 0, strayedAll = 0;
 const fell = []; // метки красных проверок: по ним собираются следы
 const reds = []; // шаги красных проверок: счёт по словам причины — в итог
 const unproven = [...absent]; // непроверенные проверки: название и причина
@@ -95,6 +95,7 @@ async function check([title, file, args, env, , laneOf]) {
   if (r.status === null) block.push(`проверка снята по пределу: её сессии и папки с меткой ${tag} могли остаться на флоте`);
   console.log(block.join("\n"));
   okAll += ok;
+  strayedAll += steps.filter((s) => s.strayed).length;
   badAll += bad;
   if (end === RED) (failed++, fell.push(tag), reds.push(...steps.filter((s) => !s.ok)));
   if (end === UNPROVEN) unproven.push({ title, cause: sealed(steps.find((s) => !s.ok).cause) });
@@ -140,18 +141,20 @@ const crowd = (name, width = Infinity) => { const rest = lane(name); return Prom
 // тяжёлые открывают по нескольку сессий каждая на одной машине: разом — не больше, чем у неё ядер. Все сразу не помещаются нигде: 22 дек. в
 // коробке Windows память сессии готовилась 11 с вместо 0,6, 23 дек. на дев-флоте 41 запуск за десять секунд дал шесть отказов в открытии
 const HEAVY_WIDTH = lane(HEAVY).length ? await cores() : 0;
-await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY))]);
+await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY)), crowd(WAITING)]);
 
 const tight = load();
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length + absent.length - failed - unproven.length} из ${LIST.length + absent.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
 const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
 const missed = missing(unproven);
-console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, why].filter(Boolean).join(" · ")}\n${tight}`);
+// зелёные шаги, в которых модель поступила по-своему: свойства флота они не проверили
+const strayed = strayedAll ? `из зелёных шагов не проверено ${strayedAll}: поступок модели` : "";
+console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, strayed, why].filter(Boolean).join(" · ")}\n${tight}`);
 if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живой список::${missed}`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why, tight].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, strayed, why, tight].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
 // выход — концом скрипта: process.exit обрывает итог, который ещё не ушёл в канал журнала CI
 process.exitCode = failed ? 1 : 0;

@@ -9,7 +9,7 @@ import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
 const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, owner TEXT, pem TEXT, at INTEGER, by TEXT)",
+  "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, pem TEXT)",
   // секрет подписи событий приложения: его называет GitHub при создании приложения
   "CREATE TABLE IF NOT EXISTS hook (one INTEGER PRIMARY KEY CHECK (one = 1), secret TEXT NOT NULL)",
   // репозитории флота: список одной записью
@@ -25,7 +25,7 @@ export function onRepos(run: Extra): void {
   extra = run;
 }
 
-type App = { id: number; slug: string; owner: string; pem: string };
+type App = { id: number; slug: string; pem: string };
 /** Чем модуль ходит в сеть и в свои записи: запрос человека (Ctx) или срок часов — у обоих окружение, флот и сеть. */
 export type Net = Pick<Ctx, "env" | "fleet" | "fetch">;
 type Answer = { ok: boolean; status: number; text: string; etag?: string };
@@ -80,7 +80,7 @@ function jwt({ id, pem }: App): string {
 }
 
 const installUrl = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
-const readApp = (ctx: Net) => db(ctx.env, ctx.fleet).first<App>("SELECT id, slug, owner, pem FROM app WHERE one = 1");
+const readApp = (ctx: Net) => db(ctx.env, ctx.fleet).first<App>("SELECT id, slug, pem FROM app WHERE one = 1");
 /** Токен установки. 422 — запрошенного права у приложения нет: приложение завели до того, как право появилось в его описании. */
 const issue = async (ctx: Net, installation: number, auth: string, body: { permissions: Record<string, string>; repositories?: unknown[] }) => {
   const got = await api(ctx, "POST", `/app/installations/${installation}/access_tokens`, auth, body);
@@ -230,10 +230,10 @@ export const github: Module = {
       }
       if (!CODE.test(i.code)) throw new Refusal("bad_input", "code — не из возврата GitHub");
       // код GitHub выдаёт за созданное приложение и принимает один раз; форму при живом приложении даёт только replace — второй раз о замене не спрашиваем
-      const { id, slug, owner, pem, webhook_secret } = json<{ id: number; slug: string; owner: { login: string }; pem: string; webhook_secret?: string | null }>(await api(ctx, "POST", `/app-manifests/${i.code}/conversions`));
+      const { id, slug, pem, webhook_secret } = json<{ id: number; slug: string; pem: string; webhook_secret?: string | null }>(await api(ctx, "POST", `/app-manifests/${i.code}/conversions`));
       // ключ приложения и секрет подписи его событий — одной пачкой: прежний секрет не переживает замену приложения
       await db(ctx.env, ctx.fleet).batch([
-        ["INSERT OR REPLACE INTO app (one, id, slug, owner, pem, at, by) VALUES (1, ?, ?, ?, ?, ?, ?)", id, slug, owner.login, pem, Date.now(), ctx.who.addr],
+        ["INSERT OR REPLACE INTO app (one, id, slug, pem) VALUES (1, ?, ?, ?)", id, slug, pem],
         ["DELETE FROM hook"],
         ...(webhook_secret ? [["INSERT INTO hook (one, secret) VALUES (1, ?)", webhook_secret] satisfies Op] : []),
       ]);

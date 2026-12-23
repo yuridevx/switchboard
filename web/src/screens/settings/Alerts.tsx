@@ -21,7 +21,7 @@ async function turnOffPush(mine: DeviceRow[], done?: string): Promise<void> {
 }
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
-export function ThisDevicePush() {
+function ThisDevicePush() {
   const list = useCall(reachDevices, {});
   const [state, setState] = useState<PushState | null>(null);
   // состояние читается у браузера заново с каждым новым списком устройств: подписку этого браузера снимает и «Убрать» в списке

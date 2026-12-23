@@ -157,9 +157,16 @@ export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
   return rev(g, "HEAD");
 }
 
-/** Убрать рабочую копию вместе с неотправленным в ней. */
-export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal): Promise<void> {
-  await git(c, c.clone, signal).ok(["worktree", "remove", "--force", END, c.dir]);
+/** Убрать рабочую копию. Правку, которой в ветке ещё нет, git не сносит — такая копия отложена рядом, ответ — её папка и файлы
+ *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. */
+export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal, o: { fresh?: boolean } = {}): Promise<{ dir: string; files: string[] } | undefined> {
+  const g = git(c, c.clone, signal), gone = await g(["worktree", "remove", ...(o.fresh ? ["--force"] : []), END, c.dir]);
+  if (gone.code === 0) return undefined;
+  const files = (await dirty(git(c, c.dir, signal), [""])).map((l) => l.slice(3));
+  if (!files.length) throw new GitError("git worktree remove", gone.out.trim());
+  const dir = `${c.dir}-unsent-${Date.now()}`;
+  await g.ok(["worktree", "move", END, c.dir, dir]);
+  return { dir, files };
 }
 
 /** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
@@ -351,14 +358,14 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 
 /** Получить чужие правки в копию. at — коммит ветки, на котором копия теперь стоит. Файл, который ветка поправила, правит, завёл или убрал и
  *  читатель — копия остаётся на прежнем, files — о каких файлах спор: его сведёт запись этой правки. Правки других файлов получению не
- *  мешают. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
-export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined } | { at?: undefined; files: string[] }> {
+ *  мешают. unsent — в копии лежит правка, которой в ветке нет. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; files?: undefined; unsent?: true } | { at?: undefined; files: string[]; unsent?: undefined }> {
   const g = git(c, c.dir, signal);
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
   const changed = await dirty(g, c.roots);
   // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы молча вместе с чужой правкой
   await stage(g, c.roots, changed);
-  if (await follow(c, g)) return { at: await rev(g, "HEAD") };
+  if (await follow(c, g)) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
   const theirs = names((await g.ok(["diff", "--name-only", "--no-renames", "-z", "HEAD", tip(c)])).out);
   return { files: changed.map((l) => l.slice(3)).filter((f) => theirs.includes(f)) };
 }

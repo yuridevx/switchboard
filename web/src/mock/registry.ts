@@ -52,7 +52,7 @@ const dress = (rows: Entity[], about: Record<string, string>, tags: Record<strin
 const places = (tree: Array<[place: string, id: string, title: string, note?: string]>): PlaceDef[] => tree.map(([place, id, title, note]) => ({ path: place ? `${place}/${id}` : id, title, ...(note ? { about: note } : {}) }));
 /** Новая запись ждёт слова человека — в её документе предложение закрепить её целиком: «эта запись — образец». */
 const etalonAsks = (rows: Entity[], T: number, by: string): Seed[] => rows.filter((e) => e.kind === "etalon" && e.note === "новая запись").map((e) => ({
-  id: `et-${e.id}`, doc: e.id, place: e.place, held: "etalon", state: "ask", whole: true, text: "Эта запись — образец: так и должно быть", by, at: e.at ?? T,
+  id: `et-${e.id}`, doc: e.id, place: e.place, held: "etalon", state: "ask", text: "Эта запись — образец: так и должно быть", by, at: e.at ?? T,
   then: { state: "ok", note: "образец по вашему слову", row: { state: "ok", note: "ваше слово" } },
 }));
 /** Слова «должно» у эталона — по месту: те же, что рисует его страница. */

@@ -77,9 +77,9 @@ function InfoView({ row }: { row: MemoryDoc }) {
 }
 
 /** Документ — визуальная страница: её рисует агент или пульт по данным. Части документа стоят на ней выносками; всё о части
- *  страница узнаёт у службы сама, а слово человека о ней передаёт экрану — оно встаёт в изменения. Экран говорит странице
+ *  страница узнаёт у службы сама, а слово человека о ней передаёт экрану, и оно применяется сразу. Экран говорит странице
  *  только то, что знает он один: какие слова уже сказаны и какие разговоры можно открыть. Комментарии человек пишет на
- *  странице; они копятся, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
+ *  странице, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
  *  документа: версия для агента и связи с журналом.
  *  bind — страница отдаёт экрану свой вход. */
 export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode }) {
@@ -108,14 +108,14 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [row.id]);
   useEffect(() => {
     if (!url) return;
     bind(tell);
     return () => bind(null);
-  }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [url, bind]);
   // страница узнаёт, что закреплённое или связи изменились
-  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]);
 
   const k = t.kinds.find((x) => x.name === row.kind), i = among?.indexOf(row.id) ?? -1;
   const mine = t.said.filter((s) => s.doc === row.id);
@@ -165,6 +165,6 @@ export function usePage() {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, []);
+  }, [tell]);
   return { bind, tell };
 }

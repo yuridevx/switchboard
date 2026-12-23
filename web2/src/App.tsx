@@ -1,5 +1,5 @@
 // Раскладка одна: табло → список → разговор. На широком экране все три рядом, на телефоне — тот, до которого дошёл адрес.
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { enter, isMock, pass, sayError } from "./api.ts";
 import { FleetPage } from "./Fleet.tsx";
 import { openFleet, useFleet, useHumanTickets, useRooms } from "./fleet.ts";
@@ -61,6 +61,8 @@ const STOP: Record<string, string> = { revoked: "Пропуск отозван",
 function Enter({ onDone, why }: { onDone(): void; why?: string }) {
   const [text, setText] = useState(() => /invite=([^&]+)/.exec(location.hash + location.search)?.[1] ?? ""), [bad, setBad] = useState("");
   const run = () => void enter(text).then(() => (go({ at: "today" }), onDone()), (e) => setBad(sayError(e)));
-  useEffect(() => void (text && run()), []);
+  // приглашение из адреса — вход один раз, при открытии
+  const invited = useEffectEvent(() => void (text && run()));
+  useEffect(() => invited(), []);
   return <form className="enter" onSubmit={(e) => (e.preventDefault(), run())}><h1>Коммутатор</h1>{(bad || why) && <p data-bad>{bad || STOP[why!] || why}</p>}<input aria-label="Приглашение" placeholder="Приглашение" value={text} onChange={(e) => setText(e.target.value)} autoFocus /><button className="solid" disabled={!text.trim()}>Войти</button></form>;
 }

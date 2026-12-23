@@ -64,7 +64,7 @@ describe("раскладка проекта", () => {
   const rows = [row("p-ask", { state: "waiting", ask }), row("p-old", { state: "busy" }), row("p-kid", { state: "busy", parent: "p-head" }), row("p-read", { unread: [ME] }), row("p-head"), row("p-pin"), row("p-job-1"), row("p-job-2"), row("p-solo"), row("p-wait")];
   const hands = new Map<string, Hands>([["p-wait@m", { stuck: [], holds: [ticket("a", "p-wait", { waits: ["x"] })] }]]);
   const lay = (o: { closed?: string[]; open?: string; nested?: boolean; spaced?: boolean; rows?: SessionRow[] } = {}) =>
-    layoutOf(o.rows ?? rows, { id: "p", picture: { ...emptyPicture, sessions: byCall(rows) }, cell: (s) => cellOf(s, ME, hands.get(s.callsign)), pins: ["p-pin@m"], closed: o.closed ?? [], open: o.open, nested: o.nested ?? true, spaced: o.spaced ?? true });
+    layoutOf(o.rows ?? rows, { id: "p", cell: (s) => cellOf(s, ME, hands.get(s.callsign)), pins: ["p-pin@m"], closed: o.closed ?? [], open: o.open, nested: o.nested ?? true, spaced: o.spaced ?? true });
   /** Список строками: заголовки в скобках, дочерняя — со стрелкой. */
   const text = (l: ReturnType<typeof lay>) => l.secs.flatMap((x) => [...(x.head ? [`[${x.head.word} ${x.head.held.length}${x.head.shut ? " ›" : ""}]`] : []), ...x.rows.map((r) => ">".repeat(r.depth) + r.s.spec.name.slice(2))]);
   it("закреплённая — сверху; на виду — по порядку внимания, занятая дочерняя держит на виду свою голову; ждущее и свободное — под складками", () => {

@@ -1,6 +1,6 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и строки сессии у Host: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
-import { type ArchPoint, type ArchSession, canReach, isUp, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, canReach, isUp, machineOf, newId, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -11,10 +11,13 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS points (sid TEXT, point TEXT, at INTEGER, label TEXT, bytes INTEGER, files TEXT NOT NULL, PRIMARY KEY (sid, point))",
   // блоки линии сессии: с какой точки блок в ней стоит и с какой его нет (ends; строки нет — стоит и в последней). Память харнеса растёт с конца, и
   // от точки к точке меняется пара блоков из сотен: запись на каждый блок каждой точки стоила бы миллионы строк в сутки. Точки идут по имени:
-  // в нём час съёма. Ссылка уходит вместе с последней своей точкой, сам блок остаётся в хранилище
+  // в нём час съёма. Блок без ссылок убирается из хранилища
   "CREATE TABLE IF NOT EXISTS refs (hash TEXT, sid TEXT, point TEXT, PRIMARY KEY (hash, sid, point))",
   "CREATE TABLE IF NOT EXISTS ends (hash TEXT, sid TEXT, point TEXT, till TEXT NOT NULL, PRIMARY KEY (hash, sid, point)) WITHOUT ROWID",
   "CREATE INDEX IF NOT EXISTS refs_point ON refs (sid, point)",
+  // блоки, на которые ссылок не осталось: by — какое стирание их взяло, оно одно; since — с какого часа; done — когда стёрли; пусто — ещё стирает.
+  // Точка на такой блок не ссылается, пока он не загружен заново
+  "CREATE TABLE IF NOT EXISTS dying (hash TEXT PRIMARY KEY, by TEXT NOT NULL, since INTEGER NOT NULL, done INTEGER) WITHOUT ROWID",
   // документ сессии на последней точке: с ним её поднимают
   "CREATE TABLE IF NOT EXISTS specs (sid TEXT PRIMARY KEY, spec TEXT NOT NULL)",
   // от какой точки продолжена точка: ветки линии
@@ -28,8 +31,16 @@ const SCHEMA = [
 const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAME, SCHEMA, machine);
 
 const HASH = /^[0-9a-f]{64}$/;
+/** Столько ключей R2 удаляется одним вызовом. */
+const DELETE_AT_ONCE = 500;
+/** Стирание, не законченное за это время, оборвано: его блоки доделывает следующее. */
+const ERASE_MS = 10 * 60_000;
+/** Столько помнится стёртый блок: дольше записи точки, которая успела увидеть его в хранилище. */
+const ERASED_MS = 3_600_000;
+/** Час по часам базы: запись точки и стирание блока сверяются по одним часам, где бы их ни вели. */
+const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 
-/** Блоки у каждой машины свои. Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
+/** Блоки у каждой машины свои: уборка блока не зависит от архивов соседних машин. Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
 export const blockKey = (fleet: string, machine: string, hash: string) => `blocks/${fleet}/${machine}/${hash}.gz`;
 
 type FileIn = { path: string; blocks: string[]; size: number };
@@ -88,18 +99,35 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
 /** Конец отрезка, на котором блок стоит в линии: точка, в которой его уже нет; стоит до сих пор — позже любой точки. */
 const TILL = "coalesce((SELECT till FROM ends e WHERE e.hash = refs.hash AND e.sid = refs.sid AND e.point = refs.point), '~')";
 
-/** Убрать точки сессии — названные или все, тогда и саму запись архива — и ссылки на их блоки. Сами блоки остаются в хранилище: тот же блок в этот
- *  миг может класть другая точка, и стёртый из-под неё сделал бы её битой (pmx6r0757-w809). */
-async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<void> {
+/** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блок объявляется
+ *  стираемым той же пачкой, что снимает последнюю ссылку, а стирается после неё: сбой хранилища оставит лишний блок, а не битую точку. */
+async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<number> {
   const whole = names === "all", d = db(env, fleet, machine);
   const those = whole ? "sid = ?1" : "sid = ?1 AND point IN (SELECT value FROM json_each(?2))", args = whole ? [sid] : [sid, JSON.stringify(names)];
-  await d.batch([
+  const by = newId("e"), now = Date.now(), dead = `sid = ?1 AND NOT EXISTS (SELECT 1 FROM points p WHERE p.sid = ?1 AND p.point >= refs.point AND p.point < ${TILL})`;
+  const got = await d.batch([
     ...["points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those}`, ...args]),
     ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
     // на отрезке блока точек не осталось — ссылка мертва
-    [`DELETE FROM refs WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM points p WHERE p.sid = ?1 AND p.point >= refs.point AND p.point < ${TILL})`, sid],
+    [`INSERT INTO dying (hash, by, since) SELECT DISTINCT hash, ?2, ?3 FROM refs WHERE ${dead} ON CONFLICT (hash) DO UPDATE SET by = excluded.by, since = excluded.since, done = NULL`, sid, by, now],
+    [`DELETE FROM refs WHERE ${dead}`, sid],
     ["DELETE FROM ends WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.hash = ends.hash AND r.sid = ?1 AND r.point = ends.point)", sid],
+    // блок держит другая линия — он живёт
+    ["DELETE FROM dying WHERE done IS NULL AND EXISTS (SELECT 1 FROM refs WHERE refs.hash = dying.hash)"],
+    ["DELETE FROM dying WHERE done < ?", now - ERASED_MS],
+    // брошенное чужое берёт одно стирание: у следующего оно уже свежее
+    ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS],
+    ["SELECT hash FROM dying WHERE done IS NULL AND by = ?", by],
   ]);
+  const hashes = got.at(-1)!.map((r) => r.hash as string);
+  for (let i = 0; i < hashes.length; i += DELETE_AT_ONCE) {
+    // к половине срока остаток отдан следующему: взявший его не должен встретить здесь ещё идущее стирание
+    if (Date.now() - now > ERASE_MS / 2) return i;
+    const part = hashes.slice(i, i + DELETE_AT_ONCE);
+    await env.FILES.delete(part.map((h) => blockKey(fleet, machine, h)));
+    await d.run(`UPDATE dying SET done = ${CLOCK} WHERE by = ? AND hash IN (SELECT value FROM json_each(?))`, by, JSON.stringify(part));
+  }
+  return hashes.length;
 }
 /** Число точек в записи сессии — по её точкам. */
 const recount = (sid: string): Op => ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid];
@@ -168,8 +196,9 @@ export const archive: Module = {
       if (bad) throw new Refusal("bad_input", `блок ${bad} — не хэш SHA-256`);
       const d = db(ctx.env, ctx.fleet, machine), named = JSON.stringify(hashes);
       // на какой блок есть ссылка, тот в хранилище лежит: у хранилища спрашивают только о прочих
-      const fresh = await d.all<{ hash: string }>("SELECT value AS hash FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)", named);
-      const upload = await uploadLinks(ctx.env, fresh.map((f) => f.hash), (h) => blockKey(ctx.fleet, machine, h));
+      const [rows, clock] = await d.batch([["SELECT value AS hash FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)", named], [`SELECT ${CLOCK} AS at`]]);
+      const fresh = rows!.map((r) => r.hash as string), asked = clock![0]!.at as number;
+      const upload = await uploadLinks(ctx.env, fresh, (h) => blockKey(ctx.fleet, machine, h));
       const need = Object.keys(upload).length;
       if (need) {
         if (i.commit) throw new Refusal("blocks_missing", `не загружено блоков: ${need}`);
@@ -194,15 +223,28 @@ export const archive: Module = {
         [`INSERT INTO refs (hash, sid, point) SELECT value, ?1, ?2 FROM json_each(?3) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value AND sid = ?1 AND ${TILL} = '~')`, i.sid, i.point, named],
         ["SELECT point, at FROM points WHERE sid = ?", i.sid],
       ];
-      const got = await d.batch(ops);
+      // ссылка ложится, только если блок лежит в этот миг: на него уже есть ссылка либо его только что подтвердило хранилище и с тех пор не стирали.
+      // Иначе точка не пишется: следующая просьба о ней получит ссылку на загрузку
+      const gone: Op = [
+        `SELECT value AS hash FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)
+         AND (value NOT IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM dying WHERE hash = value AND (done IS NULL OR done >= ?3)))`,
+        named, JSON.stringify(fresh), asked,
+      ];
+      const put = await d.batchUnless(gone, ops);
+      // стирание могло оборваться на отказе хранилища: брошенное доделывают здесь, иначе точка ждала бы чужого удаления
+      if ("stopped" in put) {
+        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, []));
+        throw new Refusal("blocks_missing", `блоков точки стёрто, пока она писалась: ${put.stopped.length} — запишите её снова`);
+      }
+      const got = put.rows;
       // точка записана — страницам «изменилось»; шаг «каких блоков не хватает» записей не меняет и кадра не даёт
       await changed(ctx, NAME);
-      // правило хранения: с каждой новой точкой линия сессии редеет
+      // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
       const all = got.at(-1) as unknown as { point: string; at: number }[];
       const until = expiries(all);
       const expired = all.filter((p) => until.get(p.point) != null && until.get(p.point)! <= now).map((p) => p.point);
       if (expired.length)
-        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then(() => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length })));
+        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then((blocks) => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks })));
       return { upload: {}, done: true };
     }),
 
@@ -305,8 +347,8 @@ export const archive: Module = {
           if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
         }
         if (i.point) await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
-        await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
-        ctx.log.info("архив: удалено", { machine, sid, point: i.point });
+        const blocks = await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
+        ctx.log.info("архив: удалено", { machine, sid, point: i.point, blocks });
       }
       if (hits.length) await changed(ctx, NAME);
       return {};

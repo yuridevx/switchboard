@@ -1,12 +1,13 @@
 // «Расход» и «Наблюдение»: экран открылся и показал свои данные. Ожидаемое каждый тест берёт из ответа того же запроса, а не из слепка мока.
 // чьё: разметка тестов pmx6r0757-w588 — до неё эти экраны не открывал ни один тест.
-import { analyticsQuery, ledgerRead, machineJournal, obsHealth, obsRecent } from "@sb/protocol";
+import { analyticsQuery, ledgerRead, machineJournal, obsHealth, obsRecent, obsStats } from "@sb/protocol";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
 import { usd } from "../lib/time.ts";
+import { At } from "../test-docs.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Observe } from "./Observe.tsx";
 import { Spend } from "./Spend.tsx";
@@ -94,6 +95,19 @@ it("«Отказы»: сводка здоровья числами флота, �
   fireEvent.click(rows()[refused.indexOf(first)]);
   await waitFor(() => expect(screen.getByText(first.trace)).toBeTruthy());
   expect(document.body.textContent.toLowerCase()).toContain(first.why!.toLowerCase());
+});
+
+// чьё: приёмка code-front 23 дек. — вкладки «Ряды» нет: период стоит у графика отказов, ряды машины — на её экране
+it("«Отказы»: период графика меняет запрос; имя машины ведёт на её экран, к рядам; прежний адрес вкладки открывает «Отказы»", async () => {
+  page(<Routes><Route path="/observe/:tab?" element={<Observe />} /><Route path="/machine/:name" element={<At />} /></Routes>, "/observe/series");
+  const hours = () => { const { since, until } = asked(obsStats) as { since: number; until: number }; return (until - since) / 3_600_000; };
+  const { hosts } = await ask(obsHealth, {}), machine = hosts![0].machine;
+  const [name] = await screen.findAllByRole("button", { name: machine });
+  expect(hours()).toBe(2);
+  fireEvent.click(screen.getByRole("radio", { name: "7 дней" }));
+  await waitFor(() => expect(hours()).toBe(24 * 7));
+  fireEvent.click(name);
+  expect(screen.getByTestId("at").textContent).toBe(`/machine/${machine}`);
 });
 
 it("«Журнал флота»: события флота строками; поиск оставляет подходящие", async () => {

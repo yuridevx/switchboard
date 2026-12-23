@@ -4,7 +4,8 @@
 // Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
 // (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
 // Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
-// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия
+// находится по корневому разговору события: у своих событий это её разговор, у событий субагента и его субагентов — тоже он (проба 23 дек., agy 1.6.1).
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
@@ -29,17 +30,21 @@ export type AgyOpts = { bin: () => string | undefined; dir: string; /** двер
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
 /** Слово agy вместо содержимого двоичного файла в итоге чтения. */
 const BINARY = /^Showing binary file\b/;
-/** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
+/** Род действия по имени инструмента agy: в событии хука вида ACP нет, а своё — список дел — agy видом не называет. */
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
 const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — стук себе: role_knock {in, text}";
-const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
+const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search", update_steps: "todos" };
+const actOf = (name: string, kind?: string): Action => KINDS[kind ?? ""] ?? TOOL_KINDS[name] ?? "other";
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
   if (kind === "command" && typeof a.CommandLine === "string") return { command: a.CommandLine };
   if (kind === "read" && typeof a.Path === "string") return { path: a.Path };
+  if (kind === "edit" && typeof a.Path === "string" && Array.isArray(a.Edits)) return { path: a.Path, edits: a.Edits.map((e) => ({ old: e.Target, new: e.Replacement })) };
   if (kind === "edit" && typeof a.Path === "string") return typeof a.Target === "string" ? { path: a.Path, old: a.Target, new: a.Replacement } : { path: a.Path, content: a.Content };
   if (kind === "search" && typeof a.query === "string") return { query: a.query };
+  // «done» у agy — «completed» списка дел; прочие слова — как есть: сделанным дело с ними не считается
+  if (kind === "todos" && Array.isArray(a.steps)) return { todos: a.steps.map((x) => ({ content: x.title, status: x.status === "done" ? "completed" : x.status })) };
   return a;
 }
 /** Базу разговора копирует один шаг: страниц в ней меньше. */
@@ -218,9 +223,12 @@ const ABLE: Able = {
   },
 };
 
+/** Инструменты, которыми agy зовёт субагентов: после любого из них разговор по месту не режется (проба 23 дек. 2026, agy 1.6.1). */
+const HELPERS = new Set(["invoke_subagent", "swarm"]);
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
- *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели. */
-type Reread = { silent?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
+ *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели;
+ *  helped — до места работал субагент. */
+type Reread = { silent?: true; helped?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
@@ -229,7 +237,7 @@ type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolea
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
-  const serve = a.door.route(HOOK_PATH, "conversationId");
+  const serve = a.door.route(HOOK_PATH, "rootConversationId");
 
   return {
     harness: AGY,
@@ -378,9 +386,9 @@ export function agyEngine(a: AgyOpts): Engine {
           called.add(u.toolCallId);
           // в подхваченном ходе о вызове, начатом до подмены Host, приходит только продолжение: его запись прежний Host уже сделал
           if (!(joined && u.sessionUpdate === "tool_call_update")) {
-            const kind = KINDS[u.kind] ?? "other", input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
+            const name = String(u.name ?? u.title ?? "tool"), kind = actOf(name, u.kind), input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
             running.set(u.toolCallId, String(u.title ?? u.name ?? "tool"));
-            records.push(...reply.call(u.toolCallId, { tool: String(u.name ?? u.title ?? "tool"), kind, input: inputOf(kind, input) }));
+            records.push(...reply.call(u.toolCallId, { tool: name, kind, input: inputOf(kind, input) }));
           }
         }
         // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам,
@@ -462,7 +470,7 @@ export function agyEngine(a: AgyOpts): Engine {
             } else if (u.sessionUpdate === "agent_message_chunk") {
               reread.user = false;
               if (!reread.found) reread.last = String(u.messageId);
-            }
+            } else if (u.sessionUpdate === "tool_call" && HELPERS.has(u.name) && !reread.found) reread.helped = true;
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
@@ -489,7 +497,7 @@ export function agyEngine(a: AgyOpts): Engine {
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           const first = { records: tool({ ...call, status: "in_progress" }), ...said };
-          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = KINDS[call.kind] ?? TOOL_KINDS[name] ?? "other";
+          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = actOf(name, call.kind);
           const answer = await conn.question((signal) => o.decide(name, raw, { act: { kind: act, input: inputOf(act, raw) }, toolUseID: call.toolCallId, signal }), first);
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
@@ -653,6 +661,8 @@ export function agyEngine(a: AgyOpts): Engine {
             if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
             // копия кончается ходом, чей шаг назван, — ходом целиком; а у хода без слов модели agy шага не называет ни в одном событии: место по
             // прежнему ответу молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
+            // до места, перед которым работал субагент, agy разговор не копирует; целиком и до задачи субагенту — копирует (проба 23 дек. 2026, agy 1.6.1)
+            if (r.helped && r.kept) throw new Unable("до этого сообщения в разговоре работал субагент, а такой разговор Gemini по месту не режет: откатить или скопировать можно до задачи субагенту, а скопировать — ещё и весь разговор");
             if (r.silent) throw new Unable("ход перед этим сообщением кончился без слов модели, а agy режет память только по её ответу: этот ход ушёл бы тоже — откатите к сообщению, которым он начат");
             return { gone: r.gone, ...(r.kept ? { kept: r.kept } : {}), ...(r.text ? { text: r.text } : {}) } satisfies Cut;
           }
@@ -677,14 +687,17 @@ export function agyEngine(a: AgyOpts): Engine {
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
         async hook(event, sent) {
           const p = o.points, name = event.hookEventName;
-          const step = compacted(event.transcriptPath);
+          // субагент работает в своём разговоре: его действия решаются как действия сессии, а его обращения к модели, конец и сжатие — не её ход
+          const own = event.conversationId === sid;
+          if (!own && name !== "PreToolUse") return {};
+          const step = own ? compacted(event.transcriptPath) : undefined;
           if (step !== undefined) {
             const text = summaryOf(step);
             conn.emit({ records: [{ kind: "mark", what: "compact", ...(text ? { text } : {}) }] });
           }
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
-            const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
+            const tool = String(c.name ?? ""), kind = actOf(tool);
             return { tool, kind, input: inputOf(kind, c.args ?? {}) };
           };
           if (name === "PreInvocation") {

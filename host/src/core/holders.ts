@@ -31,6 +31,8 @@ export type Exit = { code: number | null; signal: string | null; stderr: string;
 export type Hello = { start: number; acked: number; in: number };
 
 const SPAWN_MS = 30_000;
+/** Срок приветствия Host считает своими ходами, а не часами: ход — четверть секунды работы. Встал сам — на сколько угодно — прошёл один ход. */
+const GREET_STEP_MS = 250;
 const F = HOLD.frames;
 const utf8 = (b: Uint8Array) => Buffer.from(b).toString("utf8");
 const json = (x: unknown) => new TextEncoder().encode(JSON.stringify(x));
@@ -133,24 +135,35 @@ export class Hold extends EventEmitter {
 
   private connect(f: HoldFile): void {
     if (this.over) return;
-    const sock = net.connect(f.port, "127.0.0.1");
+    const sock = net.connect(f.port, "127.0.0.1"), called = this.clock.now();
     this.sock = sock;
     // срок приветствия идёт с подключения: он судит держателя, а не очередь самого Host — Host, занятый подъёмом десятков сессий,
-    // до сокета доходит позже, чем вызвал подключение. Не ответил за срок — процесс снимается: без хозяина он не остаётся, сессия начнёт начисто.
-    // Стоял сам Host — часы срабатывают раньше, чем прочитан сокет: приветствие в нём, возможно, уже лежит, и судят после чтения
-    let late: unknown;
-    const judge = () => void setImmediate(() => this.greet || this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`, true));
-    sock.on("connect", () => (late = this.clock.setTimeout(judge, HOLD.greetMs)));
+    // до сокета доходит позже, чем вызвал подключение, а Host, который встал сам, ответа не читает. Не ответил за срок — процесс снимается: без
+    // хозяина он не остаётся, сессия начнёт начисто. Перед приговором сокет дочитывается: ответ мог прийти, пока Host стоял
+    let late: unknown, left = HOLD.greetMs / GREET_STEP_MS;
+    const step = (): void => {
+      late = this.clock.setTimeout(() => {
+        if (--left) return step();
+        setImmediate(() => !this.greet && !this.over && this.sock === sock && this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`, true));
+      }, GREET_STEP_MS);
+    };
+    sock.on("connect", step);
     sock.on("error", (e) => (this.broke = e));
     sock.on("close", () => {
       this.clock.clearTimeout(late);
+      if (this.sock !== sock) return;
       // порт никто не слушает — держателя нет, а с ним и процесса: ОС снимает его вместе с держателем
       this.finish({ code: null, signal: null, stderr: `держатель пропал: ${this.broke?.message || "соединение закрыто"}`, ...(this.broke?.code === "ECONNREFUSED" ? {} : { lost: true }) });
     });
     let take: ReturnType<typeof holdReader> | undefined;
     const frames = holdFrames((type, data) => {
-      if (this.over) return;
-      if (type === F.refuse) return this.refuse(utf8(data), "держатель отказал");
+      if (this.over || this.sock !== sock) return;
+      if (type === F.refuse) {
+        const word = utf8(data);
+        // ключа держатель ждёт свой срок и потом говорит то же слово: Host встал между подключением и ключом — подключается снова
+        if (word === "bad_key" && !take && this.clock.now() - called >= HOLD.keyMs) return sock.destroy(), this.connect(f);
+        return this.refuse(word, "держатель отказал");
+      }
       if (!take) {
         if (type !== F.greet) return this.refuse("proto", `первый кадр держателя — «${type}», а не приветствие`);
         this.clock.clearTimeout(late);

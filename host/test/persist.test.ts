@@ -1,4 +1,4 @@
-// Эталоны непрерывного режима (docs/designs/persistent/contract.md): номер теста — номер эталона договора. На стенде — настоящее ядро, чат и
+// Эталоны непрерывного режима (page/d-persistent-mode): номер теста — номер эталона договора. На стенде — настоящее ядро, чат и
 // «модель сессии», поддельные харнесы, службы и часы.
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

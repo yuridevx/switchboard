@@ -128,7 +128,7 @@ describe("вложение — строка очереди ввода, кото�
   /** Событие хука agy — в дверь Host, как его шлёт скрипт хука; ответ — шаги, которые agy добавит в разговор. */
   const hook = async (invocationNum: number): Promise<string[]> => {
     const door = String(JSON.parse(readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8")).fleet.Stop[0].command).split(" ").at(-1)!;
-    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(st!.home, "agy", "fleet-hook.key"), "utf8")}` }, body: JSON.stringify({ conversationId: st!.agy(CS).sid, hookEventName: "PreInvocation", invocationNum }) });
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(st!.home, "agy", "fleet-hook.key"), "utf8")}` }, body: JSON.stringify({ conversationId: st!.agy(CS).sid, rootConversationId: st!.agy(CS).sid, hookEventName: "PreInvocation", invocationNum }) });
     expect(r.status).toBe(200);
     return ((await r.json()) as { injectSteps?: { userMessage: string }[] }).injectSteps?.map((x) => x.userMessage) ?? [];
   };

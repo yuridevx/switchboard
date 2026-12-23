@@ -165,6 +165,9 @@ export class Failed extends AssertionError {
     super({ message: words });
   }
 }
+/** Настоящая модель поступила не по просьбе: не позвала инструмент, сделала раньше, не назвала того, что ей дано. Это её поступок, а не свойство
+ *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
+export class Strayed extends Failed {}
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
@@ -381,13 +384,17 @@ export function kit(o) {
     // ожидания страницы — без своих чисел: предел каждого — остаток бюджета на начало шага; предел стоит на всём окне: его наследуют и вкладки, открытые проверкой
     for (const p of pages) (p.context().setDefaultTimeout(left()), p.context().setDefaultNavigationTimeout(left()));
     try {
-      const note = await fn();
+      let strayed;
+      const note = await Promise.resolve(fn()).catch((e) => {
+        if (!(e instanceof Strayed) || (o.lacks ?? lacks)("mind")) throw e;
+        return `не проверено: ${(strayed = e.message)}`;
+      });
       // бюджет вышел, пока шаг стоял вне ожиданий обвязки: его красная строка уже напечатана
       if (stopped) throw STOP;
       const ms = clock.now() - t0;
       ok++;
       out(`✓ ${label}${note ? ` · ${note}` : ""} · ${ms} мс`);
-      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms });
+      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms, ...(strayed ? { strayed: strayed.slice(0, 300) } : {}) });
     } catch (e) {
       if (e === STOP) throw e;
       red(label, e);

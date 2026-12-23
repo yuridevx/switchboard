@@ -1,13 +1,13 @@
 // Откат к слову: сперва видно, что уйдёт и вернутся ли файлы, потом — нажатие.
 import { CallError, sessionRewind, type SessionRow } from "@sb/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { toast } from "./toast.ts";
 
 type Look = { gone: number; files: string[]; why?: string };
 
 export function Rewind({ s, upto, onDone, onClose }: { s: SessionRow; upto: string; onDone(text?: string): void; onClose(): void }) {
-  const [look, setLook] = useState<Look>(), [busy, setBusy] = useState(false), to = s.callsign;
+  const [look, setLook] = useState<Look>(), [busy, setBusy] = useState(false), to = s.callsign, close = useEffectEvent(onClose);
   // сессия живёт дальше, пока человек решает: сменилось её состояние — показ считается заново
   useEffect(() => {
     // откат уже идёт: он сам меняет состояние сессии, и показ спросил бы ту, что поднимается
@@ -16,7 +16,7 @@ export function Rewind({ s, upto, onDone, onClose }: { s: SessionRow; upto: stri
     const ask = (files?: true) => api.call(sessionRewind, { to, upto, dry: true, ...(files ? { files } : {}) });
     // о файлах — своим вопросом: харнес, который их не возвращает, разговор откатить не мешает
     const files = ask(true).then((r) => ({ files: r.files ?? [], why: r.nofiles }), (e) => ({ files: [], why: (e instanceof CallError && e.why) || sayError(e) }));
-    void Promise.all([ask(), files]).then(([talk, back]) => on && setLook({ gone: talk.gone, ...back }), (e) => on && (toast(sayError(e), true), onClose()));
+    void Promise.all([ask(), files]).then(([talk, back]) => on && setLook({ gone: talk.gone, ...back }), (e) => on && (toast(sayError(e), true), close()));
     return () => void (on = false);
   }, [to, upto, s.state, s.last, busy]);
   const run = async (files?: true) => {

@@ -57,6 +57,7 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY });
+  h["memory.unsent"] = () => ({});
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     // служба даёт адрес тронутому сайту: первый коммит в папку — адрес новый
@@ -484,6 +485,35 @@ describe("гонка правок и остановка", () => {
   });
 
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
+  // чьё: слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
+  it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("запись не прошла (%s), сессию убрали: копия с правкой отложена, проект узнал — файлы и папка", async (_why, down) => {
+    const st = await machine(), a = await open(st, "a");
+    await a.turn("запиши");
+    if (down) renameSync(remote, `${remote}.off`);
+    a.edit("site/memory/stand.md", down ? record("stand", ["ui"], "Стенд на машине s1.") : "без шапки");
+    await a.end();
+    expect((await st.request("session.remove", { to: a.cs }, PULT)).ok).toBe(true);
+    await until(() => st.services.of("memory.unsent").length === 1, "проект узнал о правке");
+    const { dir, ...told } = st.services.of("memory.unsent")[0] as unknown as { dir: string };
+    expect(told).toMatchObject({ project: "site", by: a.cs, files: ["site/memory/stand.md"] });
+    expect(existsSync(a.dir)).toBe(false);
+    expect(readFileSync(join(dir, "site/memory/stand.md"), "utf8")).toContain(down ? "Стенд на машине s1." : "без шапки");
+  });
+
+  it("ветка не отвечала в последнем ходе, потом ответила: правка свободной сессии уходит с ближайшим сигналом о ветке, хода не ждёт", async () => {
+    const st = await machine(), a = await open(st, "a");
+    await a.turn("запиши");
+    renameSync(remote, `${remote}.off`);
+    // файл положен мимо вызова инструмента: запись у хода одна — на его конце
+    writeFileSync(join(a.dir, "site/memory/stand.md"), record("stand", ["ui"], "Стенд на машине s1."));
+    await a.end();
+    await until(() => st.journal().some((l) => String(l.why).startsWith("запись копии в ветку не прошла")), "запись не прошла");
+    renameSync(`${remote}.off`, remote);
+    st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+  });
+
   it("остановка Host посреди отправки: идущая отправка доходит до конца, ждавшая очереди запись отказана словом", async () => {
     const old = await machine();
     const a = await open(old, "a");

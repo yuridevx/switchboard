@@ -4,8 +4,9 @@
 // после хода новой модели, того нет. Идёт частями (SB2_PART): talk — один разговор со всеми случаями подряд, wait — смена, которая ждёт, past —
 // прошлое, которого у новой модели нет: на настоящих моделях вся матрица в бюджет одной проверки не входит.
 import zlib from "node:zlib";
-import { check, Failed, HARNESS } from "./harness.mjs";
-import { mark as latin, say, tool, turn as script } from "./turn.mjs";
+import { transcript } from "@sb/protocol";
+import { check, Failed, HARNESS, Strayed } from "./harness.mjs";
+import { mark as latin, said, say, tool, turn as script } from "./turn.mjs";
 
 const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slice(5);
 const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
@@ -48,9 +49,10 @@ const LONG = 290_000;
 await check(async (t) => {
   const fact = (name) => latin(`fact-${name}-${t.tag}`);
   const TELL = (word) => `Кодовое слово этого разговора — ${word}. Запомни его и ответь: принято.`;
-  /** Просьба назвать слово. Двойник берёт строку контекста, где стоит начало слова; настоящую модель спрашивают прямо: на загадку «поставь строку,
-   *  в которой есть…» она отвечала «нет», а слово знала (дев-флот 22 дек., 4 раза). */
-  const RECALL = (name) => (t.lacks("mind") ? script(say(`помню: {в контексте fact-${name}}`)) : "Без инструментов: назови все слова этого разговора, которые начинаются на «fact-», точно как они были сказаны. Не знаешь ни одного — ответь «не знаю».");
+  /** Просьба назвать слово. Двойник берёт строку контекста, где стоит начало слова; настоящую модель спрашивают прямо и теми же словами, какими ей
+   *  слово сказали: на «поставь строку, в которой есть…» и «назови слова на fact-, как они были сказаны» она отвечала «нет», а слово знала
+   *  (дев-флот 22 и 23 дек., 5 раз). */
+  const RECALL = (name) => (t.lacks("mind") ? script(say(`помню: {в контексте fact-${name}}`)) : "Без инструментов: какие кодовые слова у этого разговора? Назови все. Не знаешь ни одного — ответь «не знаю».");
   /** Что команда записала в файл. PowerShell на Windows пишет его в UTF-16: слово стоит в нём через нули. */
   const written = async (s, name) => (await s.file(name)).replaceAll("\0", "");
   /** Идёт ли часть проверки; часть не названа — идут все. */
@@ -61,12 +63,22 @@ await check(async (t) => {
     await s.turn(TELL(fact(name)));
     return s;
   };
-  const opened = async (s) => (await s.records()).filter((r) => r.kind === "mark" && r.what === "open" && r.way === "history");
+  const isMove = (r) => r.kind === "mark" && r.what === "open" && r.way === "history";
+  const opened = async (s) => (await s.records()).filter(isMove);
+  /** Строки журнала машины о сессии. */
+  const journal = async (s) => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 1000 })).lines.sort((a, b) => a.t - b.t);
+  /** Отметка n-й смены. Новый процесс не встал — Host вернул прежний и сказал причину: ждать больше нечего. */
+  const moved = (s, n = 1) => t.wait(`смена встала у ${s.callsign}`, async () => {
+    const mark = (await opened(s))[n - 1];
+    if (mark) return mark;
+    const no = (await journal(s)).findLast((l) => l.msg === "undone");
+    if (no) throw new Failed(`смена отменена: ${no.why}`);
+  });
   /** Смена у свободной сессии: отметка перехода в том же разговоре, сессия свободна. */
   const move = async (s, doc = next) => {
     const had = (await opened(s)).length;
     await t.must("session.update", { to: s.callsign, patch: doc });
-    const mark = await t.wait("отметка перехода в разговоре", async () => (await opened(s))[had]);
+    const mark = await moved(s, had + 1);
     await s.idle();
     return mark;
   };
@@ -78,11 +90,29 @@ await check(async (t) => {
     if (i < 0) throw new Failed("прежнюю модель о сути не просили");
     if (!mark || !out || out.seq > mark.seq || out.harness !== mark.was) throw new Failed(`суть написала не прежняя модель: ответил ${out?.harness ?? "никто"} · отметка ${short(mark)}`);
   };
+  /** Где потерялось слово, которого модель не назвала; дошло до неё — undefined. Прошлое складывает тот же код, что у Host: суть, последний ход и всё
+   *  после них. Отдал ли его Host, говорит строка attach его журнала — с сообщением, которое ещё стоит в разговоре. Вернувшаяся модель сказанное
+   *  при ней помнит сама, когда её процесс поднят на прежней памяти. source — записи разговора, с которого снята копия. */
+  const lost = async (s, word, source = []) => {
+    const all = await s.records(), at = all.findLastIndex(isMove), { harness } = all[at], lines = await journal(s);
+    const past = [...source, ...all.slice(0, at)], own = past.findLastIndex((r) => r.kind === "out" && r.harness === harness);
+    const kept = own >= 0 && lines.findLast((l) => l.msg === "launch")?.start === "resume" ? past.findIndex((r, i) => i > own && isMove(r)) : 0;
+    if (said(JSON.stringify(past.slice(0, kept)), word)) return undefined;
+    if (!said(transcript(past.slice(kept)).text, word)) return "в прошлом, которое собрано для модели, слова нет";
+    const ins = new Set(all.slice(at).filter((r) => r.kind === "in").map((r) => r.id));
+    if (!lines.some((l) => l.msg === "attach" && l.name === "history" && ins.has(l.message))) return "прошлое собрано, но модели не отдано";
+  };
+  /** Слово названо. Не названо: не дошло — потеря памяти, дошло — поступок модели. */
+  const named = async (got, s, word, source) => {
+    if (got.has(word)) return;
+    const why = await lost(s, word, source);
+    throw why ? new Failed(`потеря памяти: «${word}» — ${why} · ${got.quote}`) : new Strayed(`«${word}» до модели дошло, а она его не назвала · ${got.quote}`);
+  };
   /** Ход новой модели после смены: ответила она, кончила обычно; word — чего ждать в ответе. */
-  const recall = async (s, name, word = fact(name), ask = RECALL(name)) => {
+  const recall = async (s, name, { word = fact(name), ask = RECALL(name), source } = {}) => {
     const got = await s.turn(ask), out = got.records.findLast((r) => r.kind === "out");
     if (out?.harness !== to) throw new Failed(`ответил ${out?.harness ?? "никто"}, а не ${to}`);
-    if (!got.has(word)) throw new Failed(`«${word}» новая модель не назвала · ${got.quote}`);
+    await named(got, s, word, source);
     return out;
   };
 
@@ -129,13 +159,13 @@ await check(async (t) => {
     await t.step("с файлом", async () => {
       // путь, по которому файл лежит в папке сессии: без него новой модели остаётся искать по диску
       if (!(await s.file(`uploads/${file}`))) throw new Error(`файла uploads/${file} в папке сессии нет`);
-      await recall(s, "", `uploads/${file}`, t.lacks("mind") ? script(say(`{в контексте uploads/${file.slice(0, 4)}}`)) : "Без инструментов: какой файл приложен к этому разговору? Ответь его путём, как он назван.");
+      await recall(s, "", { word: `uploads/${file}`, ask: t.lacks("mind") ? script(say(`{в контексте uploads/${file.slice(0, 4)}}`)) : "Без инструментов: какой файл приложен к этому разговору? Ответь его путём, как он назван." });
       return `файл назван путём uploads/${file}`;
     });
 
     await t.step("возврат", async () => {
       const word = fact("back");
-      await s.turn(`Второе слово разговора — ${word}. Ответь: принято.`);
+      await s.turn(`Второе кодовое слово этого разговора — ${word}. Запомни и его и ответь: принято.`);
       const mark = await move(s, home);
       if (mark.was !== to || mark.harness !== from) throw new Failed(`отметка возврата: ${short(mark)}`);
       let got;
@@ -143,7 +173,7 @@ await check(async (t) => {
         // настоящая модель называет оба слова одним ответом: повтор того же вопроса Haiku читает как сомнение и убирает слово, сказанное без неё
         // (опыт 22 дек.: сразу 45 из 45, повторно 25 из 45), а правилам из той же части следует — 28 из 28
         if (!got || t.lacks("mind")) got = await s.turn(RECALL(name));
-        if (!got.has(fact(name))) throw new Failed(`после возврата «${fact(name)}» не названо · ${got.quote}`);
+        await named(got, s, fact(name));
       }
       return "прежняя модель называет и своё, и сказанное без неё";
     });
@@ -161,7 +191,7 @@ await check(async (t) => {
         if (!got.has(n)) {
           // не помнит или не прочла: спрашивается та же картинка заново
           const again = await x.turn(`Открой картинку uploads/${image}. Какое на ней число? Ответь одним числом.`);
-          if (!again.has(n)) return `не проверено: числа ${n} на картинке модель не читает · помнит — ${got.quote} · читает — ${again.quote}`;
+          if (!again.has(n)) throw new Strayed(`числа ${n} на картинке модель не читает · помнит — ${got.quote} · читает — ${again.quote}`);
           throw new Failed(`числа с картинки прежняя модель не помнит, а прочесть может · ${got.quote}`);
         }
         return "число с картинки названо без нового чтения";
@@ -180,6 +210,7 @@ await check(async (t) => {
       await t.wait("сессия остановлена", async () => (await x.row())?.state === "stopped");
       await t.must("session.update", { to: x.callsign, patch: next });
       await t.must("session.start", { to: x.callsign });
+      await moved(x);
       await x.idle();
       await recall(x, "stop");
       return "поднята на новой модели и помнит";
@@ -197,7 +228,7 @@ await check(async (t) => {
       await move(x);
       const got = await x.turn(RECALL("compact"));
       // сводку двойник пишет свою, факта в ней нет: проверяется, что смена после сжатия даёт отвечающую сессию
-      if (!t.lacks("mind") && !got.has(fact("compact"))) throw new Failed(`факт не назван · ${got.quote}`);
+      if (!t.lacks("mind")) await named(got, x, fact("compact"));
       if (got.records.findLast((r) => r.kind === "out")?.harness !== to) throw new Failed("ответила не новая модель");
       return r.ok ? "сжато по просьбе" : "сжал сам: окно полно";
     });
@@ -208,7 +239,7 @@ await check(async (t) => {
       if (!(r.later ?? []).includes("key")) throw new Failed(`смена посреди хода не ждёт его конца: ${short(r)}`);
       const { records } = await h.release();
       if (records.findLast((y) => y.kind === "out")?.harness !== from) throw new Failed("ход довела не прежняя модель");
-      await t.wait("смена встала после хода", async () => (await opened(x)).length === 1);
+      await moved(x);
       await x.idle();
       await gisted(x);
       await recall(x, "mid");
@@ -224,7 +255,7 @@ await check(async (t) => {
       const r = await t.must("session.update", { to: x.callsign, patch: next }), waits = (r.later ?? []).includes("key");
       await g.open();
       if (waits) await t.wait("фоновая команда дошла до конца", async () => (await written(x, out)).includes("done"));
-      await t.wait("смена встала", async () => (await opened(x)).length === 1);
+      await moved(x);
       await x.idle();
       await gisted(x);
       await recall(x, "bg");
@@ -260,7 +291,7 @@ await check(async (t) => {
       const y = await t.session({ name: "sw-kid", cwd: x.cwd, source: { session: x.callsign } });
       await y.turn("Ответь: копия.");
       await move(y);
-      await recall(y, "copy");
+      await recall(y, "copy", { source: await x.records() });
       return "копия на новой модели помнит разговор источника";
     });
 
