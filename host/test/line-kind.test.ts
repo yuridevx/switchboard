@@ -62,14 +62,14 @@ describe("строки Host об остановке ниже уровня error 
     expect(seen("exit")).toEqual([{ level: "info", kind: "stop" }]);
   });
 
-  it("sdk.result interrupted: ход прерван человеком", async () => {
+  it("turn_stop: ход прерван человеком", async () => {
     st = await stand();
     const { proc } = await st.open("site");
     proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
     await until(() => st!.kernel.sessions.get(CS)!.state === "busy", "ход идёт");
     await st.request("session.call", { to: CS, method: "interrupt" }, PULT);
     await until(() => proc.interrupts === 1, "прерывание у процесса");
-    await proc.settle();
-    expect(seen("sdk.result")).toEqual([{ level: "info", kind: "stop" }]);
+    await until(() => seen("turn_stop").length > 0, "строка о прерванном ходе");
+    expect([seen("turn_stop"), seen("sdk.result")]).toEqual([[{ level: "info", kind: "stop" }], []]);
   });
 });
