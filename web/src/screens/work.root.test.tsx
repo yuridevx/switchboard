@@ -38,8 +38,8 @@ afterEach(() => (vi.restoreAllMocks(), fleetDown()));
 
 const group = () => screen.getByLabelText("Работа").querySelector<HTMLElement>('[data-drop-group="site"]')!, head = () => group().querySelector<HTMLElement>(".grp")!;
 const rows = () => [...group().querySelectorAll<HTMLElement>("[data-drag-id]")].map((x) => ">".repeat(Number(x.dataset.depth)) + name(x.dataset.dragId!));
-const show = async (call?: string) => {
-  page(<><Work /><Path /></>, "/work/forms@laptop", "/work/:callsign?");
+const show = async (call?: string, route = "/work/:callsign?") => {
+  page(<><Work /><Path /></>, "/work/forms@laptop", route);
   await waitFor(() => { expect(rows().length).toBeGreaterThan(2); expect(head().dataset.call).toBe(call); });
 };
 
@@ -52,6 +52,15 @@ describe("заголовок проекта — его корневая сесс
     expect(rows().length).toBeGreaterThan(1);
     fireEvent.click(within(head()).getByRole("button", { name: "Свернуть: Сайт" }));
     expect([rows(), path]).toEqual([[], `/work/${ROOT}`]);
+  });
+  it("вопрос вам с доски — на месте тикета корневой; нажали на него — открылся вопрос, а не её разговор", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }, input: { project?: string }, o?: never) =>
+      def.name === "board.get" && input.project === "site" ? { boards: [{ name: "human", title: "Ждёт вас", owner: "human", tickets: [{ id: "site-w7", board: "human", title: "Сменить домен?", state: "free", since: 1, moved: 1 }] }] } : call(def as never, input as never, o)) as never);
+    await show(ROOT, "/:screen/:callsign?/*"); // адрес виден и после ухода с «Работы»
+    const sign = await waitFor(() => within(head()).getByRole("link", { name: "Вопросы вам: 1" }));
+    fireEvent.click(sign);
+    expect(path).toBe("/workshop/site/t/site-w7");
   });
   it("строки корневой в проекте нет; на заголовке — её состояние, слова и клетки; кто под ней, стоит на верхнем уровне проекта первым", async () => {
     await show(ROOT);

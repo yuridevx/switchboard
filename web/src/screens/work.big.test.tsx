@@ -34,6 +34,8 @@ const at = () => screen.getByTestId("at").textContent;
 const me = () => useFleet.getState().you!.person, session = (c: string) => useFleet.getState().sessions[`stock-${c}@server`];
 /** Что случилось с сессией: кадр картины. */
 const change = (c: string, o: object) => act(() => { const ss = useFleet.getState().sessions, k = `stock-${c}@server`; useFleet.setState({ sessions: { ...ss, [k]: { ...ss[k], ...o } } }); });
+/** Весь «Склад» свободен и никого не зовёт — и ещё это. */
+const everyone = (o: object = {}) => { for (const s of Object.values(useFleet.getState().sessions)) if (s.spec.project === "stock") change(s.callsign.slice(6, -7), { state: "idle", ask: undefined, error: undefined, unread: undefined, background: undefined, ...o }); };
 const ask = (o: object = {}) => ({ id: "q", kind: "question", text: "Куда?", at: 1, to: me(), ...o });
 /** Все, кто стоит под сессией, на любую глубину. */
 const below = (c: string): string[] => { const all = Object.values(useFleet.getState().sessions), under = (serial?: string): string[] => all.filter((s) => s.spec.under === serial).flatMap((s) => [s.callsign, ...under(s.serial)]); return under(session(c).serial); };
@@ -91,8 +93,15 @@ describe("список стоит, занятость — знаком", () => {
     expect(top().querySelector(".tm")!.textContent).toBe("");
     fireEvent.click(top().querySelector(".chev")!);
     expect([rows().length, top().querySelector(".tm")!.textContent]).toEqual([0, String(total)]);
-    // первой — клетка вопросов человеку с досок, за ней — кто зовёт
-    expect(signs(top()).slice(0, 2)).toEqual([expect.stringContaining("Вопросы вам"), "ждёт вас"]);
+    // чьё: решение хозяйки страницы и дизайна списка 23 дек. — вопрос с доски висит днями и нового не закрывает: сначала зовут сессии, никто не зовёт — тикет
+    expect(signs(top())).toEqual(["ждёт вас", "работает"]);
+    everyone({ unread: [me()], result: "Готово" });
+    expect(signs(top())[0]).toBe("закончила — не прочитано");
+    change(kid, { state: "failed", error: "второй сбой" });
+    expect(signs(top())[0]).toBe("сбой");
+    everyone();
+    expect(signs(top())).toEqual([expect.stringContaining("Вопросы вам"), ""]);
+    expect(top().querySelectorAll(".end .tk")).toHaveLength(1);
   });
   it("вставший тикет под свёрнутой веткой светит в первой клетке — после тех, кто зовёт человека", async () => {
     work();
@@ -135,10 +144,11 @@ describe("доски на списке", () => {
     expect(project("site").querySelector(".asks")).toBeNull();
     expect(failedReads(qc, [])).toEqual([]);
   });
-  it("вопросы человеку — знаком тикета в шапке проекта, и у свёрнутого тоже: один открывает его, несколько — доски", async () => {
+  it("вопросы человеку — знаком тикета в шапке проекта, и у свёрнутого, пока никто не зовёт: один открывает его, несколько — доски", async () => {
     const sign = () => waitFor(() => { const x = project().querySelector<HTMLAnchorElement>(".grp .asks"); expect(x).toBeTruthy(); return x!; });
     setLocal("work.closed", ["stock"] as never);
     work();
+    everyone();
     expect((await sign()).title).toContain("Закрыть старые ворота на время ремонта?");
     fireEvent.click(await sign());
     await waitFor(() => expect(at()).toBe("/workshop/stock/t/stock-w40"));
