@@ -23,7 +23,7 @@ const linksIn = (t: WsTicket) => [...new Set([...t.lines].reverse().flatMap((l) 
 
 const Node = ({ x }: { x: Item }) => <Link to={`../${x.t.id}`} relative="path" className={`ch-node ${x.fate}`} data-ticket={x.t.id}><i className={`tmk ${x.fate}`} /><span className="clamp2">{x.t.title}</span></Link>;
 /** Цепочка: чего ждёт — это дело — кто ждёт за ним. */
-function Chain({ t, me, s, checks }: { t: WsTicket; me: Item; s: Shop; checks: Record<string, { title: string }> }) {
+function Chain({ t, me, s, checks, human }: { human: boolean; t: WsTicket; me: Item; s: Shop; checks: Record<string, { title: string }> }) {
   const parts = new Set(t.pieces?.all ?? me.t.pieces?.all ?? []), after = s.open.filter((x) => x.t.waits?.includes(t.id)), all = Math.max(t.behind ?? 0, after.length), I = { check: IconRuler2, pr: IconGitPullRequest, number: IconRuler2, ticket: IconClock };
   const waits: ReactNode[] = t.term ? [<span key="term" className="ch-node hour"><IconClock size={16} stroke={1.8} /><span><b>{resetWord(t.term.at, s.now)}</b> {t.term.or}</span></span>] : [];
   for (const w of t.waits ?? []) {
@@ -33,7 +33,7 @@ function Chain({ t, me, s, checks }: { t: WsTicket; me: Item; s: Shop; checks: R
   if (!waits.length && !after.length) return null;
   return (
     <div className="ch" aria-label="Цепочка">
-      {waits.length > 0 && <><div className="ch-col"><h3>ждёт</h3>{waits}</div><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /></>}
+      {waits.length > 0 && <><div className="ch-col">{/* час вопроса — не ожидание: это то, что сделают, если человек промолчит */}<h3>{human && t.term && waits.length === 1 ? "без ответа" : "ждёт"}</h3>{waits}</div><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /></>}
       <div className="ch-col"><h3>это дело</h3><span className={`ch-node self ${me.fate}`}><i className={`tmk ${me.fate}`} /><span className="clamp2">{t.title}</span></span></div>
       {after.length > 0 && <><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /><div className="ch-col"><h3>за ним ждут {all}</h3>{after.slice(0, 5).map((x) => <Node key={x.t.id} x={x} />)}{all > 5 && <small>и ещё {all - Math.min(5, after.length)}</small>}</div></>}
     </div>
@@ -66,7 +66,7 @@ export function WorkshopTicket() {
           </div>
           {closed ? t.fact && <blockquote><Words text={t.fact} /></blockquote> : spoken && <blockquote><Words text={spoken.text} /><cite>{nameOf(spoken.by)}, {lasts(spoken.at, s.now)}</cite></blockquote>}
           {links.length > 0 && <div className="tp-links">{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>)}</div>}
-          {!closed && <Chain t={t} me={me} s={s} checks={def.checks} />}
+          {!closed && <Chain t={t} me={me} s={s} checks={def.checks} human={human} />}
           {parts.length > 0 && <section><h3>{left.length ? `${done.length} из ${done.length + left.length} частей сделано` : done.length ? "Все части сделаны" : "Части сняты"}</h3>{[...left, ...done, ...cut].map((x) => <TicketRow key={x.t.id} x={x} s={s} />)}</section>}
           {(t.gist || t.ready) && <div className="tp-what">{t.gist && <section><h3>Суть</h3><p><Words text={t.gist} /></p></section>}{t.ready && <section><h3>Готово, когда</h3><p><Words text={t.ready} /></p></section>}</div>}
           {shown.length > 0 && <section>
