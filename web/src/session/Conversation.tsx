@@ -3,6 +3,7 @@
 import { inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
+import { Unsent } from "../lib/Unsent.tsx";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -542,7 +543,7 @@ function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void
             {again}
           </Stack>
         </div>
-      ) : (got.data || got.error) && /* пока заказы читаются, сказать нечего: она может ещё открываться */ <div className="hole"><Stack align="center" gap="xs"><span>Такой сессии нет: <span className="mono">{callsign}</span></span>{left && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{left}</Text>}{(typed || left) && again}</Stack></div>}
+      ) : (got.data || got.error) && /* пока заказы читаются, сказать нечего: она может ещё открываться */ <div className="hole"><Stack align="center" gap="xs"><span>Такой сессии нет: <span className="mono">{callsign}</span></span><Unsent machine={machineOfCall(callsign)} style={{ textAlign: "center" }} />{left && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{left}</Text>}{(typed || left) && again}</Stack></div>}
     </div>
   );
 }
