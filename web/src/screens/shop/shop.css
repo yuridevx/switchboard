@@ -35,7 +35,7 @@
 .say input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 14.5px; color: inherit; height: 28px; } .say button { flex: none; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; background: var(--mantine-color-text); color: var(--surface); } .say button:disabled { background: var(--surface-2); color: var(--muted); }
 
 /* посмотреть */
-.look { display: flex; align-items: center; gap: 6px; padding-left: 12px; margin: -4px 0 -2px; min-width: 0; } .look h2 { flex: none; color: var(--muted); margin-right: 8px; }
+.look { display: flex; align-items: center; min-height: 31px; gap: 6px; padding-left: 12px; margin: -4px 0 -2px; min-width: 0; } .look h2 { flex: none; color: var(--muted); margin-right: 8px; }
 .look a { display: flex; align-items: baseline; gap: 7px; min-width: 0; flex: 0 1 auto; max-width: 420px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 13.5px; } .look a:hover { border-color: var(--mantine-color-text); } .look a:nth-of-type(n + 4) { display: none; } .look small { font-size: 12.5px; color: var(--muted); white-space: nowrap; flex: none; }
 
 /* пульс */
@@ -130,7 +130,7 @@
   .you-foot button { padding: 0 2px; font-size: 14.5px; } .you-foot button::after { content: ""; position: absolute; inset: 0; }
   .you-card.open header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; } .you-card.open header small { grid-column: 1 / -1; grid-row: 2; }
   .act > button { flex: 1 1 28%; justify-content: center; height: 44px; } .say { max-width: none; flex: 1 1 100%; } .act > .act-yes { flex: 1 1 100%; } .say input { height: 38px; } .say button { height: 38px; width: 38px; }
-  .look { padding: 0 14px; margin: 0 -14px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; } .look h2 { margin-right: 2px; } .look > * { scroll-snap-align: start; scroll-margin-left: 14px; } .look a { flex: none; max-width: 240px; padding: 0 11px; font-size: 14px; align-items: center; min-height: 44px; } .look a:nth-of-type(n + 4) { display: flex; }
+  .look { min-height: 44px; padding: 0 14px; margin: 0 -14px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; } .look h2 { margin-right: 2px; } .look > * { scroll-snap-align: start; scroll-margin-left: 14px; } .look a { flex: none; max-width: 240px; padding: 0 11px; font-size: 14px; align-items: center; min-height: 44px; } .look a:nth-of-type(n + 4) { display: flex; }
   .pulse, .pulse:not(:has(> :nth-child(4))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 18px; } .pulse > :nth-child(n + 4), .pulse:not(:has(> :nth-child(4))) > :nth-child(3), .pulse > :first-child:has(:is(.ps-lines, .ps-team)) { grid-column: 1 / -1; } .pulse:has(> :first-child :is(.ps-lines, .ps-team)):has(> :nth-child(4)) > :nth-child(3) { grid-column: auto; } .pulse:has(> :nth-child(4)) > :first-child:has(.ps-crew) { grid-row: span 2; } .shop h2 { white-space: normal; } .ps-hold { min-height: 44px; align-content: center; font-size: 14.5px; } .ps-hold.top { min-height: 0; } .hold h2 { display: flex; align-items: baseline; gap: 10px; } .hold h2 a { flex: 1; min-width: 0; } .hold h2 small { flex: none; } .ps-hold:nth-child(n + 3) { display: none; }
   /* строка — имя и срок, под ними та же полоса; нажимается вся строка: знаки частей мельче пальца */
   .road { margin: 0 -14px; border-radius: 0; border-width: 1px 0; } .rr-sum { display: block; padding: 9px 14px 7px; font-size: 13.5px; font-weight: 550; }

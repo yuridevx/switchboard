@@ -142,6 +142,17 @@ describe("«Посмотреть»", () => {
     await waitFor(() => expect(all(".look a")).toHaveLength(3));
     expect(all(".look a").map((x) => [x.textContent, x.getAttribute("href")])).toEqual([["Двери арены: где бот стоит40 мин", "https://doors-map.example/"], ["Карточки боссов на новых таблицах3 ч", "https://boss-cards.example/"], ["dog-fight26 ч", "https://dog-fight.example/"]]);
   });
+  // чьё: приёмка code-front 23 дек. — полоса, вставшая позже досок, сдвигала бы экран под пальцем
+  it("ответ идёт, а доски уже есть — место полосы занято; пришёл пустым — полосы нет", async () => {
+    let free!: () => void;
+    const held = new Promise<void>((ok) => void (free = ok)), call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => (def.name === "sites.fresh" ? (await held, { sites: [] }) : call(def, input, o))) as never);
+    open("/workshop/arena");
+    await row("all");
+    expect([all(".look").length, all(".look a").length]).toEqual([1, 0]);
+    free();
+    await waitFor(() => expect(document.querySelector(".look")).toBeNull());
+  });
   it("служба сайтов молчит — полосы нет, беды на странице нет", async () => {
     served((def, r) => { if (def === "sites.fresh") throw new CallError("timeout", "записи молчат"); return r; });
     open("/workshop/arena");

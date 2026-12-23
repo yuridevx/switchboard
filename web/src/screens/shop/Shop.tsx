@@ -75,7 +75,7 @@ function usePlace(at: string) {
 }
 
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
-  const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }).data?.sites ?? [], paused = applied?.paused, word = s && verdict(s, hands.some((h) => h.live), paused);
+  const { s, def, boards, refused, retry, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), book = onBook.data, numbers = book?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, fresh = useCall(sitesFresh, { project }, { quiet: true }), paused = applied?.paused, word = s && verdict(s, hands.some((h) => h.live), paused);
   const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""}`), pause = () => void act(workshopPause, { project, on: !paused });
   const body = () => {
     if (refused) return <Failed error={refused} retry={retry} />;
@@ -86,7 +86,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
     if (tab !== "numbers") return (
       <>
         <You list={s.you} now={s.now} home={home} />
-        <Look list={fresh} now={s.now} />
+        <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />
         <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
         <Road s={s} home={home} />
       </>

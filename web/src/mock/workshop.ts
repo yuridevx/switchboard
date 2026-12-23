@@ -249,9 +249,9 @@ export function workshopHandlers(c: MockCtx): H {
     "book.history": (f: { project?: string }): OutputOf<typeof bookHistory> => ({
       points: f.project !== WORKSHOP_PROJECT ? {} : Object.fromEntries(Object.entries(SNAP).map(([name, x], k) => [name, Array.from({ length: 32 }, (_, i): [number, number] => [T - (31 - i) * 3 * HOUR, i === 31 ? x.value : Math.round(x.value * (1 + Math.sin(i * 0.7 + k) * 0.18 + (31 - i) * 0.004) * 10) / 10])])),
     }),
-    // как у служб: действие человека. Строка закрывает вопрос сессии; новый час — оставляет его открытым; закрытому и ушедшему — отказ
     // что сессии выложили: свежее первым
     "sites.fresh": (f: { project: string }): OutputOf<typeof sitesFresh> => ({ sites: f.project !== WORKSHOP_PROJECT ? [] : ([["doors-map", "Двери арены: где бот стоит", 40], ["boss-cards", "Карточки боссов на новых таблицах", 190], ["dog-fight", undefined, 26 * 60]] as const).map(([name, title, min]) => ({ name, ...(title ? { title } : {}), url: `https://${name}.example/`, by: `move-owner${M}`, at: at(min) })) }),
+    // как у служб: действие человека. Строка закрывает вопрос сессии; новый час — оставляет его открытым; закрытому и ушедшему — отказ
     "board.do": (f: InputOf<typeof boardDo>): OutputOf<typeof boardDo> => {
       const now = c.now(), say = (x: WsTicket, text: string, sys?: true) => { x.lines.push({ at: now, by: c.ME, text, ...(sys ? { sys } : {}) }); x.moved = now; };
       if (f.do === "post") {
