@@ -47,7 +47,7 @@ export class FakeLink {
   private onState: (s: LinkState) => void = () => {};
   private waits = new Map<string, (r: Reply) => void>();
   /** ответы на запросы Host другим машинам: имя запроса → ответ */
-  answers: Record<string, (f: Frame) => Reply | undefined> = {};
+  answers: Record<string, (f: Frame) => Reply | undefined | Promise<Reply | undefined>> = {};
 
   connect = (o: { onFrame: (f: Frame) => void; onState: (s: LinkState) => void }): Link => {
     this.onFrame = o.onFrame;
@@ -58,8 +58,9 @@ export class FakeLink {
         this.sent.push(f);
         signal();
         if (isReply(f)) return this.waits.get(f.id)?.(f), true;
-        const answer = f.id ? this.answers[f.type]?.(f) : undefined;
-        if (answer) queueMicrotask(() => this.onFrame(answer));
+        // строка сессии с id: платформа отвечает, когда строка легла в картину
+        const own = f.type === "session.state" ? (x: Frame) => ok(x.id!) : undefined, answer = f.id ? (this.answers[f.type] ?? own)?.(f) : undefined;
+        if (answer) void Promise.resolve(answer).then((r) => r && this.onFrame(r));
         return true;
       },
       close: () => void (this.state = "closed"),
