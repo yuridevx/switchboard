@@ -11,7 +11,7 @@ import { useFleet } from "../../store/fleet.ts";
 import { TicketRow, Who } from "./Boards.tsx";
 import { FATE_WORD, type Item, type Shop, shopOf } from "./model.ts";
 import { Peek } from "./Peek.tsx";
-import { Acts, Quick, Say } from "./Act.tsx";
+import { Acts, Answer, Say } from "./Act.tsx";
 import { Words } from "./Words.tsx";
 import { checkWord, dueWord, long, nameOf, shopPath } from "./words.ts";
 import "./shop.css";
@@ -81,7 +81,7 @@ export function WorkshopTicket() {
             </section>
           )}
           {(t.gist || t.ready) && <div className="tp-what">{t.gist && <section><h3>Суть</h3><p><Words text={t.gist} /></p></section>}{t.ready && <section><h3>Готово, когда</h3><p><Words text={t.ready} /></p></section>}</div>}
-          {human && <div className="tp-say"><Quick t={t} /><Say id={t.id} hint={t.term ? `Возразить — иначе ${dueWord(t.term.at, s.now)}: ${t.term.or}` : "Ответить"} /></div>}
+          {human && <div className="tp-say"><Answer t={t} /></div>}
           {shown.length > 0 && <section>
             <h3>Как шло</h3>
             <ol className="tp-lines">{byDay(shown, (l) => l.at).map(([d, lines]) => <Fragment key={d}><li className="day">{d}</li>{lines.map((l, i) => <li key={i} className={l.sys || l.by.startsWith(".") ? "sys" : l.by.startsWith("~") ? "you" : undefined}><time>{hhmm(l.at)}</time><span>{!l.by.startsWith(".") && <b>{nameOf(l.by)}</b>} <Words text={l.text} /></span></li>)}</Fragment>)}</ol>

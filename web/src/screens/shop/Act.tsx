@@ -1,5 +1,5 @@
 // Что человек делает с тикетом сам, без сессии-посредника: ответить, сказать, отложить, пометить срочным, закрыть, снять, завести.
-import { boardDo, type WsTicket } from "@sb/protocol";
+import { boardDo, type InputOf, kindOf, type WsRow, type WsTicket } from "@sb/protocol";
 import { Popover } from "@mantine/core";
 import { IconArrowUp, IconCheck, IconFlag, IconFlagFilled, IconX } from "@tabler/icons-react";
 import { type FormEvent, useState } from "react";
@@ -16,29 +16,31 @@ export function Field({ hint, auto, send, word }: { hint: string; auto?: boolean
     </form>
   );
 }
-/** Слово человека к тикету; у вопроса человеку оно же — ответ. */
+/** Слово человека к тикету: держатель слышит его сразу. */
 export const Say = ({ id, hint, auto }: { id: string; hint: string; auto?: boolean }) => <Field hint={hint} auto={auto} send={(line) => act(boardDo, { do: "add", ticket: id, line })} />;
 
-/** Быстрый ответ на вопрос: согласиться, отказать, вернуться к нему завтра. */
-export function Quick({ t }: { t: Pick<WsTicket, "id" | "gist" | "term"> }) {
-  const say = (line: string) => void act(boardDo, { do: "add", ticket: t.id, line }), told = /рекоменду/i.test(t.gist);
+/** Ответ на вопрос: согласиться с рекомендацией одним нажатием, сдвинуть названный час на завтра или своим словом. Спросила служба — её вопрос
+ *  закрывает «сделано», а не слово. */
+export function Answer({ t, auto, done }: { t: Pick<WsRow, "id" | "gist" | "by" | "term">; auto?: boolean; done?: () => void }) {
+  const send = async (f: Omit<InputOf<typeof boardDo>, "ticket">, word: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word); if (ok) done?.(); return ok; }, asked = !!t.by && kindOf(t.by) === "session";
   return (
-    <span className="quick">
-      <button type="button" className="yes" onClick={() => say(told ? "да, как рекомендуете" : "да")}>{told ? "Как рекомендуете" : "Да"}</button>
-      <button type="button" onClick={() => say("нет")}>Нет</button>
-      <button type="button" onClick={() => void act(boardDo, { do: "add", ticket: t.id, in: "1d", or: t.term?.or ?? "спросим ещё раз" }, "Отложен до завтра")}>Завтра</button>
-    </span>
+    <div className="answer">
+      {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="yes" onClick={() => void send({ do: "add", line: "да, как рекомендуете" }, "Ответ ушёл: да, как рекомендуете")}>Как рекомендуете</button>}
+      {asked && t.term && <button type="button" onClick={() => void send({ do: "add", in: "1d", or: t.term!.or }, "Час сдвинут на завтра")}>Ещё сутки</button>}
+      {!asked && <button type="button" className="yes" onClick={() => void send({ do: "close", outcome: "done" }, "Закрыт: сделано")}>Сделано</button>}
+      <Field hint={!asked ? "Сказать" : t.term ? "Возразить" : "Ответить"} auto={auto} send={(line) => send({ do: "add", line }, asked ? `Ответ ушёл: ${line}` : "Записано")} />
+    </div>
   );
 }
 
 /** Закрыть своим словом: слово человека и есть факт. Причина — одной строкой, можно без неё. */
 function Close({ id, done }: { id: string; done: boolean }) {
-  const [open, set] = useState(false), word = done ? "Сделано" : "Снять";
+  const [open, set] = useState(false), word = done ? "Сделано" : "Снять", sure = done ? "Да, закрыть" : "Да, снять";
   const send = async (line: string) => { const ok = await act(boardDo, { do: "close", ticket: id, outcome: done ? "done" : "dropped", line: line || (done ? undefined : "не нужно") }, done ? "Закрыт: сделано" : "Снят"); if (ok) set(false); return ok; };
   return (
     <Popover opened={open} onChange={set} position="bottom-end" shadow="md" width={320} withinPortal trapFocus>
       <Popover.Target><button type="button" onClick={() => set(!open)}>{done ? <IconCheck size={15} stroke={2} /> : <IconX size={15} stroke={2} />}{word}</button></Popover.Target>
-      <Popover.Dropdown p={8}><Field auto hint={done ? "Чем видно" : "Почему: не нужно"} word={word} send={send} /></Popover.Dropdown>
+      <Popover.Dropdown p={8}><Field auto hint={done ? "Чем видно" : "Почему: не нужно"} word={sure} send={send} /></Popover.Dropdown>
     </Popover>
   );
 }

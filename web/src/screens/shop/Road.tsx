@@ -34,7 +34,7 @@ function Row({ l, now, live, most, home, whole, near }: { l: Line; now: number; 
   // дело ждёт собственной проверки или часа — её знак стоит в свой день
   const own = d && (d.t.term || (!l.open.length && d.fate === "wait")) ? d : undefined, over = d && !l.open.length && !own;
   const block = l.open.find((x) => x.fate === "you") ?? l.open.find((x) => x.fate === "held" || x.fate === "stuck") ?? (d?.fate === "stuck" ? d : undefined);
-  const slow = l.at === undefined ? block ?? l.open.find((x) => x.at === undefined) : undefined, out = live === undefined ? [] : l.done.filter((x) => x.at! <= live), made = live === undefined ? l.done : l.done.filter((x) => x.at! > live), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY).length, [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
+  const slow = l.at === undefined ? block ?? l.open.find((x) => x.at === undefined) : undefined, out = live === undefined ? [] : l.done.filter((x) => !x.t.merged || x.at! <= live), made = live === undefined ? l.done : l.done.filter((x) => x.t.merged && x.at! > live), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY).length, [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
   const lead = d ? [...new Set([...l.open.map((x) => x.t.holder), ...(l.open.some((x) => x.t.holder) ? [] : [d.t.holder])].filter(Boolean))] as string[] : l.board?.owner ? [l.board.owner] : [];
   return (
     <div className={`rr${d ? "" : " flow"}${over ? " over" : ""}`} data-line={l.id}>

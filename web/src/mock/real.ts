@@ -1,6 +1,6 @@
 // Мок «Мастерской» на настоящих данных: снимок шести мастерских флота без почт, имён людей и адресов. Меняет он только своё: ответ человека
 // ложится строкой в тикет, вопрос закрывается, пауза ставится — экран показывает результат, на флот ничего не идёт.
-import { type BookConnection, type BookNumber, forHuman, HUMAN, linkOf, type MachineRow, type PanelRow, type Project, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { type BookConnection, type BookNumber, forHuman, HUMAN, kindOf, linkOf, type MachineRow, type PanelRow, type Project, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 
 type Shop = { at: number; boards: WsBoard[]; workers: PanelRow[]; book: { now: number; numbers: BookNumber[]; connections: BookConnection[] }; workshop: { project: string; repo: string; commit: string; at: number; paused: boolean; def: WorkshopDef }; tickets: Record<string, WsTicket>; past?: WsRow[]; pages?: Array<{ name: string; title?: string; by?: string; at?: number; url?: string }> };
 export type Real = { at: number; projects: Project[]; machines: MachineRow[]; sessions: SessionRow[]; byProject: Record<string, Shop> };
@@ -45,11 +45,11 @@ export function realMock(r: Real, { H, machines, sessions, projects, ME, changed
     "workshop.pause": (f: { project: string; on: boolean }) => { const w = shop(f.project).workshop; w.paused = f.on; changed("workshop"); return { paused: w.paused }; },
     "site.list": (f: { project?: string }) => ({ sites: shop(f.project).pages ?? [] }),
     // действия человека: слово на доске человека закрывает вопрос, со сроком — откладывает; остальные — как у службы
-    "board.do": (f: { do: string; project?: string; ticket?: string; board?: string; title?: string; line?: string; outcome?: "done" | "dropped"; urgent?: boolean; in?: string; or?: string }) => {
+    "board.do": (f: { do: string; project?: string; ticket?: string; board?: string; title?: string; gist?: string; line?: string; outcome?: "done" | "dropped"; urgent?: boolean; in?: string; or?: string }) => {
       const say = (x: WsTicket, text: string, sys?: boolean) => { x.lines.push({ at: now(), by: ME, text, ...(sys ? { sys } : {}) }); x.moved = now(); };
       if (f.do === "post") {
         const s = shop(f.project), id = `${f.project}-w${1 + Math.max(0, ...Object.keys(s.tickets).map((x) => Number(x.split("-w").at(-1))))}`, row = { id, board: f.board!, title: f.title!, state: "free" as const, since: now(), moved: now() };
-        s.boards.find((b) => b.name === f.board)!.tickets.push(row); s.tickets[id] = { ...row, by: ME, gist: "", ready: "", lines: [], machine: "", links: [] };
+        s.boards.find((b) => b.name === f.board)!.tickets.push(row); s.tickets[id] = { ...row, by: ME, gist: f.gist ?? "", ready: "", lines: [], machine: "", links: [] };
         changed("workshop");
         return { id, state: "free", board: f.board };
       }
@@ -63,7 +63,8 @@ export function realMock(r: Real, { H, machines, sessions, projects, ME, changed
       if (f.do === "close") { say(full, `закрыл: ${f.outcome === "done" ? "сделано" : "снято"}${f.line ? ` — ${f.line}` : ""}`, true); over(f.outcome!, f.outcome === "done" ? "подтвердил человек" : undefined); }
       if (f.do === "add") {
         if (f.line) say(full, f.line);
-        if (f.in) row.term = full.term = { at: now() + 24 * 3_600_000, or: f.or! }; else if (b.owner === HUMAN) over("done", "ответ человека");
+        // как служба: слово человека закрывает то, что спросила сессия; вопрос службы закрывает только «сделано»
+        if (f.in) row.term = full.term = { at: now() + 24 * 3_600_000, or: f.or! }; else if (b.owner === HUMAN && kindOf(full.by) === "session") over("done", "ответ человека");
       }
       changed("workshop");
       return { id: f.ticket, state: full.state, board: full.board };

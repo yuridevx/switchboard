@@ -59,10 +59,10 @@ function Quiet({ list, fate, now, to }: { list: Item[]; fate: Fate; now: number;
 }
 
 /** Новая задача словами человека: то, чего не нашлось, заводят тут же. */
-function Post({ title, boards, project, only }: { title: string; boards: WsBoard[]; project: string; only: string }) {
-  const go = useNavigate(), list = boards.filter((b) => b.owner !== HUMAN && (!only || b.name === only));
-  const send = async (board: string) => { const r = await act(boardDo, { do: "post", project, board, title }, "Завели"); if (r) go(ticketPath(r.id)); };
-  return <div className="bd-post"><span>Завести «{title}» на доску</span>{list.map((b) => <button key={b.name} type="button" onClick={() => void send(b.name)}><IconPlus size={14} stroke={2.2} />{b.title}</button>)}</div>;
+function Post({ text, boards, project, only }: { /** первая фраза — заголовок, остальное — суть */ text: string; boards: WsBoard[]; project: string; only: string }) {
+  const go = useNavigate(), [title = "", ...rest] = text.split(/(?<=[.!?])\s+/), gist = rest.join(" "), list = boards.filter((b) => b.owner !== HUMAN && (!only || b.name === only));
+  const send = async (board: string) => { const r = await act(boardDo, { do: "post", project, board, title: title.replace(/\.$/, ""), ...(gist ? { gist } : {}) }, "Завели"); if (r) go(ticketPath(r.id)); };
+  return <div className="bd-post"><span>Завести «{title.replace(/\.$/, "")}» на доску</span>{list.map((b) => <button key={b.name} type="button" onClick={() => void send(b.name)}><IconPlus size={14} stroke={2.2} />{b.title}</button>)}</div>;
 }
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; home: string; project: string };
@@ -104,7 +104,7 @@ export function Boards({ s, boards, def, hands, numbers, home, project }: Given)
         );
       })}
       {!groups.length && (!find || found) && <p className="bd-none">Такого нет</p>}
-      {find.length > 5 && <Post title={find} boards={boards} project={project} only={board} />}
+      {find.length > 2 && !/^w?\d+$/.test(find) && <Post text={find} boards={boards} project={project} only={board} />}
     </div>
   );
 }
