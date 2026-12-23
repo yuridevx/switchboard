@@ -1351,7 +1351,9 @@ export class Session {
   /** Первый запуск открытой сессии: способ и собранные части называет открывающий. */
   begin(kind: Launch, cause: Cause, parts?: Parts): Promise<void> {
     if (cause.why === "boot") {
-      // сбоем подряд считается смерть при этом Host, а не загрузка: о прежней скажут снова
+      // продолжение уже было, а ход снова не кончен: ход, который роняет компьютер, шёл бы по кругу — дальше решает человек
+      if (this.rec.broken?.told && this.rec.turn) return this.fail(`ход оборвался второй раз подряд: ${this.rec.broken.why} · процесс не пережил перезапуск компьютера или Host`), Promise.resolve();
+      // весть сказана, а ход по ней не начат: сбоя не было, она говорится снова
       if (this.rec.broken) this.rec.broken = { ...this.rec.broken, told: undefined };
       this.breaks("процесс не пережил перезапуск компьютера или Host");
       this.endless();
