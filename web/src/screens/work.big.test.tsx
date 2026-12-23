@@ -45,6 +45,16 @@ afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 const ready = () => waitFor(() => expect(project().querySelector(".stuck")).toBeTruthy());
 
 describe("«Работа»: большой проект", () => {
+  // чьё: код — на широком экране «Работа» без сессии в адресе сразу открывает её: пустого разговора нет
+  it("под фильтром пусто, выбрали «Все» — разговор открывается сразу, а не со следующим кадром картины", async () => {
+    act(() => useFleet.setState((f) => ({ you: { ...f.you!, person: "~nobody@x", addr: "~nobody@x" } })));
+    setLocal("work.filter", "mine");
+    work("/work");
+    await waitFor(() => expect(document.body.textContent).toContain("Сессий нет"));
+    expect(at()).toBe("/work");
+    act(() => setLocal("work.filter", "all"));
+    await waitFor(() => expect(at()).toMatch(/^\/work\/./));
+  });
   it("счёт и карта — по всем сессиям, вопрос с доски — карточкой; строками — закончившая, вставшие и работающие, остальные — под складками", async () => {
     work();
     await ready();

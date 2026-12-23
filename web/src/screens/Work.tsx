@@ -269,14 +269,14 @@ export function Work() {
   useEffect(() => {
     if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
   }, [callsign, picture.sessions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = picture.you && wide && !callsign && view === "list" ? pickOpen(picture.sessions, flat, me, last) : undefined;
   useEffect(() => {
-    if (!picture.you || !wide || callsign || view !== "list") return;
+    if (!pick) return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
     const real = window.location.hash.slice(1).split("?")[0];
     if (real && real !== pathname) return;
-    const pick = pickOpen(picture.sessions, flat, me, last);
-    if (pick) go(`/work/${pick}`, { replace: true });
-  }, [picture.sessions, wide, callsign, view]); // eslint-disable-line react-hooks/exhaustive-deps
+    go(`/work/${pick}`, { replace: true });
+  }, [pick, pathname, go]);
   const move = (d: number) => {
     const at = held ? flat.indexOf(held) : -1;
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
