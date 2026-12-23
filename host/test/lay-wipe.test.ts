@@ -97,9 +97,8 @@ async function scene(h: keyof typeof HARNESS) {
   const open = () => st!.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT);
   /** Та же сессия возвращается с другой машины. */
   const move = () => {
-    const ok = (f: any, result: object) => ({ type: "reply" as const, id: f.id, ok: true as const, result });
-    st!.link.answers["points.save"] = (f) => ok(f, { point: point.point });
-    st!.link.answers["session.remove"] = (f) => ok(f, {});
+    st!.services.handlers["points.save"] = () => ({ point: point.point });
+    st!.services.handlers["session.remove"] = () => ({});
     const here = st!.services.handlers["points.get"]!;
     st!.services.handlers["points.get"] = (f: any) => { const got = here(f) as any; return { ...got, session: { ...got.session, machine: "server", callsign: "site@server" } }; };
     moving = true;
