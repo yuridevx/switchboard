@@ -1,5 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolLook, type Ask, within } from "@sb/protocol";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, isHuman, kindOf, personOf, reachSend, READ_MS, Refusal, toolWord, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
@@ -142,13 +142,14 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
 
   function permission(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
     const plan = opts.tool === "ExitPlanMode", words = ACTION_WORD[plan ? "plan" : "permission"];
-    // действие — словами ленты: имени инструмента у харнеса человек не знает, а решает он о самой команде, а не о её пересказе
-    const look = toolLook({ name: opts.tool, ...opts.act });
+    // действие — словами ленты: имени инструмента у харнеса человек не знает. Но решает он о самой команде, а не о её пересказе: команду, что
+    // заодно читает скил, лента зовёт скилом, а вопрос — командой
+    const word = toolWord(opts.tool, opts.act?.kind);
     // запоминать разрешение умеет не всякий харнес и не о всяком вызове: нечего запомнить — и действия такого нет
     const actions = ASK_ACTIONS.filter((a) => a !== "allow_always" || plan || opts.suggestions?.length);
     const ask: Ask = {
-      id: opts.toolUseID, kind: plan ? "plan" : "permission", title: look.word,
-      text: plan ? String(input.plan ?? "") : (wholeOf(opts) || opts.description || opts.title || look.word),
+      id: opts.toolUseID, kind: plan ? "plan" : "permission", title: word,
+      text: plan ? String(input.plan ?? "") : (wholeOf(opts) || opts.description || opts.title || word),
       options: actions.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
       ...(!plan && opts.rule ? { rule: opts.rule } : {}),
