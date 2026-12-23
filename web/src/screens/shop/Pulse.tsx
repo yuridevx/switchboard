@@ -103,7 +103,7 @@ export function Spark({ n, points, w = 288, h = 46 }: { n: BookNumber; points: P
 
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
-  const n = list.find((x) => x.main), bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left, last } = sumOf(s);
+  const n = list.find((x) => x.main), bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left, last } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
@@ -117,7 +117,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
     <section className="ps" aria-label="Дела">
       <h2><b>{left}</b> {plural(left, "часть", "части", "частей")} осталось</h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
-      <p>{done} из {count(done + left, "части", "частей", "частей")} сделано</p>
+      <p>{done} из {count(done + left, "части", "частей", "частей")} сделано{again > 0 && ` · на новом круге ${again}`}</p>
       <p>{count(s.deeds.length, "дело", "дела", "дел")}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</p>
       {off}
     </section>

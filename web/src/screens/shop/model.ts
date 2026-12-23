@@ -15,7 +15,7 @@ export type Cause = { key: string; n: number; title: string; at?: number; since?
 export type Shop = {
   now: number; items: Map<string, Item>; open: Item[]; deeds: Line[]; boards: Line[]; you: Item[]; stuck: Item[]; causes: Cause[];
   /** слитое до этого часа уже в проде; проект прода не назвал — нет */ prod?: number;
-  /** почему тикет ещё не кончен — одной фразой */ why: (x: Item) => string;
+  /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
 /** Свободный тикет — и тот, что уже стоит: взять можно оба. */
@@ -56,6 +56,7 @@ export function shopOf(boards: WsBoard[], sessions: Record<string, SessionRow>, 
   /** Мера — своими последними словами: чем она называется, скажет страница тикета. */
   const say = (w: string) => { const said = /^check:\S+ — (?:рано:? ?)*(.*)$/s.exec(w)?.[1]; return said ? `меру: ${said.replace(/ *\([^)]*\)/g, "")}` : waitHuman(w, def?.checks); };
   const why = (x: Item): string => {
+    if (x.t.round && x.t.state !== "closed") return `круг ${x.t.round}: ${why({ ...x, t: { ...x.t, round: undefined } }) || FATE_WORD[x.fate]}`;
     switch (x.fate) {
       case "stuck": return `${x.t.holder ? `${nameOf(x.t.holder)} молчит` : "никто не берёт"} ${lasts(x.since!, now)}`;
       case "work": return nameOf(x.t.holder);

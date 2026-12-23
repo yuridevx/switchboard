@@ -75,7 +75,7 @@ export function Numbers({ numbers, points, now, s, def }: { numbers: BookNumber[
   const main = numbers.filter((n) => n.main), rest = numbers.filter((n) => !n.main), dumb = rest.filter((n) => n.value === undefined || late(n, now)), live = rest.filter((n) => !dumb.includes(n)), bad = live.filter((n) => n.out).sort((a, b) => worse(b) - worse(a)), good = live.filter((n) => !n.out);
   const has = bad.filter((n) => n.ticket), busy = has.filter((n) => n.holder).length, cards = [...main, ...bad].slice(0, CARDS), more = bad.filter((n) => !cards.includes(n));
   return (
-    <div className="nm">
+    <div className="nums">
       {one && <One key={one.name} n={one} points={points} now={now} s={s} def={def} />}
       <header className="nm-head">
         <div className="nm-bar" role="img" aria-label={`вне цели ${bad.length}, в цели ${good.length}, молчат ${dumb.length}`}><i className="bad" style={{ flex: bad.length }} /><i className="good" style={{ flex: good.length }} /><i style={{ flex: dumb.length }} /></div>

@@ -8,7 +8,7 @@ import { ticketPath } from "../../session/index.ts";
 import { FATE_WORD, type Fate, type Item, type Line, type Shop } from "./model.ts";
 import { colOf, DAY, dueWord, nameOf, nameParts, NARROW, WIDE } from "./words.ts";
 
-export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} className={`tmk ${x.fate}`} aria-label={`${x.t.title} — ${FATE_WORD[x.fate]}`} data-ticket={x.t.id} data-root={x.t.root} />;
+export const Mark = ({ x }: { x: Item }) => <Link to={ticketPath(x.t.id)} className={`tmk ${x.fate}${x.t.round ? " again" : ""}`} aria-label={`${x.t.title} — ${FATE_WORD[x.fate]}${x.t.round ? `, круг ${x.t.round}` : ""}`} data-ticket={x.t.id} data-root={x.t.root} />;
 
 const RANK: Fate[] = ["you", "stuck", "held", "work", "free", "wait", "done", "cut"];
 /** Тикеты одной клетки: помещаются — штуками, нет — пачками по состоянию с числом. */

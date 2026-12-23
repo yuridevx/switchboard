@@ -30,13 +30,13 @@ export function Who({ holder }: { holder?: string }) {
   return <span className="who" data-session={r?.callsign}>{r && <StateMark st={stIn(f, r)} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
 }
 export function TicketRow({ x, s }: { x: Item; s: Shop }) {
-  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held", why = fate === "work" ? "" : fate === "you" ? (t.term ? `без ответа — ${t.term.or}` : "") : s.why(x);
+  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = fate === "work" && !t.round ? "" : fate === "you" ? (t.term ? `без ответа — ${t.term.or}` : "") : s.why(x);
   return (
     <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>
       <i className={`tmk ${fate}`} />
       <span className="tr-text"><span className="tr-name trunc">{t.urgent && <IconFlagFilled className="flagged" size={13} aria-label="срочно" />}{t.title}{!!t.count && t.count > 1 && <small> ×{t.count}</small>}</span>{why && <span className={`tr-why trunc${hot ? " hot" : ""}`}>{why}</span>}</span>
       <Who holder={t.holder} />
-      <span className="tr-when">{closed ? `${lasts(at!, s.now)} назад` : at !== undefined ? dueWord(at, s.now) : fate === "wait" ? "" : lasts(t.since, s.now)}</span>
+      <span className="tr-when">{closed ? `${lasts(at!, s.now)} назад` : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
     </Link>
   );
 }
