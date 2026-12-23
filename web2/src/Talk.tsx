@@ -159,7 +159,7 @@ function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me:
       {long && <button className="quiet" onClick={() => setFull(!full)}>{full ? "Свернуть" : "Целиком"}</button>}
       {x.files?.map((file, i) => <FileView key={i} file={file} />)}
       <footer className="meta">
-        {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
+        {x.wait === "queued" ? (x.quiet ? "к сведению" : "ждёт конца хода") : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
         {back && s && here && <Rewind s={s} upto={x.key} onDone={(text) => (setBack(false), onDraft(text ?? x.text))} onClose={() => setBack(false)} />}
         {!x.wait && !x.past && !back && s && mine && here && <span className="hover">
           <button className="quiet" onClick={() => setBack(true)}>Откатить сюда</button>

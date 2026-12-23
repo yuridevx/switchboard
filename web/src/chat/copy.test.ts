@@ -52,6 +52,14 @@ describe("чего лента не показывает дважды и не в�
     const v = feed(reply([{ t: "think", text: "раз " }, { t: "think", text: "два" }, text("Ответ")], T));
     expect(v.rows).toMatchObject([{ parts: [{ k: "think", text: "раз два" }, { k: "text", text: "Ответ" }] }]);
   });
+  // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — в ленте письмо видно сразу, а не с ходом
+  it("письмо «к сведению» стоит в ленте, пока ждёт хода; ход взял — та же строка записью, без пометки", () => {
+    const from = "docs@laptop", wait: Ev = { t: "queue", id: "q1", status: "queued", from, text: "слито", quiet: true, at: T };
+    expect(feed(wait).rows).toMatchObject([{ k: "in", from, text: "слито", state: "queued", quiet: true }]);
+    const { rows } = feed(wait, { kind: "in", id: "q1", from, text: "слито", at: T });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty("state");
+  });
   it("снято сообщение, текста которого машина не назвала, — строки нет", () => {
     expect(feed({ t: "queue", id: "m9", status: "cancelled" }).rows).toEqual([]);
   });

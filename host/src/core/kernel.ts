@@ -28,7 +28,7 @@ import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
 import { Removed } from "./removed.ts";
 import { Roots } from "./root.ts";
-import { begun, Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, uncarried, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Почему закрылось соединение с флотом: слова провода — словами журнала; остальное закрывшая сторона назвала сама. */
@@ -996,8 +996,10 @@ export class Kernel {
       const taken = new Set(later.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : [])));
       // ход оборван на прежнем компьютере: идущим его застал снимок либо после снимка его начало последнее входящее, а конца в истории нет
       const beat = later.findLast((r) => !r.under && (r.kind === "in" || r.kind === "end"));
-      // вложения дал прежний компьютер: здесь их дадут заново; отданное прежнему процессу и не взятое им в ход — снова в очереди
-      const input = (rows.input as Array<[string, Waiting]>).flatMap(([id, { given: _given, carry: _carry, ...w }]): Array<[string, Waiting]> => (w.opts?.attach || taken.has(id) ? [] : [[id, w]]));
+      // вложения дал прежний компьютер: здесь их дадут заново, а письма не даст никто — они остаются; отданное прежнему процессу и не взятое им в ход —
+      // снова в очереди
+      const input = (rows.input as Array<[string, Waiting]>).flatMap(([id, { given: _given, carry = [], ...w }]): Array<[string, Waiting]> => [[id, w] as [string, Waiting], ...carry.map((a): [string, Waiting] => [a.id, uncarried(a)])])
+        .filter(([id, w]) => (!w.opts?.attach || w.letter) && !taken.has(id));
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
