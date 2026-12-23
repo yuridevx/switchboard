@@ -65,8 +65,8 @@ describe("эталон перехода: обрыв Host до подтвержд
       const done = stop.afterExit ? c.first.exit : stop.after;
       if (!mid) await until(() => w.missed === base + done, `прежний Host обработал единицу ${done}`);
       const next = keep(await (mid ?? crashed(st, { modules: [chat()] })));
-      // выход записей разговора не даёт: их столько, сколько дали единицы до него
-      expect(next.talk().length).toBe(stop.at !== undefined ? records(stop.at - 1) + stop.written! : records(stop.afterExit ? (c.first.sent as number[]).at(-1)! : done!));
+      // оборванная посреди единица не записана ни одной записью. Выход записей разговора не даёт: их столько, сколько дали единицы до него
+      expect(next.talk().length).toBe(stop.at !== undefined ? records(stop.at - 1) : records(stop.afterExit ? (c.first.sent as number[]).at(-1)! : done!));
       if (mid) await next.kernel.start();
 
       // новый Host: держатель шлёт заново всё после подтверждённого; чего прежний не видел, процесс пишет уже при новом

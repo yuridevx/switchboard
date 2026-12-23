@@ -232,10 +232,10 @@ export class Session {
   moving = false;
   /** посредник применяет снимок без этой сессии: её процесса больше нет. Остановка и удаление не закончены, пока он не ответил */
   private gone: Promise<void> = Promise.resolve();
-  /** кусок вывода держателя, шаг которого сейчас разбирается: его записи несут источник — старт держателя, номер куска и свой номер в нём */
-  private unit: { start: number; seq: number; i: number } | undefined;
   private views = new Map<Module, SessionApi>();
   private readonly boundary: Boundary;
+  /** кусок вывода держателя, шаг которого сейчас разбирается: по нему узнаётся запись куска, пришедшего повторно */
+  private unit: { start: number; seq: number; i: number } | undefined;
 
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
@@ -1254,23 +1254,28 @@ export class Session {
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. Состояние и конец хода — события очереди. */
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
-    // номер разговора флота — в базе раньше первой записи куска: запись в файле несёт его, и пришедший повторно кусок ищет её по нему
-    if (step.seq !== undefined && !this.rec.talk) (this.talkId(), this.save());
-    // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
-    this.k.disk.tx(() => {
-      this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
-      try {
-        this.apply(run, step);
-      } finally {
-        this.unit = undefined;
-      }
-      // сессии, которой в списке ядра уже нет, строки не достаются — как в save
-      if (start === undefined || !this.listed) return;
-      if (step.keep !== undefined) this.boundary.remember(start, step.keep);
-      for (const [name, value] of step.parts ?? []) this.boundary.part(start, name, value);
-      if (step.upto !== undefined) this.boundary.seen(start, step.upto);
-    });
-    // порядок закреплён: файл разговора, база, подтверждение держателю
+    const { seq, lone, broken } = this.rec;
+    try {
+      // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
+      this.k.disk.tx(() => {
+        this.unit = step.seq !== undefined && start !== undefined ? { start, seq: step.seq, i: 0 } : undefined;
+        try {
+          this.apply(run, step);
+        } finally {
+          this.unit = undefined;
+        }
+        // сессии, которой в списке ядра уже нет, строки не достаются — как в save
+        if (start === undefined || !this.listed) return;
+        if (step.keep !== undefined) this.boundary.remember(start, step.keep);
+        for (const [name, value] of step.parts ?? []) this.boundary.part(start, name, value);
+        if (step.upto !== undefined) this.boundary.seen(start, step.upto);
+      });
+    } catch (e) {
+      // база отступила — и место последней записи с ней, и слово о том, что ход взял весть
+      Object.assign(this.rec, { seq, lone, broken });
+      throw e;
+    }
+    // порядок закреплён: база, подтверждение держателю
     if (step.upto !== undefined) run.held?.ack(step.upto);
   }
 
@@ -1565,8 +1570,8 @@ export class Session {
    *  запуске. С сообщением пришёл вид — он даётся снова, до места отката. Места в памяти нет (сообщение брал другой харнес или оно в ней
    *  первое) — разговор харнеса новый, вид с начала до места отката. Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти
    *  следующим сообщением — второго прерывания нет. */
-  async rewind(kept: string | undefined, id: string, by: string): Promise<void> {
-    const { rec } = this, upto = (this.place(id) ?? 1) - 1;
+  async rewind(kept: string | undefined, id: string, at: number, by: string): Promise<void> {
+    const { rec } = this, upto = at - 1;
     await this.renew(by, () => {
       const { view } = rec;
       // процесс умер, пока ход прерывали ради отката: того хода в разговоре больше нет
@@ -1583,17 +1588,12 @@ export class Session {
     });
   }
 
-  /** Место сообщения в разговоре флота — по записям машины. */
-  place(id: string): number | undefined {
-    return this.rec.talk ? this.k.talk.find(this.rec.talk, id) : undefined;
-  }
-
   /** Сообщение с этим номером: ждёт в очереди либо уже записью разговора. Своего списка виденных нет: оба места переживают подмену Host.
    *  Промежутка между ними нет: ход взял — запись встаёт и строка очереди уходит одним шагом, без ожиданий, и запись — первой. */
   private got(id: string): { from: string; waits: boolean } | undefined {
     const w = this.waiting.get(id)?.rec;
     if (w?.kind === "in") return { from: w.from ?? "", waits: true };
-    const seq = this.place(id), r = seq === undefined ? undefined : this.k.talk.at(this.rec.talk!, seq);
+    const { talk } = this.rec, seq = talk && this.k.talk.find(talk, id), r = talk && seq ? this.k.talk.at(talk, seq) : undefined;
     return r?.kind === "in" ? { from: r.from ?? "", waits: false } : undefined;
   }
 
@@ -1637,11 +1637,10 @@ export class Session {
     return true;
   }
 
-  /** Откат записан в разговор: отметка «открыт до записи перед сообщением id» — чтение истории и лента записи после неё не показывают.
-   *  Сообщения нет среди записей машины (разговор старше истории) — отметка ничего не скрывает. */
-  rewound(id: string, by: string, text: string): void {
-    const at = this.place(id);
-    if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: `сообщения ${id} нет среди записей разговора на машине: история покажет и ушедшее` });
+  /** Откат записан в разговор: отметка «открыт до записи перед сообщением на месте at» — чтение истории и лента записи после неё не показывают.
+   *  Места не нашлось ни на машине, ни в истории — отметка ничего не скрывает. */
+  rewound(at: number | undefined, by: string, text: string): void {
+    if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: "сообщения, до которого откатили, нет среди записей разговора: история покажет и ушедшее" });
     this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: this.harness, way: "own", by, text });
   }
 
@@ -1664,16 +1663,15 @@ export class Session {
     };
   }
 
-  /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.
-   *  Место сохраняется в записи сессии тем же шагом базы, что указатель на запись. Сессии, которой в списке ядра нет, запись не достаётся — как в save. */
+  /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, кладёт в базу и отдаёт модулям.
+   *  Место сохраняется в записи сессии тем же шагом базы. Сессии, которой в списке ядра нет, запись не достаётся — как в save. */
   record(given: EngineRecord): void {
     // секреты вызова инструмента флота (токен, пароль) в запись не идут: правило одно на все харнесы — поля называет договор запроса
     const r: EngineRecord = given.kind === "out" ? { ...given, parts: given.parts.map((p) => (p.t === "call" ? { ...p, input: unsecret(fleetTool(p.tool), p.input) } : p)) } : given;
     const rec = this.rec;
     const talk = this.talkId();
-    // запись куска вывода, пришедшего повторно, уже в файле: второй раз не пишется, модулям идёт та, что записана
-    const src = this.unit ? { start: this.unit.start, seq: this.unit.seq, i: this.unit.i++ } : undefined;
-    const had = src ? this.k.talk.from(talk, src) : undefined;
+    // запись куска, пришедшего повторно, уже есть: второй раз не пишется, модулям идёт та, что записана
+    const src = this.unit && `${this.unit.start}:${this.unit.seq}:${this.unit.i++}`, had = src ? this.k.talk.from(talk, src) : undefined;
     if (had) return void this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, had));
     // прерванный ход называет, кем и почему, — в записи и в журнале; место у всех трёх харнесов одно
     const halt = r.kind === "end" && r.stop === "interrupted" ? (r.halt ?? this.haltOf()) : undefined;
@@ -1686,11 +1684,17 @@ export class Session {
       this.calls = [];
     }
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
-    const full = { ...this.filed(r), ...(halt ? { halt } : {}), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
-    rec.lone = loneAfter(rec.lone, full);
+    const full = { ...this.filed(r), ...(halt ? { halt } : {}), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
+    const { lone, broken } = rec;
+    rec.lone = loneAfter(lone, full);
     // ход взял сообщение, а с ним и весть: сама она или вложением — новый процесс об оборванном знает
-    if (full.kind === "in" && full.from && !full.under && rec.broken?.told) rec.broken = undefined;
-    this.k.talk.append(full, this.listed ? rec : undefined);
+    if (full.kind === "in" && full.from && !full.under && broken?.told) rec.broken = undefined;
+    try {
+      this.k.talk.append(full, this.listed ? rec : undefined, src);
+    } catch (e) {
+      Object.assign(rec, { seq: rec.seq - 1, lone, broken });
+      throw e;
+    }
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
