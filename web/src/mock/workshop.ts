@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
-import { MEMORY_WRITERS, type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { MEMORY_WRITERS, type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -15,7 +15,7 @@ export const WORKSHOP_PROJECT = "arena";
 export const ARENA_WORDS: Dictionary = {
   kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
   places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
-  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
+  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],
   writers: MEMORY_WRITERS,
 };
@@ -27,7 +27,7 @@ export const DICTIONARIES: Record<string, Dictionary> = {
 };
 
 export function workshopHandlers(c: MockCtx): H {
-  const { T } = c;
+  const { T, ME } = c;
   const at = (minAgo: number) => T - minAgo * MIN;
   const M = "@server";
   /** since — заведён (минут назад), moved — изменён последний раз */
@@ -130,7 +130,7 @@ export function workshopHandlers(c: MockCtx): H {
     t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
   ];
   const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, at: M, cwd: "~/poe2", key: "claude", model: "claude-opus-5-5", ...more });
-  let paused = false;
+  let paused: WsPause | undefined;
   const def: WorkshopDef = {
     project: WORKSHOP_PROJECT,
     roles: {
@@ -227,7 +227,8 @@ export function workshopHandlers(c: MockCtx): H {
     },
     "workshop.pause": (f: { project?: string; on: boolean }): { paused: boolean } => {
       shop(f.project);
-      return { paused: (paused = f.on) };
+      paused = f.on ? { at: T, by: ME } : undefined;
+      return { paused: f.on };
     },
     "board.get": (f: { project?: string; board?: string; ticket?: string }): OutputOf<typeof boardGet> => {
       if (f.ticket !== undefined) {

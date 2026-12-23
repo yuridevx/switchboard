@@ -53,6 +53,30 @@ describe("корень цепочки и сколько за ним", () => {
   });
 });
 
+// чьё: page/d-shop, «Договор» → «Чтение досок»: обещать можно только названный час, а не темп
+describe("срок тикета: раньше какого часа он не кончится", () => {
+  const at = (h: number) => NOW + h * HOUR, term = (h: number): Partial<Open> => ({ term: { at: at(h), or: "" } }), AFTER = "check:after — рано: до";
+  const dues = (open: Open[]) => [...count(open).values()].map((x) => (x.due === undefined ? undefined : (x.due - NOW) / HOUR));
+
+  it("цепочка из трёх с часом у последнего — час у всех трёх; свой срок позже — он", () => {
+    expect(dues([t(1, 1, [], term(5)), t(2, 1, [1]), t(3, 1, [2])])).toEqual([5, 5, 5]);
+    expect(dues([t(1, 1, [], term(5)), t(2, 1, [1], term(9)), t(3, 1, [2], term(2))])).toEqual([5, 9, 9]);
+  });
+  it("у одного звена часа нет — нет у всех за ним: в работе, свободен, ждёт запрос или проверку без часа", () => {
+    for (const x of [held(2, 1, "other"), t(2, 1), t(2, 1, [], { waits: ["acme/shop#12"] }), t(2, 1, [], { waits: [AFTER] })])
+      expect(dues([t(1, 1, [], term(5)), x, t(3, 1, [1, 2]), t(4, 1, [3], term(7))])).toEqual([5, undefined, undefined, undefined]);
+  });
+  it("час назвала проверка — он и есть срок, и до него тикет не стоит; час прошёл — срока нет, тикет стоит", () => {
+    const checked = (h: number) => [t(1, 30, [], { waits: [AFTER], till: { [AFTER]: at(h) } }), t(2, 30, [1])];
+    expect([dues(checked(5)), hours(checked(5))]).toEqual([[5, 5], undefined]);
+    expect([dues(checked(-1)), hours(checked(-1))]).toEqual([[undefined, undefined], 30]);
+  });
+  it("прошедший срок не обещают; кольцо не зацикливает и часа не называет", () => {
+    expect(dues([t(1, 1, [], term(-1)), t(2, 1, [1])])).toEqual([undefined, undefined]);
+    expect(dues([t(1, 1, [2], term(3)), t(2, 1, [1], term(3))])).toEqual([undefined, undefined]);
+  });
+});
+
 describe("стоит ли корень", () => {
   it("свободный — через сутки; за ним ждут или проект час молчит — через час", () => {
     expect([hours([t(1, 23)]), hours([t(1, 25)])]).toEqual([undefined, 25]);
@@ -149,14 +173,14 @@ describe("куски тикета и дорога дела", () => {
 
   it("куски — по исходам и стопкам, круг — поимённо; подряд — самая длинная цепочка незакрытых", () => {
     const got = count([of(9, [1, 2, 3, 4, 5, 6]), held(4, 1, "coder"), t(5, 1, [4]), t(6, 1)], { ended: [...done(1, 2), { n: 3, outcome: "dropped" }], rounds: new Map([[5, 2]]) });
-    expect([...got]).toEqual([[9, { pieces: { done: 2, dropped: 1, work: 1, wait: 1, ready: 1, round: [`${P}-w5`] }, road: { left: 2, pace: H2 } }]]);
+    expect([...got]).toEqual([[9, { pieces: { done: 2, dropped: 1, work: 1, wait: 1, ready: 1, round: [`${P}-w5`] }, all: [1, 2, 3, 4, 5, 6], road: { left: 2, pace: H2 } }]]);
   });
   it("одна ссылка — куски есть, дела нет; кусок, ждущий двух соседей, — не дело; ссылка на само дело его куском не делает", () => {
     const got = count([of(9, [1, 2, 3]), t(1, 1), t(2, 1), of(3, [1, 2]), of(8, [9])]);
     expect([...got].map(([n, x]) => [n, x.road?.left])).toEqual([[9, 2], [3, undefined], [8, undefined]]);
   });
   it("закрытый тикет: куски есть, дороги нет; ссылка на тикет, которого нет, и чужой проект — не куски", () => {
-    expect(count([t(1, 1)], { ended: done(2) }, [{ n: 7, links: [`${P}-w1`, `${P}-w2`, `${P}-w99`, "other-w1"] }]).get(7)).toEqual({ pieces: { done: 1, ready: 1 } });
+    expect(count([t(1, 1)], { ended: done(2) }, [{ n: 7, links: [`${P}-w1`, `${P}-w2`, `${P}-w99`, "other-w1"] }]).get(7)).toEqual({ pieces: { done: 1, ready: 1 }, all: [1, 2] });
   });
   it("цепочка идёт через чужое дело: его куски — тоже дорога этого", () => {
     expect(count([of(9, [1, 2]), of(1, [5]), t(2, 1), of(8, [4, 5]), t(4, 1), of(5, [6]), t(6, 1)]).get(9)!.road).toEqual({ left: 3, pace: H2 });
@@ -173,8 +197,8 @@ describe("куски тикета и дорога дела", () => {
       of(625, [619, 620, 621, 622, 623, 624], { waits: ["check:after — рано"] }), held(620, 1, "c3"), of(621, [620]), of(622, [621]), of(623, [622]), of(624, [623]),
       of(685, [681, 655, 658, 683, 684, 682, 656, 659, 661, 664, 686, 696], { waits: ["check:after — рано"] }), held(681, 1, "tc"), of(658, [621]), t(683, 1, [], { waits: ["wait:срок-2026-12-29"] }), of(684, [681, 683]), of(659, [658]), of(661, [659]), of(664, [659]), t(686, 1), of(696, [620]),
     ], { ended: done(619, 655, 682, 656) });
-    expect(got.get(625)).toEqual({ pieces: { done: 1, work: 1, wait: 4 }, road: { left: 5, pace: H2 } });
-    expect(got.get(685)).toEqual({ pieces: { done: 3, work: 1, wait: 7, ready: 1 }, road: { left: 5, pace: H2, on: 683 } });
+    expect(got.get(625)).toMatchObject({ pieces: { done: 1, work: 1, wait: 4 }, road: { left: 5, pace: H2 } });
+    expect(got.get(685)).toMatchObject({ pieces: { done: 3, work: 1, wait: 7, ready: 1 }, road: { left: 5, pace: H2, on: 683 } });
   });
   it("темп — медиана по доске дела; на ней за сутки ничего не сделано — темпа нет; куски кончились — подряд ноль; кольцо не зацикливает", () => {
     const took = [1, 9, 2, 3, 4].map((h) => ({ board: "work", ms: h * HOUR }));

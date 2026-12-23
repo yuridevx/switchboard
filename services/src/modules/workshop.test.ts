@@ -1,10 +1,10 @@
 // Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
 import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
-import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
+import { FILE, movedAt, type Repo, repoFleet, serviceLine } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -483,6 +483,91 @@ describe("мастерская: доски и тикет", () => {
       const s = await called({});
       expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос", ...TERM }))).toBe("ok");
       expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
+    });
+  });
+
+  // чьё: page/d-shop, «Договор» → «Чтение досок»
+  describe("полный ответ досок и поиск", () => {
+    afterEach(() => void vi.useRealTimers());
+    const read = async (s: Stand, more: Record<string, unknown> = {}) => ((await s.ask("board.get", { project: "site", ...more })).result as { boards: WsBoard[] }).boards;
+    const row = (list: WsBoard[], id: string) => list.flatMap((b) => [...b.tickets, ...(b.ended ?? [])]).find((x) => x.id === id);
+    const MONTH = 30 * 86_400_000;
+    const close = (s: Stand, id: string, outcome = "done") => s.ask("board.do", { do: "close", ticket: id, outcome, ...(outcome === "done" ? {} : { line: "не нужно" }) });
+
+    it("full: закрытые за двое суток и закрытые куски открытого дела; у дела — номера кусков; без full ответ прежний", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const [a, b, fresh, old] = [await post(s, "Дверь арены"), await post(s, "Засов арены"), await post(s, "Звонок"), await post(s, "Коврик")];
+      const deed = await post(s, "Вход на арену", { links: [a, b] });
+      for (const id of [a, fresh, old]) expect((await close(s, id)).ok).toBe(true);
+      for (const id of [a, old]) await movedAt(s, id, Date.now() - 3 * 86_400_000);
+      const all = await read(s, { full: true }), problems = all.find((x) => x.name === "problems")!;
+      expect(problems.ended!.map((x) => x.id).sort()).toEqual([a, fresh].sort());
+      expect(row(all, deed)!.pieces).toEqual({ done: 1, ready: 1, all: [a, b] });
+      const plain = await read(s);
+      expect(plain.some((x) => "ended" in x)).toBe(false);
+      expect(row(plain, deed)!.pieces).toEqual({ done: 1, ready: 1 });
+      // закрытое дело части не теряет
+      await close(s, b);
+      await close(s, deed);
+      expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
+    });
+
+    it("full: у вопроса человеку — о чём, кто завёл и кто спросил; у своего дела человека спросившей нет; срок — числом, без full — прежние поля", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const q = ((await as(s, "coder@laptop", "board.do", { do: "post", board: "human", title: "Брать второй сервер?", gist: "200 евро в месяц", ...TERM })).result as { id: string }).id;
+      const own = ((await s.ask("board.do", { do: "post", project: "site", board: "human", title: "Оплатить счёт" })).result as { id: string }).id;
+      const all = await read(s, { full: true });
+      expect(row(all, q)).toMatchObject({ gist: "200 евро в месяц", by: "coder@laptop", asker: "coder@laptop", due: row(all, q)!.term!.at });
+      expect(row(all, own)).toMatchObject({ by: "~yuri@example.com" });
+      expect(row(all, own)).not.toHaveProperty("asker");
+      const plain = row(await read(s), q)!;
+      for (const k of ["gist", "by", "asker", "due"]) expect(plain).not.toHaveProperty(k);
+    });
+
+    // чьё: page/d-shop — из 50 вопросов владельцу 16 уже решены в строках тикета, а карточка показывала первую формулировку
+    it("full: последнее слово сессии или человека после постановки — у ждущего человека; строка при постановке, служебная и от службы словом не считаются", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const q = ((await as(s, "coder@laptop", "board.do", { do: "post", board: "human", title: "Брать второй сервер?", line: "цены в тикете", ...TERM })).result as { id: string }).id, own = await post(s, "Дверь арены");
+      const said = async (id: string) => row(await read(s, { full: true }), id)!.said;
+      await serviceLine(s, q, "проверки запроса прошли");
+      expect(await said(q)).toBeUndefined();
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+      await as(s, "coder-2@laptop", "board.do", { do: "add", ticket: q, line: "беру первый, хватит" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: q, line: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "urgent", ticket: q });
+      expect(await said(q)).toEqual({ at: expect.any(Number), by: "coder@laptop", text: "решено: второй не нужен" });
+      await as(s, "coder@laptop", "board.do", { do: "add", ticket: own, line: "смотрю" });
+      expect(await said(own)).toBeUndefined();
+      expect(row(await read(s), q)).not.toHaveProperty("said");
+    });
+
+    // чьё: приёмка 23 дек. — ссылку на запрос кладут уже после поезда, и час узнавания выдал бы стоящее в проде за «ещё не в проде»
+    it("full: у закрытого слитым запросом — час слияния у GitHub, а не час ссылки: слит вчера, ссылка сегодня — вчерашний; без запроса поля нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const net = s.state.net, at = "2026-12-22T09:05:00Z";
+      s.state.net = (url, init) => (url.endsWith("/repos/team/site/installation") ? Response.json({ id: 5 }) : url.endsWith("/repos/team/site/pulls/7") ? Response.json({ merged: true, merged_at: at, closed_at: at }) : net(url, init));
+      const id = await post(s, "Дверь арены", { links: ["team/site#7"] }), other = await post(s, "Без запроса");
+      await close(s, id);
+      await close(s, other);
+      const all = await read(s, { full: true });
+      expect(row(all, id)!.merged).toBe(Date.parse(at));
+      expect(row(all, other)).not.toHaveProperty("merged");
+    });
+
+    it("поиск: закрытое месяц назад, слово с большой и с маленькой буквы, по сути и по номеру — коротким и полным; прочего на досках нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const old = await post(s, "Дверь арены заперта", { gist: "Бот стоит у ЗАСОВА" }), open = await post(s, "Дверь лавки"), other = await post(s, "Цена аренды");
+      await close(s, old);
+      await movedAt(s, old, Date.now() - MONTH);
+      const ids = async (find: string, more = {}) => (await read(s, { find, ...more })).flatMap((b) => b.tickets.map((x) => x.id));
+      expect([await ids("ДВЕРЬ"), await ids("дверь"), await ids("засова бот")]).toEqual([[open, old], [open, old], [old]]);
+      expect([await ids(other), await ids(other.slice(5)), await ids("дверь", { board: "human" }), await ids("звонок")]).toEqual([[other], [other], [], []]);
+      expect(row(await read(s, { find: "засова" }), old)).toMatchObject({ state: "closed", outcome: "done" });
     });
   });
 
