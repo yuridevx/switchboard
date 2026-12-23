@@ -1,13 +1,14 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, copiedFrom, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
+import { onWake } from "../lib/wake.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
 export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
@@ -96,6 +97,8 @@ let localSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
+/** Пауза перед новой просьбой о подписке, мс. */
+const AGAIN_MS = 1000;
 
 export function useTalk(callsign: string): Talk {
   const [events, setEvents] = useState<Event[]>([]);
@@ -131,6 +134,8 @@ export function useTalk(callsign: string): Talk {
     let owed: number | undefined;
     /** недостающее прошлое уже читается */
     let asking = false;
+    /** соединение зрителя стоит; подписка на ленту на нём не удалась — новых записей не будет, пока не удастся */
+    let up = false, deaf = false;
     /** сколько чтений истории и подписок впереди: идут по одному, кадры ленты ждут их конца */
     let busy = 0;
     let line: Promise<void> = Promise.resolve();
@@ -164,7 +169,8 @@ export function useTalk(callsign: string): Talk {
       let top = last ?? (asking && online ? Infinity : 0);
       for (const e of list.current) if (!isLocal(e) && isRecord(e)) (at = e.seq === at + 1 ? e.seq : at), (top = Math.max(top, e.seq));
       owed = at < top ? at : undefined;
-      if (owed === undefined) setError(null);
+      // подписки на ленту нет — слова о ней: прошлое прочитано, а новых записей не будет
+      if (owed === undefined && !deaf) setError(null);
       return at;
     };
     /** История после места after: 0 — первый отрезок, с конца разговора; иначе — до конца разговора. Ответ — место, до которого лента идёт подряд.
@@ -198,8 +204,15 @@ export function useTalk(callsign: string): Talk {
       // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
       if (!alive) return;
       const from = last;
-      const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
+      const r = await within(api.call(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) }), READ_MS, "лента не ответила").catch((e: unknown) => {
+        if (!alive) return;
+        // без подписки лента молчала бы при живой картине: об этом — слова на месте ленты. Ответа не было — запрос ушёл в мёртвое соединение
+        // браузера, просим снова, пока стоит соединение зрителя; оборвалось и оно — попросит его возвращение
+        (deaf = true), setError(e);
+        if (!(e instanceof Refusal) || NO_REPLY.has(e.word)) setTimeout(() => alive && up && deaf && void rejoin(), AGAIN_MS);
+      });
       if (!r || !alive) return;
+      deaf = false;
       const here = owed === undefined || owed === from;
       if (r.gap && again && here) {
         const at = await read(from ?? 0);
@@ -229,7 +242,7 @@ export function useTalk(callsign: string): Talk {
       else if (at !== undefined && online) await sync(() => ((last = at), watch()));
       asking = false;
     };
-    missing.current = () => void reread();
+    missing.current = () => void (deaf ? rejoin() : reread());
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места: записи после него отдаст
      *  машина, а чего у неё нет — история. Пришла запись, а прошлое прочитано не всё — страница просит его снова. */
     const take = (f: Frame): void => {
@@ -249,6 +262,8 @@ export function useTalk(callsign: string): Talk {
         while (alive && !busy && waiting.length) take(waiting.shift()!);
       }));
     };
+    /** Подписка заново; удалась — за ней и недостающее прошлое: иначе слова об отказе стояли бы над живой лентой. */
+    const rejoin = (): Promise<void> => sync(() => watch()).then(() => (deaf ? undefined : reread()));
     const onFrame = (f: Frame) => {
       if (!alive || f.type !== "session.events" || f.callsign !== callsign) return;
       if (busy) waiting.push(f);
@@ -263,9 +278,7 @@ export function useTalk(callsign: string): Talk {
     if (!online) return () => void (alive = false);
     let subscribed = () => {};
     watching.current = new Promise<void>((r) => (subscribed = r));
-    /** соединение зрителя стоит */
-    let up = false;
-    const open = () => api.transport.open("watch", {
+    const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame,
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
@@ -277,16 +290,11 @@ export function useTalk(callsign: string): Talk {
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
       },
     });
-    let link = open();
     // картина ожила — своим ли ходом или кнопкой «Сейчас» — оживает и лента: у её соединения своя пауза, до которой она молчала бы без слов
-    const off = useFleet.subscribe((f, was) => {
-      if (f.link !== "open" || was.link === "open" || up) return;
-      link.close();
-      link = open();
-    });
+    const wake = () => link.wake?.(), offs = [onWake(wake), useFleet.subscribe((f, was) => void (f.link === "open" && was.link !== "open" && wake()))];
     return () => {
       alive = false;
-      off();
+      offs.forEach((off) => off());
       subscribed();
       link.close();
       quietly(sessionUnwatch, { to: callsign });

@@ -2,6 +2,7 @@
 import type { Link, LinkState } from "@sb/protocol";
 import { create } from "zustand";
 import { api } from "../api.ts";
+import { onWake } from "../lib/wake.ts";
 import { staleBy } from "../reads.ts";
 import { useFleet } from "../store/fleet.ts";
 
@@ -16,6 +17,7 @@ type LinkMeta = {
 export const useLink = create<LinkMeta>(() => ({ seen: 0 }));
 
 let link: Link | null = null;
+onWake(() => link?.wake?.());
 
 const stale = () => useFleet.setState({ stale: true });
 // куска прежней сборки на адресе уже нет. Без связи кусок не грузится и у нынешней сборки: тогда говорит полоса связи
