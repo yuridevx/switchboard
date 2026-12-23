@@ -81,7 +81,7 @@ export const USES = {
   "invite": "people", "revoke": "people", "people.set": "people", "people.remove": "people", "consent": "oauth", "builds.keeper": "keeper-install", "builds.deploy": "deploy", "part.restart": "keeper",
   "hire.order": { page: "hire", long: true }, "hire.release": "hire", "repos.set": "github", "github.setup": "github", "alerts.set": "alerts",
   // человек
-  "prefs.set": "prefs", "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
+  "reach.bot:token": "telegram", "reach.bot": null, "reach.telegram": "telegram", "reach.remove": "push",
   // без запроса
   "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
@@ -95,7 +95,7 @@ export const USES = {
   "alerts.get": null, "analytics.query": null, "analytics.state": null, "board.get": null, "book.get": null, "builds.list": null, "files.get": null, "github.app": null, "hire.get": null,
   "keeper.state": null, "keys.list": null, "keys.models": null, "ledger.read": null, "log.query": null, "machine.dirs": null, "machine.journal": null, "memory.project.book": null,
   "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
-  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prices.get": null, "reach.devices": null,
+  "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
   "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
 } as const satisfies Record<string, Use>;
