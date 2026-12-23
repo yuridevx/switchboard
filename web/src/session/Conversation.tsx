@@ -318,7 +318,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project, column = !!slot;
-  const { box, rows, stuck, focus, setFocus, scrolled, toLast, leave } = usePlace(s.callsign, column, talk, s.ask?.id);
+  const { box, rows, stuck, focus, setFocus, scrolled, toLast, leave, loosen } = usePlace(s.callsign, column, talk, s.ask?.id);
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
     // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
     if (!column) leave(link);
@@ -363,7 +363,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     <>
       <div className="feed-wrap">
         <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
-          onScroll={scrolled}
+          onScroll={scrolled} onPointerDownCapture={loosen} onKeyDownCapture={loosen}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onDragLeave={() => setDrop(false)}
           onDrop={(e) => { if (!live || !e.dataTransfer.files.length) return; e.preventDefault(); setDrop(false); composer.current?.addFiles([...e.dataTransfer.files]); }}>
