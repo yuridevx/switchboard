@@ -7,7 +7,7 @@
 // Части (SB2_PART): child — дочь с задачей: ответ, второй круг, отказ; wait — дочь ждёт фоновой работы и спрашивает; three — три дочери разом;
 // gone — кто ушёл: дочь упала, поручившей нет; bare — проект без мастерской; pass — десятая передача (только в коробке: на настоящих моделях это двадцать пустых ходов).
 import { PROJECT } from "../box/docs.mjs";
-import { answerOf, callsOf, check, Failed, LIVE_PROJECT, resultOf, TOOLS } from "./harness.mjs";
+import { answerOf, callsOf, check, Failed, LIVE_PROJECT, resultOf, Strayed, TOOLS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
 const do_ = (fields) => TOOLS.fleet("board_do", fields);
@@ -16,8 +16,6 @@ const ASKED = { in: "1h", or: "сниму сама" };
 /** Вернуть поручение, которым пришла просьба. */
 const back = (line, more = {}) => do_({ do: "give", ticket: "{поручение}", line, ...more });
 
-/** Модель поступила не по просьбе. */
-class Strayed extends Failed {}
 /** Чем вызов отвечает просьбе: действие, тикет, адресат, исход, срок и имя новой сессии. Тексты полей модель вправе пересказать. */
 const gist = (i) => JSON.stringify([i.do, i.ticket, i.to, i.outcome, i.in, !!i.or, i.spec?.name]);
 
@@ -40,15 +38,14 @@ await check(async (t) => {
     }
   };
   t.defer("тикеты проверки", sweep);
-  /** Шаги части: поступок настоящей модели — «не проверено», а не красный. */
+  /** Шаги части: после поступка модели тикеты шага закрыты — следующему они бы мешали. */
   const part = (name) => {
     const step = t.only(name);
     return (label, fn) => step(label, async () => {
       try { return await fn(); } catch (e) {
-        if (scripted || !(e instanceof Strayed)) throw e;
         // бюджет мог выйти — остальное уберёт уборка
-        await sweep(t.call).catch(() => {});
-        return `не проверено: ${e.message}`;
+        if (e instanceof Strayed && !scripted) await sweep(t.call).catch(() => {});
+        throw e;
       }
     });
   };

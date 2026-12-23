@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, Failed, kit, Refused, textOf } from "./harness.mjs";
+import { ALONE, answerOf, Failed, kit, Refused, Strayed, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
@@ -319,6 +319,21 @@ test("строка шага: три шага, последний красный 
     { level: "error", part: "check", module: "эталон", msg: "третий", ok: false, cause: "утверждение", why: "не сошлось" },
   ]);
   assert.deepEqual(s.out, ["✓ первый · заметка · 0 мс", "✓ второй · 0 мс", "✗ третий · утверждение · не сошлось"]);
+});
+
+// чьё: слово хозяйки проверок 23 дек. 2026 — «проверка, которая зависит от догадливости модели, не проверка», и её мерка: «не проверено» считается
+test("поступок настоящей модели: шаг зелёный, «не проверено» — в заметке и в строке журнала, проверка идёт дальше; за двойником — красный", async () => {
+  const body = async (t) => {
+    await t.step("назвала", async () => { throw new Strayed("слово дошло, модель его не назвала"); });
+    await t.step("дальше", async () => {});
+  };
+  const real = stand({ kit: { lacks: () => false } });
+  assert.equal(await real.finish(real.t.run(body)), 0);
+  assert.deepEqual(real.out, ["✓ назвала · не проверено: слово дошло, модель его не назвала · 0 мс", "✓ дальше · 0 мс"]);
+  assert.deepEqual(real.lines.map((l) => [l.ok, l.strayed]), [[true, "слово дошло, модель его не назвала"], [true, undefined]]);
+  const box = stand({ kit: { lacks: (what) => what === "mind" } });
+  assert.equal(await box.finish(box.t.run(body)), 1);
+  assert.deepEqual(box.out, ["✗ назвала · утверждение · слово дошло, модель его не назвала"]);
 });
 
 // чьё: факт 18 дек. 2026 — списки 50318203408 и 50329695740: провайдер отказал вызову, ход кончился ошибкой, а шаги «ввод посреди хода» и
