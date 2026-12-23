@@ -16,7 +16,7 @@ export type Overview = { id: "log" | "use" | "session"; title: string; about: st
 /** Вид записи о фиче системы: у проекта, где они есть, — обзор «Чем пользуются люди» и строка счёта в самой записи. */
 export const FEATURE = "feature";
 export const overviewsOf = (rows: MemoryDoc[]): Overview[] => [
-  { id: "log", title: "Журнал", about: "Кто и когда нарисовал или убрал документ" },
+  { id: "log", title: "Журнал", about: "Кто и когда записал или убрал документ" },
   ...(rows.some((r) => r.kind === FEATURE) ? [{ id: "use" as const, title: "Чем пользуются люди", about: "Кто какой фичей пользуется и где спотыкается" }] : []),
   { id: "session", title: "Сессия", about: "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель" },
 ];

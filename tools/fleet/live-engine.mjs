@@ -230,6 +230,19 @@ await check(async (t) => {
     return `прерван на месте ${cut.seq}, срочное — ${taken.seq}`;
   });
 
+  await partInput("письмо «к сведению»: свободной сессии хода не начинает; уходит с ближайшим сообщением — модель видит оба письма целиком, хода по-прежнему один", async () => {
+    await q.idle();
+    const ends = async () => (await q.records()).filter((r) => r.kind === "end").length, had = await ends(), words = ["alpha-" + tag, "omega-" + tag], ids = [];
+    for (const w of words) ids.push(await q.send(`Итог: ${w}.`, { priority: "quiet" }));
+    const feed = await q.records();
+    if (feed.some((r) => ids.includes(r.id)) || (await q.row()).state !== "idle") throw new Failed("письмо начало ход");
+    const got = await q.turn(t.lacks("mind") ? script(say(words.map((w) => `{в контексте ${w}}`).join(" | "))) : "Назови одной строкой слова из двух последних писем «Итог».");
+    for (const w of words) if (!got.has(w)) throw new Failed(`письма с «${w}» модель не видела · ${got.quote}`);
+    const all = await q.records(), at = ids.map((id) => all.findIndex((r) => r.id === id));
+    if (at.some((i) => i < 0) || (await ends()) !== had + 1) throw new Failed(`записи писем на местах ${at}, ходов стало на ${(await ends()) - had} больше`);
+    return `писем 2, ход 1, записи на местах ${at.map((i) => all[i].seq)}`;
+  });
+
   /* ===== разрешения ===== */
   /** Ход с действием, на которое нужен ответ человека: дождаться вопроса, ответить, дождаться конца хода. */
   const asked = async (x, name, answer) => {

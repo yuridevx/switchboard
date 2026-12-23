@@ -218,6 +218,7 @@ export const Live = z.discriminatedUnion("t", [
   }),
   z.object({
     t: z.literal("queue"), id: z.string(), status: z.enum(["queued", "cancelled"]), from: z.string().optional(), text: z.string().optional(), at: z.number().optional(),
+    /** письмо «к сведению»: ждёт ближайшего хода и само его не начинает */ quiet: z.literal(true).optional(),
     tag: Tag.optional(), files: z.array(FileNote).optional(), voice: Voice.optional(),
   }),
   z.object({ t: z.literal("status"), compacting: z.boolean().optional(), thinking: z.number().nullable().optional() }),

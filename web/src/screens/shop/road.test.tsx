@@ -160,7 +160,7 @@ describe("пульс", () => {
     await waitFor(() => expect(deeds.querySelector(".ps-off")?.textContent).toBe("5 чисел вне цели"));
     expect([deeds.querySelector("h2")!.textContent, deeds.querySelector("p")!.textContent, screen.queryByRole("region", { name: "Главное число" })]).toEqual(["1 дело осталось 4 части", "осталось 4 из 6 частей", null]);
   });
-  // чьё: закреплённая секция «Обзор отвечает на вопросы владельца» и дизайн ожиданий 22 дек. — корень назван, видно, кто ведёт и чего ждёт
+  // чьё: слово владельца 12 дек. («Обзор отвечает на вопросы владельца») и дизайн ожиданий 22 дек. — корень назван, видно, кто ведёт и чего ждёт
   it("что держит работу: сколько ждёт, чего, кто сдвинет; дальше — следующая причина", async () => {
     open("/workshop/arena/deeds");
     const holds = await tile("Стоит"), lines = () => [...holds.querySelectorAll(".ps-hold")].map((x) => [x.textContent, x.getAttribute("href")]);

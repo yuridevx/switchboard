@@ -93,8 +93,9 @@ export function make(): Module {
   /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { cut?: string; tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
-    const waits = s.state !== "idle";
-    s.input(body, { priority, uuid, from, words: text, ...more });
+    // письмо «к сведению» — вложение: свободной сессии хода не начинает, прерывать ему нечего
+    const quiet = priority === "quiet", waits = quiet || s.state !== "idle", { cut, ...rest } = more;
+    s.input(body, { ...(quiet ? { attach: "letter" } : { priority, cut }), uuid, from, words: text, ...rest });
     return { queued: waits, uuid };
   }
 
@@ -103,7 +104,7 @@ export function make(): Module {
     const was = uuid === undefined ? undefined : s.got(uuid);
     if (!was) return undefined;
     if ((personOf(was.from) ?? was.from) !== (personOf(from) ?? from)) throw new Refusal("not_owner", `${s.callsign}: номер ${uuid} уже у сообщения от ${was.from}`);
-    return { queued: was.waits && s.state !== "idle", uuid: uuid! };
+    return { queued: was.waits && (!!was.quiet || s.state !== "idle"), uuid: uuid! };
   }
 
   /** Принимает ли сессия сообщение сейчас: повтор прежнего — ответ на прежнее, не работает — отказ. */

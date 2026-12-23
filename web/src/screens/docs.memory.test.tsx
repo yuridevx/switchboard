@@ -80,7 +80,7 @@ describe("память проекта на экране", () => {
     expect(words()).toEqual(["Журнал", "Чем пользуются люди", "Сессия", "Switchboard", "проект", "Страница", "Версия для агента", "Связи и журнал"]);
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one(".jrow")).toBeTruthy());
-    expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["нарисовал"]);
+    expect([...new Set([...document.querySelectorAll(".jwhat")].map((x) => x.textContent))]).toEqual(["записал"]);
     // строка журнала ведёт в разговор, где запись положена
     expect(one(".pane.list")!.textContent).not.toMatch(/закреп|жд[её]т слова|нарушен/i);
   });
@@ -89,7 +89,7 @@ describe("память проекта на экране", () => {
     const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>, line = (what: string, at: number) => ({ id: `c${at}`, at, doc: "d-memory", who: "design@server", what, text: `строка ${what}`, session: "docs@laptop" });
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => (def === memoryLog ? { log: [line("gone", 2), line("drew", 1)] } : real(def, input))) as never);
     docs("/docs/sb/page/log");
-    await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "нарисовалстрока drew"]));
+    await waitFor(() => expect([...document.querySelectorAll(".jbody")].map((x) => x.textContent)).toEqual(["убралстрока gone", "записалстрока drew"]));
     expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop");
   });
   // чьё: слово владельца 23 дек. — «на телефоне раздел открывается записями, а не разбором» (задание code-design-shop)
@@ -239,6 +239,11 @@ describe("память проекта на экране", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("У текста проекта один дом — папка в git"));
     expect(one(".tagent")!.textContent).toContain("Память читает и пишет машина из своего клона");
+    // шапка файла — не текст для человека; целиком файл виден исходником
+    expect(one(".tagent")!.textContent).not.toContain("description:");
+    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
+    expect(one(".tagent")!.textContent).toContain("description:");
+    fireEvent.click(screen.getByRole("button", { name: "Исходник" }));
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
