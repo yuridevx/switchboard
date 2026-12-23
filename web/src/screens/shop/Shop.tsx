@@ -11,6 +11,7 @@ import { humanOf, useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { byHand } from "../../lib/work.ts";
+import { count } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { Boards } from "./Boards.tsx";
 import { useHands } from "./hands.ts";
@@ -23,7 +24,6 @@ import { Crew, Holds, Main, Speed, type Verdict, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
 import { useShop } from "./useShop.ts";
-import { You } from "./You.tsx";
 import "./shop.css";
 
 const TABS = [["", "Роадмап"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]] as const;
@@ -85,7 +85,6 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
     if (tab === "setup") return <Setup project={project} a={applied} s={s} hands={hands} connections={book?.connections} now={book?.now} />;
     if (tab !== "numbers") return (
       <>
-        <You list={s.you} now={s.now} home={home} />
         <Look list={fresh.isPending ? undefined : fresh.data?.sites ?? []} now={s.now} />
         <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
         <Road s={s} home={home} />
@@ -101,6 +100,8 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
             <Projects projects={projects} project={project} tab={tab} word={word}>{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Projects>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
+            {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
+            {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")}</Link>}
             {/* без досок ролей завести задачу некуда */}
             {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new"><IconPlus size={16} stroke={2} />Задача</Link>}
             {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}

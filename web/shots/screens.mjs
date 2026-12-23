@@ -206,10 +206,9 @@ export const SCREENS = [
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
-  // «Мастерская»: роадмап, вопрос открыт прямо на нём, доски, одна доска, поиск по закрытым, сессии, числа, устройство
+  // «Мастерская»: роадмап, доски, одна доска, поиск по закрытым, сессии, числа, устройство
   ["workshop", "/workshop/arena"],
   ["workshop-stock", "path:/?still&stock#/workshop/stock"],
-  ["workshop-answer", "/workshop/arena", async (p) => { await p.getByRole("button", { name: "Возразить" }).first().click(); await p.locator(".you-card.open").waitFor(); }],
   ["workshop-boards", "/workshop/arena/boards"],
   ["workshop-board", "/workshop/arena/boards?b=problems"],
   ["workshop-find", "/workshop/arena/boards", async (p) => { await p.getByLabel("Найти или завести").fill("кувырок"); await p.locator(".tr.done").waitFor(); }],

@@ -4,12 +4,13 @@
 .shop { color: var(--mantine-color-text); }
 .shop h2 { font-size: 14px; font-weight: 500; margin: 0; white-space: nowrap; } .shop h2 b { font-size: 23px; line-height: 27px; font-weight: 650; font-variant-numeric: tabular-nums; margin-right: 1px; } .shop h2 span { color: var(--muted); }
 .shop a { color: inherit; text-decoration: none; }
-.shop :is(.ps h2 a, .ps p a, .ps-off, .rr-sep a, .bd h3 a, .nm-card h4 a, .you-card a, .nm-one dd > a:not(.nm-fix), .tp-state > a):hover, .shop :is(.ps-hold, .nm-list a, .ps-lines a):hover :is(.trunc, .clamp2) { text-decoration: underline; text-underline-offset: 3px; }
+.shop :is(.ps h2 a, .ps p a, .ps-off, .rr-sep a, .bd h3 a, .nm-card h4 a, .nm-one dd > a:not(.nm-fix), .tp-state > a):hover, .shop :is(.ps-hold, .nm-list a, .ps-lines a):hover :is(.trunc, .clamp2) { text-decoration: underline; text-underline-offset: 3px; }
 .shop .hot { color: var(--st-waiting-text); } .shop .off { color: var(--st-failed); } .shop .ok { color: var(--st-idle); } .shop .past { color: var(--muted); } .sign { font-style: normal; font-weight: 500; font-size: .72em; margin-left: 6px; }
 
 /* шапка */
 .sh-head { display: flex; align-items: center; gap: 16px; min-height: 40px; }
 .sh-proj { display: flex; align-items: center; gap: 5px; font-size: 20px; font-weight: 650; white-space: nowrap; }
+.sh-ask { font-size: 14px; color: var(--muted); padding: 5px 9px; border-radius: 8px; white-space: nowrap; } .shop .sh-ask:hover { background: var(--surface-2); color: var(--mantine-color-text); }
 .sh-word { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 550; white-space: nowrap; padding: 3px 10px 3px 8px; border-radius: 20px; background: var(--surface-2); } .sh-word::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--st-idle); }
 .sh-word.go { background: var(--st-busy-weak); } .sh-word.go::before { background: var(--st-busy); } .sh-word.stop { background: var(--st-waiting-weak); } .sh-word.stop::before { background: var(--st-waiting); }
 .sh-head nav { display: flex; gap: 2px; flex: 1; min-width: 0; } .sh-head nav a { padding: 6px 11px; border-radius: 8px; font-size: 15px; color: var(--muted); white-space: nowrap; } .sh-head nav a:hover { color: var(--mantine-color-text); } .sh-head nav a[aria-selected="true"] { background: var(--surface-2); color: var(--mantine-color-text); font-weight: 600; }
@@ -19,15 +20,6 @@
 .sh-pick b { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--st-waiting-text); color: var(--surface); font-size: 12.5px; font-weight: 600; line-height: 20px; text-align: center; }
 .sh-wait { height: 60vh; border-radius: 12px; background: linear-gradient(var(--surface-2), transparent); opacity: .5; }
 
-/* ждёт вас */
-.qs { display: flex; align-items: center; gap: 14px; background: var(--st-waiting-weak); border-radius: 12px; padding: 7px 8px 7px 12px; }
-.qs h2 { flex: none; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; } .qs h2 b { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--st-waiting-text); color: var(--surface); font-size: 13.5px; line-height: 22px; text-align: center; margin: 0; }
-.you-row { display: flex; gap: 8px; flex: 1; min-width: 0; align-items: stretch; }
-.you-card { flex: 1 1 0; min-width: 0; background: var(--surface); border-radius: 8px; padding: 7px 8px 5px 10px; font-size: 14px; line-height: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 2px; }
-.you-said b { font-weight: 550; } .you-foot { display: flex; align-items: flex-end; gap: 8px; } .you-foot small { font-size: 12.5px; line-height: 15px; color: var(--muted); flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.you-foot .both { display: block; } .both span { display: block; } .you-foot button { flex: none; padding: 2px 8px; border-radius: 6px; font-size: 13px; font-weight: 550; color: var(--st-waiting-text); } .you-foot button:hover { background: var(--st-waiting-weak); }
-.you-more { align-self: center; font-size: 14px; padding: 6px; white-space: nowrap; }
-.you-card.open { padding: 9px 12px 10px; gap: 7px; } .you-card.open header { display: flex; align-items: baseline; gap: 12px; } .you-card.open header a { font-weight: 600; font-size: 15px; } .you-card.open header small { font-size: 12.5px; color: var(--muted); flex: 1; min-width: 0; } .you-card.open header button { align-self: start; color: var(--muted); display: grid; } .you-card.open p { margin: 0; font-size: 14.5px; line-height: 20px; white-space: pre-line; max-width: 90ch; }
 /* слово и действия — одна полоса */
 .act { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .act > button { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; white-space: nowrap; } .act > button:hover:enabled { border-color: var(--mantine-color-text); } .act:disabled { opacity: .5; }
 .act > .act-yes { background: var(--st-waiting); border-color: transparent; color: var(--surface); font-weight: 550; } .act > button[aria-pressed="true"] { background: var(--st-waiting-weak); border-color: transparent; color: var(--st-waiting-text); font-weight: 550; }
@@ -125,10 +117,6 @@
 @media (max-width: 860px) {
   .page.shop { padding: 6px 14px 32px; gap: 10px; } .ps-chart, .spark { height: 34px; }
   .sh-head { flex-wrap: wrap; gap: 2px 8px; } .sh-head nav { order: 9; flex: 1 1 100%; margin: 0 -6px; justify-content: space-between; } .sh-head nav a { padding: 0 8px; font-size: 14.5px; } .sh-head:not(.paused) .sh-pause { display: none; } .sh-rest { display: flex; } .rr-bar { justify-content: flex-start; } .again-n { display: none; } .sh-new { margin-left: auto; min-height: 44px; } .paused .sh-new { display: none; } .paused .sh-pause { margin-left: auto; }
-  /* вопросы — лентой вбок: у каждого виден край следующего; нажимается вся карточка */
-  .qs { flex-direction: column; align-items: stretch; gap: 6px; padding: 9px 8px 8px; } .qs h2 { padding-left: 4px; } .you-row { gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; margin: 0 -8px; padding: 0 8px; scrollbar-width: none; } .you-card { position: relative; padding: 8px 8px 7px 10px; font-size: 15px; line-height: 19px; flex: none; width: 86%; scroll-snap-align: center; } .you-card:is(.open, :only-child) { width: 100%; } .you-more { padding: 6px 10px; }
-  .you-foot button { padding: 0 2px; font-size: 14.5px; } .you-foot button::after { content: ""; position: absolute; inset: 0; }
-  .you-card.open header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; } .you-card.open header small { grid-column: 1 / -1; grid-row: 2; }
   .act > button { flex: 1 1 28%; justify-content: center; height: 44px; } .say { max-width: none; flex: 1 1 100%; } .act > .act-yes { flex: 1 1 100%; } .say input { height: 38px; } .say button { height: 38px; width: 38px; }
   .look { min-height: 44px; padding: 0 14px; margin: 0 -14px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; } .look h2 { margin-right: 2px; } .look > * { scroll-snap-align: start; scroll-margin-left: 14px; } .look a { flex: none; max-width: 240px; padding: 0 11px; font-size: 14px; align-items: center; min-height: 44px; } .look a:nth-of-type(n + 4) { display: flex; }
   .pulse, .pulse:not(:has(> :nth-child(4))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 18px; } .pulse > :nth-child(n + 4), .pulse:not(:has(> :nth-child(4))) > :nth-child(3), .pulse > :first-child:has(:is(.ps-lines, .ps-team)) { grid-column: 1 / -1; } .pulse:has(> :first-child :is(.ps-lines, .ps-team)):has(> :nth-child(4)) > :nth-child(3) { grid-column: auto; } .pulse:has(> :nth-child(4)) > :first-child:has(.ps-crew) { grid-row: span 2; } .shop h2 { white-space: normal; } .ps-hold { min-height: 44px; align-content: center; font-size: 14.5px; } .ps-hold.top { min-height: 0; } .hold h2 { display: flex; align-items: baseline; gap: 10px; } .hold h2 a { flex: 1; min-width: 0; } .hold h2 small { flex: none; } .ps-hold:nth-child(n + 3) { display: none; }
@@ -149,8 +137,8 @@
   a.ch-node { min-height: 44px; align-items: center; } a.ch-node .tmk { margin-top: 0; } .tr { min-height: 44px; } .tp-machine summary { padding: 11px 0; } .tp-links a, .tp-refs > a { min-height: 44px; }
   .ch { flex-direction: column; align-items: stretch; } .ch-arrow { align-self: center; rotate: 90deg; margin: -4px 0; }
   /* палец: ничего мельче 44 точек; мелкому даёт область невидимый край */
-  .sh-head nav a, .sh-pause, .bd-picks button, .bd-post button { min-height: 44px; display: flex; align-items: center; } .you-card > a.clamp2 { min-height: 38px; }
-  :is(.su-crew a, .you-card.open header button, .bd-one > a, .nm-one header a, .sh-proj, .ps h2 a, .ps-off, .ps p a, .bd h3 a, .rr-sep a, .nm-fix, .nm-card h4 a, .tp-state a, .you-card.open small a) { position: relative; } :is(.su-crew a, .you-card.open header button, .bd-one > a, .nm-one header a, .sh-proj, .ps h2 a, .ps-off, .ps p a, .bd h3 a, .rr-sep a, .nm-fix, .nm-card h4 a, .tp-state a, .you-card.open small a)::after { content: ""; position: absolute; inset: -13px -6px; }
+  .sh-head nav a, .sh-pause, .sh-ask, .bd-picks button, .bd-post button { min-height: 44px; display: flex; align-items: center; }
+  :is(.su-crew a, .bd-one > a, .nm-one header a, .sh-proj, .ps h2 a, .ps-off, .ps p a, .bd h3 a, .rr-sep a, .nm-fix, .nm-card h4 a, .tp-state a) { position: relative; } :is(.su-crew a, .bd-one > a, .nm-one header a, .sh-proj, .ps h2 a, .ps-off, .ps p a, .bd h3 a, .rr-sep a, .nm-fix, .nm-card h4 a, .tp-state a)::after { content: ""; position: absolute; inset: -13px -6px; }
   .sh-proj, .sh-pick, .sh-rest { min-height: 44px; } .sh-menu .sh-rest { position: sticky; bottom: -4px; } .sh-menu, .sh-menu .sh-rest { background: var(--surface); } .page.shop .sh-head .sh-proj::after { inset: 0 -6px; } .page.shop .bd .bd-one > a::after { inset: -9px; } .page.shop .hold h2 a::after { inset: 0 -6px -17px; }
   /* плитка и карточка числа нажимаются целиком: строки в них мельче пальца */
   .nm-card, .ps:has(.nm-list) { position: relative; } .shop :is(.nm-card h4 a, .ps:has(.nm-list) h2 a) { position: static; } .shop :is(.nm-card h4 a, .ps:has(.nm-list) h2 a)::after { inset: 0; } .ps .nm-list > a { pointer-events: none; } .shop .nm-fix { z-index: 1; }

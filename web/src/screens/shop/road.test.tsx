@@ -1,6 +1,6 @@
 // «Роадмап»: что ждёт человека, что выложено, пульс проекта и одна сетка на дела и доски. Дизайн — page/d-shop, слово владельца 23 дек. 2026.
 import { CallError } from "@sb/protocol";
-import { act as flush, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
@@ -21,11 +21,11 @@ const marks = (el: Element, css: string) => [...el.querySelectorAll<HTMLElement>
 const tile = (name: string) => screen.findByRole("region", { name });
 
 describe("сетка", () => {
-  it("открывается первой: что ждёт вас, что выложено, пульс, весь проект, дела, доски", async () => {
+  it("открывается первой: что выложено, пульс, весь проект, дела, доски", async () => {
     open("/workshop/arena");
     await row("all");
     await still();
-    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "qs", "look", "pulse", "road"]);
+    expect([...document.querySelector(".page.shop")!.children].map((x) => x.className.split(" ")[0])).toEqual(["sh-head", "look", "pulse", "road"]);
     expect(all(".road > :is(.rr-sep, [data-line])").map((x) => x.dataset.line ?? x.textContent)).toEqual(["all", "1 дело · осталось 4 части", "arena-w52", "Доски", "problems", "perf"]);
   });
   // чьё: слово владельца 22 дек. (план и остаток без вопроса) и 23 дек. (срок — только названный час, не прогноз по темпу)
@@ -87,52 +87,21 @@ describe("сетка", () => {
   });
 });
 
-describe("«Ждёт вас»", () => {
-  const q = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "human", title: `Вопрос ${n}`, state: "free", since: Date.now() - n * 1000, moved: 1, asker: "move-owner@server", ...more }), cards = () => text(".you-card > a");
-  it("первым — вопрос, за которым ждут больше, потом старшие; трое на виду, остальные — ссылкой на доску", async () => {
-    boarded(() => ({}), { human: [q(901), q(902), q(903), q(904, { behind: 7 })] });
+// чьё: слово владельца 24 дек. — «перестань задавать мне вопросы… задавай только когда я спрашиваю»: первым экраном они его не встречают
+describe("вопросы человеку", () => {
+  it("на роадмапе — только число ссылкой на их доску; ни карточек, ни полосы", async () => {
     open("/workshop/arena");
-    await seen(".qs");
-    expect([text(".qs h2 b"), cards().map((x) => x.slice(0, 10)), text(".you-more"), document.querySelector(".you-more")?.getAttribute("href")]).toEqual([["5"], ["Вопрос 904", "Перекач +4", "Вопрос 903"], ["все 5"], "/workshop/arena/boards?b=human"]);
-    // чем кончится молчание: сколько работы стоит; у вопроса со сроком — что сделают и когда
-    expect(text(".you-foot small").slice(0, 2)).toEqual(["без ответа стоят 7 тикетов", "без ответа — добор оставлен: акт длиннее, но бой живее, завтра 14:00"]);
-  });
-  // чьё: свежий взгляд 23 дек. — 16 вопросов из 50 уже решены строкой ниже, а карточка об этом молчала
-  it("после вопроса сказано ещё — карточка говорит это: кто и что; встречный вопрос — разговор с автором, а не ответ", async () => {
-    boarded(() => ({}), { human: [q(904, { behind: 7, gist: "Какой вариант?", by: "move-owner@server", said: { at: Date.now() - 20 * 60_000, by: "move-owner@server", text: "решили сами: второй" } })] });
-    open("/workshop/arena");
-    await seen(".qs");
-    expect(text(".you-foot small")[0]).toBe("move-owner: решили сами: второй");
-    fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
-    expect(text(".you-said")).toEqual(["move-owner, 20 мин: решили сами: второй"]);
-    expect(screen.getByRole("link", { name: "спросить move-owner" }).getAttribute("href")).toBe("/work/move-owner@server");
-    expect(screen.getByLabelText("Слово к тикету").getAttribute("placeholder")).toBe("Ответ — он закроет вопрос");
-    expect(screen.getByRole("button", { name: "Уже не нужно" })).toBeTruthy();
-  });
-  it("есть и срок, и последнее слово — карточка говорит оба, слово первым", async () => {
-    boarded((t) => (t.id === "arena-w41" ? { said: { at: Date.now() - 20 * 60_000, by: "vizmem-lead@server", text: "Владелец ответил: снять" } } : {}));
-    open("/workshop/arena");
-    await seen(".qs");
-    expect(text(".you-foot small > span")).toEqual(["vizmem-lead: Владелец ответил: снять", "без ответа — добор оставлен: акт длиннее, но бой живее, завтра 14:00"]);
+    const ask = await screen.findByRole("link", { name: "1 вопрос" });
+    expect([ask.getAttribute("href"), ask.className]).toEqual(["/workshop/arena/boards?b=human", "sh-ask"]);
+    await row("all");
+    expect(document.querySelector(".page.shop")!.textContent).not.toContain("Перекач");
   });
   // чьё: стык дизайнов 22 дек. — тикет доски человека, который держит сессия, человека не ждёт
-  it("взяла сессия — человека не ждёт: полосы нет, тикет в работе у держателя", async () => {
+  it("взяла сессия — человека не ждёт: ссылки нет, тикет в работе у держателя", async () => {
     boarded((t) => (t.id === "arena-w41" ? { state: "taken", holder: "coder@server", term: undefined } : {}));
     open("/workshop/arena");
     await row("all");
-    expect([document.querySelector(".qs"), all('[data-line="all"] .rr-now .tmk').length > 0]).toEqual([null, true]);
-  });
-  it("ответ — тут же: суть, слово, вопрос ушёл сразу; служба услышала через пять секунд", async () => {
-    open("/workshop/arena");
-    fireEvent.click(await screen.findByRole("button", { name: "Возразить" }));
-    expect(text(".you-card.open p")).toEqual(["Герои приходят к Геонору на 4 уровня выше зоны: бой короче, но акт дольше на 39 минут."]);
-    const say = screen.getByLabelText("Слово к тикету"), spy = vi.spyOn(apiModule.api, "call"), sent = () => spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.do").map(([, x]) => x);
-    fireEvent.change(say, { target: { value: "снимите добор" } });
-    fireEvent.submit(say.closest("form")!);
-    await waitFor(() => expect(document.querySelector(".qs")).toBeNull());
-    expect(sent()).toEqual([]);
-    await flush(() => vi.advanceTimersByTimeAsync(5000));
-    expect(sent()).toEqual([{ ticket: "arena-w41", do: "add", line: "снимите добор" }]);
+    expect([document.querySelector(".sh-ask"), all('[data-line="all"] .rr-now .tmk').length > 0]).toEqual([null, true]);
   });
 });
 

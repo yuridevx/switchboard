@@ -19,11 +19,11 @@ const told = (e: unknown) => { const say = e instanceof CallError ? REFUSED[e.wo
 /** Сутки сверх названного часа. Служба считает срок от нынешней минуты: «1d» вопрос, у которого впереди три дня, приблизил бы. */
 const later24 = (at: number) => `${Math.max(0, Math.round((at - Date.now()) / 60_000)) + 24 * 60}m`;
 
-/** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». done — ответ ушёл: свернуть карточку. */
-export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean; auto?: boolean; done?: () => void }) {
+/** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». */
+export function Act({ t, human }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean }) {
   const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = usePending((p) => t.id in p.items), line = text.trim(), asked = human && !!t.asker;
   const now = async (f: Do, word?: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word, told); if (ok && f.line) put(t.id, ""); return ok; };
-  const soon = (f: Do, label: string) => (later({ key: t.id, label, run: () => now(f) }), done?.());
+  const soon = (f: Do, label: string) => later({ key: t.id, label, run: () => now(f) });
   const answer = (said: string) => soon({ do: "add", line: said }, `Ответ: ${said}`);
   const over = (outcome: "done" | "dropped", word: string) => soon({ do: "close", outcome, ...(line || outcome === "dropped" ? { line: line || "не нужно" } : {}) }, line ? `${word}: ${line}` : word);
   return (
@@ -31,11 +31,11 @@ export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "
       <fieldset className="act" disabled={waits}>
         {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="act-yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
         <span className="say">
-          <input value={text} onChange={(e) => put(t.id, e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответ — он закроет вопрос") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" autoFocus={auto} enterKeyHint="send" />
+          <input value={text} onChange={(e) => put(t.id, e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответ — он закроет вопрос") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" enterKeyHint="send" />
           <button type="submit" aria-label="Отправить" disabled={!line}><IconArrowUp size={16} stroke={2.2} /></button>
         </span>
         {/* срок вопросу без срока не дать: служба отпустила бы всех, кто ждёт ответа */}
-        {asked && t.term && <button type="button" onClick={() => void now({ do: "add", in: later24(t.term!.at), or: t.term!.or }, "Час сдвинут на сутки").then((ok) => ok && done?.())}>Ещё сутки</button>}
+        {asked && t.term && <button type="button" onClick={() => void now({ do: "add", in: later24(t.term!.at), or: t.term!.or }, "Час сдвинут на сутки")}>Ещё сутки</button>}
         {!human && <button type="button" aria-pressed={!!t.urgent} onClick={() => void now({ do: "urgent", urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>}
         {!asked && <button type="button" onClick={() => over("done", "Сделано")}><IconCheck size={15} stroke={2} />Сделано</button>}
         <button type="button" onClick={() => over("dropped", "Снято")}><IconX size={15} stroke={2} />{asked ? "Уже не нужно" : "Снять"}</button>

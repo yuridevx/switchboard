@@ -30,6 +30,12 @@ describe("«Доски»", () => {
     expect([await why("w62"), await why("w52"), await why("w60")]).toEqual(["за ним 2 · никто не берёт 17 ч", "ждёт запрос на слияние #612", "круг 2: ждёт меру: 12 минут из 30"]);
     expect([await why("w41"), (await line("w41")).querySelector(".tr-when")!.textContent]).toEqual(["без ответа — добор оставлен: акт длиннее, но бой живее", "завтра 14:00"]);
   });
+  // чьё: свежий взгляд 23 дек. — 16 вопросов из 50 уже решены строкой ниже
+  it("после вопроса сказано ещё — строка говорит, кто и что, раньше срока", async () => {
+    served((def, r) => (def === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w41" ? { ...t, said: { at: Date.now() - 20 * 60_000, by: "vizmem-lead@server", text: "решили сами: второй" } } : t)) })) } : r));
+    open("/workshop/arena/boards");
+    expect((await line("w41")).querySelector(".tr-why")!.textContent).toBe("vizmem-lead: решили сами: второй · без ответа — добор оставлен: акт длиннее, но бой живее");
+  });
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим, ссылок у такого тикета нет
   it("ждёт только срока — до какого часа и что будет сделано", async () => {
     const at = new Date(2026, 11, 10, 14, 30).getTime();
