@@ -212,8 +212,8 @@ export function Work() {
     const shut = !asked && isShut(closed, g.project);
     return { id: g.project, name: g.name, rows: g.rows, shut, nodes: asked ? g.rows.map((s) => ({ s, kids: [], all: [] })) : shut ? [] : treeOf(g.rows) };
   }), [asked, groups, closed]);
-  // короткие имена — по всем сессиям проекта, а не по фильтру: с ним они не меняются
-  const labels = useMemo(() => { const up = overOf(all); return new Map(groupsOf(all, NONE).flatMap((g) => [...labelsOf(g.rows, up)])); }, [all]);
+  // короткие имена — по всем сессиям группы, а не по фильтру: с ним они не меняются. Группы — те же, что на экране
+  const labels = useMemo(() => { const up = overOf(all); return new Map(groupsOf(all, NONE, names).flatMap((g) => [...labelsOf(g.rows, up)])); }, [all, names]);
   const flat = blocks.flatMap((b) => seenOf(b.nodes, closed, callsign)).map((s) => s.callsign);
   const held = callsign && flat.includes(callsign) ? callsign : undefined;
   const open = (c: string) => void go(`/work/${c}`);
