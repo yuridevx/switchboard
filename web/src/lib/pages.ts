@@ -1,6 +1,7 @@
 // Чтение назад — одно на экраны, где есть «Раньше»: журнал флота, журнал машины и сессии, разговор архива.
 import type { InputOf, OutputOf, RequestDef } from "@sb/protocol";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { api } from "../api.ts";
 
 const NONE: never[] = [];
@@ -11,6 +12,7 @@ export function usePages<D extends RequestDef<any, any>>(def: D, input: InputOf<
     queryKey: [def.name, input, "pages"], enabled: input !== null, retry: false, initialPageParam: {},
     queryFn: ({ pageParam }) => api.call(def, { ...(input as object), ...(pageParam as object) } as InputOf<D>), getNextPageParam: before,
   });
-  const pages = q.data?.pages ?? NONE;
-  return { pages, loading: q.isLoading, more: q.hasNextPage, busy: q.isFetchingNextPage, error: q.data ? null : q.error, refused: q.isFetchNextPageError, retry: q.refetch, earlier: () => void q.fetchNextPage() };
+  const pages = q.data?.pages ?? NONE, { fetchNextPage } = q;
+  const earlier = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  return { pages, loading: q.isLoading, more: q.hasNextPage, busy: q.isFetchingNextPage, error: q.data ? null : q.error, refused: q.isFetchNextPageError, retry: q.refetch, earlier };
 }

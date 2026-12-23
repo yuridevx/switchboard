@@ -154,7 +154,8 @@ function useHistory(talk: string, reach?: number) {
   const events = useMemo<FeedEvent[]>(() => h.pages.toReversed().flatMap((r) => placed(r.records, r.troubles)), [h.pages]);
   const records = useMemo(() => events.filter(isRecord), [events]);
   const reached = !h.more || !far(records[0]?.seq);
-  useEffect(() => { if (!reached && !h.busy && !h.refused) h.earlier(); }, [reached, h.busy, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { busy, refused, earlier } = h;
+  useEffect(() => { if (!reached && !busy && !refused) earlier(); }, [reached, busy, refused, earlier, records.length]);
   return { ...h, events, records, reached };
 }
 
