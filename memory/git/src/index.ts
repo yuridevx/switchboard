@@ -455,7 +455,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 /** Получить чужие правки в копию из клона, который ветку уже получил (fetch): копий у клона много, ветка одна. at — коммит ветки, на котором копия
  *  теперь стоит; нет — правка читателя спорит с веткой: сведёт её запись. tree — неотправленная правка поверх ветки, held — она та же, что held на входе. */
 export async function receive(c: Copy, signal?: AbortSignal, o: { held?: string } = {}): Promise<{ at?: string; unsent?: { tree: string; held: boolean } }> {
-  const g = git(c, c.dir, signal, who(c.author)), changed = await dirty(g, c.roots), at = await rev(g, tip(c));
+  const g = git(c, c.dir, signal, who(c.author)), at = await rev(g, tip(c)), changed = await dirty(g, c.roots);
+  // правок нет — переход вплотную за проверкой: файл, который читатель заведёт между ними, git затёр бы одноимённым из ветки
   if (!changed.length) return (await move(g, ["checkout", "-q", "--detach", at])) ? { at } : {};
   await stage(g, c.roots, changed);
   const was = (await g.ok(["write-tree"])).out.trim(), held = was === o.held;
