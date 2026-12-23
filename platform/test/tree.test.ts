@@ -10,7 +10,7 @@ const S = (n: number) => `s-00000000-0000-4000-8000-${String(n).padStart(12, "0"
 /** Строка сессии с номером и местом: under — номер верхней. */
 const placed = (callsign: string, n: number, place: { under?: number; at?: number } = {}, extra: Partial<SessionRow> = {}): SessionRow => {
   const r = row(callsign, { serial: S(n), since: n, ...extra });
-  return { ...r, spec: { ...r.spec, project: "site", ...(place.under !== undefined ? { under: S(place.under) } : {}), ...(place.at !== undefined ? { at: place.at } : {}) } as SessionRow["spec"] };
+  return { ...r, spec: { ...r.spec, project: "site", ...(place.under !== undefined ? { under: S(place.under) } : {}), ...(place.at !== undefined ? { at: place.at } : {}) } };
 };
 
 /** Флот с двумя машинами; list — картина глазами Юры, say — машина назвала свои сессии. */
@@ -84,11 +84,11 @@ describe("картина флота деревом", () => {
   it("кольцо из двух правок разом: каждая сессия показана один раз, ни одна не потеряна; свёрнутый список их тоже держит", async () => {
     const ring = [placed("a@laptop", 1, { under: 2 }), placed("b@laptop", 2, { under: 1 }), placed("under@laptop", 3, { under: 2 }), placed("solo@laptop", 4)];
     const { list } = await fleet(ring);
-    // список показывает кольцо от первой по месту
-    expect(names(await list())).toEqual(["a", "b", "under", "solo"]);
+    // кольцо висит на первой по месту и идёт после корневых
+    expect(names(await list())).toEqual(["solo", "a", "b", "under"]);
     const folded = await list({ fold: true });
-    expect(names(folded)).toEqual(["a", "solo"]);
-    expect(folded[0]!.below).toMatchObject({ sessions: 2 });
+    expect(names(folded)).toEqual(["solo", "a"]);
+    expect(folded[1]!.below).toMatchObject({ sessions: 2 });
   });
 
   it("одинаковое место у соседей: порядок один и тот же, в каком бы порядке машина их ни назвала", async () => {
