@@ -13,7 +13,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
-import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANSWER_BUDGET, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
 import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
@@ -132,6 +132,8 @@ const linked = (text: unknown): string | undefined => /^Resource link: message \
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
 const TOOLS_BYTES = 60_000;
+/** Предел ответа инструмента у agy, байт: длиннее 48 КиБ он обрывает (коробка, 23 дек. 2026, agy 1.6.1: 49 152 байта и «truncated»). */
+const ANSWER_BYTES = 48_000;
 /** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
  *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
 const SERVERS_MS = 5_000;
@@ -169,7 +171,7 @@ const ASKED = "Вложения кончились. Ответь на сообщ
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
     const s = v as { type?: string; url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
-    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries({ ...s.headers, [TOOLS_BUDGET]: String(TOOLS_BYTES) }).map(([n, value]) => ({ name: n, value })) }];
+    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries({ ...s.headers, [TOOLS_BUDGET]: String(TOOLS_BYTES), [ANSWER_BUDGET]: String(ANSWER_BYTES) }).map(([n, value]) => ({ name: n, value })) }];
     if (s.command) return [{ name, command: s.command, args: s.args ?? [], env: Object.entries(s.env ?? {}).map(([n, value]) => ({ name: n, value })) }];
     return [];
   });
@@ -647,9 +649,9 @@ export function agyEngine(a: AgyOpts): Engine {
           // него: память кончится ответом перед ним (kept — номер этого ответа у agy; перед первым сообщением ответа нет — разговор
           // начинается заново). Посреди хода перечитывание ход снимает — только между ходами
           if (name === "rewindPoint") {
-            if (busy) throw new Unable("agy перечитывает разговор только между ходами: дождитесь конца хода");
+            if (busy) throw new Unable("Gemini находит место в разговоре только между ходами: дождитесь конца хода или остановите его");
             // счёт перечитывания один на разговор: второй вопрос, пока идёт первый, спутал бы оба
-            if (reread) throw new Unable("agy уже перечитывает этот разговор: повторите вопрос");
+            if (reread) throw new Unable("Gemini уже ищет место в этом разговоре: повторите");
             const at = args[0] === undefined ? undefined : String(args[0]);
             const r: Reread = { at, gone: 0, user: false, found: false };
             reread = r;
@@ -658,7 +660,7 @@ export function agyEngine(a: AgyOpts): Engine {
             } finally {
               reread = undefined;
             }
-            if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+            if (at !== undefined && !r.found) throw new Refusal("not_found", "Gemini режет разговор только по началу хода, а этим сообщением ход не начат: выберите то, с которого он начался");
             // копия кончается ходом, чей шаг назван, — ходом целиком; а у хода без слов модели agy шага не называет ни в одном событии: место по
             // прежнему ответу молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
             // до места, перед которым работал субагент, agy разговор не копирует; целиком и до задачи субагенту — копирует (проба 23 дек. 2026, agy 1.6.1)

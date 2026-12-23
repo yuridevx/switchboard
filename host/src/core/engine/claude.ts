@@ -11,7 +11,7 @@ import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Held, type Kept as Translated, type Open } from "./translate.ts";
-import { troubles, type Line } from "./troubles.ts";
+import { troubles, unfit, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
 export type ClaudeSdk = {
@@ -43,10 +43,10 @@ const textOf = (m: Said): string => {
 function rewindPoint(all: Said[], at: string | undefined): Cut {
   const said = all.filter((m) => !m.parent_tool_use_id);
   const i = at ? said.findIndex((m) => m.uuid === at) : 0;
-  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (i < 0) throw new Refusal("not_found", "в памяти Claude этого сообщения нет: выберите соседнее");
   if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
-  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", "это сообщение — до сжатия разговора, а память модели теперь начинается со сводки: выберите сообщение после сжатия или очистите разговор");
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => spoken(m) && !m.isCompactSummary).length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
@@ -394,6 +394,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
         if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
         if (m.type === "result") out.ended = true;
+        const big = unfit(m);
+        if (big) out.unfit = big;
         // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
         const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
         if (taken.length) out.taken = taken;

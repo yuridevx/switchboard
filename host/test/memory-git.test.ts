@@ -245,6 +245,24 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(content[1]).toEqual({ type: "text", text: "дальше" });
   });
 
+  // чьё: находка 23 дек. — после переезда сессию сжали до первого сообщения, и у восьми сессий в разговоре лежали две полные копии памяти
+  it("сжатие раньше первого сообщения: с приказом память не уходит, первое сообщение несёт её один раз", async () => {
+    await fleet();
+    const { s } = await open(CLAUDE);
+    const proc = st!.proc(CS), full = () => proc.inputs.filter((i) => JSON.stringify(i.message.content).includes("# Память проекта «site»")).length;
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => proc.inputs.length === 1, "приказ у процесса");
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "сжатие идёт");
+    await st!.settle(CS);
+    expect(proc.inputs.map((i) => i.message.content)).toEqual(["/compact"]);
+    await st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } }], "");
+    await until(() => told("compact").length === 1, "память собрана после сжатия");
+    expect((await said("привет")).map((c) => c.text.split("\n")[1])).toEqual(["# Память проекта «site»", undefined]);
+    await st!.turn(CS);
+    expect([await said("ещё"), full()]).toEqual([[{ type: "text", text: "ещё" }], 1]);
+  });
+
   it("кадр «память изменилась»: новая запись по тегу сессии приходит вложением, запись чужого тега — нет; свободную сессию вложение не будит", async () => {
     await fleet();
     const { s } = await open(CLAUDE);

@@ -213,3 +213,21 @@ test("проект памяти: импорт Switchboard по имени и п�
   ]);
   fs.rmSync(bad, { recursive: true, force: true });
 });
+
+// чьё: дизайн d-usage, условие «новое действие без фичи не проходит проверку кода»
+test("таблица «действие → фича»: запрос страницы и метка data-use без строки и строка без вызова — красные; null, тест и мок — зелёные", () => {
+  const base = tree({
+    "protocol/src/contracts/analytics.ts": 'export const USES = {\n  "a.do": "x", "a.do:part": "y", "a.read": null, "tap:focus": "z",\n  "a.gone": "x",\n} as const satisfies Record<string, unknown>;\n',
+    "protocol/src/contracts/a.ts": 'export const aDo = request("a.do", {});\nexport const aRead = request("a.read", {});\nexport const aNew = request("a.new", {});\nexport const aGone = request("a.gone", {});\n',
+    "web/src/screens/A.tsx": 'import { aDo, aRead, aNew as fresh } from "@sb/protocol";\nexport const A = () => <><b data-use="tap:focus" /><b data-use="tap:none" /><b data-use={fresh.name} /></>;\nvoid [aDo, aRead];\n',
+    "web/src/screens/a.test.tsx": 'import { aGone } from "@sb/protocol";\nvoid aGone;\n',
+    "web/src/mock/a.ts": 'import { aGone } from "@sb/protocol";\nvoid aGone;\n',
+  });
+  assert.deepEqual(check(base).filter((b) => b.includes("USES") || b.includes("лишняя")).map((b) => b.replace(/ \(.*$/, "")), [
+    "web/src/screens/A.tsx:1: запроса a.new нет в таблице «действие → фича»",
+    "web/src/screens/A.tsx:2: метки data-use tap:none нет в таблице «действие → фича»",
+    "web/src/screens/A.tsx:2: метки data-use не строкой нет в таблице «действие → фича»",
+    "protocol/src/contracts/analytics.ts:3: строка a.gone лишняя — страница этого запроса не зовёт",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

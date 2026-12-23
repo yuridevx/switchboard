@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
+import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -14,7 +14,7 @@ const MAX_BODY = 1024 * 1024;
 const SESSION = "mcp-session-id";
 const STREAM = "text/event-stream";
 export const CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "www-authenticate, mcp-session-id" };
-const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}` };
+const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}, ${ANSWER_BUDGET}` };
 
 export const toolName = (request: string) => request.replaceAll(".", "_");
 
@@ -80,9 +80,25 @@ export function lean(v: unknown, key = ""): unknown {
   return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
 }
 
+/** Ответ, который входит в ход модели: у длинного — столько строк его списка, сколько вошло, и cut: true. Одна строка остаётся всегда: иначе читать
+ *  дальше не с чего. room — предел, который назвал харнес клиента, байт; не назвал — ANSWER_MAX знаков. */
+function fitted(result: Record<string, unknown>, long: NonNullable<RequestDef["long"]>, input: Frame, room?: number): Record<string, unknown> {
+  const rows = result[long.list], size = (v: unknown) => (room ? new TextEncoder().encode(JSON.stringify(JSON.stringify(v))).length : JSON.stringify(v).length);
+  let over = size(result) - (room ?? ANSWER_MAX);
+  if (!Array.isArray(rows) || over <= 0) return result;
+  over += '"cut":true,'.length;
+  // читают назад, от старых к новым: старые — в начале
+  const head = !!long.oldFirst && (input.after === undefined || input.before !== undefined);
+  let from = 0, to = rows.length;
+  while (over > 0 && to - from > 1) over -= size(rows[head ? from++ : --to]) + 1;
+  const kept = rows.slice(from, to) as Array<{ seq?: number }>, by = long.beside, aside = by ? result[by] : undefined;
+  const near = (x: { after: number }) => x.after >= (head ? kept[0]!.seq! : 0) && x.after <= kept.at(-1)!.seq!;
+  return { ...result, [long.list]: kept, ...(by && Array.isArray(aside) ? { [by]: aside.filter(near) } : {}), cut: true };
+}
+
 /** Ответ инструмента для модели: текст — результат запроса после чистки; картинки среди файлов результата (скрипт положил их в $SB_OUT) идут блоками изображения, а не строкой base64. */
-export function toolContent(raw: unknown): Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> {
-  const result = lean(raw ?? {});
+export function toolContent(raw: unknown, def?: RequestDef, input: Frame = { type: "" }, room?: number): Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> {
+  const clean = lean(raw ?? {}), result = def?.long ? fitted(clean as Record<string, unknown>, def.long, input, room) : clean;
   const files = (result as { files?: unknown } | null)?.files;
   if (!Array.isArray(files)) return [{ type: "text", text: JSON.stringify(result ?? {}) }];
   const images: { type: "image"; data: string; mimeType: string }[] = [];
@@ -122,7 +138,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     return json(rpcError(null, -32700, "тело — не JSON"), 400);
   }
   const as = req.headers.get("x-sb-as") ?? undefined;
-  const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined;
+  const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined, room = Number(req.headers.get(ANSWER_BUDGET)) || undefined;
   // пропуск сверяется один раз на запрос HTTP, сколько бы сообщений в нём ни было
   let verified: Promise<void> | null = null;
   /** Пропуск принят флотом: сверен здесь или входом служб при вызове инструмента. До этого отпечаток списка не считается. */
@@ -175,7 +191,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         // отказ по старой схеме инструмента и есть случай, когда ему нужно «список изменился»
         if (r.ok) known = true;
         else if (req.headers.get(SESSION)) await checked();
-        const content = r.ok ? toolContent(r.result) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
+        const content = r.ok ? toolContent(r.result, def, f, room) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
         const fleet = parsePass(key)!.fleet;
