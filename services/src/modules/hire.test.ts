@@ -314,6 +314,22 @@ describe("сон и подъём", () => {
   });
 
   // чьё: договор, раздел 4 — «offline — ждёт дальше, timeout — исход неизвестен, не повторяется, отправителю — слово»; отказ сессии — тоже
+  // чьё: слово code-front 23 дек. (w857) — «Отменить» у сообщения спящему: письмо лежит у службы, и до того отмена получала отказ «спит»
+  it("письмо спящему отменяет автор: снято и до сессии не дойдёт; чужое — отказ, неизвестное и уже отданное — не снято", async () => {
+    const w = await world(), one = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77", two = "1f3a9c52-77d0-4b0e-8f1a-2b9d4e6c8a10";
+    await up(w);
+    await w.tick(56 * MIN);
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep" }]);
+    for (const uuid of [one, two]) expect(await w.s.ask("message", { to: "site@box", text: uuid, uuid })).toMatchObject({ ok: true, result: { queued: true } });
+    expect(await w.s.ask("message.cancel", { to: "site@box", uuid: one }, "klaptop")).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await w.s.ask("message.cancel", { to: "site@box", uuid: one })).toMatchObject({ ok: true, result: { cancelled: true } });
+    expect(await w.s.ask("message.cancel", { to: "site@box", uuid: one })).toMatchObject({ ok: true, result: { cancelled: false } });
+    await w.tick();
+    w.join("box");
+    await w.tick();
+    expect(w.got.filter((f) => f.type === "message").map((f) => f.uuid)).toEqual([two]);
+  });
+
   it("связь пропала под доставкой — кадр ждёт на своём месте; сессия отказала — отправитель получает её слово, второй раз кадр не идёт", async () => {
     const w = await world(), answer = w.s.state.answer;
     await up(w);
