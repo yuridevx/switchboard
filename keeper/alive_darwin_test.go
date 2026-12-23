@@ -24,6 +24,9 @@ func pidGone(pid int) {
 	}
 }
 
+// pidGoneSince — вышел процесс pid, живший в миг at; номера здесь идут по кругу, и за время теста чужому он не достаётся.
+func pidGoneSince(pid int, _ time.Time) { pidGone(pid) }
+
 // ownSession — процесс уходит в свою сессию ОС: вне группы процессов родителя.
 func ownSession(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
