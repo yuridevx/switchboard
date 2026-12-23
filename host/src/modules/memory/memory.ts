@@ -19,7 +19,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, write, type Writing } from "@memory/git";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, replaced, type Replaced, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, write, type Writing } from "@memory/git";
 import { CALL_MS, writesMemory, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
@@ -66,8 +66,8 @@ type Given = Place & {
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
 type Passed = Extract<Verdict, { ok: true }>;
 
-/** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром; key — папки и оба коммита. */
-type Compared = Record<"was" | "now", Folder> & { key: string };
+/** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром, и чьи строки между ними ушли; key — папки и оба коммита. */
+type Compared = Record<"was" | "now", Folder> & { key: string; gone: Replaced[] };
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
 /** Внешнее запуска под одним сроком — см. outerOf; late — срок вышел. */
@@ -348,22 +348,22 @@ export function make(o: { /** адрес репозитория для git; те
   async function compared(c: Copy, { repo, roots, at }: Given, to: string): Promise<Compared> {
     const line = lineOf(repo), key = JSON.stringify([roots, at, to]);
     if (line.compared?.key !== key) {
-      const diff = await changed(c, roots, at, to, host.signal);
-      line.compared = { key, was: joined(diff.map((d) => ({ root: d.root, ...folder(d.was) }))), now: joined(diff.map((d) => ({ root: d.root, ...folder(d.now) }))) };
+      const diff = await changed(c, roots, at, to, host.signal), gone = await replaced(c, roots, at, to, host.signal);
+      line.compared = { key, gone, was: joined(diff.map((d) => ({ root: d.root, ...folder(d.was) }))), now: joined(diff.map((d) => ({ root: d.root, ...folder(d.now) }))) };
     }
     return line.compared;
   }
 
   /** Копия сессии стоит на коммите ветки to: что ветка прошла с того, что сессии дано, уходит ей разницей по её тегам. given — что
-   *  считать данным после этого: свой новый коммит сессии разницей не приходит. */
+   *  считать данным после этого: свой новый коммит сессии разницей не приходит. Её собственные строки, которые заменили другие, — в той же разнице. */
   async function advance(s: SessionApi, c: Copy, to: string, given = to): Promise<void> {
     const g = s.store<Given>().get();
     if (!g) return;
     if (to !== g.at) {
-      const { was, now } = await compared(c, g, to);
-      const text = memoryChanged({ was: was.records, now: now.records, skills: { was: was.skills, now: now.skills }, ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}) });
+      const { was, now, gone } = await compared(c, g, to), mine = gone.filter((x) => x.author === s.callsign);
+      const text = memoryChanged({ was: was.records, now: now.records, skills: { was: was.skills, now: now.skills }, ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}), replaced: { at: g.at, files: mine } });
       if (text) put(s, text);
-      host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text });
+      host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text, ...(mine.length ? { replaced: mine.map((x) => x.path) } : {}) });
     }
     if (given !== g.at) s.store<Given>().update((cur) => cur && { ...cur, at: given });
   }
