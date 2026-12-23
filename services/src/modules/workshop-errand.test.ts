@@ -58,6 +58,16 @@ describe("поручение: дать, вернуть, принять", () => {
     expect(done.lines.map((l) => l.text)).toEqual([`поручил ${KID}`, `вернул ${LEAD} — держит: 0 из 10`, expect.stringMatching(/^закрыл: сделано/)]);
   });
 
+  // чьё: замер 22 дек. на дев-флоте: замечание «длинно» к возврату — и модель возвращала второй раз, 5 пар из 5; отказ not_yours и до половины цены поручения
+  it("длинная строка возврата — без замечания: поправить её уже нельзя; той же строке, дописанной в свой тикет, замечание есть", async () => {
+    const s = await errands(), line = "держит: ".repeat(30).trim(), id = await give(s, LEAD, KID, "Проверь правку двери");
+    expect((await act(s, KID, { do: "add", ticket: id, line })).result).toMatchObject({ notes: [{ sign: "длинно" }] });
+    const back = await act(s, KID, { do: "give", ticket: id, line });
+    expect(refused(back)).toBe("ok");
+    expect(back.result).not.toHaveProperty("notes");
+    expect(await ticket(s, id)).toMatchObject({ holder: LEAD });
+  });
+
   it("условие готовности обязательно; доска не названа — первая доска роли поручившей; человек не поручает, ключ и срок не нужны", async () => {
     const s = await errands();
     expect(refused(await act(s, LEAD, { do: "post", title: "Без условия", to: KID }))).toBe("bad_input");
