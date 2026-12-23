@@ -494,6 +494,11 @@ describe("инструменты: одна таблица для страниц�
       // чужой кадр картину не трогает и отказом не считается
       expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
     });
+    // чьё: живой проход отдельного места 23 дек. (w664) — место отпущено, а сессия стояла «свободной» до перезагрузки страницы
+    it("машина убрана из флота — её сессии уходят с ней, чужие на месте", () => {
+      const other = { ...session, callsign: "laptop@server" }, two = applyFrame(full.picture, { type: "roster.delta", machines: [{ ...machine, name: "server" }], sessions: [{ callsign: other.callsign, row: other }] }).picture;
+      expect(applyFrame(two, { type: "roster.delta", gone: ["laptop"] }).picture).toEqual({ you, machines: { server: { ...machine, name: "server" } }, sessions: { [other.callsign]: other } });
+    });
     it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
       const { machines: _m, ...noMachines } = snap;
       const { sessions: _s, ...noSessions } = snap;
