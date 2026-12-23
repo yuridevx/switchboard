@@ -81,7 +81,8 @@ export function lean(v: unknown, key = ""): unknown {
   if (typeof v === "string") return !CONTENT.includes(key) && OPAQUE.test(v) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => lean(x)).filter((x) => x !== undefined);
   if (!v || typeof v !== "object") return v;
-  return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
+  const own = forModel(v as Record<string, unknown>);
+  return own && Object.fromEntries(Object.entries(own).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
 }
 
 /** Ответ, который входит в ход модели: у длинного — столько строк его списка, сколько вошло, и cut: true. Одна строка остаётся всегда: иначе читать

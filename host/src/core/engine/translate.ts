@@ -98,33 +98,27 @@ const TASK_END: Record<string, "done" | "failed" | "stopped"> = { completed: "do
 const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
-/** Память переводчика между сообщениями — то, от чего зависят записи следующих: придержанные записи ответов (held), род вызовов до их
- *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused), последние слова модели в ходе (said). Придержанное хранится по потокам — частями
- *  (held у translator); здесь оно лежит только у памяти, записанной сборкой 135 и раньше. v — номер формы. */
-export type Kept = { v: 1; held?: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null; said?: string };
+/** Память переводчика между сообщениями — то, от чего зависят записи следующих: род вызовов до их результата (kinds), причина отказа модели до конца хода
+ *  (refused), последние слова модели в ходе (said). Вызовы модели без счёта хранятся по потокам — частями (calls у переводчика). v — номер формы. */
+export type Kept = { v: 1; kinds: Array<[string, Action]>; refused: string | null; said?: string };
 type Out = Extract<EngineRecord, { kind: "out" }>;
-export type Held = { id: string; first: Record<string, any> | undefined; rec: Out; after: EngineRecord[]; /** номер субагента, чей это ответ */ agent?: string; /** который по счёту: конец хода отдаёт ответы потоков в этом порядке; у памяти сборки 135 его нет: её ответы — следом, как стоят в списке */ n?: number };
-/** Ответ субагента, отданный без счёта: итога вызова среди его сообщений нет. Его дочитывает движок — по номеру субагента и номеру ответа. */
-export type Open = Pick<Held, "id" | "first" | "rec" | "agent">;
-/** Запись ответа со счётом: начало вызова, поверх — его итог. Размышление называет только итог: в начале ответа его счёт — ноль у любого ответа. */
-export function counted(rec: Out, first: Record<string, any> | undefined, final?: Record<string, any>): Out {
+/** Вызов модели, о чьём счёте ещё не сказано. Слова вызова уже в разговоре: счёт встанет за ними своей записью ответа без частей — это rec. id — номер ответа у
+ *  провайдера; first — счёт из начала ответа; agent — номер субагента, чей это вызов. */
+export type Call = { id: string; rec: Out; first?: Record<string, any>; agent?: string };
+/** Запись счёта: начало вызова, поверх — его итог. Размышление называет только итог: в начале ответа его счёт — ноль у любого ответа. */
+export function counted({ rec, first }: Call, final?: Record<string, any>): EngineRecord[] {
   const usage = usageOf(final ? { ...first, ...given(final) } : first), think = final?.output_tokens_details?.thinking_tokens;
-  return usage ? { ...rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } } : rec;
+  return usage ? [{ ...rec, usage: { ...usage, ...(typeof think === "number" ? { think } : {}) } }] : [];
 }
 /** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
  *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
-export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept, filed: (r: EngineRecord) => EngineRecord = (r) => r) {
+export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept, uncounted: Array<[string, Call]> = []) {
   /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
   const kinds = new Map<string, Action>(kept?.kinds);
-  /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
-   *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
-   *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
-  let next = Math.max(-1, ...(kept?.held ?? []).map(([, h]) => h.n ?? -1)) + 1;
-  const held = new Map<string, Held>((kept?.held ?? []).map(([key, h]): [string, Held & { n: number }] => [key, { ...h, after: h.after.map(filed), n: h.n ?? next++ }]).sort(([, a], [, b]) => a.n - b.n));
-  /** потоки, чьё придержанное изменилось с прошлого вопроса: работа — на новое, а не на всё, что накопили десятки субагентов */
-  const touched = new Set<string>(held.keys());
-  /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
-  let compacted: { size?: number } | null = kept?.compacted ?? null;
+  /** Вызов каждого потока (основной разговор — "", субагент — номер его вызова), о чьём счёте ещё не сказано: итог SDK называет после последнего сообщения ответа. */
+  const calls = new Map<string, Call>(uncounted);
+  /** потоки, чей вызов изменился с прошлого вопроса: работа — на новое, а не на всё, что ведут десятки субагентов */
+  const touched = new Set<string>();
   let refused: string | null = kept?.refused ?? null;
   /** последние слова модели в ходе основного разговора: ход, оконченный вместе с последним вызовом, своих слов в итоге не несёт */
   let said = kept?.said ?? "";
@@ -132,26 +126,19 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   const background = new Set<string>();
   const known = new Set<string>();
 
-  const mark = (text?: string): EngineRecord[] => {
-    if (!compacted) return [];
-    const { size } = compacted;
-    compacted = null;
-    return [{ kind: "mark", what: "compact", ...(text ? { text } : {}), ...(size ? { size } : {}) }];
-  };
-  /** ответы субагентов, отданные этим шагом без счёта */
-  let open: Open[] = [];
-  /** Отдать придержанную запись ответа потока: со счётом конца вызова, если он пришёл, иначе — начала. Ответ субагента счёта начала не несёт:
-   *  конца вызова SDK о нём не говорит никогда, и начало (единицы токенов) сошло бы за итог. */
-  const release = (key: string, final?: Record<string, any>): EngineRecord[] => {
-    const h = held.get(key);
-    if (!h) return [];
-    held.delete(key);
+  /** кончившиеся на этом шаге вызовы субагентов: их счёт дочитывает движок */
+  let open: Call[] = [];
+  /** Вызов потока кончен: его счёт — итогом, а не назвал его никто — началом. Итога вызова субагента SDK не говорит никогда, а начало (единицы токенов)
+   *  сошло бы за итог. */
+  const spent = (key: string, final?: Record<string, any>): EngineRecord[] => {
+    const call = calls.get(key);
+    if (!call) return [];
+    calls.delete(key);
     touched.add(key);
-    if (final || !key) return [counted(h.rec, h.first, final), ...h.after];
-    if (h.first) open.push(h);
-    return [h.rec, ...h.after];
+    if (final || !key) return counted(call, final);
+    open.push(call);
+    return [];
   };
-  const releaseAll = (): EngineRecord[] => [...held.keys()].flatMap((k) => release(k));
 
   function assistant(m: any, key: string, under: { under?: string }): EngineRecord[] {
     const blocks: Block[] = Array.isArray(m.message?.content) ? m.message.content : [];
@@ -166,21 +153,20 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       return [];
     });
     if (m.message?.stop_reason === "refusal") refused = area(m.message?.stop_details?.category);
-    if (!parts.length) return mark();
+    if (!parts.length) return [];
     if (!key) said = parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") || said;
     const id = String(m.message?.id ?? m.uuid ?? "");
-    const was = held.get(key);
-    // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
-    const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
-    const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
-    touched.add(key);
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [], n: next++, ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
-    return [...mark(), ...before];
+    const own = m.message?.model === "<synthetic>", model = typeof m.message?.model === "string" && !own ? { model: m.message.model as string } : {};
+    const out = { kind: "out", harness: "claude", ...model, parts, ...under } satisfies Out;
+    if (calls.get(key)?.id === id) return [out];
+    // другой вызов — прежний кончен. Слова самой программы — не вызов. Начало счёта у субагента не хранится: итогом его не считают
+    const before = spent(key), first = m.message?.usage;
+    if (first && !own) touched.add(key), calls.set(key, { id, rec: { ...out, parts: [] }, ...(key ? {} : { first }), ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
+    return [...before, out];
   }
 
   function user(m: any, key: string, under: { under?: string }, live: Live[]): EngineRecord[] {
     const content = m.message?.content;
-    if (m.isCompactSummary) return [...release(key), ...mark(summaryText(resultText(content)) || undefined)];
     const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] => {
       if (b.type !== "tool_result" || !b.tool_use_id) return [];
       const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
@@ -191,25 +177,22 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       const no = b.is_error ? denied(b.tool_use_id) : undefined;
       return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];
     });
-    // вызов модели ещё идёт: результат ждёт за записью ответа — следующего её блока или конца вызова
-    const open = held.get(key);
-    if (results.length && open) return touched.add(key), open.after.push(...mark(), ...results.map(filed)), [];
-    if (results.length) return [...mark(), ...results];
+    if (results.length) return results;
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики
-    if (m.isSynthetic || m.isMeta || (typeof m.uuid === "string" && sent(m.uuid))) return mark();
+    if (m.isSynthetic || m.isMeta || (typeof m.uuid === "string" && sent(m.uuid))) return [];
     const text = resultText(content);
-    if (!text.trim() || COMMAND.test(text) || STDERR.test(text) || INTERRUPT.test(text) || SERVICE.test(text)) return mark();
+    if (!text.trim() || COMMAND.test(text) || STDERR.test(text) || INTERRUPT.test(text) || SERVICE.test(text)) return [];
     // вывод команды харнеса — его ответ без вызова модели
     const out = STDOUT.exec(text);
-    if (out) return out[1]!.trim() ? [...release(key), ...mark(), { kind: "out", harness: "claude", parts: [{ t: "text", text: out[1]!.trim() }] }] : mark();
+    if (out) return out[1]!.trim() ? [{ kind: "out", harness: "claude", parts: [{ t: "text", text: out[1]!.trim() }] }] : [];
     if (TASK_TEXT.test(text)) {
       const tag = (n: string) => new RegExp(`<${n}>([\\s\\S]*?)</${n}>`).exec(text)?.[1];
       const id = tag("task-id");
       if (id) live.push(ended(id, tag("status"), tag("summary")));
-      return mark();
+      return [];
     }
     const from = m.origin?.kind === "peer" ? String(m.origin.name ?? m.origin.from ?? "") : "";
-    return [...release(key), ...mark(), { kind: "in", ...(typeof m.uuid === "string" ? { id: m.uuid as string } : {}), ...(from ? { from } : {}), text, ...under }];
+    return [{ kind: "in", ...(typeof m.uuid === "string" ? { id: m.uuid as string } : {}), ...(from ? { from } : {}), text, ...under }];
   }
 
   const ended = (id: string, status: unknown, text?: unknown): Live => {
@@ -221,10 +204,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   function system(m: any, live: Live[]): EngineRecord[] {
     const sub = m.subtype as string;
     if (sub === "compact_boundary") {
-      const meta = (m.compact_metadata ?? m.compactMetadata ?? {}) as { post_tokens?: number; postTokens?: number };
-      compacted = { size: meta.post_tokens ?? meta.postTokens };
+      const size = m.compact_metadata?.post_tokens;
       live.push({ t: "status", compacting: false });
-      return releaseAll();
+      return [...spent(""), { kind: "mark", what: "compact", ...(size ? { size } : {}) }];
     }
     if (sub === "status") live.push({ t: "status", compacting: m.status === "compacting" });
     if (sub === "thinking_tokens") live.push({ t: "status", thinking: typeof m.estimated_tokens === "number" ? m.estimated_tokens : null });
@@ -255,7 +237,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     }
     if (sub === "local_command_output") {
       const said = String(m.content ?? "").trim();
-      if (said) return [...releaseAll(), { kind: "out", harness: "claude", parts: [{ t: "text", text: said }] }];
+      if (said) return [{ kind: "out", harness: "claude", parts: [{ t: "text", text: said }] }];
     }
     if (sub === "task_started" && m.task_id) {
       known.add(m.task_id);
@@ -287,18 +269,18 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   }
 
   return {
-    /** Память переводчика сейчас, без придержанного; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
-    keep: (): Kept | null => (kinds.size || compacted || refused !== null || said ? { v: 1, kinds: [...kinds], compacted, refused, ...(said ? { said } : {}) } : null),
-    /** Придержанное потоков, где оно изменилось с прошлого вопроса; null — у потока больше ничего нет. */
-    held(): Array<[string, Held | null]> {
-      const out = [...touched].map((key): [string, Held | null] => [key, held.get(key) ?? null]);
+    /** Память переводчика сейчас, без вызовов; хранить нечего — null. Изменилась ли она, сверяет движок: память у него одна. */
+    keep: (): Kept | null => (kinds.size || refused !== null || said ? { v: 1, kinds: [...kinds], refused, ...(said ? { said } : {}) } : null),
+    /** Вызовы потоков, где они изменились с прошлого вопроса; null — у потока вызова больше нет. */
+    calls(): Array<[string, Call | null]> {
+      const out = [...touched].map((key): [string, Call | null] => [key, calls.get(key) ?? null]);
       touched.clear();
       return out;
     },
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
-     *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. open — ответы субагентов среди записей, чей
-     *  счёт надо дочитать. */
-    step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string; open?: Open[] } {
+     *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. open — кончившиеся
+     *  вызовы субагентов: их счёт надо дочитать. */
+    step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string; open?: Call[] } {
       const live: Live[] = [];
       open = [];
       if (!m || typeof m !== "object" || m.isReplay) return { records: [], live };
@@ -316,8 +298,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
           const text = part === "text" ? e.delta.text : part === "think" ? e.delta.thinking : "";
           if (part && text) live.push({ t: "delta", part, text: String(text), ...under });
         }
-        // конец вызова модели: итоговые токены — последней записи ответа
-        if (e.type === "message_delta") records = release(key, e.usage);
+        // конец вызова модели: его итоговые токены
+        if (e.type === "message_delta") records = spent(key, e.usage);
       } else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
       else if (m.type === "prompt_suggestion") live.push({ t: "hint", text: String(m.suggestion ?? "") });
       else if (m.type === "rate_limit_event") {
@@ -332,7 +314,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         refused = null;
         said = "";
         live.push({ t: "status", compacting: false, thinking: null });
-        records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
+        records = [...[...calls.keys()].sort().flatMap((k) => spent(k)), { kind: "end", stop, ...(typeof text === "string" && text ? { text } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];
       }
       return { records, live, ...(open.length ? { open } : {}) };
     },

@@ -426,8 +426,10 @@ describe("Host на стенде: перезапуск посреди вывод
     // прежний Host исчез: копия его папки — на этот момент; новый ещё не запущен
     const next = keep(await crashed(st, { modules: [chat()], start: false }));
     expect(next.talk()).toEqual([]);
-    proc.send(said("ответ"));
-    proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: proc.inputs.map((i) => i.uuid) });
+    // взятое сообщение называют первый ответ хода и его итог
+    const took = proc.take();
+    proc.send({ ...said("ответ"), ...took });
+    proc.play("tool", (m) => m.type === "result", { result: "готово", ...took });
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     expect([w.acked, w.last]).toEqual([acked, acked + 4]);
     await next.kernel.start();

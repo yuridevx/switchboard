@@ -70,18 +70,20 @@ describe("запись разговора", () => {
     expect(talk(st)).toEqual([]);
     await st.turn("site@laptop", reply(st, 1), "сделано");
     const got = talk(st);
-    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "out"], [4, "tool"], [5, "out"], [6, "end"]]);
+    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "out"], [4, "tool"], [5, "out"], [6, "out"], [7, "out"], [8, "end"]]);
     expect(new Set(got.map((r) => r.talk)).size).toBe(1);
     expect(got.every((r) => r.session === "site@laptop")).toBe(true);
     // входящее: слова человека без обёртки флота, от кого, номер сообщения — тот же, что ушёл процессу
     expect(got[0]).toMatchObject({ kind: "in", from: "pult~yuri@example.com", text: "запусти echo", id: st.proc("site@laptop").inputs[0]!.uuid });
-    // ответ: род действия и вход в общих полях; токены одного вызова модели записаны один раз — у последней его записи,
+    // ответ: род действия и вход в общих полях; токены вызова модели — один раз, своей записью без частей за его словами,
     // срок кэша — как назвал провайдер; конца вызова процесс не прислал — счёт из начала ответа
     expect(got[1]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [{ t: "think", text: "нужна одна команда" }] });
-    expect("usage" in got[1]!).toBe(false);
-    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
+    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }] });
     expect(got[3]).toMatchObject({ kind: "tool", id: "toolu_1", text: "fleet" });
-    expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    expect(got[4]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
+    expect(got[5]).toMatchObject({ kind: "out", parts: [{ t: "text", text: "сделано" }] });
+    expect(got.flatMap((r) => ("usage" in r ? [r.seq] : []))).toEqual([5, 7]);
+    expect(got[7]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
   // шаг 2 дизайна: «итог вызова сообщают сессии — аккаунт встаёт в запись ответа» — чьё: код — расход считается по аккаунту вызова
@@ -92,7 +94,7 @@ describe("запись разговора", () => {
     st = await stand({ modules: [chat(), caller] });
     await st.open("site");
     const called = (account: string) => host.session("site@laptop")!.called({ account });
-    // ответ и конец его вызова: запись ответа встаёт, когда вызов кончился
+    // ответ и конец его вызова
     const answer = (n: number) => {
       st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
       st!.proc("site@laptop").send(callEnd());
@@ -113,7 +115,7 @@ describe("запись разговора", () => {
     await say(st, "раз");
     await st.turn("site@laptop", reply(st, 1));
     const id = s.rec.talk!;
-    expect(talk(st).length).toBe(6);
+    expect(talk(st).length).toBe(8);
     // прежний Host упал посреди хода: счёт в записи сессии отстал от файла
     const recs = st.kernel.disk.records().map((r) => ({ ...r, seq: 2 }));
     const home = st.home, holders = st.holders;
@@ -127,7 +129,7 @@ describe("запись разговора", () => {
     await say(next, "два");
     await next.turn("site@laptop", reply(next, 2));
     const got = talk(next);
-    expect(got.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(got.map((r) => r.seq)).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
     expect(new Set(got.map((r) => r.talk))).toEqual(new Set([id]));
   });
 
@@ -135,13 +137,12 @@ describe("запись разговора", () => {
   it("сжатие — отметка со сводкой; прерванный ход — «прерван»; ход с ошибкой — причина словами", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    await st.turn("site@laptop", [
-      { type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { pre_tokens: 180000, post_tokens: 9000 } },
-      { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
-    ], "");
-    // сводка — только суть, без обёртки харнеса
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" && r.what === "compact" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
+    // сводку отдаёт хук «после сжатия», раньше границы (проба на настоящей программе 0.3.357, 24 дек. 2026)
+    await p.hook("PostCompact", { compact_summary: "Summary:\nговорили о шапке сайта" });
+    await st.turn("site@laptop", [{ type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { pre_tokens: 180000, post_tokens: 9000 } }], "");
+    // сводка — только суть, без обёртки харнеса
+    expect(talk(st)).toMatchObject([{ kind: "mark", what: "compact", text: "говорили о шапке сайта", size: 9000 }, { kind: "end" }]);
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
     // на прерывание процесс сам отдаёт итог хода
@@ -214,8 +215,8 @@ describe("запись разговора", () => {
       return {};
     };
     s.clock.advance(SHIP_RETRY_MS);
-    await until(() => rows.size === 6, "шесть записей хода в истории");
-    expect([...rows.values()].map((l) => TalkRecord.parse(JSON.parse(l)).seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    await until(() => rows.size === 8, "все записи хода в истории");
+    expect([...rows.values()].map((l) => TalkRecord.parse(JSON.parse(l)).seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     // принятая пачка — та же, что была отказана: с начала файла разговора
     expect(sent().at(-1)).toMatchObject({ pos: 0 });
   });
@@ -254,19 +255,19 @@ describe("запись разговора", () => {
   });
 
   // дизайн, «Конец вызова»: счёт токенов — итоговый, его называет конец вызова модели — чьё: код — расход и кэш читают запись ответа
-  it("счёт токенов записи ответа — из конца вызова: ответ из двух сообщений одного вызова — две записи, счёт только у последней", async () => {
+  it("слова встают в разговор сразу, до конца вызова модели; его счёт — итоговый, один на вызов, своей записью за ними", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     // в начале ответа выход ещё не сосчитан: итог называет событие конца вызова
     const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
     proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "thinking", thinking: "думаю" }] } });
     proc.send({ type: "assistant", uuid: "a2", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "text", text: "готово" }] } });
+    await proc.settle();
+    const said = () => talk(st!).map((r) => (r.kind === "out" ? [r.parts.map((p) => p.t).join(), r.usage] : [r.kind]));
+    expect(said()).toEqual([["think", undefined], ["text", undefined]]);
     proc.send(callEnd({ output_tokens: 57 }));
     await proc.settle();
-    const got = talk(st);
-    expect(got.map((r) => (r.kind === "out" ? r.parts.map((p) => p.t).join() : r.kind))).toEqual(["think", "text"]);
-    expect("usage" in got[0]!).toBe(false);
-    expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+    expect(said()).toEqual([["think", undefined], ["text", undefined], ["", { in: 100, out: 57, cached: 5 }]]);
   });
 
   // чьё: слово владельца 16 дек. — «Число делай»; закреплено: число размышления — часть выхода, ноль — «не размышляла», не названо — числа нет.
@@ -283,14 +284,25 @@ describe("запись разговора", () => {
     if (end) proc.send(callEnd(end));
     proc.send({ type: "result", subtype: "success", uuid: "r1", result: "готово", usage: { input_tokens: 100, output_tokens: 40, output_tokens_details: { thinking_tokens: 0 } } });
     await proc.settle();
-    const got = talk(st).find((r) => r.kind === "out")!;
-    expect(got).toMatchObject({ usage: { in: 100, out: end ? 40 : 1 } });
-    expect((got as { usage: { think?: number } }).usage.think).toBe(think);
+    const counts = talk(st).flatMap((r) => (r.kind === "out" && r.usage ? [r.usage] : []));
+    expect(counts).toMatchObject([{ in: 100, out: end ? 40 : 1 }]);
+    expect(counts[0]!.think).toBe(think);
+  });
+
+  // чьё: код — такие слова программа ставит сама, вызова за ними нет: нулевой счёт показал бы пустое окно контекста и лишний вызов в расходе
+  it("слова самой программы вместо ответа модели — запись без счёта", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "<synthetic>", usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: "text", text: "API Error" }] } });
+    proc.send({ type: "result", subtype: "success", is_error: true, uuid: "r1", result: "API Error" });
+    await proc.settle();
+    expect(talk(st)).toMatchObject([{ kind: "out", parts: [{ t: "text", text: "API Error" }] }, { kind: "end" }]);
+    expect(talk(st).some((r) => "usage" in r)).toBe(false);
   });
 
   // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
   // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
-  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
+  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый; результат стоит после своего вызова", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
@@ -303,13 +315,11 @@ describe("запись разговора", () => {
     proc.send(result(2));
     await proc.settle();
     const got = talk(st);
-    expect(got.map((r) => (r.kind === "out" ? `call ${(r.parts[0] as { id: string }).id}` : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", "tool toolu_2"]);
-    expect(got.filter((r) => r.kind === "out" && r.usage).length).toBe(1);
-    expect(got[2]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+    expect(got.map((r) => (r.kind === "out" ? (r.usage ?? `call ${(r.parts[0] as { id: string }).id}`) : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", { in: 100, out: 57, cached: 5 }, "tool toolu_2"]);
   });
 
   // то же у одиночного вызова — чьё: факт записи настоящего движка 0.3.332 (сценарий interrupt: результат раньше конца вызова)
-  it("результат инструмента пришёл раньше конца вызова модели: счёт записи ответа — итоговый, а не из начала ответа", async () => {
+  it("результат инструмента пришёл раньше конца вызова модели: счёт — итоговый, а не из начала ответа", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1 }, content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "echo 1" } }] } });
@@ -317,8 +327,8 @@ describe("запись разговора", () => {
     proc.send(callEnd({ output_tokens: 57 }));
     await proc.settle();
     const got = talk(st);
-    expect(got.map((r) => r.kind)).toEqual(["out", "tool"]);
-    expect(got[0]).toMatchObject({ usage: { in: 100, out: 57 } });
+    expect(got.map((r) => r.kind)).toEqual(["out", "tool", "out"]);
+    expect(got.map((r) => (r.kind === "out" ? r.usage : undefined))).toEqual([undefined, undefined, { in: 100, out: 57 }]);
   });
 
   // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
@@ -346,7 +356,7 @@ describe("лента: шов истории и живого", () => {
   const CS = "site@laptop";
   const PULT = "pult~yuri@example.com";
   const watch = async (s: Stand, after?: number) => (await s.request("session.watch", { to: CS, ...(after === undefined ? {} : { after }) }, PULT)).result as { seq: number; events?: FeedEvent[]; gap?: boolean; live?: Live[] };
-  /** Результат инструмента: запись разговора сразу, без придержки. */
+  /** Результат инструмента. */
   const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
 
   // эталон 26 дизайна — чьё: код — зритель дочитывает пропущенное по номеру
@@ -382,8 +392,8 @@ describe("лента: шов истории и живого", () => {
     await until(() => next.kernel.sessions.get(CS)?.state === "idle", "сессия поднята новым Host");
     const read = next.sdk.fnCalls.length;
     const r = await watch(next, 2);
-    expect(r.seq).toBe(6);
-    expect((r.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[3, "out"], [4, "tool"], [5, "out"], [6, "end"]]);
+    expect(r.seq).toBe(8);
+    expect((r.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[3, "out"], [4, "tool"], [5, "out"], [6, "out"], [7, "out"], [8, "end"]]);
     expect(next.sdk.fnCalls.slice(read).map((c) => c.name)).not.toContain("getSessionMessages");
   });
 
@@ -611,7 +621,7 @@ describe("записи разговора в базе машины", () => {
     await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
     await say(next, "два");
     await next.turn(CS, reply(next, 2));
-    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
+    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([9, 10, 11, 12, 13, 14, 15, 16].map((seq) => [id, seq]));
   });
 
   // чьё: слепой архитектор, 23 дек. — проверялась только первая запись, и модель получала разговор с дырой как целый
