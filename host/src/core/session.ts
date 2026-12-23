@@ -283,8 +283,8 @@ export class Session {
           return self.state;
         },
         get info() {
-          const { sessionId, cwd, by, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          const { sessionId, cwd, by, openerSerial, turn } = self.rec;
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -325,7 +325,7 @@ export class Session {
 
   /** Строка сессии в картине: поля ядра и вклады модулей. */
   row(): SessionRow {
-    const { serial, callsign, spec, by, since, last, error } = this.rec;
+    const { serial, callsign, spec, by, openerSerial, since, last, error } = this.rec;
     const title = this.title;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины. Смена, которая ждёт, — своим полем
     const { after, waits } = this.rec, to = after?.op === "move" ? { ...spec, ...after.patch } : undefined;
@@ -333,7 +333,7 @@ export class Session {
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
-      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(this.rec.fresh ? { fresh: true as const } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, ...(openerSerial ? { openerSerial } : {}), since, ...(last ? { last } : {}), ...(this.rec.fresh ? { fresh: true as const } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),

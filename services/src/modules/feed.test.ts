@@ -4,6 +4,7 @@
 // archive, reach, github, strategy, sites, docs, keys-ladder.
 import { describe, expect, it } from "vitest";
 import { stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 
 const from = (module: string) => [{ type: "changed", from: "." + module }];
 const RULE = { name: "r", scopes: ["system"], kind: "literal", unit: "match", action: "delete", pattern: "x" };
@@ -59,5 +60,17 @@ describe("кадр «изменилось» страницам: хозяева �
     expect(await s.ask("builds.deploy", { build: 412 })).toMatchObject({ ok: true });
     expect(s.sent("keeper")).toHaveLength(1);
     expect(s.pages()).toEqual(from("builds"));
+  });
+
+  // чьё: факт 23 дек. 2026, рабочий флот — страница перечитывала доски всех 14 проектов на перемену в одном
+  it("мастерская: тикет и пауза называют страницам свой проект; машинам — ни кадра", async () => {
+    const { s } = await appliedShop();
+    for (const [type, input] of [["board.do", { do: "post", board: "events", title: "Падает сборка" }], ["workshop.pause", { on: true }]] as const) {
+      s.pages();
+      expect(await s.ask(type, { project: "site", ...input }), type).toMatchObject({ ok: true });
+      // машинам — до страниц: счёт кадров страницами сбрасывается
+      expect(s.sent("host"), type).toEqual([]);
+      expect(s.pages(), type).toEqual([{ type: "changed", from: ".workshop", what: "workshop/site" }]);
+    }
   });
 });

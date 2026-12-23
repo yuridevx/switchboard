@@ -11,8 +11,8 @@ const H = 3_600_000, NOW = new Date(2026, 11, 22, 18, 0).getTime();
 const row = (id: string, o: Partial<WsRow> = {}): WsRow => ({ id, board: "work", title: `Дело ${id}`, state: o.holder ? "taken" : "free", since: NOW - 30 * H, moved: NOW - 20 * H, ...o });
 const session = (o: Partial<SessionRow>): SessionRow => ({ callsign: "a@m", state: "idle", by: "~me@x.y", since: 1, spec: { name: "a", cwd: "~" }, ...o });
 const ids = (tickets: WsRow[], sessions: Record<string, SessionRow> = {}) => standing(tickets, sessions).map(({ t, since }) => `${t.id}${since === undefined ? "" : "!"}`);
-beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
-afterEach(() => (cleanup(), vi.useRealTimers()));
+beforeEach(() => void vi.setSystemTime(NOW));
+afterEach(cleanup);
 
 describe("что стоит", () => {
   it("в блоке — вставшие и корни, за которыми ждут; звено цепочки — нет; выше тот, за кем ждут больше, потом кто стоит дольше", () => {

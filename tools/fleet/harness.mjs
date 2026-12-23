@@ -176,6 +176,14 @@ export class Failed extends AssertionError {
 /** Настоящая модель поступила не по просьбе: не позвала инструмент, сделала раньше, не назвала того, что ей дано. Это её поступок, а не свойство
  *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
 export class Strayed extends Failed {}
+/** Внешний мир не дал проверить один шаг: what — чего не дали, словом и подробностью («история: ClickHouse не ответил»). Шаг «не проверен», проверка идёт
+ *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный. */
+export class Unproven extends Failed {
+  constructor(words, what) {
+    super(words);
+    this.cause = `${ENVIRONMENT} (${what})`;
+  }
+}
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
@@ -185,6 +193,9 @@ const OURS = [400, 413, 422];
  *  неподключённая база — не окружение. Не о ней — null. */
 const historyDown = (why) =>
   /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
+/** Отказы, которые показал экран, — все до одного о том, что история флота не ответила за предел служб. Слова — страницы (SAY, web/src/lib/words.ts) и среды
+ *  Cloudflare; переменятся — раздел станет красным, а не зелёным. */
+export const slowHistory = (shown) => shown.length > 0 && shown.every((s) => /Аналитика недоступна: The operation was aborted due to timeout\b/.test(s));
 /** Запрос проверки оборвался по дороге: соединение сброшено, закрыто другой стороной или не встало за срок. Код называет отказ провода
  *  (protocol/src/client.ts). Отказ в соединении, ненайденное имя и негодный сертификат — не дорога, а наш адрес: по ним слова нет — null. */
 const wireDown = (why) => /\boffline fetch failed: .*?\b(ECONNRESET|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)\b/.exec(why)?.[1] ?? null;
@@ -392,17 +403,19 @@ export function kit(o) {
     // ожидания страницы — без своих чисел: предел каждого — остаток бюджета на начало шага; предел стоит на всём окне: его наследуют и вкладки, открытые проверкой
     for (const p of pages) (p.context().setDefaultTimeout(left()), p.context().setDefaultNavigationTimeout(left()));
     try {
-      let strayed;
+      let open;
       const note = await Promise.resolve(fn()).catch((e) => {
-        if (!(e instanceof Strayed) || (o.lacks ?? lacks)("mind")) throw e;
-        return `не проверено: ${(strayed = e.message)}`;
+        // модель — двойник только в коробке
+        if (!(e instanceof Strayed || e instanceof Unproven) || (o.lacks ?? lacks)("mind")) throw e;
+        open = e instanceof Strayed ? { strayed: e.message.slice(0, 300) } : { unproven: true, cause: e.cause, why: e.message.slice(0, 300) };
+        return `не проверено: ${open.cause ? `${open.cause} · ` : ""}${e.message}`;
       });
       // бюджет вышел, пока шаг стоял вне ожиданий обвязки: его красная строка уже напечатана
       if (stopped) throw STOP;
       const ms = clock.now() - t0;
       ok++;
       out(`✓ ${label}${note ? ` · ${note}` : ""} · ${ms} мс`);
-      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms, ...(strayed ? { strayed: strayed.slice(0, 300) } : {}) });
+      journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms, ...open });
     } catch (e) {
       if (e === STOP) throw e;
       red(label, e);
