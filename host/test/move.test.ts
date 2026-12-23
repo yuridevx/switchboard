@@ -557,6 +557,21 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(marksOf(s.rec.talk)).toHaveLength(1);
   });
 
+  // чьё: факт — pmx6r0757-w1125, стенд 23 дек.: разговор уехал на другую машину и шёл дальше, а копия на прежней получала начало за весь разговор
+  it("на машине только начало разговора, продолженного не здесь: копии он достаётся из истории целиком; не дослан — отказ с номерами; место внутри начала историю не спрашивает", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("начало", "ответ здесь");
+    const talk = s.rec.talk!, here = recordsOf(talk), n = here.length, all = [...here, ...[1, 2, 3].map((i) => ({ ...here.at(-1)!, seq: n + i, session: "site@server" }))];
+    const seqs = async (upto: number) => (await st!.kernel.past(talk, { after: 0, upto })).records.map((r) => r.seq);
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: all.filter((r) => r.seq < (f.before ?? Infinity)), cut: false });
+    expect(await seqs(n)).toEqual(here.map((r) => r.seq));
+    expect(st!.services.of("session.history")).toEqual([]);
+    expect(await seqs(n + 3)).toEqual(all.map((r) => r.seq));
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: all.slice(0, -1).filter((r) => r.seq < (f.before ?? Infinity)), cut: false });
+    await expect(seqs(n + 3)).rejects.toMatchObject({ word: "talk_gap", why: expect.stringMatching(new RegExp(`до записи ${n + 2}, а нужен до ${n + 3}`)) });
+  });
+
   // чьё: тикет pmx6r0757-223 (hostcore-kernel-12) — потеря ходов не молчит
   it("история флота кончается записью 2, на машине записи с 4 — смена не состоялась, причина — с номерами, сессия на прежней модели; хвоста на машине нет — записи отдаёт история", async () => {
     await olderFleet();

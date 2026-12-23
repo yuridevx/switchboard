@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import { shortPerson } from "./lib/names.tsx";
+import { useLink } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -164,4 +165,10 @@ export const useWide = (): boolean => useMediaQuery(WIDE, typeof window !== "und
 export function unableProps(of: { unable?: Record<string, string> } | undefined, method: string): { disabled?: true; title?: string } {
   const why = of?.unable?.[method];
   return why ? { disabled: true, title: why } : {};
+}
+const NO_LINK = { off: "машина не на связи", asleep: "компьютер спит: его разбудит сообщение" };
+/** Просьба к самой сессии: её машина не на связи — кнопка не активна и называет причину, дальше говорит харнес. Письмо и ответ сюда не входят: они спящего будят. */
+export function useAble(s: SessionRow): (method?: string) => { disabled?: true; title?: string } {
+  const link = useLink(s.callsign);
+  return (method = "") => (link ? { disabled: true, title: NO_LINK[link] } : unableProps(s, method));
 }
