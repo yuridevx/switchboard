@@ -258,11 +258,11 @@ export function make(o: { /** адрес репозитория для git; те
     const left = kept && same(kept, p) && !existsSync(dir) ? kept.unsent : undefined;
     if (left) await step("copy", (c) => addCopy(c, signal, left));
     const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
-    const at = mine
-      ? await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { held: mine.held?.tree }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at))
-      : await step("copy", (c) => addCopy(c, signal));
+    // отказанная правка легла поверх новой ветки: её снимок другой, а она та же — второй раз не судится
+    const got = mine && (await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { held: mine.held?.tree }))).catch(warn(s, "правки ветки не получены: память — какая есть в копии")));
+    const at = mine ? (got?.at ?? mine.at) : await step("copy", (c) => addCopy(c, signal)), held = mine?.held && got?.at && got.unsent?.held ? { ...mine.held, tree: got.unsent.tree } : mine?.held;
     // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
-    const given: Given = { ...mine, ...p, at, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
+    const given: Given = { ...mine, ...p, at, held, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
     s.store<Given>().set(given);
     copies.set(s.callsign, { repo: p.repo, dir, project: s.spec.project! });
     return given;

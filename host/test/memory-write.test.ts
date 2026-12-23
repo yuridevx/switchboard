@@ -827,3 +827,20 @@ it("на один отказ — одно письмо, сколько бы ни
   expect([a.letters().length, a.told("write", { state: "refused" }).length]).toEqual([1, 1]);
   expect(readFileSync(join(a.dir, "site/memory/ports.md"), "utf8")).toContain("порт 9000");
 });
+
+it("ветка ушла вперёд, пока сессия стояла: после запуска о прежнем отказе второго письма нет", async () => {
+  const st = await machine(), a = await open(st, "a");
+  await a.turn("сделай сама", "boss@laptop");
+  a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+  await written(a, "refused");
+  await a.end();
+  expect((await st.request("session.stop", { to: a.cs }, PULT)).ok).toBe(true);
+  for (const n of [1, 2]) {
+    commit(["seed", "чужая правка", { [`site/memory/n${n}.md`]: record(`n${n}`, ["ui"], `Запись ${n}.`) }]);
+    if (n === 1) expect((await st.request("session.start", { to: a.cs }, PULT)).ok).toBe(true);
+    else st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+    await until(() => a.at() === tip(), `правка ${n} дошла`);
+    if (n === 1) await a.turn("дальше"), await a.end();
+  }
+  expect(a.told("write", { state: "refused" })).toHaveLength(1);
+});
