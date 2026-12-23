@@ -82,9 +82,10 @@ describe("экран «План»: отрезок и листание", () => {
     expect(document.querySelector(".gl-rank")).toBeNull();
     // подпись строки — почта до @; почта общая у Claude и ChatGPT — две строки
     expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector(".cal-who b")!.textContent)).toEqual(["yuri", "yuri"]);
-    expect([cal(E("yuri")), cal(GPT), cal(E("work"))].map((r) => r!.querySelector(".cal-kind")?.textContent)).toEqual(["Claude", "ChatGPT", undefined]);
     // и значок вида у имени — тот же, что в строке экрана «Ресурсы»; слово замечания сессии дизайна 6 дек.
-    expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector<HTMLElement>(".cal-who .rs-kindicon")!.title)).toEqual(["Claude", "ChatGPT"]);
+    // чьё: слово владельца 23 дек.: «yuridevx · Claude - Codex иконок достаточно» — вид называет значок, у него подпись для чтения с экрана; слова рядом с именем нет
+    expect([cal(E("yuri")), cal(GPT)].map((r) => { const k = r!.querySelector<HTMLElement>(".cal-who .rs-kindicon")!; return [k.title, k.getAttribute("role"), k.getAttribute("aria-label")]; })).toEqual([["Claude", "img", "Claude"], ["ChatGPT", "img", "ChatGPT"]]);
+    expect(document.querySelector(CAL)!.textContent).not.toMatch(/· (Claude|ChatGPT|Gemini)/);
     expect(calRows().every((r) => r.querySelectorAll(".cal-who .rs-kindicon svg").length === 1)).toBe(true);
   });
 
@@ -172,7 +173,7 @@ describe("экран «План»: платежи отрезка", () => {
     expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${label(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
     fireEvent.click(m);
     const info = document.querySelector('[data-card="info"]')!;
-    expect(info.querySelector("b")!.textContent).toBe(`${label(one.account)} · платёж $${bill.amount}`);
+    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount}`);
     expect(info.querySelector("[data-bill]")!.getAttribute("data-bill")).toBe(bill.invoice);
     // идущая неделя: платежей, начавшихся в ней, у этого ресурса нет — знака нет
     fireEvent.click(screen.getByRole("radio", { name: "Неделя" }));
@@ -197,7 +198,7 @@ describe("экран «План»: платёж, записанный часом
     expect(m.getAttribute("aria-label")).toBe(`${label(name)} · платёж · Max 10x\n${when}`);
     fireEvent.click(m);
     const info = document.querySelector('[data-card="info"]')!;
-    expect(info.querySelector("b")!.textContent).toBe(`${label(name)} · платёж`);
+    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(name)} · платёж`);
     expect(info.querySelector("[data-bill]")!.textContent).toBe(`записано часом · Max 10x · ${when}`);
   });
 });
@@ -298,10 +299,16 @@ describe("экран «План»: полосы и окна", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 700, height: 20, right: 700, bottom: 20, x: 0, y: 0, toJSON: () => ({}) });
     page();
     await drawn();
+    const tipOf = () => document.querySelector<HTMLElement>("[data-cross]")!;
     fireEvent.pointerMove(live(WEEK), { clientX: 350, clientY: 80, pointerType: "mouse" });
     const tip = await waitFor(() => { const el = document.querySelector<HTMLElement>("[data-cross]"); expect(el).toBeTruthy(); return el!; });
     expect(tip.textContent.split("\n")).toEqual(["work · Неделя", `${when(from)} — ${when(to)}`, "7д 0ч"]);
     expect(live(WEEK).getAttribute("aria-label")).toBe(tip.textContent);
+    // чьё: слово владельца 23 дек. — у почты, общей двум видам, вид в подсказке называет значок, в подписи для чтения с экрана — слово
+    const twin = cal(E("yuri"))!.querySelector<HTMLElement>(".gl-win.live")!;
+    fireEvent.pointerMove(twin, { clientX: 350, clientY: 40, pointerType: "mouse" });
+    await waitFor(() => expect(tipOf().querySelector(".rs-kindicon")?.getAttribute("aria-label")).toBe("Claude"));
+    expect([tipOf().textContent.split(" · ")[0], twin.getAttribute("aria-label")!.startsWith("yuri · Claude · ")]).toEqual(["yuri", true]);
     // линия наведения — через все строки
     expect(document.querySelectorAll(".cal-cross")).toHaveLength(calRows().length);
     fireEvent.pointerMove(cal(E("work"))!.querySelector(".cal-cell")!, { clientX: 350, clientY: 80, pointerType: "mouse" });
@@ -350,7 +357,7 @@ describe("экран «План»: закрытый ресурс", () => {
     // замеров нет вовсе — причина стоит в пустой полосе
     expect(cal(E("ops.g"))!.querySelector(".gl-why.bad")!.textContent).toBe("вход не принят");
     fireEvent.click(blocks(GPT).find((b) => b.classList.contains("closed"))!);
-    await waitFor(() => expect(info().querySelector("b")!.textContent).toBe("yuri · ChatGPT · Неделя · выключен"));
+    await waitFor(() => expect(info().querySelector("b")!.textContent).toBe("yuri · Неделя · выключен"));
     cleanup();
     page("accounts");
     fireEvent.click(await screen.findByRole("radio", { name: "Все ресурсы" }));
@@ -438,7 +445,9 @@ describe("экран «План»: оплата", () => {
     expect(mark(G, "cancel") ?? mark(G, "pay")).toBeNull();
     // нажатие на знак: пояснение без поля платежа — день называет счёт
     fireEvent.click(mark(GPT, "renew")!);
-    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe("yuri · ChatGPT · продление подписки"));
+    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe("yuri · продление подписки"));
+    // имя выбранного — со значком провайдера: у двух видов оно одно
+    expect(info().querySelector("b .rs-kindicon")!.getAttribute("aria-label")).toBe("ChatGPT");
     fireEvent.click(paidWord(GPT)!);
     await waitFor(() => expect(info().querySelector("[data-bill]")).toBeTruthy());
     expect(info().querySelector("[data-bill]")!.textContent).toMatch(/· ChatGPT Pro · \$200 ·/);
@@ -456,11 +465,11 @@ describe("экран «План»: оплата", () => {
     const span = spanOf("month", 0), all = (await ask(strategyGet, span)).accounts;
     const due = (tier: string) => all.find((p) => isClaude(p) && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && ten(p)! > Date.now())!;
     for (const [tier, sum] of [["5x", ""], ["10x", " $200"]] as const) {
-      const p = due(tier), word = `${label(p.account)} · повысить до 10x${sum}`;
+      const p = due(tier), word = `повысить до 10x${sum}`;
       await waitFor(() => expect(mark(p.account, "10x")).toBeTruthy());
-      expect(mark(p.account, "10x")!.getAttribute("aria-label")!.split("\n")[0]).toBe(word);
+      expect(mark(p.account, "10x")!.getAttribute("aria-label")!.split("\n")[0]).toBe(`${label(p.account)} · ${word}`);
       fireEvent.click(mark(p.account, "10x")!);
-      await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(word));
+      await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${resourceLabel(p.account)} · ${word}`));
     }
     for (const [name, word] of [[E("night"), "Max 5x"], [E("work"), "Max 10x"]] as const) {
       fireEvent.click(paidWord(name)!);
@@ -493,7 +502,7 @@ describe("экран «План»: оплата", () => {
     // шаг «5x»: тот же вход записывает покупку 5x — у аккаунта остаётся один шаг «10x»; «платёж был» у знака шага пишет час с его тарифом
     const five = (await plans()).find((a) => isClaude(a) && a.steps?.[0]?.tier === "5x" && a.steps[0].at > span.from && a.steps[0].at < span.to)!;
     fireEvent.click(mark(five.account, "5x")!);
-    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${label(five.account)} · купить 5x`));
+    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${resourceLabel(five.account)} · купить 5x`));
     expect([...info().querySelectorAll<HTMLElement>('[data-act="paid-set"]')].map((b) => [b.dataset.tier, b.textContent])).toEqual([["5x", "Записать 5x"]]);
     spy.mockClear();
     fireEvent.click(info().querySelector('[data-act="paid-now"]')!);

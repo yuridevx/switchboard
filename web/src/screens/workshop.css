@@ -52,6 +52,11 @@
 .wsetup h2 { margin-bottom: 4px; }
 .wrow { display: grid; grid-template-columns: 10px 300px minmax(0, 1fr) minmax(0, auto) 104px; align-items: center; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; }
 .wrow:first-child, .wsetup h2 + .wrow, .wlines li:first-child { border-top: 0; }
+/* «Панель»: столбцы — долями, а не по словам ожидания: длинное забирало всю ширину, и фраза «сейчас» шла по букве в строке. Ожидание — одной строкой */
+.wrow[data-worker] { grid-template-columns: 10px minmax(0, 3fr) minmax(0, 4fr) minmax(0, 4fr) 104px; }
+.wtk { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; }
+.wtk > * { flex: none; }
+.wtk > [data-waits] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wrow.wrole { grid-template-columns: 312px minmax(0, 1fr) minmax(0, auto) 150px; }
 .wrow.wkv { grid-template-columns: auto auto minmax(0, 1fr); }
 .wrow .lamp { margin-top: 0; }
@@ -80,7 +85,10 @@ a.linkish { color: inherit; text-decoration: underline; text-underline-offset: 3
 .wmachine pre { margin: 6px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .wtiles { grid-template-columns: minmax(0, 1fr); }
-  .wrow { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  .wrow, .wrow[data-worker] { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  /* подсказки у пальца нет: ожидание читают целиком */
+  .wtk { display: contents; }
+  .wtk > [data-waits] { white-space: normal; }
   .wrow.wrole { grid-template-columns: minmax(0, 1fr) auto; }
   .wrow.wkv { grid-template-columns: auto minmax(0, 1fr); }
   .wrow .wnow, .wrow .wval, .wrow .wheld { grid-column: 2 / -1; justify-content: flex-start; }

@@ -1,4 +1,4 @@
-import { consoleSink, errFields, logger, type Sink } from "@sb/protocol";
+import { CHANGED, changedKind, consoleSink, errFields, logger, type Sink } from "@sb/protocol";
 // Окружение Worker'а служб и то, что получает обработчик модуля.
 import type { PlatformApi } from "@sb/platform";
 import type { Logger, RequestDef, Who } from "@sb/protocol";
@@ -100,14 +100,15 @@ export interface Deps {
 /** «Изменилось» — единственное место, где служба говорит о смене своих записей. Говорит хозяин записей после успешной записи: чтение,
  *  отказ и измерения (строки журнала, числа наблюдения, проценты лимитов) кадра не дают. Отправитель — адрес службы-хозяина.
  *  Страницам кадр идёт без подробностей: чьи записи, говорит отправитель, а данные страница берёт запросом со своими правами.
- *  what — что перечитать машинам (changedWhat): не назван — машинам кадр не идёт.
+ *  what — что сменилось (changedWhat). Кому вид идёт, говорит его строка в CHANGED: вид для страниц уточняет их кадр, вид для машин — кадр
+ *  машинам; не назван — машинам кадр не идёт.
  *  Кадр страницам записи не отменяет: не ушёл — строка журнала, запись отвечает как сделанная. Кадр машинам не ушёл — исключение:
  *  машина осталась бы со старым, и тот, кто писал, должен это узнать. */
 export async function changed(c: { platform: Platform; fleet: string; trace?: string }, module: string, what?: string, at?: number): Promise<void> {
-  const frame = { type: "changed", from: "." + module, ...(c.trace ? { trace: c.trace } : {}) };
+  const frame = { type: "changed", from: "." + module, ...(c.trace ? { trace: c.trace } : {}) }, kind = changedKind(what)?.kind, forPages = !!kind && CHANGED[kind].to === "page";
   await Promise.all([
-    c.platform.broadcast(c.fleet, frame, ["page"]).catch((e: unknown) => log.error("кадр «изменилось» страницам не ушёл", { module, fleet: c.fleet, trace: c.trace, ...errFields(e) })),
-    ...(what ? [c.platform.broadcast(c.fleet, { ...frame, what, ...(at !== undefined ? { at } : {}) }, ["host"])] : []),
+    c.platform.broadcast(c.fleet, forPages ? { ...frame, what } : frame, ["page"]).catch((e: unknown) => log.error("кадр «изменилось» страницам не ушёл", { module, fleet: c.fleet, trace: c.trace, ...errFields(e) })),
+    ...(what && !forPages ? [c.platform.broadcast(c.fleet, { ...frame, what, ...(at !== undefined ? { at } : {}) }, ["host"])] : []),
   ]);
 }
 

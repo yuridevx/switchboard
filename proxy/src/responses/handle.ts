@@ -45,11 +45,12 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
 }
 
 /** События SSE как объекты. */
-export async function* sseEvents(body: Readable): AsyncGenerator<Json> {
+export async function* sseEvents(body: Readable, heard: (bytes: number) => void = () => {}): AsyncGenerator<Json> {
   const decoder = new TextDecoder();
   let buf = "";
   let data: string[] = [];
   for await (const chunk of body) {
+    heard((chunk as Buffer).length);
     buf += decoder.decode(chunk as Buffer, { stream: true });
     let nl;
     while ((nl = buf.indexOf("\n")) >= 0) {
@@ -76,9 +77,9 @@ export function countTokens(res: ServerResponse, anth: Json): void {
   sendJson(res, 200, { input_tokens: estimateTokens(body) });
 }
 
-/** Вызов модели. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping.
+/** Вызов модели. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping; heard — пришёл кусок ответа.
  *  Ответ — текст отказа, если вызов кончился отказом. */
-export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Timer): Promise<string | undefined> {
+export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Timer, heard?: (bytes: number) => void): Promise<string | undefined> {
   /** Отказ — claude конвертом Anthropic; его текст — вызывающему, в строку журнала. */
   const refuse = (e: ReturnType<typeof anthropicError>, headers?: Record<string, string>): string => (sendJson(res, e.status, e.body, headers), e.body.error.message);
   let made;
@@ -126,7 +127,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
     }
     emit(messageStart(id, anth.model));
     try {
-      for await (const ev of sseEvents(up.body)) {
+      for await (const ev of sseEvents(up.body, heard)) {
         for (const a of tr.handle(ev)) emit(a);
         if (tr.stopSequence) {
           // клиент просил остановиться здесь: остальное не нужно

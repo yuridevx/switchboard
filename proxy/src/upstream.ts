@@ -10,6 +10,21 @@ import { tunnel } from "./socks.ts";
 
 /** Тишина провайдера или сервера инструментов дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
+/** Ответ молчал дольше этого — о нём строка журнала. Порог строки, а не вызова: по нему ничего не снимается и не повторяется. */
+export const SILENT_MS = 30_000;
+
+/** Самый долгий перерыв между кусками ответа. heard — пришёл кусок в столько байт; most — сколько длился перерыв и после скольких байт начался. */
+export function silence(now: () => number) {
+  let last = now(), bytes = 0, most = { ms: 0, after: 0 };
+  const heard = (size: number): void => {
+    const at = now();
+    if (at - last > most.ms) most = { ms: at - last, after: bytes };
+    last = at;
+    bytes += size;
+  };
+  return { heard, most: () => (heard(0), most) };
+}
+
 /** Заголовки соединения — свои у каждой стороны: дальше посредник их не передаёт. */
 export const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 
