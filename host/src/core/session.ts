@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { current, cutOf, goes, KILLED } from "./broken.ts";
+import { current, cutOf, goes, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -419,6 +419,8 @@ export class Session {
         if (rec.remove !== undefined) return;
         rec.stopped = false;
         rec.halt = undefined;
+        // запустить просили: дальше решает просивший. Подключение и загрузка — не просьба
+        if (ev.cause.why === "asked") rec.lone = undefined;
         this.save();
         // запуск уже идёт; процесс, который снимают по остановке, после его выхода поднимется снова
         if (run && this.state !== "stopping") return;
@@ -875,8 +877,6 @@ export class Session {
       const halt = (this.rec.halt = { why: "system", by: `@${k.machine}`, text: `процесс ${this.harness} вышел, ${words(x)}` } satisfies Halt);
       k.log.info("session_os_stop", { callsign, ...haltFields(halt) });
       this.breaks("остановка ОС", works);
-      // ход в записи сейчас закроется, а до следующей загрузки надо помнить, что оборвано было продолжение
-      if (this.again) this.rec.broken!.again = true;
       return this.setState("stopped");
     }
     // сессии и человеку — чем кончился процесс, словами; код, сигнал и хвост вывода остаются в журнале
@@ -896,24 +896,28 @@ export class Session {
       this.falls = [];
       return this.fail(why);
     }
-    // новый процесс встал, узнал о смерти прежнего и умер, не кончив хода: второй сбой подряд — дальше решает человек
-    if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${this.rec.broken.why} · ${words(x)}`);
-    this.breaks(how, works);
+    // отданной вести процесс не пережил: она пошла бы по кругу
+    const unheard = !!this.rec.broken?.told, first = this.breaks(how, works);
+    if (this.rec.broken!.again || (unheard && !this.rec.broken!.human)) return this.fail(this.twiceWords(first, words(x)));
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
     this.raise("resume");
   }
 
-  /** Обрывается само продолжение: второй обрыв подряд. Ход продолжения идёт и до первого ответа модели, когда в записи он ещё не назван. */
-  private get again(): boolean {
-    const b = this.rec.broken;
-    return !!b?.again || (!!b?.told && !!cutOf(this.rec, "").turn);
+  /** Процесс умирает не по просьбе: что он оборвал, скажут новому, а оборвал продолжение — решит человек. Умер, не начав хода, — остаётся
+   *  сказанное о прежнем. Ответ — чем кончился прежний процесс, если о нём ещё не сказано. */
+  private breaks(why: string, works?: number): string | undefined {
+    const { rec } = this, was = rec.broken;
+    if ([...this.waiting.values()].some(wrote)) rec.lone = undefined;
+    const b = cutOf(rec, why, works), again = !!was?.again || twice(rec, b);
+    rec.broken = { ...(was && (again || !(was.told && b.turn)) ? was : b), ...(again ? { again: true as const } : {}) };
+    return was?.why;
   }
 
-  /** Процесс умирает не по просьбе: что он оборвал, скажут новому. Умер, не дождавшись готовности, — остаётся сказанное о прежнем. */
-  private breaks(why: string, works?: number): void {
-    this.rec.broken ??= cutOf(this.rec, why, works);
+  private twiceWords(first: string | undefined, now: string): string {
+    const b = this.rec.broken!;
+    return `${b.turn ? "ход оборвался" : "фоновые работы оборвались"} второй раз подряд: ${[...new Set([first, now])].filter(Boolean).join(" · ")}`;
   }
 
   /** Поля записи, какие они сейчас: с ними правка отменяется. */
@@ -1395,11 +1399,10 @@ export class Session {
   begin(kind: Launch, cause: Cause, parts?: Parts): Promise<void> {
     if (cause.why === "boot") {
       // продолжение уже было, а ход снова не кончен: ход, который роняет компьютер, шёл бы по кругу — дальше решает человек
-      const b = this.rec.broken;
-      if (b && this.again) return this.fail(`ход оборвался второй раз подряд: ${[b.why, "процесс не пережил перезапуск компьютера или Host"].filter(Boolean).join(" · ")}`), Promise.resolve();
-      // весть сказана, а ход по ней не начат: сбоя не было, она говорится снова
-      if (b) this.rec.broken = { ...b, told: undefined };
-      this.breaks("процесс не пережил перезапуск компьютера или Host");
+      const why = "процесс не пережил перезапуск компьютера или Host", first = this.breaks(why);
+      if (this.rec.broken!.again) return this.fail(this.twiceWords(first, why)), Promise.resolve();
+      // весть отдана, а ход по ней не начат: сбоя не было, она говорится снова
+      this.rec.broken = { ...this.rec.broken!, told: undefined };
       this.endless();
     }
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
@@ -1681,6 +1684,9 @@ export class Session {
     }
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
     const full = { ...this.filed(r), ...(halt ? { halt } : {}), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
+    rec.lone = loneAfter(rec.lone, full);
+    // ход взял сообщение, а с ним и весть: сама она или вложением — новый процесс об оборванном знает
+    if (full.kind === "in" && full.from && !full.under && rec.broken?.told) rec.broken = undefined;
     this.k.talk.append(full, this.listed ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
