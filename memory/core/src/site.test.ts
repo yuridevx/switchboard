@@ -84,6 +84,12 @@ describe("меры страницы сайта", () => {
     expect(siteNotes(page(`<section data-block id="s"><svg viewBox="0 0 360 120"><g data-tip="Источник: services/src/modules/docs/page.ts, вызов doc_put > 3 раз."><text>запись</text></g></svg></section>`), "index.html")).toEqual([]);
   });
 
+  test("«повтор»: id у двух элементов назван один раз; у каждого свой — замечания нет", () => {
+    const [n, ...rest] = siteNotes(page(`<p id="a">раз</p><p id="a">два</p><p id="a">три</p><p id="b">четыре</p>`), "index.html");
+    expect([n!.sign, n!.text.includes("«a»"), n!.text.includes("«b»"), rest]).toEqual(["повтор", true, false, []]);
+    expect(siteNotes(page(`<p id="a">раз</p><p id="b">два</p>`), "index.html")).toEqual([]);
+  });
+
   // чьё: факт — слово в 512 КБ (предел страницы у службы сайтов) разбиралось 5 минут, цикл Host и службы стоял
   test("страница из одного слова в 512 КБ разбирается сразу", () => {
     expect(siteNotes(page(`<p>${"x".repeat(524_288)}</p>`), "index.html")).toEqual([]);
