@@ -3,7 +3,7 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsPause } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, utcWord, type WsBoard, type WsPause, type WsTicket } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { exact } from "./workshop/wake.ts";
 import { act, ANYA, apply, as, busy, DEF, github, hook, HUMAN, MIN, notes, nudges, NUMBERED, phones, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS, YURI } from "../../test/coders.ts";
@@ -766,6 +766,28 @@ describe("мастерская: будильники роли", () => {
     expect((await row(again)).pieces).toBeUndefined();
   });
 
+  // чьё: page/d-shop, «Договор» → «Чтение досок»: час называет и проверка
+  it("проверка назвала час: странице он идёт сроком, из слов уходит; сессиям ответ прежний; до этого часа тикет не «стоит»", async () => {
+    const { s } = await shop({ ...DEF, checks: { after: { title: "неделя прошла", at: "@laptop", run: "node tools/after.mjs {id}", for: "60s", every: "10m" } } });
+    await apply(s);
+    const t0 = Date.now(), at = Math.ceil((t0 + 6 * 60 * MIN) / MIN) * MIN, said = `до ${utcWord(at)}: прошло 4 ч из 10`, answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: "failed", code: 75, out: said }) : answer(f));
+    const id = await post(s, "coder@laptop", "Меряем неделю", { links: ["check:after"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    const one = async (more = {}) => ((await s.ask("board.get", { ticket: id, ...more })).result as { ticket: WsTicket }).ticket;
+    const page = await one({ full: true }), plain = await one();
+    expect([page.waits, page.due]).toEqual([["check:after — рано: прошло 4 ч из 10"], at]);
+    expect([plain.waits, plain.due]).toEqual([[`check:after — рано: ${said}`], undefined]);
+    // два дня без движения: до названного часа не стоит, после — стоит
+    nudges(s);
+    await movedAt(s, id, t0 - 48 * 60 * MIN);
+    await fire(s.env, s.fleet, outside(s), t0 + 3 * 60 * MIN);
+    expect(nudges(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), at + 3 * 60 * MIN);
+    expect(nudges(s).flatMap((x) => x.lines).join()).toContain(id);
+  });
+
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
   // круг в том же тикете и одна побудка держателю»
   it("проверка с расписанием: «рано» — ни строки, ни побудки, тикет ждёт её; «нет» после «рано» — круг и одна побудка; «нет» за «нет» — молча; «да» закрывает с фактом проверки", async () => {
@@ -1499,7 +1521,7 @@ describe("мастерская: сессия проекта вне ролей", 
     const net = s.state.net;
     s.state.net = (url, init) => {
       const path = new URL(url).pathname, pr = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
-      return pr === "7" ? Response.json({ merged: true }) : net(url, init);
+      return pr === "7" ? Response.json({ merged: true, merged_at: "2026-12-10T10:00:00Z" }) : net(url, init);
     };
     const id = await post(s, DESIGN, "Дизайн панели: код слит?");
     await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12"] });
