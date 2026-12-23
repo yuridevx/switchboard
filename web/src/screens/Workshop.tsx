@@ -8,17 +8,16 @@
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
 import { actingDef, bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
-import { Fragment, useEffect } from "react";
+import { useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, useCall, useShown } from "../common.tsx";
 import { STATE_WORD } from "../lib/state.tsx";
 import { useLocal } from "../lib/local.ts";
-import { type Titles, titlesOf, waitHuman, waitWord, whyStands } from "../lib/tickets.ts";
-import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
+import { type Titles, titlesOf, waitHuman, waitWord } from "../lib/tickets.ts";
+import { ago, day, duration, hhmm, resetWord } from "../lib/time.ts";
 import { ticketPath } from "../session/index.ts";
 import { Deeds } from "./WorkshopDeeds.tsx";
-import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { foremost, Marks, Round, standing, Stands } from "./WorkshopStands.tsx";
 
@@ -356,55 +355,5 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
         {noDef ? <Text className="muted" data-no-def>{NO_DEF}</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : body()}
       </div>
     </div>
-  );
-}
-
-/** Страница тикета мастерской: состояние одной строкой, людям — суть, условие готовности и хронология; часть для машин свёрнута. */
-export function WorkshopTicket() {
-  const { project = "", id = "" } = useParams();
-  const got = useCall(boardGet, { project, ticket: id });
-  const { read, def } = useDef(project), known = !read.isPending;
-  const t = got.data?.ticket, near = useCall(boardGet, t?.waits?.length ? { project } : null);
-  const home = path(project);
-  if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
-  if (!t) return <RoutePage title={id} home={home}>{null}</RoutePage>;
-  return (
-    <RoutePage home={home} whole title={<><span className="mono">{t.id}</span> · {t.title}</>}>
-      <div className="wticket" data-state={t.state}>
-        <div className="wstate">
-          <span className={`lamp ${t.state === "taken" ? "busy" : t.outcome === "done" ? "idle" : "stopped"}`} role="img" aria-label={t.state === "free" ? "свободен" : t.state === "taken" ? "взят" : "закрыт"} />
-          {t.state === "free" && <span>свободен · {ago(t.moved)}</span>}
-          {t.state === "taken" && t.holder && <span>{!t.asker ? <>взял <Holder who={t.holder} /></> : t.asker === t.holder ? <>принимает <Holder who={t.asker} /></> : <>поручил <Holder who={t.asker} /> → <Holder who={t.holder} /></>} · {ago(t.moved)}</span>}
-          <Passes t={t} />
-          {t.state === "closed" && <span data-outcome={t.outcome}>закрыт: <b>{t.outcome ? OUTCOME[t.outcome] : ""}</b>{t.fact ? ` — ${t.fact}` : ""}</span>}
-          {/* служебного имени доски и чужих слов о сроке, пока определение читается, не показывают */}
-          {known && <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>}
-          {t.urgent && <span className="chip warn">срочно</span>}
-          {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-          {/* чего ждёт и кто хозяин доски, знают доски и определение: пока их нет — только «стоит с», а не догадка */}
-          <Marks t={t} why={def && (near.data || !t.waits?.length) ? whyStands(t, titlesOf(near.data?.boards ?? []), def.checks, forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) : undefined} />
-          {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
-        </div>
-        {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
-        {known && t.term && (forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t)
-          ? <section><h3>Идём так</h3><p data-term>{t.term.or} · возразить до {resetWord(t.term.at)}</p></section>
-          : <section><h3>Срок</h3><p data-term>до {resetWord(t.term.at)}: {t.term.or}</p></section>)}
-        {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
-        {t.ready && <section><h3>Готово, когда</h3><p data-ready>{t.ready}</p></section>}
-        <section>
-          <h3>Хронология</h3>
-          <ol className="wlines">
-            {byDay(t.lines, (l) => l.at).map(([word, lines]) => (
-              <Fragment key={word}>
-                <li className="wday">{word}</li>
-                {lines.map((l, i) => <li key={i} className={l.sys ? "sys" : undefined}><time>{hhmm(l.at)}</time><span className="mono">{callName(l.by)}</span><span>{l.text}</span></li>)}
-              </Fragment>
-            ))}
-          </ol>
-        </section>
-        {t.links.length > 0 && <section><h3>Ссылки</h3><div className="wheld">{t.links.map((l) => <span key={l} className="chip">{l}</span>)}</div></section>}
-        {t.machine && <details className="wmachine"><summary>Для машин</summary><pre>{t.machine}</pre></details>}
-      </div>
-    </RoutePage>
   );
 }

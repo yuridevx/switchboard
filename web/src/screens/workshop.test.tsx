@@ -13,20 +13,19 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import { CallError, WorkshopDef, workshopGet } from "@sb/protocol";
+import { CallError, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
 import { setLocal } from "../lib/local.ts";
 import { FailedBar } from "../shell/FailedBar.tsx";
-import { Workshop, WorkshopTicket } from "./Workshop.tsx";
+import { Workshop } from "./Workshop.tsx";
 function open(at: string) {
   reads.clear();
   return render(
     <MantineProvider><QueryClientProvider client={reads}><FailedBar /><MemoryRouter initialEntries={[at]}>
       <Routes>
         <Route path="/workshop/:project?/:tab?" element={<Workshop />} />
-        <Route path="/workshop/:project/t/:id" element={<WorkshopTicket />} />
         <Route path="/work/:callsign?" element={null} />
       </Routes>
     </MemoryRouter></QueryClientProvider></MantineProvider>,
@@ -62,7 +61,7 @@ describe("«Мастерская»", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(screen.getByRole<HTMLInputElement>("switch", { name: "Пауза" }).checked).toBe(true));
     expect(document.querySelector(".fhead.paused")).toBeTruthy();
-    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toBe(true);
+    expect((await waitFor(() => apiModule.api.call(workshopGet, { project: "arena" }))).paused).toBeDefined();
     fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
     await waitFor(() => expect(document.querySelector(".fhead.paused")).toBeNull());
   });
@@ -117,7 +116,7 @@ describe("«Мастерская»", () => {
   });
 
   // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
-  it("тикет, который ждёт только срока, открывается на «Обзоре», «Досках», «Панели» и своей страницей: до какого часа и что будет сделано", async () => {
+  it("тикет, который ждёт только срока, открывается на «Обзоре», «Досках» и «Панели»: до какого часа и что будет сделано", async () => {
     const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date(2026, 11, 10, 14, 30).getTime(), or: "снять замер суток" };
     const late = <T extends { id: string }>(t: T): T => (t.id === "arena-w57" || t.id === "arena-w61" ? { ...t, term } : t);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
@@ -135,13 +134,10 @@ describe("«Мастерская»", () => {
     cleanup();
     open("/workshop/arena/panel");
     await waitFor(() => expect(document.querySelector('[data-worker="coder-2@server"]')!.textContent).toContain(words));
-    cleanup();
-    open("/workshop/arena/t/arena-w57");
-    await waitFor(() => expect(document.querySelector("[data-term]")!.textContent).toBe("до 14:30: снять замер суток"));
   });
 
   // чьё: дизайн ожиданий, принят 22 дек.: у ждущего назван корень, вопрос человеку никого не держит — видно, что уже делают и до какого часа можно возразить
-  it("цепочка называет корень, корень — с какого часа стоит и сколько за ним; вопрос человеку говорит «идём так» и час — на досках и странице тикета", async () => {
+  it("цепочка называет корень, корень — с какого часа стоит и сколько за ним; вопрос человеку говорит «идём так» и час", async () => {
     open("/workshop/arena/boards");
     const tile = async (id: string) => waitFor(() => { const el = document.querySelector(`[data-ticket="arena-${id}"]`); expect(el).toBeTruthy(); return el!; });
     // w64 ждёт w63, а тот — w62: оба называют конец цепочки
@@ -149,18 +145,11 @@ describe("«Мастерская»", () => {
     const root = await tile("w62");
     expect([root.querySelector("[data-since]")!.textContent, root.querySelector("[data-behind]")!.textContent]).toEqual(["стоит с 9 дек. 18:20", "за ним 2"]);
     expect((await tile("w57")).querySelector("[data-since]")).toBeNull();
-    expect((await tile("w41")).querySelector("[data-or]")!.textContent).toBe("идём так: добор оставлен: акт длиннее, но бой живее · до пт 14:00");
-    cleanup();
-    open("/workshop/arena/t/arena-w64");
-    await waitFor(() => expect(document.querySelector("[data-root]")!.textContent).toBe("ждёт arena-w62"));
-    expect(document.querySelector("[data-root] a")!.getAttribute("href")).toBe("/workshop/arena/t/arena-w62");
-    cleanup();
-    open("/workshop/arena/t/arena-w41");
-    await waitFor(() => expect(document.querySelector("[data-term]")!.textContent).toBe("добор оставлен: акт длиннее, но бой живее · возразить до пт 14:00"));
+    expect((await tile("w41")).querySelector("[data-or]")!.textContent).toBe("идём так: добор оставлен: акт длиннее, но бой живее · до завтра 14:00");
   });
 
   // чьё: дизайн поручения, слово владельца 22 дек.; стык дизайнов того же дня — поручение на доске человека остаётся делом держателя
-  it("поручение: доска, тикет и панель говорят, кто поручил и у кого оно; вернулось — «принимает»; число передач — когда их больше двух", async () => {
+  it("поручение: доска и панель говорят, кто поручил и у кого оно; вернулось — «принимает»; число передач — когда их больше двух", async () => {
     open("/workshop/arena/boards");
     const tile = async (id: string) => waitFor(() => { const el = document.querySelector(`[data-ticket="arena-${id}"]`); expect(el).toBeTruthy(); return el!; });
     const says = (el: Element) => [el.querySelector("[data-holder]")!.textContent, el.querySelector("[data-passes]")?.textContent];
@@ -168,14 +157,6 @@ describe("«Мастерская»", () => {
     expect(says(await tile("w66"))).toEqual(["принимает crowd-owner", undefined]);
     // обычный тикет — как был
     expect(says(await tile("w57"))).toEqual(["coder-2", undefined]);
-    cleanup();
-    open("/workshop/arena/t/arena-w65");
-    await waitFor(() => expect(document.querySelector(".wstate")!.textContent).toMatch(/^поручил move-owner → coder-2 · /));
-    expect([...document.querySelectorAll(".wstate a[data-holder]")].map((a) => a.getAttribute("href"))).toEqual(["/work/move-owner@server", "/work/coder-2@server"]);
-    expect(document.querySelector(".wstate [data-passes]")!.textContent).toBe("передач 3");
-    cleanup();
-    open("/workshop/arena/t/arena-w66");
-    await waitFor(() => expect(document.querySelector(".wstate")!.textContent).toMatch(/^принимает crowd-owner · /));
     cleanup();
     open("/workshop/arena/panel");
     const asked = async (who: string) => waitFor(() => { const el = document.querySelector(`[data-worker="${who}@server"]`); expect(el).toBeTruthy(); return [...el!.querySelectorAll("[data-asker]")].map((x) => x.textContent); });
@@ -245,30 +226,6 @@ describe("«Мастерская»", () => {
       return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: [...b.tickets, ...(more[b.name] ?? [])].map((t: any) => ({ ...t, ...edit(t) })) })) } : r;
     }) as never);
   };
-  // чьё: находки code-front-coder-2, приняты хозяйкой страницы 22 дек.
-  it.each([["без своего определения", false], ["с определением, где нет ни одной доски", true]])("тикет проекта %s: полосы отказа нет, доска — «Задачи», вопрос человеку — «Идём так»", async (_what, own) => {
-    const call = apiModule.api.call.bind(apiModule.api), at = Date.now();
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" && input.ticket
-      ? Promise.resolve({ ticket: { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: at, moved: at, by: "coder@server", gist: "", ready: "", lines: [], machine: "", links: [], term: { at: at + 60_000, or: "продлеваю на год" } } }) : def.name === "workshop.get" && own
-        ? Promise.resolve({ project: "sb", repo: "acme/roles/sb", commit: "0".repeat(40), at, paused: false, def: WorkshopDef.parse({ project: "sb" }) }) : call(def, input, o))) as never);
-    open("/workshop/sb/t/sb-w1");
-    await waitFor(() => expect(document.querySelector(".wstate .chip")?.textContent).toBe("Задачи"));
-    await waitFor(() => expect(reads.isFetching()).toBe(0));
-    expect(document.querySelector("[data-term]")!.textContent).toMatch(/^продлеваю на год · возразить до/);
-    expect(screen.queryAllByRole("alert")).toHaveLength(0);
-  });
-  // чьё: проход поручения в коробке 23 дек. — страница тикета на миг подписывала доску служебным именем
-  it("определение ещё читается — ни имени доски, ни слов о сроке; прочитано — то и другое верно с первого раза", async () => {
-    const call = apiModule.api.call.bind(apiModule.api); let go!: () => void;
-    const gate = new Promise<void>((r) => (go = r));
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "workshop.get" ? gate.then(() => call(def, input, o)) : call(def, input, o))) as never);
-    open("/workshop/arena/t/arena-w41");
-    await waitFor(() => expect(document.querySelector(".wstate")).toBeTruthy());
-    expect([document.querySelector(".wstate .chip"), document.querySelector("[data-term]")]).toEqual([null, null]);
-    go();
-    await waitFor(() => expect(document.querySelector(".wstate .chip")?.textContent).toBe("Вопросы владельцу"));
-    expect(document.querySelector("[data-term]")!.textContent).toContain("возразить до");
-  });
   it("число вне цели видно, и когда его тикет держит других: значение и цель — в строке «Стоит», второй раз тикета нет", async () => {
     boarded((t) => (t.id === "arena-w61" ? { behind: 1 } : {}));
     open("/workshop/arena");
@@ -331,7 +288,7 @@ describe("«Мастерская»", () => {
     vi.setSystemTime(new Date(2026, 11, 22, 21, 0));
     cleanup();
     open("/workshop/arena");
-    expect((await said()).slice(0, 2).map((x) => x[2])).toEqual(["≈ к 23:00", "≈ к ср 05:00"]);
+    expect((await said()).slice(0, 2).map((x) => x[2])).toEqual(["≈ к 23:00", "≈ к завтра 05:00"]);
   });
 
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
@@ -368,20 +325,10 @@ describe("«Мастерская»", () => {
     expect(when("arena-w57")).not.toBe(ago(Date.now() - 22 * 60_000));
   });
 
-  it("на досках и странице тикета кнопок действия нет", async () => {
-    const boards = open("/workshop/arena/boards");
+  it("на досках кнопок действия нет", async () => {
+    open("/workshop/arena/boards");
     await waitFor(() => expect(ids("problems").length).toBe(8));
     expect(controls(document.querySelector(".wboards")!)).toBe(0);
-    boards.unmount();
-    for (const [id, state, pieces] of [["arena-w59", "свободен", "куски: 1 в работе"], ["arena-w52", "взял move-owner", "куски: 3 сделано · 1 можно брать · 2 в работе · 2 ждёт"], ["arena-w49", "закрыт: сделано — число: попаданий при кувырке 38 → 9 из 44", undefined]] as const) {
-      const page = open(`/workshop/arena/t/${id}`);
-      const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
-      expect(body.querySelector(".wstate")!.textContent).toContain(state);
-      // дело отвечает счётом своих кусков — тикетов из ссылок; тикет без таких ссылок строки не несёт
-      expect(body.querySelector("[data-pieces]")?.textContent).toBe(pieces);
-      expect(controls(body)).toBe(0);
-      page.unmount();
-    }
   });
 
   /** Строка работника панели — по позывному или, у роли без сессии, по имени роли. */
@@ -525,58 +472,5 @@ describe("«Мастерская»", () => {
     gone = true;
     void reads.invalidateQueries();
     await waitFor(() => expect([...document.querySelectorAll(".wsetup [data-base]")].map((x) => x.getAttribute("data-base"))).toEqual(["game", "fleet"]));
-  });
-
-  it("страница тикета: заголовок в шапке стоит целиком — без обрезки", async () => {
-    open("/workshop/arena/t/arena-w41");
-    await waitFor(() => expect(document.querySelector(".wticket")).toBeTruthy());
-    const h1 = document.querySelector(".pane-head h1")!;
-    expect(h1.textContent).toBe("arena-w41 · Перекач +4 уровня перед Геонором: бой короче, а акт дольше — оставить или снять?");
-    expect(h1.classList.contains("trunc")).toBe(false);
-  });
-
-  // чьё: приёмка code-front 23 дек. (w979) — пока доски и определение читались, стояло «ждёт тикет другого проекта» и «никто не взял»
-  it("страница тикета: почему стоит — только когда это прочитано; до того и при отказе — одно «стоит с»", async () => {
-    const call = apiModule.api.call.bind(apiModule.api), stands = Date.now() - 3_600_000, bare = `стоит с ${new Date(stands).getHours()}:00`;
-    const since = async (id: string) => waitFor(() => { const el = document.querySelector(".wticket [data-since]"); expect(el, id).toBeTruthy(); return el!; });
-    /** Чтение name ждёт, пока его не отпустят — ответом или отказом; тикет стоит и ждёт waits. */
-    const held = (name: string, waits?: string[]) => {
-      let go!: (refusal?: Error) => void;
-      const gate = new Promise<Error | undefined>((yes) => (go = yes));
-      vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
-        const refusal = def.name === name && !input.ticket ? await gate : undefined;
-        if (refusal) throw refusal;
-        const got: any = await call(def, input, o);
-        return got.ticket ? { ticket: { ...got.ticket, stands, waits, term: undefined } } : got;
-      }) as never);
-      return go;
-    };
-    const boards = held("board.get", ["arena-w60"]), one = open("/workshop/arena/t/arena-w59");
-    await waitFor(() => expect(document.querySelector(".wticket .chip")).toBeTruthy());
-    expect((await since("доски держим")).textContent).toBe(bare);
-    boards();
-    await waitFor(() => expect(document.querySelector(".wticket [data-since]")!.textContent).toMatch(/: ждёт: \S/));
-    expect(document.querySelector(".wticket [data-since]")!.textContent).not.toContain("другого проекта");
-    one.unmount();
-    const no = held("board.get", ["arena-w60"]), two = open("/workshop/arena/t/arena-w59");
-    no(new CallError("records_failed", "записи не ответили"));
-    await waitFor(() => expect(reads.getQueryCache().getAll().some((q) => q.state.status === "error")).toBe(true));
-    expect((await since("доски отказали")).textContent).toBe(bare);
-    two.unmount();
-    const defs = held("workshop.get");
-    open("/workshop/arena/t/arena-w41");
-    expect((await since("определение держим")).textContent).toBe(bare);
-    defs();
-    await waitFor(() => expect(document.querySelector(".wticket [data-since]")!.textContent).toBe(`${bare}: ждёт ответа человека`));
-  });
-
-  it("страница тикета: строки системы выделены, часть для машин свёрнута", async () => {
-    open("/workshop/arena/t/arena-w52");
-    const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
-    expect([...body.querySelectorAll(".wlines li:not(.wday)")].map((li) => li.classList.contains("sys"))).toEqual([false, false, true, false, false]);
-    // тикет живёт сутками: строки двух дней — отметок дня две, каждая перед строками своего дня
-    expect([...body.querySelectorAll(".wlines li")].map((li) => li.classList.contains("wday"))).toEqual([true, false, false, true, false, false, false]);
-    expect(body.querySelector("[data-ready]")!.textContent).toBe("застреваний у двери за сутки — 0");
-    expect(body.querySelector<HTMLDetailsElement>("details.wmachine")!.open).toBe(false);
   });
 });

@@ -218,7 +218,9 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .composer-opts { gap: 2px 0; }
   .docvals { flex: 1 1 auto; min-width: 0; gap: 0; }
   .docval, .ctxring, .cacheclock { padding-inline: 2px; min-width: 28px; justify-content: center; }
-  .docval:has(> .mp-word) { flex: 0 1 auto; padding-inline: 4px; }
+  .docval, .persist-mark { gap: 3px; }
+  .docval:has(> .mp-word) { flex: 0 1 auto; padding-inline: 2px; }
+  .persist-mark .w { font-size: 12px; }
   .docval .mp-word { max-width: none; min-width: 0; }
   .docval .mp-on, .docval .n, .ctxring > span { display: none; }
   .docacts { gap: 0; }

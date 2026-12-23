@@ -39,7 +39,7 @@ import { theme } from "./theme.ts";
 const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
 const Docs = lazyScreen(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
 const Workshop = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
-const WorkshopTicket = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
+const WorkshopTicket = lazyScreen(() => import("./screens/shop/Ticket.tsx").then((m) => ({ default: m.WorkshopTicket })));
 const Fleet = lazyScreen(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazyScreen(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
 const Observe = lazyScreen(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));

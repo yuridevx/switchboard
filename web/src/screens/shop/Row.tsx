@@ -1,0 +1,26 @@
+// Строка тикета — одна на досках и у частей дела: знак, название с причиной, кто ведёт и до какого часа.
+import { IconFlagFilled } from "@tabler/icons-react";
+import { Link } from "react-router";
+import { StateMark, stIn } from "../../lib/state.tsx";
+import { lasts } from "../../lib/time.ts";
+import { ticketPath } from "../../session/index.ts";
+import { useFleet } from "../../store/fleet.ts";
+import type { Item, Shop } from "./model.ts";
+import { dueWord, nameOf } from "./words.ts";
+
+/** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
+export function Who({ holder }: { holder?: string }) {
+  const f = useFleet((x) => x), r = holder ? f.sessions[holder] : undefined;
+  return <span className="who" data-session={r?.callsign}>{r && <StateMark st={stIn(f, r)} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
+}
+export function TicketRow({ x, s }: { x: Item; s: Shop }) {
+  const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = fate === "work" && !t.round ? "" : fate === "you" ? (t.term ? `без ответа — ${t.term.or}` : "") : s.why(x);
+  return (
+    <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>
+      <i className={`tmk ${fate}`} />
+      <span className="tr-text"><span className="tr-name trunc">{t.urgent && <IconFlagFilled className="flagged" size={13} aria-label="срочно" />}{t.title}{!!t.count && t.count > 1 && <small> ×{t.count}</small>}</span>{why && <span className={`tr-why trunc${hot ? " hot" : ""}`}>{why}</span>}</span>
+      <Who holder={t.holder} />
+      <span className="tr-when">{closed ? `${lasts(at!, s.now)} назад` : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
+    </Link>
+  );
+}

@@ -22,7 +22,7 @@ import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/wo
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
-import { Peek, usePeek } from "./WorkPeek.tsx";
+import { Peek, useRowPeek } from "./WorkPeek.tsx";
 import { alike, Lit, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
 import { Asks, humanOf, useBoards, useView } from "./WorkTop.tsx";
 
@@ -249,7 +249,7 @@ export function Work() {
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
-  const { card, watch } = usePeek(wide), carded = card ? sessions[card.c] : undefined;
+  const { card, watch } = useRowPeek(wide), carded = card ? sessions[card.c] : undefined;
 
   // свёрнутое — одним списком: проект или сессия, под которой стоят
   const toggle = (id: string, self?: boolean) => setClosed(toggled(closed, id, self));
