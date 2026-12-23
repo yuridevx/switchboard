@@ -1,12 +1,15 @@
 // Разделы оболочки страницами: «Найти» (сессии, тикеты, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
-import { hasWords, peopleList } from "@sb/protocol";
+import { boardGet, hasWords, peopleList, type Project } from "@sb/protocol";
 import { Table, Text, TextInput } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
+import { useQueries } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
+import { api } from "../api.ts";
 import { personWord, useCall } from "../common.tsx";
-import { useProjectBoards } from "../lib/boards.ts";
 import { stIn, wordOf } from "../lib/state.tsx";
+import { OUTCOME } from "../lib/tickets.ts";
 import { ticketPath } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
@@ -22,6 +25,19 @@ export function findIn<T extends { label: string; about?: string; words: string[
   return items.filter((x) => hasWords([x.label, x.about ?? "", ...x.words].join(" "), q));
 }
 
+/** Тикеты всех проектов по словам — открытые, за ними закрытые, свежие первыми: ищет служба, и за всё время. Спрашивается, когда человек перестал
+ *  печатать; wait — ответ на эти слова ещё идёт. */
+function useTickets(projects: Project[] = [], q: string): { tickets: Array<Omit<Found, "run"> & { to: string }>; wait: boolean } {
+  const [term] = useDebouncedValue(q.trim(), 250), on = term.length > 1;
+  const reads = useQueries({ queries: projects.map(({ id }) => ({ queryKey: [boardGet.name, { project: id, find: term }], queryFn: () => api.call(boardGet, { project: id, find: term }), enabled: on, retry: false })) });
+  const found = on ? projects.flatMap((p, i) => (reads[i].data?.boards ?? []).flatMap((b) => b.tickets.map((t) => ({ p, b, t })))) : [];
+  found.sort((x, y) => Number(x.t.state === "closed") - Number(y.t.state === "closed") || y.t.moved - x.t.moved);
+  return {
+    tickets: found.map(({ p, b, t }) => ({ id: "t:" + t.id, label: t.title, about: ["Тикет " + t.id.slice(p.id.length + 1), p.name, b.title, t.outcome && OUTCOME[t.outcome]].filter(Boolean).join(" · "), words: [], to: ticketPath(t.id) })),
+    wait: q.trim().length > 1 && (term !== q.trim() || reads.some((r) => r.isFetching)),
+  };
+}
+
 export function Find() {
   const go = useNavigate();
   const { sessions, machines, you } = useFleet();
@@ -29,11 +45,6 @@ export function Find() {
   const scheme = useScheme();
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
-  // открытые тикеты — из тех же копий досок, что у «Работы»; кадр картины их заново не складывает
-  const boards = useProjectBoards(projects.data?.projects), tickets: Found[] = useMemo(() => {
-    const names = Object.fromEntries((projects.data?.projects ?? []).map((p) => [p.id, p.name]));
-    return [...boards].flatMap(([p, list]) => list.flatMap((b) => b.tickets.map((t) => ({ id: "t:" + t.id, label: t.title, about: `Тикет ${t.id.split("-").at(-1)} · ${names[p] ?? p} · ${b.title}`, words: [t.id], run: () => go(ticketPath(t.id), { replace: true }) }))));
-  }, [boards, projects.data, go]);
   const items: Found[] = useMemo(() => {
     const names = Object.fromEntries((projects.data?.projects ?? []).map((p) => [p.id, p.name]));
     const to = (path: string) => () => go(path, { replace: true });
@@ -49,7 +60,6 @@ export function Find() {
           run: to(`/work/${s.callsign}`),
         };
       }),
-      ...tickets,
       ...Object.values(machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
@@ -62,8 +72,10 @@ export function Find() {
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: scheme.word, words: ["тема"], run: scheme.flip },
     ];
-  }, [sessions, machines, you, scheme.word, scheme.flip, projects.data, tickets, go]);
-  const found = findIn(items, q).slice(0, 30);
+  }, [sessions, machines, you, scheme.word, scheme.flip, projects.data, go]);
+  // слова тикета сверила служба — она смотрит и в суть, которой здесь нет
+  const { tickets, wait } = useTickets(projects.data?.projects, q);
+  const found: Found[] = [...findIn(items, q).slice(0, 30), ...tickets.slice(0, 30).map(({ to, ...x }) => ({ ...x, run: () => void go(to, { replace: true }) }))];
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (
     <RoutePage title="Найти">
@@ -80,7 +92,7 @@ export function Find() {
             <div style={{ minWidth: 0 }}><div className="t trunc">{x.label}</div>{x.about && <div className="sub trunc">{x.about}</div>}</div>
           </div>
         ))}
-        {!found.length && <Text className="muted" size="sm" mt="sm">Ничего не нашлось</Text>}
+        {!found.length && !wait && <Text className="muted" size="sm" mt="sm">Ничего не нашлось</Text>}
       </div>
     </RoutePage>
   );
@@ -101,7 +113,7 @@ export function More() {
 }
 
 const KEYS: Array<[string, string]> = [
-  ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["I", "Инспектор"],
+  ["Ctrl K", "Найти: сессии, тикеты, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["I", "Инспектор"],
   ["G затем W D F M T A S O", "Разделы: Работа, Документы, Флот, Мастерская, Настройки, Архив, Расход, Наблюдение"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
 ];
 
