@@ -300,12 +300,12 @@ describe("кто написал и чем кончился ход", () => {
   it("входящее от флота — строка с отправителем и видом из тега записи", () => {
     const v = feed(
       peer("lead@laptop", "Найди вызовы", T, "task"),
-      peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
+      peer("wing@laptop", "Какую ветку брать?", T, "question"),
       peer(".workshop", "— новый на доске", T, "wake"),
       peer("lead@laptop", "site-w12 «Проверь дверь»", T, "task", { ticket: "site-w12" }),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
-    expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
+    expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", text: "Какую ветку брать?" });
     expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".workshop", kind: "wake", text: "— новый на доске" });
     expect(v.rows[3]).toMatchObject({ k: "in", from: "lead@laptop", kind: "task", ticket: "site-w12" });
   });

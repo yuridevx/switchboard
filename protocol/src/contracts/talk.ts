@@ -8,8 +8,8 @@ import { isHuman } from "../frame.ts";
 export const Kind = z.enum(["task", "message", "result", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
 /** Тег входящего от флота: вид и ticket — поручение, с которым оно пришло. Собирает тег только модуль разговора — видом из Kind; у записи прежних сборок вид бывает и снятым
- *  (ticket, question с номером вопроса ask): история её не теряет, поэтому схема записи берёт любое слово. */
-export const Tag = z.object({ kind: z.string(), ask: z.string().optional(), ticket: z.string().optional() });
+ *  (ticket, question): история её не теряет, поэтому схема записи берёт любое слово. */
+export const Tag = z.object({ kind: z.string(), ticket: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });

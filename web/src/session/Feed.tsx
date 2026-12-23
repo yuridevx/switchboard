@@ -383,7 +383,6 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   task: { word: "Задача", icon: "clipboard-list" },
   message: { icon: "messages-square" },
   result: { word: "Итог", icon: "circle-check" },
-  question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
   wake: { word: "Побудка", icon: "bell" },
 };
@@ -391,12 +390,10 @@ const PEER: Record<string, { word?: string; icon: string }> = {
 const ERRAND: typeof PEER = { task: { word: "Поручение", icon: "clipboard-list" }, result: { word: "Поручение вернулось", icon: "circle-check" } };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
- *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
-function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
+ *  Длинный текст свёрнут. */
+function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
   const env = useContext(Env);
   const kind = r.kind ?? "message", errand = r.ticket ? ERRAND[kind] : undefined, look = errand ?? PEER[kind] ?? PEER.message;
-  // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
-  const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
     <div className={`pcard pk-${kind}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${r.from}`}>
       <div className="pcard-head">
@@ -407,9 +404,8 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && fromHere(env, r, true)}
       </div>
-      <Clamp text={r.text}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</Clamp>
+      <Clamp text={r.text}><Md text={r.text} /></Clamp>
       <Attachments files={r.files} />
-      {answered && <div className="pcard-answer"><IconCheck size={13} /><span>отвечено: {String(answered.input?.answer ?? "")}</span></div>}
     </div>
   );
 }
@@ -423,7 +419,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       return <Mine r={r} />;
     case "in":
       // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
-      return r.kind ? <PeerCard r={r} view={view} /> : <Incoming r={r} />;
+      return r.kind ? <PeerCard r={r} /> : <Incoming r={r} />;
     case "reply":
       return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;
     case "cmd":
