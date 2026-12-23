@@ -55,11 +55,8 @@ export function Machine() {
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
               {!scripts && <><dt>Host</dt><dd style={tended && k?.host.why ? { color: "var(--st-failed)" } : undefined}>{tended && k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}${k.host.since ? ` · с ${hhmm(k.host.since)}` : ""}` : `сборка ${m.build ?? "—"}`}</dd></>}
               <dt>Keeper</dt><dd>{!tended ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
-              {tended && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
-              {tended && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
               {tended && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>
-              {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
             </dl>
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>
           </div>

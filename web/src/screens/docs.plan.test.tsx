@@ -369,13 +369,13 @@ describe("словарь проекта — общим запросом рабо
     expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
   });
 
-  it("проект без словаря: записи видны — место под своим путём, вид своим именем; экран не пуст", async () => {
+  it("проект без словаря: записи видны — место под своим путём, вида у записи не видно: его имя — служебное слово; экран не пуст", async () => {
     // чьё: слово владельца — определение не применено: словарь пуст, отказа нет
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, input: unknown) => (def === workDictionary ? Promise.resolve({ kinds: [], places: [], tags: [], asks: [] }) : (call as any)(def, input))) as any);
     docs("/docs/arena/at/move");
     await waitFor(() => expect(tree()).toEqual(["Арена", "Правила проекта", "fight", "move", "Правила: Движение", "doors"]));
-    expect(all(".vkind").map((x) => x.textContent)).toContain("rules");
+    expect(all(".vkind").map((x) => x.textContent)).not.toContain("rules");
     expect(screen.queryByText("У проекта пока нет документов.")).toBeNull();
   });
 });

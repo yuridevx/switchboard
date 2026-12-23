@@ -1,14 +1,16 @@
 // Машины: установка, числа Host, экран машины.
 import { MantineProvider } from "@mantine/core";
 import { HostMetrics } from "@sb/protocol";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { journalWord } from "../../lib/journal.ts";
 import { hostLine, HostNumbers, seriesPoints, sessionsWord } from "../../lib/metrics.tsx";
+import { useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Machine } from "../Machine.tsx";
-import { installCommand, osWord } from "./Machines.tsx";
+import { installCommand, Machines, osWord } from "./Machines.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -118,5 +120,21 @@ describe("«Поставить заново»", () => {
       vi.restoreAllMocks();
       fleetDown();
     }
+  });
+});
+
+describe("сессии в строке машины", () => {
+  beforeEach(() => fleetUp());
+  afterEach(fleetDown);
+  // чьё: слово code-front 23 дек. по проходу дев-флота: шестьдесят имён занимали весь экран
+  it("до пяти — именами; больше — одним числом, и оно ведёт на страницу машины", async () => {
+    const like = Object.values(useFleet.getState().sessions)[0], on = (n: number) => act(() => useFleet.setState({ sessions: Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}@laptop`, { ...like, callsign: `s${i}@laptop`, spec: { ...like.spec, name: `s${i}` } }])) }));
+    page(<Routes><Route path="/fleet" element={<Machines />} /><Route path="/machine/:name" element={<i>страница машины</i>} /></Routes>, "/fleet");
+    on(5);
+    expect(screen.getAllByRole("button", { name: /^s\d$/ })).toHaveLength(5);
+    on(6);
+    expect(screen.queryByRole("button", { name: /^s\d$/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "6 сессий" }));
+    expect(screen.getByText("страница машины")).toBeTruthy();
   });
 });
