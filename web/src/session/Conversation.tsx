@@ -12,6 +12,7 @@ import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
+import { aboveOf } from "../lib/work.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -244,14 +245,14 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   const offline = useOut(s.callsign);
-  const tree = s.spec.parent ? `задача от ${s.spec.parent}` : "";
+  const above = aboveOf(useFleet((f) => f.sessions), s);
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}{s.now && !s.ask ? ` · ${s.now.text}` : ""}</span>{s.now && !s.ask && <span className="aged"> · {ago(s.now.at)}</span>}</div>
+        <div className="muted undername"><span className="trunc">{above.map((x) => <span key={x.callsign}><Link className="abovelink" to={`/work/${x.callsign}`}>{x.title ?? x.spec.name}</Link> › </span>)}<span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{s.now && !s.ask ? ` · ${s.now.text}` : ""}</span>{s.now && !s.ask && <span className="aged"> · {ago(s.now.at)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}
@@ -352,7 +353,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   // форка: страница называет только заголовок и «без родителя». Текст сообщения встаёт новой сессии черновиком поля ввода
   const fork = async (o: { upto?: number; text?: string; from?: Element } = {}) => {
     const title = s.spec.title ?? s.title;
-    const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { ...(title ? { title } : {}), parent: null }, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
+    const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { ...(title ? { title } : {}), under: null }, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);

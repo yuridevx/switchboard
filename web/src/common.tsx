@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -51,8 +51,6 @@ export function Lamp({ state, offline }: { /** у строки сессии — 
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;
 }
 
-/** Кто дал сессии задачу: пометка в её строке. */
-export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${sessionName(s.spec.parent)}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerWord = (s: SessionRow, me: string): string => {
   const owner = personOf(s.by);
@@ -69,23 +67,24 @@ export const Mark = ({ mark }: { mark: "ask" | "new" | null }) => (mark === "ask
 /** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, aged, when, parts = ROW_PARTS, pin }: { /** закрепление: своё место в конце первой строки */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** возраст этих слов: виден, даже когда они обрезаны */ aged?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, aged, when, count, glyph, parts = ROW_PARTS, pin }: { /** закрепление: своё место в конце первой строки */ pin?: ReactNode; /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** сколько сессий под ней */ count?: number; /** вместо лампы: сессия без процесса, под которой стоят, — папка */ glyph?: ReactNode; /** возраст этих слов: виден, даже когда они обрезаны */ aged?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useOut(s.callsign);
-  const mark = rowMark(s, me), two = parts.call || parts.doing;
+  // папка — одной строкой: ни модели, ни времени, ни дела у неё нет
+  const mark = rowMark(s, me), two = !glyph && (parts.call || parts.doing);
   // знаки приходят и уходят с занятостью: они стоят в конце второй строки, и имя от них не сдвигается
   const marks = <span className="marks">{lamps}<Mark mark={mark} /></span>;
   const said = offline ? "нет связи" : parts.doing ? (deed ?? s.doing ?? (s.state === "failed" ? s.error ?? "сбой" : "")) : "";
   return (
-    <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
-      <Lamp state={lampOf(s)} offline={offline} />
-      <div className="t trunc">{s.title ?? s.spec.name}</div>
-      <span className="when">{!two && marks}<ModelIcon model={s.spec.model} />{(pin || parts.when) && <span className="tail">{parts.when && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}{pin}</span>}</span>
+    <div className={`row${glyph ? " folder" : ""}${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 5) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
+      {glyph ?? <Lamp state={lampOf(s)} offline={offline} />}
+      <div className="t">{<span className="trunc">{s.title ?? s.spec.name}</span>}{count !== undefined && <span className="n">{count}</span>}</div>
+      <span className="when">{!two && marks}{!glyph && <ModelIcon model={s.spec.model} />}{(pin || parts.when) && <span className="tail">{parts.when && !glyph && <span className="ago">{when ?? ago(s.last ?? s.since)}</span>}{pin}</span>}</span>
       {two && (
         <div className="sub">
           {said && <span className="trunc said">{said}</span>}
           {said && aged && !offline && <span className="aged"> · {aged}</span>}
-          {(parts.call || sub) && <span className="trunc who">{said && " · "}{parts.call && <><span className="mono">{call ?? s.callsign}</span>{depth ? "" : treeWord(s)}{ownerWord(s, me)}</>}{sub}</span>}
+          {(parts.call || sub) && <span className="trunc who">{said && " · "}{parts.call && <><span className="mono">{call ?? s.callsign}</span>{ownerWord(s, me)}</>}{sub}</span>}
           {s.archiveError && !offline ? <span className="trunc who"> · точка не сохранилась</span> : null}
           {marks}
         </div>

@@ -7,10 +7,10 @@ export const STOCK_PROJECT = "stock";
 type Seat = { name: string; title: string; under?: string } & Partial<SessionRow>;
 
 const BUSY: Array<[string, string, string, string?]> = [
-  ["own-dock", "Хозяин: приёмка", "сводит правку в общую ветку"], ["own-dock-tags", "Паллеты без метки", "ждёт конца прогона", "own-dock"], ["own-dock-scan", "Сканер читает дважды", "читает журнал смены", "own-dock"],
-  ["own-pick", "Хозяин: сборка заказа", "сверяет путь с картой зала"], ["own-pick-lap", "Лишний круг по залу", "пишет сторожа", "own-pick"], ["own-pack", "Хозяин: упаковка", "мерит коробки по 300 заказам"],
-  ["own-pack-size", "Коробка не по размеру", "второй прогон", "own-pack"], ["own-ship", "Хозяин: отгрузка", "ждёт расписания машин"], ["own-ship-late", "Опоздавшая машина", "правит окно приёма", "own-ship"],
-  ["judge-dock", "Судья: приёмка", "смотрит 40 случаев"], ["judge-pick", "Судья: сборка", "смотрит 25 случаев"], ["judge-pack", "Судья: упаковка", "пересчитывает число"],
+  ["own-dock", "Хозяин: приёмка", "сводит правку в общую ветку", "lead"], ["own-dock-tags", "Паллеты без метки", "ждёт конца прогона", "own-dock"], ["own-dock-scan", "Сканер читает дважды", "читает журнал смены", "own-dock"],
+  ["own-pick", "Хозяин: сборка заказа", "сверяет путь с картой зала", "lead"], ["own-pick-lap", "Лишний круг по залу", "пишет сторожа", "own-pick"], ["own-pack", "Хозяин: упаковка", "мерит коробки по 300 заказам", "lead"],
+  ["own-pack-size", "Коробка не по размеру", "второй прогон", "own-pack"], ["own-ship", "Хозяин: отгрузка", "ждёт расписания машин", "lead"], ["own-ship-late", "Опоздавшая машина", "правит окно приёма", "own-ship"],
+  ["judge-dock", "Судья: приёмка", "смотрит 40 случаев", "own-dock"], ["judge-pick", "Судья: сборка", "смотрит 25 случаев", "own-pick"], ["judge-pack", "Судья: упаковка", "пересчитывает число", "own-pack"],
   ["test-night", "Испытатель: ночь", "прогон 3 из 5"], ["arch", "Архитектор", "Правит src/stock/index.ts"], ["arch-plan", "План деления остатков", "пишет куски", "arch"], ["data", "Остатки: сверка", "61 полка из 90"],
 ];
 const FREE: Array<[string, string]> = [["critic", "Критик"], ["sage", "Совет: первый"], ["elder", "Совет: второй"], ["nightshift", "Оператор ночи"], ["design", "Дизайн процесса"], ["talk", "Разговор с владельцем"]];
@@ -26,7 +26,9 @@ export function stockSeats(T: number, me: string): Seat[] {
     { name: "operator", title: "Оператор", state: "busy", doing: "ждёт свой прогон", last: T - 50 * MIN }, { name: "judge-ship", title: "Судья: отгрузка", state: "idle", last: T - 5 * HOUR },
     { name: "lead", title: "Ведущая", state: "idle", last: T - 40 * MIN, unread: [me], result: "**Приёмка** быстрее на треть: 41 паллета в час против 31.\n\n- сканер `dock` больше не читает дважды" },
     ...FREE.map(([name, title], i): Seat => ({ name, title, state: "idle", last: last(i + 7), ...(name === "critic" ? { now: { text: "разбор распродажи сдан, свободна", at: last(i + 7) } } : {}) })),
-    ...CROWD.flatMap(([name, title, n], k) => Array.from({ length: n }, (_, i): Seat => ({ name: `${name}-${i + 2}`, title: `${title} ${i + 2}`, state: "idle", last: last(k * 31 + i) }))),
+    { name: "crowd", title: "Прошлый сезон", state: "stopped", last: T - 9 * 24 * HOUR },
+    ...CROWD.map(([name, title]): Seat => ({ name: `all-${name}`, title: `${title}: все`, state: "stopped", under: "crowd", last: T - 9 * 24 * HOUR })),
+    ...CROWD.flatMap(([name, title, n], k) => Array.from({ length: n }, (_, i): Seat => ({ name: `${name}-${i + 2}`, title: `${title} ${i + 2}`, state: "idle", under: `all-${name}`, last: last(k * 31 + i) }))),
   ];
   return seats.map((s) => ({ ...s, name: "stock-" + s.name, ...(s.under ? { under: `stock-${s.under}${AT}` } : {}) }));
 }

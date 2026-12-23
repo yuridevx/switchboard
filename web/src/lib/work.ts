@@ -44,12 +44,17 @@ export function reorder(list: string[], moved: string, before: string | null): s
   return next;
 }
 
-/** Куда упала строка: над какой строкой (или в конец) и в какой группе. rects — видимые строки сверху вниз, y — координата указателя. */
-export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number): { before: string | null; group: string; lineY: number } | null {
+/** Куда упала строка: над какой строкой (или в конец) и в какой группе; nest — середина строки кладёт внутрь неё (into). rects — видимые строки сверху вниз, y — координата указателя. */
+export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number, nest = false): { before: string | null; group: string; lineY: number; into?: string } | null {
   if (!groups.length) return null;
   const g = groups.find((x) => y >= x.top && y <= x.bottom) ?? (y < groups[0].top ? groups[0] : groups.at(-1)!);
   const rows = rects.filter((r) => r.group === g.group);
-  for (const r of rows) if (y < (r.top + r.bottom) / 2) return { before: r.id, group: g.group, lineY: r.top };
+  const edge = nest ? 0.25 : 0.5;
+  for (const r of rows) {
+    const part = (y - r.top) / (r.bottom - r.top);
+    if (part < edge) return { before: r.id, group: g.group, lineY: r.top };
+    if (nest && part <= 1 - edge) return { before: null, group: g.group, lineY: r.top, into: r.id };
+  }
   return { before: null, group: g.group, lineY: rows.length ? rows.at(-1)!.bottom : g.bottom };
 }
 
@@ -62,51 +67,46 @@ export function phaseWord(s: SessionRow): string | undefined {
 /** Чего ждёт сессия от человека, словами; у плана текст — он сам целиком, и в строку он не идёт. lead — слова перед текстом вопроса. */
 export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "ждёт решения по плану" : lead + ask.text);
 
-/** Строка дерева списка: сессия и её глубина под родителем. */
-export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
-
-/** Под кем сессия стоит в списке: родитель из её документа. Его ставит машина при открытии и снимает session.update с parent: null — тогда сессия стоит в корне проекта. */
-export const parentOf = (s: SessionRow): string | undefined => (s.spec.parent && s.spec.parent !== s.callsign ? s.spec.parent : undefined);
-
-/** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
- * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
-export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
-  const here = new Set(rows.map((s) => s.callsign));
-  const up = (s: SessionRow) => {
-    const u = parentOf(s);
-    return u && here.has(u) ? u : undefined;
+/** Узел дерева: сессия и те, кто под ней. Папка списка — такой же узел: сессия, которую не запускали. */
+export type Node = { s: SessionRow; kids: Node[]; /** все под ней, на любую глубину */ all: SessionRow[]; /** свёрнута */ shut: boolean };
+/** Дерево списка: под кем сессия стоит, говорит постоянный номер верхней в её документе. Верхней в списке нет — она в корне. Закреплённые встают наверх со своей веткой.
+ *  Та, под которой стоят, свёрнута, пока человек её не раскрыл. */
+export function treeOf(rows: SessionRow[], o: { pins: string[]; closed: string[] }): Node[] {
+  const here = new Map(rows.map((s) => [s.serial, s])), under = new Map<string, SessionRow[]>(), roots: SessionRow[] = [], seen = new Set<SessionRow>();
+  for (const s of rows) {
+    const top = o.pins.includes(s.callsign) || !s.spec.under || s.spec.under === s.serial ? undefined : here.get(s.spec.under);
+    if (top) under.set(s.spec.under!, [...(under.get(s.spec.under!) ?? []), s]); else roots.push(s);
+  }
+  const node = (s: SessionRow): Node => {
+    seen.add(s);
+    const kids = (under.get(s.serial ?? "") ?? []).filter((k) => !seen.has(k)).map(node);
+    return { s, kids, all: kids.flatMap((k) => [k.s, ...k.all]), shut: kids.length > 0 && isShut(o.closed, s.serial ?? s.callsign, true) };
   };
-  const out: TreeRow[] = [];
-  const seen = new Set<string>();
-  const put = (s: SessionRow, depth: number, into?: SessionRow[]) => {
-    if (seen.has(s.callsign)) return;
-    seen.add(s.callsign);
-    const kids = nested ? rows.filter((c) => up(c) === s.callsign && !seen.has(c.callsign)) : [];
-    // под свёрнутой строкой: потомок в список не идёт, его держит свёрнутый предок
-    if (into) return void (into.push(s), kids.forEach((c) => put(c, depth, into)));
-    const folded = kids.length && closed.includes(s.callsign) ? [] : undefined;
-    out.push({ s, depth, ...(kids.length ? { kids: true as const } : {}), ...(folded ? { folded } : {}) });
-    for (const c of kids) put(c, depth + 1, folded);
-  };
-  for (const s of rows) if (!(nested && up(s))) put(s, 0);
-  // круг «кто кого открыл» не теряет строк
-  for (const s of rows) put(s, 0);
+  const out = roots.map(node);
+  // кольцо «A под B под A» строк не теряет
+  for (const s of rows) if (!seen.has(s)) out.push(node(s));
   return out;
+}
+/** Видимые строки дерева сверху вниз: под свёрнутым — никого, кроме открытой сейчас сессии. */
+export const seenOf = (nodes: Node[], open?: string): SessionRow[] => nodes.flatMap((n) => [n.s, ...(n.shut ? n.all.filter((s) => s.callsign === open) : seenOf(n.kids, open))]);
+/** Кто стоит над сессией, от корня. */
+export function aboveOf(sessions: Record<string, SessionRow>, s: SessionRow): SessionRow[] {
+  const by = new Map(Object.values(sessions).map((x) => [x.serial, x])), out: SessionRow[] = [];
+  for (let x = by.get(s.spec.under); s.spec.under && x && x !== s && !out.includes(x); x = x.spec.under ? by.get(x.spec.under) : undefined) out.unshift(x);
+  return out;
+}
+
+/** Свёрнутое и раскрытое человеком — одним списком: «id» — свернул, «+id» — раскрыл то, что само свёрнуто. Сессия со своими сама свёрнута, проект — нет. */
+export const isShut = (closed: string[], id: string, self = false): boolean => closed.includes(id) || (self && !closed.includes("+" + id));
+export function toggled(closed: string[], id: string, self = false): string[] {
+  const rest = closed.filter((x) => x !== id && x !== "+" + id);
+  return isShut(closed, id, self) === self ? [...rest, self ? "+" + id : id] : rest;
 }
 
 /** Что светится у свёрнутого — проекта, папки или родителя: упавшие и ждущие ответа, за ними работающие. */
 export function litOf(rows: SessionRow[]): SessionRow[] {
   const calls = (s: SessionRow) => s.state === "failed" || !!s.ask, lit = rows.filter((s) => works(s) || calls(s));
   return [...lit.filter(calls), ...lit.filter((s) => !calls(s))].slice(0, 8);
-}
-
-/** Строка списка, в которой стоит сессия: её собственная; у спрятанной под свёрнутым родителем — строка этого родителя. */
-export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
-
-/** Сессии за строками дерева: сами строки и дочерние, свёрнутые в родителя, — в порядке списка pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
-export function heldBy(pool: SessionRow[], rows: TreeRow[]): SessionRow[] {
-  const held = new Set(rows.flatMap((r) => [r.s, ...(r.folded ?? [])]).map((s) => s.callsign));
-  return pool.filter((s) => held.has(s.callsign));
 }
 
 /** Почему сессия в «Моих»: открыл я, открыла моя сессия или я её закрепил. Чужая и не закреплённая — пусто. */
@@ -119,5 +119,3 @@ export function whyMine(p: Picture, s: SessionRow, pins: string[]): string {
   return pins.includes(s.callsign) ? "вы закрепили" : "";
 }
 
-/** Позывной в строке проекта: без начала, общего всем его именам, — оно ничего не различает. */
-export const shortCall = (callsign: string, head: string): string => (head && callsign.startsWith(head) ? callsign.slice(head.length) : callsign);

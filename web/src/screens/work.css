@@ -1,3 +1,30 @@
+/* «Работа»: дерево сессий. Один шаг уровня — 18; ветвь идёт по оси шеврона верхней и уголком входит в строку под ней: видно, чья она */
+.proj > .grp { position: sticky; top: 0; z-index: 5; background: var(--surface); }
+.pane.list .dragbox .grp .n { margin-left: 5px; }
+.row > .t { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row > .t > .n { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-2); font-size: 11px; line-height: 16px; font-weight: 500; text-align: center; font-variant-numeric: tabular-nums; }
+.row.sel > .t > .n, .row:hover > .t > .n { background: var(--surface); }
+.over > .row > .t { font-weight: 600; }
+.row > .t > .n { margin-top: -1px; }
+.rowwrap { scroll-margin-top: 40px; }
+.branch { position: relative; }
+.kids > .branch::before { content: ""; position: absolute; z-index: 1; left: var(--x); top: 0; bottom: 0; border-left: 1px solid var(--line); pointer-events: none; }
+.kids > .branch:last-child::before { bottom: auto; height: 17px; width: 7px; border-bottom: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.kids > .branch:not(:last-child)::after { content: ""; position: absolute; z-index: 1; left: var(--x); top: 16px; width: 7px; border-top: 1px solid var(--line); pointer-events: none; }
+/* навели на верхнюю — видна вся её ветка */
+.branch:has(> .over:hover) > .kids .branch::before, .branch:has(> .over:hover) > .kids .branch::after { border-color: var(--st-busy); }
+.branch:has(> .over:hover) > .kids { background: color-mix(in srgb, var(--st-busy) 4%, transparent); }
+.row > .fold { margin: 3px 0 0 -2px; color: var(--muted); }
+.tally { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tally .lamp { width: 7px; height: 7px; margin: 0; box-shadow: none; }
+.grp .marks { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-weight: 500; }
+/* перенос: положили на строку — она в рамке, между строк — линия на своём уровне; под рукой едет имя */
+.rowwrap.target > .row { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); border-radius: 8px; }
+.dragline::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--st-busy); background: var(--surface); box-sizing: border-box; }
+.dragghost { position: fixed; left: 0; top: 0; z-index: 400; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: var(--mantine-color-text); color: var(--surface); font-size: 13px; font-weight: 500; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px rgb(0 0 0 / 18%); }
+.dragghost .n { margin-left: 6px; opacity: .7; font-weight: 400; }
+.abovelink { color: inherit; text-decoration: none; }
+.abovelink:hover { color: var(--mantine-color-text); text-decoration: underline; }
 /* «Работа»: счёт и карта проекта. Цвета — те же, что у ламп; свободная — бледно: её много, и звать она не должна */
 .psum { padding: 2px 12px 8px; display: grid; gap: 7px; }
 .pcount { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }

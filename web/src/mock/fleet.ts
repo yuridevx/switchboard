@@ -120,7 +120,7 @@ export function createMock(o: MockOptions = {}) {
     const name = callsign.slice(0, callsign.indexOf("@"));
     return {
       callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
-      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
+      spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", ...(project ? { project } : {}), ...(sessions[rest.by ?? ""] ? { under: sessions[rest.by!]!.serial } : {}) },
       account: "yuri@example.com", cache: filled(context, 0, windowOf({ key: CLAUDE, model: model ?? M })), ...rest,
     };
   };
@@ -132,7 +132,7 @@ export function createMock(o: MockOptions = {}) {
     ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
   add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, project: "research" } }));
-  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, parent: "lead@laptop", project: "research" } }));
+  add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, under: sessions["lead@laptop"]!.serial, project: "research" } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
   add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site" }));
   add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site",
@@ -190,17 +190,24 @@ export function createMock(o: MockOptions = {}) {
   ([["code", "i", "code · кодер: задачи по тикетам"], ["code-2", "b", "code · кодер: задачи по тикетам"], ["code-dev", "b", "code · разработчик: прод и дев-флот"], ["code-triage", "i", "code · разбор: находки линий"], ["code-design-list", "i", "code · дизайнер: список сессий"], ["code-design-plan", "i", "code · дизайнер: план аккаунтов"], ["code-design-bills", "w", "code · дизайнер: счета из почты"],
     ["vizmem", "i", "vizmem · разговор с владельцем"], ["vizmem-lead", "i", "vizmem · ведущий: очередь и вопросы"], ["vizmem-analyst", "b", "vizmem · аналитик: замеры вызовов"], ["vizmem-check", "i", "vizmem · проверяющий: рисунок секции"], ["retro", "i", "Ретро недели"],
   ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));
-  sessions["poe2-chat-chewbacca@server"]!.spec.parent = "poe2-cto-chat@server";
-  sessions["poe2-judge-build-opus@server"]!.spec.parent = "poe2-cto-chat@server";
+  const under = (names: RegExp, over: string, title?: string) => {
+    const top = sessions[`${over}@server`] ?? add(row(`${over}@server`, "stopped", "farm", { title, cwd: "~/projects/poe2", last: T - 2 * DAY }));
+    for (const s of Object.values(sessions)) if (s !== top && !s.spec.under && names.test(s.callsign)) s.spec.under = top.serial;
+  };
+  under(/^poe2-judge-boss-neon/, "poe2-judge-boss"); under(/^poe2-judge-(town|path|build)-/, "poe2-judge-pairs", "Судьи парами"); under(/^poe2-judge-/, "poe2-judges", "Судьи");
+  under(/^poe2-job-perf-/, "poe2-job-perf"); under(/^poe2-job/, "poe2-fight-ctl"); under(/^poe2-own-|^poe2-fight/, "poe2-cto"); under(/^poe2-duty-/, "poe2-duty"); under(/^poe2-tester-/, "poe2-tester");
+  under(/^poe2-delo/, "poe2-delo-all", "Окна дела"); under(/^poe2-cdesign/, "poe2-elders", "Старейшины дизайна"); under(/^poe2-(judges|cto|delo-all|elders|chat-chewbacca)@/, "poe2-cto-chat");
+  under(/^code-(2|dev|triage|design)/, "code"); under(/^vizmem-/, "vizmem-lead"); under(/^vizmem@/, "vizmem-lead");
   }
 
   if (o.persist) for (const { name, term, ...r } of persistSeats(T)) {
     const s = add(row(`${name}@server`, r.state!, "site", r));
     s.spec = { ...s.spec, persist: term };
   }
-  if (o.stock) for (const { name, under, ...r } of stockSeats(T, ME)) {
-    const s = add(row(`${name}@server`, r.state!, STOCK_PROJECT, { ...r, cwd: "~/stock", model: /judge/.test(name) ? "claude-sonnet-5-5" : /job|delo/.test(name) ? "claude-opus-5-5" : M }));
-    if (under) s.spec.parent = under;
+  if (o.stock) {
+    const seats = stockSeats(T, ME);
+    for (const { name, under: _under, ...r } of seats) add(row(`${name}@server`, r.state!, STOCK_PROJECT, { ...r, cwd: "~/stock", model: /judge/.test(name) ? "claude-sonnet-5-5" : /job|delo/.test(name) ? "claude-opus-5-5" : M }));
+    for (const { name, under } of seats) if (under) sessions[`${name}@server`]!.spec.under = sessions[under]!.serial;
   }
 
   /* ===== Разговоры ===== */
@@ -543,7 +550,7 @@ export function createMock(o: MockOptions = {}) {
   };
   /** Весть родителю о дочери: разговор очистил или откатил не он. */
   const news = (child: string, words: string) => {
-    const parent = sessions[child]?.spec.parent;
+    const parent = sessions[child]?.by;
     if (parent && sessions[parent]) fromFleet(parent, child, words, "news");
   };
   const tick = () => {
@@ -675,10 +682,10 @@ export function createMock(o: MockOptions = {}) {
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
       // документ копии — документ источника с названными отличиями; родитель остаётся у источника
-      const { parent: _parent, title: _title, ...same } = here.spec;
-      // parent: null — «без родителя»: в документ сессии не идёт, как у машины
-      const { parent, ...own } = given as Partial<SessionRow["spec"]> & { parent?: string | null };
-      const c = seat(m, { ...same, ...own, ...(parent ? { parent } : {}), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
+      const { under: _under, title: _title, ...same } = here.spec;
+      // under: null — в корне проекта: в документ сессии не идёт, как у машины
+      const { under, ...own } = given as Partial<Omit<SessionRow["spec"], "under">> & { under?: string | null };
+      const c = seat(m, { ...same, ...own, ...(under ? { under } : {}), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
       // как на флоте: история нового разговора отстаёт от событий машины — первое чтение истории копии пусто
       lagging.add(c);
@@ -770,7 +777,7 @@ export function createMock(o: MockOptions = {}) {
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
       hasMode(f.spec.key, f.spec.mode);
-      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", ...f.spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", ...f.spec, name, under: f.spec.under ?? undefined }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.spec.title ? { title: f.spec.title } : f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       setTimeout(() => {
         if (!sessions[c]) return;
@@ -778,7 +785,7 @@ export function createMock(o: MockOptions = {}) {
           emit(c, [say(f.prompt, now())]);
           startLive(c, String(f.prompt).slice(0, 40));
           setRow(c, { state: "busy", doing: "Читает задачу" });
-        } else setRow(c, { state: "idle" });
+        } else if (sessions[c]!.state === "starting") setRow(c, { state: "idle" });
       }, 1200);
       return { callsign: c };
     },
@@ -813,7 +820,7 @@ export function createMock(o: MockOptions = {}) {
         if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
       }
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит
-      const gone = (["parent", "project", "style", "title", "effort", "persist"] as const).filter((key) => patch[key] === null);
+      const gone = (["under", "project", "style", "title", "effort", "persist"] as const).filter((key) => patch[key] === null);
       const mode = persistPatch(s, patch.persist as number | null | undefined, now());
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота
@@ -920,7 +927,7 @@ export function createMock(o: MockOptions = {}) {
       const files = (f.files ?? []) as Array<{ name: string; hash: string; size: number }>;
       // от сессии — с тегом вида: отправитель — родитель адресата, значит задача; человек пишет без тега
       const sender = typeof f.from === "string" && kindOf(f.from) === "session" ? f.from : undefined;
-      const rec: Rec = sender ? { ...peer(sender, String(f.text), now(), s.spec.parent === sender ? "task" : "message"), id: uuid } : say(String(f.text), now(), { id: uuid, ...(files.length ? { files } : {}), ...(f.voice ? { voice: f.voice } : {}) });
+      const rec: Rec = sender ? { ...peer(sender, String(f.text), now(), s.by === sender ? "task" : "message"), id: uuid } : say(String(f.text), now(), { id: uuid, ...(files.length ? { files } : {}), ...(f.voice ? { voice: f.voice } : {}) });
       if (s.state === "busy" && f.priority !== "now") {
         const waits = { uuid, text: String(f.text), rec };
         (queue.get(c) ?? (queue.set(c, []), queue.get(c)!)).push(waits);

@@ -68,7 +68,7 @@ export function NewForm() {
   const go = useNavigate();
   // с какой машины или проекта пришли — в адресе страницы
   const [at] = useSearchParams();
-  const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined };
+  const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined, under: at.get("under") ?? undefined };
   // вернулись с сессии, которая не открылась, — в форме всё, что было набрано
   const was = (useLocation().state as { form?: Form } | null)?.form;
   const machineRows = useFleet((f) => f.machines);
@@ -99,6 +99,7 @@ export function NewForm() {
   const [style, setStyle] = useState(was?.style ?? "");
   const [number, setNumber] = useState(false);
   const [project, setProject] = useState<string | null>(was?.project ?? preset?.project ?? null);
+  const [above, setAbove] = useState<string | null>(preset?.under ?? null);
   const [busy, setBusy] = useState(false);
   const { parent, leaf } = splitPath(cwd), here0 = !seat && machineRows[machine]?.online ? machine : "";
   const dirs = useCall(machineDirs, here0 ? { to: "@" + here0 } : null);
@@ -140,7 +141,7 @@ export function NewForm() {
   const start = async () => {
     if (asked.current || !can || !model) return;
     setBusy(asked.current = true);
-    const at = driver ? (await act(hireOrder, { driver: driver.name, ...(size ? { size } : {}), /* репозиторий не из списка флота — доступ к нему даёт заказ, и только словом админа */ ...(admin && Repo.safeParse(code).success && !known.includes(code) ? { repos: [code] } : {}), ...(project ? { project } : {}) }, undefined, (e) => unsaid(e) && !!notifications.show({ message: "Ответа нет, заказ мог пройти: посмотрите во «Флоте → Машины»", color: "red", autoClose: 15_000 })))?.name : machine;
+    const at = driver ? (await act(hireOrder, { driver: driver.name, ...(size ? { size } : {}), /* репозиторий не из списка флота — доступ к нему даёт заказ, и только словом админа */ ...(admin && Repo.safeParse(code).success && !known.includes(code) ? { repos: [code] } : {}), ...(project ? { project } : {}), ...(above && sessions[above]?.serial ? { under: sessions[above].serial } : {}) }, undefined, (e) => unsaid(e) && !!notifications.show({ message: "Ответа нет, заказ мог пройти: посмотрите во «Флоте → Машины»", color: "red", autoClose: 15_000 })))?.name : machine;
     if (!at) return setBusy(asked.current = false);
     const awake = !!machineRows[at]?.online;
     let silent = false;
@@ -218,7 +219,8 @@ export function NewForm() {
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
         <Select label="Непрерывно" placeholder="выключено" clearable data={TERMS.map(([value, label]) => ({ value, label }))} value={term} onChange={setTerm} />
         <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && setMode(v)} allowDeselect={false} />
-        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} />
+        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => (setProject(v), setAbove(null))} />
+        <Select label="Под сессией" placeholder="в корне проекта" searchable clearable data={Object.values(sessions).filter((s) => (s.spec.project ?? null) === project).map((s) => ({ value: s.callsign, label: s.title ?? s.spec.name }))} value={above} onChange={setAbove} />
         {own && <TextInput label="Стиль ответа" placeholder="обычный" value={style} onChange={(e) => setStyle(e.currentTarget.value)} />}
       </SimpleGrid>
       <Group gap="lg">
@@ -236,7 +238,7 @@ export function NewForm() {
 }
 
 /** Адрес страницы «Новая сессия» с машиной или проектом, откуда пришли. */
-export const newPath = (preset?: { machine?: string; project?: string; name?: string } | null): string => {
+export const newPath = (preset?: { machine?: string; project?: string; name?: string; under?: string } | null): string => {
   const q = new URLSearchParams(Object.entries(preset ?? {}).filter(([, v]) => v)).toString();
   return "/new" + (q ? "?" + q : "");
 };
