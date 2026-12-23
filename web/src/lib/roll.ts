@@ -18,14 +18,14 @@ const MOVING = ["installing", "started", "stopping"];
 export function rollState(m: Pick<MachineRow, "online" | "keeper" | "build" | "kind">, target: number, keeper?: Keeper | null, files?: BuildFile[]): RollState {
   if (!keeperOn(m)) return { lamp: "off", word: "без связи — обновится, когда вернётся", done: false };
   // причину служба держит только у части, которая не встала, и у себя, когда не смогла подменить свой файл
-  const bad = keeper?.parts?.find((p) => p.why);
+  const bad = keeper?.parts.find((p) => p.why);
   if (bad) return { lamp: "failed", word: `сбой: ${partWord(bad.name)} — ${bad.why} · стоит сборка ${bad.build}`, done: false };
   if (keeper === undefined) return { lamp: "busy", word: "…", done: false };
-  if (hostDown(m)) return keeper?.parts?.some((p) => MOVING.includes(p.state)) ? { lamp: "busy", word: "Host поднимается", done: false } : { lamp: "off", word: "Host не на связи", done: false };
+  if (hostDown(m)) return keeper?.parts.some((p) => MOVING.includes(p.state)) ? { lamp: "busy", word: "Host поднимается", done: false } : { lamp: "off", word: "Host не на связи", done: false };
   // сборка без частей или старше каталога: сверять нечем
   if (!files) return { lamp: "idle", word: `назначена сборка ${target}`, done: true };
   if (!behind(keeper, m, buildParts(files))) return { lamp: "idle", word: `на сборке ${target}`, done: true };
   if (!keeper) return { lamp: "busy", word: "служба машины не отвечает", done: false };
-  if (keeper.parts?.some((p) => MOVING.includes(p.state))) return { lamp: "busy", word: `обновляется: Keeper ставит ${target}`, done: false };
+  if (keeper.parts.some((p) => MOVING.includes(p.state))) return { lamp: "busy", word: `обновляется: Keeper ставит ${target}`, done: false };
   return { lamp: "busy", word: `${m.kind === "scripts" ? `Keeper сборки ${keeper.build}` : `сборка ${keeper.host.build}`}, ждёт план ${target}`, done: false };
 }

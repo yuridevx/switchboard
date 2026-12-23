@@ -28,13 +28,10 @@ export const assignedParts = (want: Assigned): string[] => Object.keys(want).fil
  *  сборка называет прежним файлом с прежним номером. state — ответ keeper.state, null — служба не ответила; row — строка машины в картине. */
 export function behind(state: KeeperState | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
   if (!state) return "служба машины не отвечает";
-  const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
-  const keeper = part("keeper");
-  // Keeper прежнего вида частей не называет, и план по частям ему не прочесть: сборку на такую машину ставят руками
-  if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
+  const part = (name: string) => state.parts.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
-  if (keeper.print !== print("keeper")) return "файл Keeper не тот, что в сборке";
+  if (part("keeper")?.print !== print("keeper")) return "файл Keeper не тот, что в сборке";
   // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
   if (row?.kind === "scripts") return "";
   for (const name of assignedParts(want).filter((n) => n !== "keeper")) {
