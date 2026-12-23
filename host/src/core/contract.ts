@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { Action, Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Action, Changed, FileNote, Frame, Halt, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 import type { Broken } from "./broken.ts";
@@ -75,9 +75,9 @@ export interface SessionApi {
    *  идёт. Процесса в этот миг нет — действие ждёт его во вводе */
   compact(): Promise<void>;
   /** прервать идущий ход и дождаться его конца; false — не кончился за предел. Фоновые работы идут дальше */
-  halt(): Promise<boolean>;
-  /** moving — сессию отпускают на другую машину: остановлена она здесь, а не ушла */
-  stop(moving?: true): Promise<void>;
+  halt(h: Halt): Promise<boolean>;
+  /** h — кем и почему. move — сессию отпускают на другую машину: остановлена она здесь, а не ушла */
+  stop(h: Halt): Promise<void>;
   /** memory — разговор харнеса, который сессия ведёт с этого запуска: его память уже на месте; не назван — прежний. moving — она переехала с другой
    *  машины: не поднялась — это не уход */
   start(memory?: string, moving?: true): Promise<void>;

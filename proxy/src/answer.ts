@@ -1,5 +1,5 @@
 // Ответ провайдера на вызов аккаунтом: окна лимитов — службе ключей, вид отказа — в вердикт. Лимит или негодный вход — тот же вызов уходит
-// на следующий аккаунт; короткая пауза — один повтор на том же; остальное отдаётся программе модели как есть.
+// на следующий аккаунт; короткая пауза и разовый 404 Google — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
 import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
@@ -12,11 +12,13 @@ import { AUTH_DOWN } from "./upstream.ts";
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
 /** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
 export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
-/** refusal — слова отказа провайдера из тела ответа. */
-export type Answered = { status: number; headers: Headers; waited: boolean; refusal?: string; line: Record<string, unknown> };
+/** refusal — слова отказа провайдера из тела ответа; mends — с этим отказом харнес справляется сам. */
+export type Answered = { status: number; headers: Headers; waited: boolean; refusal?: string; mends?: boolean; line: Record<string, unknown> };
 
 /** Короткая пауза провайдера: ждём не дольше. */
 const THROTTLE_MAX_S = 60;
+/** Перед повтором вызова, которому Google ответил 404: своего срока провайдер не называет. */
+const LOST_MS = 1000;
 const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
 /** Слова, которыми Anthropic не пускает организацию аккаунта: вход цел, закрыт сам аккаунт — кончилась подписка (факт: прод, 5–6 дек.: после оплаты
  *  тот же токен отвечает снова). Такой выбывший аккаунт посредник пробует сам (probe.ts). */
@@ -33,7 +35,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
     const t = o.now(), name = c.account, fresh = read(c.kind, r.headers, t);
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
-    const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    const line = (kind?: string) => o.log[r.status < 400 || r.mends ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     const out = o.ladder.current()?.accounts.find((a) => a.name === name && a.tail === c.tail)?.ok === false;
     if (barred(c.kind, r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
@@ -75,6 +77,9 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
       return { act: "next" };
     }
     line(r.status === 529 ? "overloaded" : undefined);
+    // Google разово отвечает 404 «Requested entity was not found», а следующий вызов тем же аккаунтом проходит (факт: прод, 14 за две недели,
+    // 12 ходов оборвано). Ответа программе модели ещё не было, повторяется вызов, а не ход. Второй 404 подряд — отказ
+    if (r.status === 404 && c.kind === GEMINI && !r.waited) return { act: "wait", ms: LOST_MS };
     const ok = r.status < 400;
     // провайдер ответил, а окно в этом же ответе назвал выбранным: его заголовки лимитов — в журнал, когда набор таких окон сменился;
     // пока он прежний, строки нет. Службе такое окно идёт по виду аккаунта; остаток кредитов — числом ресурса вместе с окнами
