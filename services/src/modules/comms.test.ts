@@ -58,17 +58,6 @@ describe("знание о флоте", () => {
     expect(RULES).toContain("Необратимое — по слову человека");
   });
 
-  // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
-  it("текст проекта сессии называют записями памяти: в инструкциях и на странице «Память» нет взятия и записи документов и кусочка профиля; страницы «Документы» нет", async () => {
-    const s = stand();
-    const read = async (uri: string) => await rpc(s, "resources/read", { uri }, "klaptop", SESSION);
-    const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
-    const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
-    for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
-    expect(page).toContain("сообщением памяти");
-    expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
-  });
-
   // чьё: код — сервер один для сессий флота и внешнего Claude
   it("подключился внешний Claude по пропуску человека — инструкции без позывного, родителя и входящего", async () => {
     const got = (await rpc(stand(), "initialize", {})).result;
@@ -79,39 +68,24 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»
-  // страница «Мастерская» — дизайн мастерской, слово владельца 10 дек.
-  it("справка: страниц четыре — практики, архитектура, память и мастерская; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  it("справка: страниц две — флот и мастерская; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком; инструкции ведут на обе", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/workshop"]);
-    const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
-    expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
-    expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/fleet", "fleet://guide/workshop"]);
+    const page = (await rpc(s, "resources/read", { uri: "fleet://guide/fleet" }, "klaptop", SESSION)).result.contents[0];
+    expect(page).toMatchObject({ uri: "fleet://guide/fleet", mimeType: "text/markdown", text: GUIDES[0]!.text });
+    expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/workshop");
     const all = known();
-    for (const g of GUIDES) for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
+    for (const g of GUIDES) {
+      for (const n of names(g.text)) expect(all.has(n), `${g.uri}: ${n}`).toBe(true);
+      expect(RULES).toContain(g.uri);
+    }
+    // чьё: слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
+    expect(GUIDES[0]!.text).toContain("Это ориентир, а не приказ");
   });
 
-  // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
-  // чьё: сверка памяти 12 дек. — указания, не сказанные сессии на памяти; слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
-  it("страница «Память» говорит об адресе записи, папке сайта и направлении; строка о необратимом — в инструкциях", () => {
-    const page = GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text;
-    expect(page).toContain("page/имя файла без «.md»");
-    expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
-    expect(page).not.toContain("site_publish");
-    expect(page).toContain("одна запись, memory/direction.md в папке памяти");
-    expect(RULES).toContain("- Необратимое — по слову человека об этом самом деле или по обязанности твоей роли");
-  });
-
-  it("страница «Память»: три слоя, пути к сырью и правило «пишут семейства из списка мастерской» без имён моделей; инструкции ведут на неё одной строкой", async () => {
-    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/memory" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["Ядро", "Записи", "Сырьё", "session_history", "points_list", "семейств из списка мастерской", "не состояние работы"]) expect(page, word).toContain(word);
-    expect(page).not.toMatch(/claude-|opus|fable|sonnet|haiku/i);
-    expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/memory"))).toHaveLength(1);
-    expect(RULES.length).toBeLessThanOrEqual(4096);
-  });
-
-  // чьё: код — дизайн «Разговор голосом»: сказанное голосом приходит в теге <voice>; о нём говорит блок входящего, справка архитектуры называет тег
-  it("голос: тег <voice> назван только в блоке «Что приходит во ввод», строка «сказанное голосом» одна; справка архитектуры называет <voice>", () => {
+  // чьё: код — дизайн «Разговор голосом»: сказанное голосом приходит в теге <voice>; о нём говорит блок входящего
+  it("голос: тег <voice> назван только в блоке «Что приходит во ввод», строка «сказанное голосом» одна", () => {
     const lines = RULES.split("\n");
     const head = lines.indexOf("Что приходит во ввод");
     const tail = lines.indexOf("", head);
@@ -121,7 +95,6 @@ describe("знание о флоте", () => {
     for (const i of voiced) expect(i > head && i < tail, `строка ${i} о <voice> вне блока входящего`).toBe(true);
     expect(lines.filter((l) => l.includes("сказанное голосом"))).toHaveLength(1);
     expect(RULES.length).toBeLessThanOrEqual(4096);
-    expect(GUIDES.find((g) => g.uri === "fleet://guide/architecture")!.text).toContain("<voice>");
   });
 });
 
