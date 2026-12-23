@@ -27,21 +27,24 @@ export const landed = (rows: { session: CoreRecord; section: Record<string, unkn
 /** Снять сессию и отдать снимок работе. Строки, список файлов и длины — одним шагом, сразу: они об одном миге, а файлы растут дальше. Файл, который
  *  программа пишет на месте, читается копией: её делает первый, кто файл спросил, и убирает конец работы. files — файлы модулей, пути от home;
  *  kids — и память субагентов. */
-export async function shoot<T>({ session: rec, section, input }: RemovedRow, o: { engine: Engine; home: string; files: string[]; kids?: boolean; removed?: true }, work: (i: Image) => Promise<T>): Promise<T> {
+export async function shoot<T>({ session: rec, section: all, input }: RemovedRow, o: { owner: string; engine: Engine; home: string; files: string[]; kids?: boolean; removed?: true }, work: (i: Image) => Promise<T>): Promise<T> {
+  // раздел того, кто просит, — о снимках, а не о сессии: с ним каждый отличался бы от прошлого
+  const { [o.owner]: _own, ...section } = all;
   let tmp: string | undefined;
   const plain = (root: string, path: string, size = statSync(join(root, path)).size): ImageFile => ({ path, size, at: async () => ({ file: join(root, path), size }) });
-  const memory = (() => {
+  const memory = ((): (() => ImageFile[]) => {
     try {
       const { root, files } = o.engine.memory.files(rec.sessionId, o.kids);
-      return files.map(({ path, bytes, copy }): ImageFile => {
+      const all = files.map(({ path, bytes, copy }): ImageFile => {
         const file = plain(root, path, bytes);
         return !copy ? file : { ...file, at: async () => {
           const to = join((tmp ??= mkdtempSync(join(tmpdir(), "sb-image-"))), basename(path));
           return await copy(to), { file: to, size: statSync(to).size };
         } };
       });
+      return () => all;
     } catch (e) {
-      throw new Refusal("memory_broken", say(e));
+      return () => { throw new Refusal("memory_broken", say(e)); };
     }
   })();
   const { sessionId: sid, callsign, serial, spec, cwd, talk, seq } = rec;

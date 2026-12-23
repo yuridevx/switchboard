@@ -4,10 +4,10 @@ import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } fro
 
 const toMachine = z.object({ to: MachineAddr });
 
-/* ===== Точки на машине (host-points) ===== */
+/* ===== Точка сессии ===== */
 
 export const pointsSave = request("points.save", {
-  owner: "host-points", target: "session",
+  owner: "host", target: "session",
   tool: "Сохранить сессию в архив сейчас: сама она сохраняется не позже двух минут после перемены. stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop"},
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),

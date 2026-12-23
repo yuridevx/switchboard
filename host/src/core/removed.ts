@@ -4,6 +4,7 @@
 // не вёл, — в списке нет.
 import { Refusal, say, within } from "@sb/protocol";
 import type { Store } from "./contract.ts";
+import { shoot } from "./image.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord, RemovedRow } from "./store.ts";
 
@@ -52,10 +53,10 @@ export class Removed {
     const { serial, sessionId, talk, spec: { key }, old = [], base } = r.session, going = this.paying.get(serial);
     if (going) return going;
     const work = (async () => {
-      const m = this.k.sole("put");
+      const m = this.k.sole("archive");
       if (!m) throw new Error("подтвердить, что разговор лежит в архиве, некому");
       // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
-      const put = this.k.image(m.name, r, { files: [], kids: true, removed: true }, async (i) => void (i.memory.length && (await m.put!(i))));
+      const put = shoot(r, { owner: m.name, engine: this.k.engine({ key }), home: this.k.o.home, files: [], kids: true, removed: true }, async (i) => void (i.memory().length && (await m.archive!.put(i))));
       await within(put, KEPT_MS, `архив не принял последнюю точку за ${KEPT_MS / 60_000} мин`, this.k.clock);
       this.k.disk.tx(() => {
         this.k.disk.removed(serial).set(undefined);

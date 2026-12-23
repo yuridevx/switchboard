@@ -1,7 +1,5 @@
-// Файлы точки: блоки по ссылкам хранилища и запись на диск.
+// Файлы точки: блоки по ссылкам хранилища.
 // Сам обмен с хранилищем — у модуля файлов: шаг «ссылка → содержимое → сверка хэша» один.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { Refusal } from "@sb/protocol";
 import { sha256, storeGet } from "../files/contract.ts";
@@ -28,15 +26,4 @@ export async function download(files: PointFileLinks[]): Promise<Map<string, Buf
     out.set(f.path, Buffer.concat(parts));
   }
   return out;
-}
-
-/** Файлы точки в папку: путь из архива не выходит из неё, файл появляется целиком. */
-export function writeFiles(target: string, files: Map<string, Buffer>): void {
-  const paths = [...files.keys()].map((p) => [p, resolve(target, p)] as const);
-  for (const [p, file] of paths) if (!file.startsWith(resolve(target) + sep)) throw new Refusal("bad_point", `путь файла точки вне папки: ${p}`);
-  for (const [p, file] of paths) {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.tmp`, files.get(p)!);
-    renameSync(`${file}.tmp`, file);
-  }
 }

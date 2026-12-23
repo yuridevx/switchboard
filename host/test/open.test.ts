@@ -610,6 +610,33 @@ describe("открытие из точки архива", () => {
     expect(st.holders.agys.size).toBe(0);
   });
 
+  // чьё: код; условие page/d-session-image — памяти, которую ядро брать не станет, никто не качает: она бывает в сотни мегабайт
+  it("разговор снимка уже ведёт сессия этой машины: копия встаёт на истории, и память снимка не качается", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const { s } = await st.open("site"), text = `${JSON.stringify(user("u1", "привет"))}\n`;
+    await st.turn(CS, [bot("a1", "привет")]);
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text }), hashOf = (path: string) => files.find((f) => f.path === path)!.blocks[0]!.hash;
+    st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "server", callsign: "docs@server", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: s.rec.talk, seq: s.rec.seq, spec: { name: "docs", cwd: st!.dir } }, files });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "docs@server" } }, PULT)).toMatchObject({ ok: true });
+    const asked = store.seen.filter((x) => x.method === "GET").map((x) => x.url.split("/").at(-1));
+    expect([asked.includes(hashOf("session.json")), asked.includes(hashOf("sid-x.jsonl"))]).toEqual([true, false]);
+  });
+
+  // чьё: код; условие page/d-session-image — не зная своей точки, архив слал бы всю память заново
+  it("убранную подняли на той же машине: архив знает, из какой точки она встала, и новой точки сразу не пишет", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    st.services.handlers["points.put"] = () => ({ upload: {}, done: true });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "laptop", callsign: "docs@laptop", cwd: st!.dir, serial: MOVED, point: "p9", last: 1, bytes: 0, talk: "t-old", seq: 7, spec: { name: "docs", cwd: st!.dir } }, files });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@laptop", move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
+    await until(() => st!.kernel.sessions.get("docs@laptop")!.state === "idle", "поднята");
+    await st.settle("docs@laptop");
+    expect(st.services.of("points.put")).toEqual([]);
+    expect(st.stored("host-points").sessions["docs@laptop"]).toMatchObject({ point: "p9" });
+  });
+
   // чьё: тикет pmx6r0757-w863 — место отпустили насовсем: возвращать сессию некому, и машину заново не ставят
   it("перенос с машины, которой во флоте больше нет: отпустить никого не просят, здесь встаёт копия последней точки", async () => {
     const store = await blobs(), asked: string[] = [];

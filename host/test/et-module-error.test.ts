@@ -30,7 +30,7 @@ function faulty() {
   };
   const module: Module = {
     name: NAME,
-    requests: { "points.save": (input: { to: string }) => (hit("request", input.to), { point: `p-${input.to}` }) },
+    requests: { "session.sheet": (input: { to: string }) => (hit("request", input.to), { text: `p-${input.to}` }) },
     on: { removed: (callsign) => void calls.removed.push(callsign) },
     compose: (s) => ((calls.compose[s.callsign] = (calls.compose[s.callsign] ?? 0) + 1), { points: { before: () => (hit("point", s.callsign), `точка ${s.callsign}`) } }),
   };
@@ -42,7 +42,7 @@ const failedIn = (callsign: string): string[] => {
   const row = st!.link.rows(callsign).at(-1)!.row as { modulesFailed?: string[] };
   return row.modulesFailed ?? [];
 };
-const save = (to: string) => st!.request("points.save", { to });
+const save = (to: string) => st!.request("session.sheet", { to });
 
 describe("эталон перехода: ошибка модуля в работе", () => {
   it("ошибка в обработчике запроса: в строке сессии модуль failed, следующий запрос ему — отказ словом без вызова обработчика, его точка не зовётся; в соседней сессии модуль работает", async () => {
@@ -58,7 +58,7 @@ describe("эталон перехода: ошибка модуля в работ
     expect.soft(f.calls.request[A], "обработчик в сессии A после ошибки не вызван").toBe(1);
     expect.soft([(await st.proc(A).point("PreToolUse", read)).deny, f.calls.point[A] ?? 0], "точка модуля в сессии A").toEqual([undefined, 0]);
     // соседняя сессия: тот же модуль отвечает на запрос и на точку
-    expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
+    expect(await save(B)).toMatchObject({ ok: true, result: { text: `p-${B}` } });
     expect((await st.proc(B).point("PreToolUse", read)).deny).toBe(`точка ${B}`);
     expect(failedIn(B)).toEqual([]);
   });
@@ -74,7 +74,7 @@ describe("эталон перехода: ошибка модуля в работ
     expect.soft([(await st.proc(A).point("PreToolUse", read)).deny, f.calls.point[A]], "следующая точка модуля в сессии A").toEqual([undefined, 1]);
     const next = await save(A);
     expect.soft([next.ok, next.error, f.calls.request[A] ?? 0], "запрос модулю в сессии A").toEqual([false, "module_failed", 0]);
-    expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
+    expect(await save(B)).toMatchObject({ ok: true, result: { text: `p-${B}` } });
     expect((await st.proc(B).point("PreToolUse", read)).deny).toBe(`точка ${B}`);
     expect(failedIn(B)).toEqual([]);
   });
@@ -105,7 +105,7 @@ describe("эталон перехода: ошибка модуля в работ
     f.throws.point = (callsign) => (f.calls.point[callsign] === 1 ? new Refusal("busy", "занят") : undefined);
     expect(await save(A)).toMatchObject({ ok: false, error: "busy" });
     expect((await st.proc(A).point("PreToolUse", read)).deny).toBeUndefined();
-    expect(await save(A)).toMatchObject({ ok: true, result: { point: `p-${A}` } });
+    expect(await save(A)).toMatchObject({ ok: true, result: { text: `p-${A}` } });
     expect((await st.proc(A).point("PreToolUse", read)).deny).toBe(`точка ${A}`);
     expect([f.calls.request[A], f.calls.point[A], failedIn(A)]).toEqual([2, 2, []]);
   });
