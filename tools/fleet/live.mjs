@@ -17,7 +17,6 @@ import os from "node:os";
 import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
-import { PROJECT as BOOK } from "../box/book.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
 import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped, WAITING } from "./list.mjs";
 import { watchLoad } from "./load.mjs";
@@ -138,9 +137,9 @@ let unrevoked;
       await must("workshop.apply", { project: DOCS });
     }
   }
-  // проекты памяти и книги есть не на каждом флоте: их заводит коробка и агент дев-флота
+  // проект docs есть не на каждом флоте: его заводит коробка, вместе со своей «Книгой», а на дев-флоте — агент
   const there = (await must("people.list")).projects.map((p) => p.id);
-  for (const project of [LIVE_PROJECT, LIVE_PROJECT_OTHER, DOCS, BOOK].filter((p) => there.includes(p))) await rooted(must, { project, machine, key: process.env.SB2_KEY, model: process.env.SB2_MODEL });
+  for (const project of [LIVE_PROJECT, LIVE_PROJECT_OTHER, DOCS].filter((p) => there.includes(p))) await rooted(must, { project, machine, key: process.env.SB2_KEY, model: process.env.SB2_MODEL });
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
 const load = watchLoad();
