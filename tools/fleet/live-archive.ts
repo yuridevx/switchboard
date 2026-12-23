@@ -13,11 +13,11 @@ await check(async (t) => {
     if (!source.first.has()) throw new Failed(`в ответе нет метки проверки ${t.tag}`);
     return source.callsign;
   });
-  await t.step("точка сохранена", async () => {
-    const r = await t.must("points.save", { to: source.callsign, label: "живая проверка" });
+  await t.step("сессия сохранена в архив", async () => {
+    const r = await t.must("points.save", { to: source.callsign });
     return `точка ${r.point}${r.same ? " (та же)" : ""}`;
   });
-  await t.step("копия открыта на другой машине из точки архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
+  await t.step("копия открыта на другой машине из архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
     const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, source: { session: source.callsign } });
     if (!r.callsign) throw new Failed("копия не открыта: " + JSON.stringify(r));
@@ -40,7 +40,7 @@ await check(async (t) => {
     if (!under || under !== (await top.row())!.serial) throw new Failed(`сессия открыта не под ${top.callsign}: under ${under}`);
     const last = (await mover.records()).at(-1)!;
     // перенос идёт через архив: сессию он знает с первой точки — её машина снимает при открытии
-    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).points.length > 0);
+    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).sessions.length > 0);
     const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
     if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));
