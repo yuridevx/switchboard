@@ -486,7 +486,7 @@ export class Session {
     /** Части запуска собраны: процесс поднимается — или к пережившему подмену Host идёт подключение. */
     built: (ev: Extract<Ev, { t: "built" }>) => {
       const { k, rec } = this, { run, parts, start } = ev, { kind } = run;
-      if (k.shutting) return this.unrun();
+      if (k.shutting) return this.yielded();
       if (parts.conflicts.length) {
         const why = parts.conflicts.join("; ");
         this.unrun();
@@ -566,8 +566,8 @@ export class Session {
 
     /** Части запуска не собраны (память разговора не прочитана): обычный сбой запуска этой сессии. */
     unbuilt: (ev: Extract<Ev, { t: "unbuilt" }>) => {
+      if (this.k.shutting) return this.yielded();
       this.unrun();
-      if (this.k.shutting) return;
       this.rising?.fail(`${this.callsign}: ${ev.why}`);
       this.crashed({ code: null, signal: null, stderr: ev.why });
     },
@@ -663,7 +663,7 @@ export class Session {
       // работа кончилась, а модель её итога ещё не взяла: итог ушёл вместе с процессом
       const works = this.tasks.length + (this.events.armed("told") ? 1 : 0);
       this.left(run);
-      if (this.k.shutting) return;
+      if (this.k.shutting) return this.yielded();
       // держатель снял группу умершего целиком; назвал оставшихся — они живут рядом с новым процессом, и это видно
       if (!lowered(run) && ev.x.left) this.k.log.warn("left", { callsign: this.callsign, left: ev.x.left, why: `процесс умер, а в его группе ОС осталось процессов: ${ev.x.left} — живут рядом с новым` });
       // харнес сам отказал запуску (why): живого процесса не было, снимать было нечего — это «вышел сам». Отказал в подключении — снят живой
@@ -815,6 +815,12 @@ export class Session {
   /** Сборка запуска кончилась без процесса или отменена: её события больше не принимаются. */
   private unrun(): void {
     this.run = null;
+  }
+
+  /** Host уходит: процесс поднимет новый — желаемое в записи. Кто ждал запуск, узнаёт об этом сразу: его просьбы ждёт остановка. */
+  private yielded(): void {
+    this.unrun();
+    this.rising?.fail(`${this.callsign}: Host останавливается — процесс поднимет новый`);
   }
 
   /** Снять запуск. to — остановка или способ следующего запуска. Процесса ещё нет — сборка отменена или начата заново. Процесс уже снимается —
