@@ -267,7 +267,7 @@ describe("файлы: сессия поднимает сайт", () => {
     const links = st.services.handlers["files.put"]!, publish = () => st!.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS);
     st.services.handlers["files.put"] = (f) => (rmSync(join(st!.dir, "out/site/js/app.js"), { force: true }), links(f));
     expect(await publish()).toMatchObject({ ok: false, error: "bad_dir" });
-    expect(journal("disk")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
+    expect(journal("os_refused")).toMatchObject([{ level: "warn", module: "host-files", type: "site.publish" }]);
     expect(row(CS).modulesFailed).toBeUndefined();
     expect(await publish()).toMatchObject({ ok: true });
   });

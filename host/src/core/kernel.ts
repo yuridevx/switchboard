@@ -105,7 +105,7 @@ export const launchPrint = (parts: Record<string, unknown>): string => createHas
 /** Отказ запросу: сказанный словом или отказ ОС — нет файла, прав, места (у такой ошибки назван вызов ОС). Папку и файл называет вызывающий, и меняются
  *  они под рукой: это о них, а не об ошибке кода модуля — она одна его и выключает. */
 const refused = (e: unknown): Refusal | undefined =>
-  e instanceof Refusal ? e : typeof (e as NodeJS.ErrnoException)?.syscall === "string" ? new Refusal("bad_dir", `диск отказал: ${(e as Error).message}`) : undefined;
+  e instanceof Refusal ? e : typeof (e as NodeJS.ErrnoException)?.syscall === "string" ? new Refusal("bad_dir", `ОС отказала: ${(e as Error).message}`) : undefined;
 
 /** Дела, которые ведёт один модуль набора, словами отказа. */
 const SOLE = { decide: "решения", window: "окно счётчиков", source: "прошлое разговора", claim: "сессии своего имени", kept: "память убранных сессий в архиве", proxied: "строка снимка посреднику", elicit: "формы" } as const;
@@ -741,8 +741,8 @@ export class Kernel {
       return done(ok(id, await handler(parsed.data, this.ctx(m, f))), m.name);
     } catch (e) {
       const no = refused(e), { why, stack } = errFields(e);
-      // отказать мог и диск самого Host — кончилось место: слово запросу говорит о папке, а место в коде остаётся в журнале
-      if (no && no !== e) this.log.warn("disk", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
+      // отказать мог и диск самого Host, и запуск программы: слово запросу говорит о папке, а место в коде остаётся в журнале
+      if (no && no !== e) this.log.warn("os_refused", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
       if (no) return done(fail(id, no.word, no.why), m.name);
       this.log.error("module_failed", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
       if (s) {
