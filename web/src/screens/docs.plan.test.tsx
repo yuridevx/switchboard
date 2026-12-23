@@ -3,7 +3,7 @@
 // значками в шапке структуры, «Ждёт слова» — разбор карточками (его эталоны — docs.deck.test.tsx), слово человека применяется
 // сразу и сообщением сессии не уходит, окна изменений над чатом нет, журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
-import { docsSite, message, projectBook, projectLog, projectSay, projectText, sessionOpen, sessionUpdate, siteDb, workDictionary } from "@sb/protocol";
+import { docsSite, message, projectBook, projectLog, projectSay, projectText, sessionOpen, sessionUpdate, siteDb, workDictionary, keysRoute } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -337,6 +337,8 @@ describe("эталоны «Скилы из документов» — экран
 
   it("теги в форме открытия сессии: у проекта со словарём — группа «Теги», выбранный тег уходит в spec; у проекта без словаря группы нет", async () => {
     // чьё: код — теги из словаря устава выбранного проекта идут в spec.tags запроса session.open
+    // без аккаунтов форма сессию не откроет
+    void apiModule.api.call(keysRoute, { project: "bot", all: true });
     page(<NewForm />, "/new?machine=laptop&project=bot&cwd=" + encodeURIComponent("~/projects/bot"));
     const tag = await screen.findByRole("checkbox", { name: "Бой" });
     expect(screen.getByText("Теги")).toBeTruthy();

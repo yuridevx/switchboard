@@ -1,9 +1,9 @@
 // Новая сессия: форма одного уровня, папка.
-import { prefsGet, sessionOpen } from "@sb/protocol";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { NewForm, tabInto } from "../shell/NewSession.tsx";
+import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -28,7 +28,7 @@ describe("форма", () => {
   it("Enter дважды подряд и ещё нажатие — сессия одна; отказали — просить можно снова", async () => {
     const real = apiModule.api.call.bind(apiModule.api), waits: Array<(e: Error) => void> = [];
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? new Promise((_, no) => waits.push(no)) : real(def, input))) as never);
-    page(<NewForm />);
+    page(<NewForm />, "/new?project=site");
     const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i }), task = screen.getByLabelText("Первое сообщение");
     await waitFor(() => expect(go.disabled).toBe(false));
     fireEvent.change(task, { target: { value: "Собери" } });
@@ -41,6 +41,93 @@ describe("форма", () => {
     await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
     fireEvent.keyDown(task, { key: "Enter" });
     expect(waits).toHaveLength(2);
+  });
+
+  // чьё: слово code-front 23 дек. (w816) — сессия без аккаунтов встаёт и отказывает на первом ходу; форма говорит это заранее, правилом grantOf
+  describe("модель по подписке и проект", () => {
+    const go = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Открыть/ });
+    const model = async (offer: string) => { fireEvent.click(await screen.findByRole("button", { name: /Модель/ })); const list = await screen.findByRole("listbox", { name: "Модели" }); fireEvent.click(await waitFor(() => { const el = list.querySelector(`[data-offer^="${offer}"] .mp-pick`); expect(el).toBeTruthy(); return el as HTMLElement; })); };
+    const SITE = "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"), field = () => screen.getByRole<HTMLInputElement>("combobox", { name: "Проект" });
+    const project = async (name: string) => { fireEvent.click(screen.getByRole("combobox", { name: "Проект" })); fireEvent.click(await screen.findByRole("option", { name })); };
+
+    // чьё: слово code-front 23 дек. — имя и Enter открывают сессию: проект подставлен, как модель, а выбор человека сильнее
+    it("проект — как у последней сессии в папке, иначе на машине; сменили машину — её проект; выбранный и очищенный остаются", async () => {
+      page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/billing"));
+      await waitFor(() => expect(field().value).toBe("Исследования"));
+      fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/docs/" } });
+      await waitFor(() => expect(field().value).toBe("Сайт"));
+      const machine = async (name: string) => fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${name}`) }));
+      await machine("server");
+      await waitFor(() => expect(field().value).toBe("Инфра"));
+      await project("Инфра");
+      await waitFor(() => expect(field().value).toBe(""));
+      await machine("laptop");
+      expect(await screen.findByText("Аккаунты даны только проектам")).toBeTruthy();
+      expect(field().value).toBe("");
+      await project("Исследования");
+      await machine("server");
+      await waitFor(() => expect(go().disabled).toBe(false));
+      expect(field().value).toBe("Исследования");
+    });
+
+    it("список проектов не прочитан — «Открыть» ждёт; чтение кончилось отказом — ожидание снято, у поля обычная причина, а ключу провайдера она не помеха", async () => {
+      const real = apiModule.api.call.bind(apiModule.api), waits: Array<(e: Error) => void> = [];
+      vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === peopleList ? new Promise((_, no) => waits.push(no)) : real(def, input))) as never);
+      page(<NewForm />, SITE);
+      expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
+      expect([go().disabled, screen.queryByText("Аккаунты даны только проектам")]).toEqual([true, null]);
+      for (const no of waits) no(new Error("нет связи"));
+      expect(await screen.findByText("Аккаунты даны только проектам")).toBeTruthy();
+      await model("orca/qwen-3.5-coder");
+      await waitFor(() => expect(go().disabled).toBe(false));
+    });
+
+    it("проект соседки берётся, только если он есть в списке; сессии без проекта не в счёт", () => {
+      const s = (name: string, last: number, project?: string, cwd = "~/a") => ({ callsign: `${name}@m`, state: "idle", by: "~a@b.c", since: 1, last, spec: { name, cwd, ...(project ? { project } : {}) } }) as never;
+      const all = { a: s("a", 1, "one"), b: s("b", 2, "gone"), c: s("c", 3), d: s("d", 4, "two", "~/b") };
+      expect([projectFor(["one", "two"], all, "m", "~/a"), projectFor(["one", "two"], all, "m", "~/new"), projectFor(["one", "two"], all, "m", ""), projectFor(["one"], all, "other", "~/a"), projectFor([], all, "m", "~/a")]).toEqual(["one", "two", "two", null, null]);
+    });
+
+    it("проекта нет — причина у поля и открыть нельзя; проекту даны аккаунты — открывается; ключу провайдера проект не нужен", async () => {
+      const spy = vi.spyOn(apiModule.api, "call"), opened = () => spy.mock.calls.filter((c) => c[0] === sessionOpen).map((c) => (c[1] as { spec: { project?: string } }).spec.project);
+      page(<NewForm />, SITE);
+      await waitFor(() => expect(field().value).toBe("Сайт"));
+      // то же имя в списке ещё раз — выбор снят
+      await project("Сайт");
+      expect(await screen.findByText("Аккаунты даны только проектам")).toBeTruthy();
+      expect(go().disabled).toBe(true);
+      fireEvent.keyDown(screen.getByLabelText("Имя"), { key: "Enter" });
+      await model("orca/qwen-3.5-coder");
+      await waitFor(() => expect([go().disabled, screen.queryByText("Аккаунты даны только проектам")]).toEqual([false, null]));
+      await model("claude/");
+      expect(await screen.findByText("Аккаунты даны только проектам")).toBeTruthy();
+      await project("Сайт");
+      await waitFor(() => expect([go().disabled, screen.queryByText("Аккаунты даны только проектам")]).toEqual([false, null]));
+      expect(opened()).toEqual([]);
+      fireEvent.click(go());
+      await waitFor(() => expect(opened()).toEqual(["site"]));
+    });
+
+    it("проекту ничего не дано и в его пулах нет аккаунта этого вида — своя причина у каждого", async () => {
+      page(<NewForm />, "/new?project=bot");
+      expect(await screen.findByText("Проекту не даны аккаунты")).toBeTruthy();
+      expect(go().disabled).toBe(true);
+      cleanup();
+      page(<NewForm />, "/new?project=research");
+      await waitFor(() => expect(go().disabled).toBe(false));
+      await model("gemini/");
+      expect(await screen.findByText("У проекта нет аккаунтов Gemini")).toBeTruthy();
+      expect(go().disabled).toBe(true);
+    });
+
+    it("список аккаунтов не прочитан — причины нет и форма открыта", async () => {
+      const real = apiModule.api.call.bind(apiModule.api);
+      vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === keysList ? new Promise(() => {}) : real(def, input))) as never);
+      // вернулись к форме: модель в ней уже выбрана
+      page(<NewForm />, { pathname: "/new", state: { form: { machine: "laptop", cwd: "~/projects/site", seat: null, size: null, repo: "", name: "a", prompt: "", tags: [], chosen: { key: "claude", model: "claude-fable-5-2", label: "Claude Fable 5.2" }, effort: null, mode: "all", term: null, fast: false, thinking: true, style: "", project: null } } } as never);
+      await waitFor(() => expect(go().disabled).toBe(false));
+      expect(screen.queryByText("Аккаунты даны только проектам")).toBeNull();
+    });
   });
 });
 
