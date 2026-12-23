@@ -17,6 +17,8 @@ export const fleetEnv = readEnv(fleetEnvFile);
 export const cloudflareFile = process.env.SB2_CLOUDFLARE_ENV ?? path.join(dev, "v2-cloudflare.secret");
 /** Флот в коробке: его адрес — этот компьютер. На такой флот сборка идёт только под систему этого компьютера. */
 export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?? "");
+/** Имя флота: у коробки своё на прогон и лежит в её настройках (SB2_FLEET), в командах она — box. */
+export const fleetName = (named) => fleetEnv.SB2_FLEET ?? named;
 /** Файл пропуска устройства флота в настройках разработки и сам пропуск: путь знает только это место. */
-export const passFile = (fleet, device) => path.join(dev, `v2-${fleet}-${device}.pass`);
+export const passFile = (fleet, device) => path.join(dev, `v2-${fleetName(fleet)}-${device}.pass`);
 export const pass = (fleet, device) => fs.readFileSync(passFile(fleet, device), "utf8").trim();

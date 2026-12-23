@@ -206,6 +206,9 @@ export class Session {
   }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
+  /** идущие работы, о которых известно, что это команды: снятая команда хода не начинает, а о снятом агенте процесс говорит модели новым ходом.
+   *  После подмены Host род работы не известен — её конца ждут, как у агента */
+  private commands = new Set<string>();
   /** обрывов связи подряд: после прошлого подключения процесс ещё ничего не сказал */
   private cutoffs = 0;
   /** Запись до правки, с которой поднимается процесс (смена харнеса, откат): не встал — она возвращается. Живёт до готовности, остановки
@@ -874,8 +877,8 @@ export class Session {
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
-      const halt = (this.rec.halt = { why: "system", by: `@${k.machine}`, text: `процесс ${this.harness} вышел, ${words(x)}` } satisfies Halt);
-      k.log.info("session_os_stop", { callsign, ...haltFields(halt) });
+      const halt = (this.rec.halt = { why: "system", by: `@${k.machine}` } satisfies Halt);
+      k.log.info("session_os_stop", { callsign, ...haltFields(halt), exit: words(x) });
       this.breaks("остановка ОС", works);
       return this.setState("stopped");
     }
@@ -898,7 +901,7 @@ export class Session {
     }
     // отданной вести процесс не пережил: она пошла бы по кругу
     const unheard = !!this.rec.broken?.told, first = this.breaks(how, works);
-    if (this.rec.broken!.again || (unheard && !this.rec.broken!.human)) return this.fail(this.twiceWords(first, words(x)));
+    if (this.rec.broken!.again || (unheard && !this.rec.broken!.human)) return this.fail(this.twiceWords(first, how));
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
@@ -1694,8 +1697,9 @@ export class Session {
   /** Процесс ушёл без конца хода: конец ставит ядро. Модули видят его, пока ход ещё назван, — как обычный. */
   private endless(): void {
     // ход велели прервать, и процесс умер за этим: причина конца — просьба, по ней его и прочтут на другом компьютере
-    const why = this.rec.broken?.human === "stopped" ? undefined : this.rec.broken?.why;
-    if (begun(this.rec.turn)) this.cut(why ? { why: "died", by: `@${this.k.machine}`, text: why } : undefined);
+    const { broken, halt, turn } = this.rec, why = broken?.human === "stopped" ? undefined : broken?.why;
+    // компьютер выключается — у хода та же причина, что у сессии
+    if (begun(turn)) this.cut(!why ? undefined : halt?.why === "system" ? halt : { why: "died", by: `@${this.k.machine}`, text: why });
     this.rec.turn = undefined;
   }
 
@@ -1718,15 +1722,19 @@ export class Session {
     if (l.t !== "task") return;
     if (!l.end) {
       if (this.tasks.includes(l.id)) return;
+      if (l.title !== undefined && !l.agent) this.commands.add(l.id);
       this.work([...this.tasks, l.id]);
       return this.save();
     }
     if (!this.tasks.includes(l.id)) return;
-    const left = this.tasks.filter((id) => id !== l.id);
+    const left = this.tasks.filter((id) => id !== l.id), quiet = this.commands.delete(l.id) && l.end === "stopped";
     this.work(left);
     this.save();
-    // последняя работа кончила после итога хода: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался —
-    // сработает после него. Кончила внутри идущего хода — её итог модель получает в нём же: ждать нечего
-    if (!left.length && !this.rec.turn) this.events.arm("told", STEP_MS, { t: "late", what: "told" });
+    // работа кончила внутри идущего хода — её итог модель получает в нём же: ждать нечего
+    if (this.rec.turn) return;
+    // кончила после итога хода: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него.
+    // Снятая команда такого хода не начинает: снята последняя, и ничей итог модель не ждёт — ждать нечего
+    if (!quiet) this.events.arm("told", STEP_MS, { t: "late", what: "told" });
+    else if (!left.length && !this.events.armed("told")) this.events.post({ t: "late", what: "told" });
   }
 }

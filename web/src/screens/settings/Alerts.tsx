@@ -38,7 +38,7 @@ function ThisDevicePush() {
           <Text fw={600}>Это устройство</Text>
           <Text size="sm" c={state === "denied" ? "red" : undefined}>{state ? PUSH_WORD[state] : "Проверяю…"}</Text>
         </div>
-        {state === "off" && <Button onClick={async () => setState(await turnOnPush())}>Включить уведомления</Button>}
+        {state === "off" && <Button data-use="tap:push" onClick={async () => setState(await turnOnPush())}>Включить уведомления</Button>}
         {state === "on" && <Button variant="default" onClick={() => void off()}>Выключить</Button>}
       </Group>
     </div>
