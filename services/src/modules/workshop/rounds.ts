@@ -3,7 +3,7 @@ import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf,
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { on, set, sync } from "../clock/contract.ts";
-import { applied, asking, checksOf, cut, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shop, shopOf, STAND, type Stored, waiting, watched } from "./base.ts";
+import { applied, asking, checksOf, cut, full, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, waiting, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { ran } from "./links.ts";
 import { nudge } from "./stand.ts";
@@ -116,8 +116,8 @@ on(KNOCK, async (env, fleet, input, w) => {
 });
 
 export const knockHandlers: Bound[] = [
-  handle(roleKnock, async (i, ctx) => {
-    const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
+  handle(roleKnock, async (said, ctx) => {
+    const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
     const { def } = await applied(ctx.env, ctx.fleet, project);
     const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh;
     // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
