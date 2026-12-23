@@ -4,7 +4,7 @@
 import { env as bound } from "cloudflare:workers";
 import {
   awake, canReach, contract, errFields, fail, type Frame, HIRE, type HireDriver, type HireKeep, type HireOrder, hireGet, hireOrder, hireRelease, hireSet, invite, keeperState, kindOf, machineOf,
-  machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
+  machineSleep, message, messageCancel, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
 import { ask, asleep, knock, onAsleep } from "../../machine.ts";
@@ -363,6 +363,15 @@ onAsleep(async (w, fleet, f) => {
   if (def?.wakes && o.state === "asleep") {
     const price = (await driversOf(c)).get(o.driver)?.sizes[o.size]?.price ?? 0, now = Date.now(), over = overWord(await d.all<Over>(OVER, ...overOf(o, price, now)));
     if (over) return no("over_limit", over);
+  }
+  // письмо ждёт подъёма здесь, здесь его и снимают — правилом Host: отменяет автор, тот же человек с любого устройства или та же сессия
+  if (def?.name === messageCancel.name) {
+    const all = (await d.all<{ id: number; frame: string }>("SELECT id, frame FROM waiting WHERE name = ? AND sent IS NULL", name)).map((x) => ({ id: x.id, frame: JSON.parse(x.frame) as Frame }));
+    const letter = all.find((x) => x.frame.type === message.name && x.frame.to === f.to && x.frame.uuid === f.uuid), who = (a = "") => personOf(a) ?? a;
+    if (letter && who(letter.frame.from) !== who(f.from)) return no("not_owner", `${f.to}: сообщение ${f.uuid} отправил ${letter.frame.from} — отменяет он`);
+    const gone = !!letter && (await d.all("DELETE FROM waiting WHERE id = ? AND sent IS NULL RETURNING id", letter.id)).length > 0;
+    if (gone) await changed(c, NAME);
+    return ok(id, { cancelled: gone });
   }
   if (!def?.wakes) return no("asleep", `компьютер ${name} ${o.state === "up" ? "ещё встаёт" : "спит"}: его поднимет сообщение сессии или session_open`);
   const open = def.name === sessionOpen.name, callsign = def.target === "machine" ? opensAs(f) : f.to, known = queued.some((q) => opensAs(q) === callsign) || rows.some((s) => s.callsign === callsign);
