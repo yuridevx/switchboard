@@ -39,7 +39,7 @@ function clickhouse(s: Stand) {
 
 const T = Date.UTC(2026, 10, 15, 12, 0, 0);
 const line = (t: number, msg: string, fields: Record<string, unknown> = {}) => JSON.stringify({ t, level: "info", part: "host", msg, machine: "чужая", fleet: "чужой", ...fields });
-const write = (s: Stand, lines: string[], pos = 0, as = "klaptop", file = "host-2026-11-15.jsonl") => s.ask("log.write", { file, pos, lines }, as);
+const write = (s: Stand, lines: string[], pos = 0, as = "klaptop", file = "host-2026-11-15.jsonl") => s.ask("log.write", { files: [{ file, pos, lines }] }, as);
 const read = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("log.query", f, as)).result as { lines: LogRow[]; cut: boolean };
 
 describe("история флота: журнал машин в ClickHouse", () => {
@@ -79,7 +79,7 @@ describe("история флота: журнал машин в ClickHouse", () 
     const { rows } = clickhouse(s);
     expect((await write(s, lines)).ok).toBe(true);
     expect(rows.size).toBe(1);
-    expect(await stand().ask("log.write", { file: "host-2026-11-15.jsonl", pos: 0, lines }, "klaptop")).toMatchObject({ ok: false, error: "analytics_unavailable" });
+    expect(await stand().ask("log.write", { files: [{ file: "host-2026-11-15.jsonl", pos: 0, lines }] }, "klaptop")).toMatchObject({ ok: false, error: "analytics_unavailable" });
     expect(await stand().ask("log.query", {})).toMatchObject({ ok: false, error: "analytics_unavailable" });
   });
 

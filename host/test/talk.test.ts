@@ -22,6 +22,8 @@ afterEach(async () => {
 
 /** Записи файла разговора машины, по порядку записи; каждая строка обязана пройти схему договора. */
 const talk = (s: Stand): TalkRecord[] => s.talk();
+/** Кусок файла в пачке журнала. */
+type LogFile = { file: string; pos: number; lines: string[] };
 const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: 7, cache_creation: { ephemeral_1h_input_tokens: 7, ephemeral_5m_input_tokens: 0 } };
 /** Ход процесса: ответ с вызовом команды двумя сообщениями одного вызова модели, результат инструмента, текст.
  *  Как настоящий процесс, первый ответ называет номера сообщений, которые ход взял. */
@@ -196,7 +198,7 @@ describe("запись разговора", () => {
   it("файл разговора едет в историю отправкой журнала: история отказала — записи ждут в файле, сессия работает; приняла — каждая запись один раз", async () => {
     const s = await stand({ modules: [chat(), machine()] });
     st = s;
-    const sent = () => s.services.of("log.write").filter((f) => TALK_FILE.test(String(f.file)));
+    const sent = () => s.services.of("log.write").flatMap((f) => f.files as LogFile[]).filter((f) => TALK_FILE.test(f.file));
     const rows = new Map<string, string>();
     s.services.handlers["log.write"] = () => {
       throw { word: "analytics_unavailable", why: "ClickHouse ответил 503" };
@@ -208,7 +210,7 @@ describe("запись разговора", () => {
     await until(() => s.services.of("log.write").length > 0, "пачка ушла службе и отказана");
     expect(s.kernel.sessions.get("site@laptop")!.state).toBe("idle");
     s.services.handlers["log.write"] = (f) => {
-      if (TALK_FILE.test(String(f.file))) for (const l of f.lines as string[]) rows.set(`${JSON.parse(l).talk}|${JSON.parse(l).seq}`, l);
+      for (const l of (f.files as LogFile[]).filter((x) => TALK_FILE.test(x.file)).flatMap((x) => x.lines)) rows.set(`${JSON.parse(l).talk}|${JSON.parse(l).seq}`, l);
       return {};
     };
     s.clock.advance(SHIP_RETRY_MS);
@@ -436,7 +438,7 @@ describe("файл разговора и история флота", () => {
   const CS = "site@laptop";
   /** Пачка с концом хода из этого файла разговора ушла службе истории. */
   const shipped = (s: Stand, file: string) =>
-    until(() => s.services.of("log.write").some((f) => f.file === file && (f.lines as string[]).some((l) => JSON.parse(l).kind === "end")), `${file} в истории`);
+    until(() => s.services.of("log.write").flatMap((f) => f.files as LogFile[]).some((f) => f.file === file && f.lines.some((l) => JSON.parse(l).kind === "end")), `${file} в истории`);
 
   // дизайн «Gemini во флоте»: «досылка на конце хода» — чьё: код — читатель истории и перевод на другой харнес не ждут такта отправки
   it("конец хода запускает досылку журнала сразу, не дожидаясь такта отправки", async () => {
@@ -493,7 +495,7 @@ describe("файл разговора и история флота", () => {
       const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
       // служба файлов: ссылки на загрузку — только для содержимого, которого в хранилище нет
       s.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !stored.has(x.hash)).map((x) => [x.hash, `${url}/b/${x.hash}`])) });
-      s.services.handlers["log.write"] = (f) => (TALK_FILE.test(String(f.file)) && order.push("write"), {});
+      s.services.handlers["log.write"] = (f) => ((f.files as LogFile[]).some((x) => TALK_FILE.test(x.file)) && order.push("write"), {});
       await s.open("site");
       await say(s, "сними экран");
       const png = Buffer.from("не настоящая картинка, но байты те же");
