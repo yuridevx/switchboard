@@ -18,6 +18,13 @@ function actionOf<T extends object>(id: string, answer: unknown, names: readonly
 type Q = { question?: string; multiSelect?: boolean; header?: string; options?: Array<{ label?: string; description?: string }> };
 type Pending = { ask: Ask; settle(answer: unknown, by: string, via?: "push"): void };
 
+/** О чём спрашивают — целиком: команда всеми строками, путь, у инструмента сервера — все поля. Сокращать нельзя: разрешают ровно то, что
+ *  прочли; уведомление режет по своему пределу и ставит «…» само. */
+function wholeOf({ act }: DecideOpts): string {
+  const { kind, input = {} } = act ?? {}, one = input.command ?? input.path ?? input.url ?? input.query;
+  if (kind !== "other") return typeof one === "string" ? one : "";
+  return Object.entries(input).map(([name, v]) => `${name}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+}
 /** Почему Claude спросил: строка как есть или поле reason. */
 const reasonOf = (r: unknown): string | undefined => (typeof r === "string" && r ? r : typeof (r as { reason?: unknown })?.reason === "string" ? ((r as { reason: string }).reason || undefined) : undefined);
 
@@ -126,7 +133,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     const look = toolLook({ name: opts.tool, ...opts.act });
     const ask: Ask = {
       id: opts.toolUseID, kind: plan ? "plan" : "permission", title: look.word,
-      text: plan ? String(input.plan ?? "") : (look.sum || opts.description || opts.title || look.word),
+      text: plan ? String(input.plan ?? "") : (wholeOf(opts) || opts.description || opts.title || look.word),
       options: ASK_ACTIONS.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
       ...(!plan && opts.rule ? { rule: opts.rule } : {}),

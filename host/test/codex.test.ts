@@ -843,10 +843,17 @@ describe("движок Codex: вопросы человеку", () => {
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };
-    expect(await decided("c1", "rm a.txt", "allow")).toEqual({ decision: "accept" });
-    cx.ran("c1", "rm a.txt", "");
+    // чьё: приёмка code-triage 23 дек. — разрешают ровно то, что прочли: опасная вторая строка команды стоит в вопросе
+    expect(await decided("c1", "cd ~/site\nrm -rf /srv/data", "allow")).toEqual({ decision: "accept" });
+    cx.ran("c1", "cd ~/site\nrm -rf /srv/data", "");
     expect(await decided("c2", "rm b.txt", { action: "deny", message: "не надо" })).toEqual({ decision: "decline" });
     cx.ran("c2", "rm b.txt", "", -1, "declined");
+    // правка: какие файлы — из начатого элемента, почему — словами Codex
+    const patch = cx.askPatch("p1", ["src/a.ts", "src/b.ts"], "вне рабочей папки");
+    await until(() => row()?.ask?.id === "p1", "вопрос о правке");
+    expect(row().ask).toMatchObject({ kind: "permission", title: "Правка", text: "src/a.ts\nsrc/b.ts", notes: "вне рабочей папки" });
+    expect((await st!.request("answer", { to: CS, ask: "p1", answer: "deny" }, PULT)).ok).toBe(true);
+    expect(await patch).toEqual({ decision: "decline" });
     cx.end();
     await until(() => s.state === "idle", "ход кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
@@ -881,7 +888,7 @@ describe("движок Codex: вызов инструмента сервера",
     await say("напиши соседу", 1);
     const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
     await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
-    expect(row().ask).toMatchObject({ kind: "permission", title: "fleet · message" });
+    expect(row().ask).toMatchObject({ kind: "permission", title: "fleet · message", text: "to: peer@laptop\ntext: привет" });
     expect(asking.state).toBe("waiting");
     expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
     expect(await asked).toEqual({ action: "decline" });

@@ -234,6 +234,8 @@ export function codexEngine(a: CodexOpts): Engine {
       let counted: number | undefined;
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set<string>();
+      /** файлы начатых в этом ходе правок: их называет вопрос о разрешении */
+      const patches = new Map<string, string>();
       const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
         if (text) streamed.add(item);
         return reply.chunk(t, text);
@@ -360,6 +362,7 @@ export function codexEngine(a: CodexOpts): Engine {
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of [...called]) if (!running.has(id)) called.delete(id);
         streamed.clear();
+        patches.clear();
         conn.nudge();
       }
 
@@ -386,6 +389,7 @@ export function codexEngine(a: CodexOpts): Engine {
           else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") conn.emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
           else if (method === "item/started") {
             const it = (p.item ?? {}) as Item, step = it.type === "subAgentActivity" ? helper(it, {}) : undefined;
+            if (it.type === "fileChange") patches.set(String(it.id), ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n"));
             if (step) return conn.emit({ ...step, moved: true, keep: keep() });
             // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят; ввод посреди хода — слово не модели
             const live = [...(it.type === "userMessage" ? [] : behind(it.type === "commandExecution" ? answers : Infinity)), ...began(it)], records = tool(it, false);
@@ -440,7 +444,8 @@ export function codexEngine(a: CodexOpts): Engine {
           // вопрос о разрешении действия: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             const command = method === "item/commandExecution/requestApproval";
-            const input = command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) };
+            // вопрос о правке файлов сам файлов не называет: они — в элементе, который ход уже начал
+            const input = command ? { command: String(p.command ?? "") } : { path: patches.get(id) };
             const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", input, { act: { kind: command ? "command" : "edit", input }, toolUseID: id, signal, ...(p.reason ? { decisionReason: p.reason } : {}) }));
             if (answer.behavior === "allow") return { decision: "accept" };
             if ("by" in answer) reply.denied.set(id, answer.why ? { why: answer.why } : {});
@@ -458,7 +463,8 @@ export function codexEngine(a: CodexOpts): Engine {
             // (формы серверов режим не глушит), иначе — тот же вопрос человеку, что о любом действии
             if (p?._meta?.codex_approval_kind === "mcp_tool_call") {
               if (allowed) return { action: "accept", content: {} };
-              const answer = await conn.question((signal) => o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, (p._meta.tool_params ?? {}) as Record<string, unknown>, { toolUseID: String(seq), signal }));
+              const input = (p._meta.tool_params ?? {}) as Record<string, unknown>;
+              const answer = await conn.question((signal) => o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, input, { act: { kind: "other", input }, toolUseID: String(seq), signal }));
               return answer.behavior === "allow" ? { action: "accept", content: {} } : { action: "decline" };
             }
             // форма сервера инструментов: её ведёт ядро
