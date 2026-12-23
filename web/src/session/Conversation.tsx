@@ -32,11 +32,11 @@ import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
-function Chip({ label, head, word, value, options, later, onPick, face, item, loud }: { label: string; /** заголовок меню, когда нынешнего значения среди вариантов нет */ head?: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
+function Chip({ label, head, word, value, options, later, onPick, face, item, loud, ...rest }: { label: string; /** заголовок меню, когда нынешнего значения среди вариантов нет */ head?: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
   return (
     <Menu position="top-start" withinPortal>
       <Menu.Target>
-        <button type="button" className={`docval${loud ? " loud" : ""}`} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
+        <button {...rest} type="button" className={`docval${loud ? " loud" : ""}`} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{head ?? label}</Menu.Label>
@@ -70,14 +70,14 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
       <Chip label="Режим" word={modeWord} value={mode} options={MODES.filter(([m]) => modeOn(s.spec.key, m) === true)} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
         face={<><ModeIcon size={15} />{mode !== "all" && <span className="w">{modeWord}</span>}</>}
         item={(v) => { const I = MODE_ICON[v as keyof typeof MODE_ICON]; return <span className="menu-face"><I size={15} />{MODES.find(([m]) => m === v)![1]}</span>; }} />
-      <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
+      <ModelPicker data-use="open:model" value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
+      {levels.length > 0 && <Chip data-use="open:effort" label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
-      <Chip {...persistChip(s)} />
+      <Chip data-use="open:persist" {...persistChip(s)} />
       {d.tags.length > 0 && (
         <button type="button" className="docval" aria-label="Теги" title={`Теги: ${tagsWord}`} data-tags={tags.join(",")} onClick={() => setTagsOpen(true)}>
           <IconTag size={15} />{tags.length > 0 && <span className="w word">{tagsWord}</span>}
@@ -178,15 +178,15 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
   const wide = useWide();
   return (
     <div className="docacts" role="group" aria-label="Действия">
-      {wide && <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>}
-      {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
+      {wide && <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" data-use="tap:focus" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>}
+      {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" data-use="tap:panel" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
       <Menu position="top-end" withinPortal>
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
-          {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
+          {!wide && (focus ? <Menu.Item onClick={onFocus}>Вся лента</Menu.Item> : <Menu.Item data-use="tap:focus" onClick={onFocus}>Фокус: только итоги ходов</Menu.Item>)}
           <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
-          <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
+          <Menu.Item data-use="tap:export" onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           {isFolder(s) ? <Menu.Item color="red" disabled={offline} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
             title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
             confirm: turn ? "Убрать после хода" : "Убрать",

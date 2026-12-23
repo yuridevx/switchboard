@@ -1072,6 +1072,7 @@ export function createMock(o: MockOptions = {}) {
     },
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
+    "use.add": () => ({}),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
       if (f.value === null) delete prefs[f.name];

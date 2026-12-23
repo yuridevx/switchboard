@@ -97,7 +97,7 @@ export const USES = {
   "memory.project.grep": null, "memory.project.log": null, "memory.project.text": null, "memory.skills": null, "obs.health": null, "obs.recent": null, "obs.report": null, "obs.series": null,
   "obs.stats": null, "panel.get": null, "passes": null, "people.list": null, "points.list": null, "points.stats": null, "prefs.get": null, "prefs.set": null, "prices.get": null, "reach.devices": null,
   "reach.key": null, "reach.subscribe": null, "redeem": null, "repos.get": null, "rewrite.get": null, "session.files": null, "session.history": null, "session.read": null, "session.sheet": null,
-  "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
+  "session.unwatch": null, "session.watch": null, "site.db": null, "site.get": null, "strategy.get": null, "use.add": null, "whoami": null, "work.dictionary": null, "workshop.get": null,
 } as const satisfies Record<string, Use>;
 export type UseKey = keyof typeof USES;
 const USE_KEYS = Object.keys(USES) as UseKey[];

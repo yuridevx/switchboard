@@ -62,7 +62,7 @@ export function useModelWord(): (model?: string) => string {
   return (model) => offerWord(offers, model);
 }
 
-export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
+export function ModelPicker({ value, onPick, face, title, field, loud, ask, ...rest }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
   const offers = useOffers();
   const { pins, toggle } = usePins(PINS);
   const [open, setOpen] = useState(false);
@@ -98,7 +98,7 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { 
       <Popover.Target>
         {field
           ? <InputBase component="button" type="button" label="Модель" pointer onClick={() => setOpen(!open)} aria-haspopup="listbox">{face}</InputBase>
-          : <button ref={button} type="button" className={`docval${loud ? " loud" : ""}`} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
+          : <button {...rest} ref={button} type="button" className={`docval${loud ? " loud" : ""}`} aria-label="Модель" aria-haspopup="listbox" aria-expanded={open} title={title ?? "Модель"} onClick={() => setOpen(!open)}>{face}</button>}
       </Popover.Target>
       <Popover.Dropdown p={6}>
         <TextInput size="xs" autoFocus aria-label="Найти модель" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
