@@ -9,6 +9,7 @@ import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
 import { barRows, closedWord, isCap, isOff, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
+import { useLocal } from "../../lib/local.ts";
 import { hhmm, leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { WindowMeter } from "./WindowMeter.tsx";
@@ -106,7 +107,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   /** состав пула; drop — пул удалён */ onPool: (pool: Pool & { drop?: true }) => void;
   /** заменить токен — у вида, чей токен вводят на странице */ onToken: (c: Column) => void; onRemove: (c: Column) => void;
 }) {
-  const [view, setView] = useState<"pools" | "all">("pools");
+  const [view, setView] = useLocal<"pools" | "all">("resources.view", "pools");
   const [fresh, setFresh] = useState("");
   const sessions = useFleet((f) => f.sessions);
   const live = Object.values(sessions).filter((s) => s.account && isUp(s.state));

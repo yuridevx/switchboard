@@ -100,6 +100,17 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     expect(document.querySelector('[aria-label^="Действия:"]')).toBeNull();
   });
 
+  // чьё: решение code-front 23 дек. (w862) — вид помнит устройство; исходный — «По пулам»
+  it("выбранный вид экран помнит: ушли и вернулись — «Все ресурсы»", async () => {
+    const shown = async () => (page(<Fleet />, "/fleet/accounts", "/fleet/:tab"), await drawn());
+    await shown();
+    expect(screen.getByRole("radio", { name: "По пулам" }).getAttribute("aria-checked")).toBe("true");
+    await all();
+    cleanup();
+    await shown();
+    expect(screen.getByRole("radio", { name: "Все ресурсы" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("2 · «Все ресурсы»: секция на вид — Claude, ChatGPT, Gemini; ресурс — одна строка, сколько бы пулов его ни держало и сколько бы машин его ни видело", async () => {
     page();
     await drawn();
