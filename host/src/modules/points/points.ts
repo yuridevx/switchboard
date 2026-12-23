@@ -301,7 +301,7 @@ export function make(): Module {
     return { rows, cwd, memory: await lay(got, cwd, spec.key ?? got.session.spec?.key), at: got.session.seq, spec: { ...spec, cwd: tildePath(cwd, homedir()) }, moved };
   }
 
-  /** Сессия встала на другом компьютере: точка её линии — прежняя; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
+  /** Сессия встала на другом компьютере: её точка — та, из которой она встала; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
    *  сообщению, а оборванный ход оно начинает само. */
   function landed(s: SessionApi, got: Got, by: string): void {
     markOf(s).set({ point: got.session.point, saved: known(got) });
