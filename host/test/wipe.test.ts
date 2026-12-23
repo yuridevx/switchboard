@@ -73,6 +73,8 @@ const ALL = ["claude", "agy", "codex"] as const;
 
 /** Флот с архивом: answer — принимает он точки, отказывает или молчит; saved — принятые, новые последними. */
 class Fleet {
+  /** сколько байт несёт пачка отправки журнала */
+  batch: number | undefined;
   answer: "принимает" | "отказывает" | "молчит" = "принимает";
   saved: any[] = [];
   bin = CODEX_BIN;
@@ -93,7 +95,7 @@ class Fleet {
     servers.push(s);
     await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
     this.url = `http://127.0.0.1:${(s.address() as { port: number }).port}/`;
-    return this.wire(await stand({ modules: [chat(), machine(), points()], codex: () => this.bin }));
+    return this.wire(await stand({ modules: [chat(), machine({ batch: this.batch }), points()], codex: () => this.bin }));
   }
   /** Host исчез и встал снова на той же папке. */
   async again(st: Stand): Promise<Stand> {
@@ -307,9 +309,10 @@ it("прошлые разговоры сессии, до очистки: ушл�
 describe.each(ALL)("сессия сменила программу и убрана · с %s", (h: H) => {
   const M = HARNESS[h], next = ALL[(ALL.indexOf(h) + 1) % ALL.length]!, N = HARNESS[next];
   /** Сессия начала на h и перешла на следующую программу; прежний файл архив не видел. */
-  const moved = async (f: Fleet) => {
+  const moved = async (f: Fleet, said = "дальше") => {
     const st = await f.up(), { s } = await st.open("site", M.doc), was = s.rec.sessionId, old = M.talk(st, was, "начало");
     s.record({ kind: "in", from: PULT, text: "кодовое слово ГРАНАТ" });
+    s.record({ kind: "in", from: PULT, text: said });
     s.record({ kind: "end", stop: "done" });
     expect((await st.request("session.update", { to: CS, patch: { key: "claude", model: "claude-fable-5-2", ...N.doc } }, PULT)).ok).toBe(true);
     await until(() => s.harness === next && s.state === "idle", "новая программа");
@@ -354,14 +357,29 @@ describe.each(ALL)("сессия сменила программу и убран
     expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq - 1}, а у сессии была ${seq}`);
   });
 
-  // чьё: условие code-chief, 23 дек. — последняя запись дошла, а предпоследняя нет: разговор в истории не весь
-  it("в истории дыра: последняя запись дошла, предпоследняя — нет — прежняя память на месте, причина называет запись", async () => {
-    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
-    f.lost = (r) => r.seq === seq - 1;
+  // чьё: условие code-chief, 23 дек. — последняя запись дошла, а запись перед ней нет: разговор в истории не весь. Так бывает со строкой длиннее пачки
+  it("строка посреди разговора длиннее пачки: последняя запись в истории есть, а этой нет — прежняя память на месте, причина называет файл", async () => {
+    const f = new Fleet();
+    f.batch = 16_000;
+    const { st, s, was, old } = await moved(f, "ы".repeat(20_000));
     await remove(f, st);
     await stayed(st, was);
     expect(existsSync(old)).toBe(true);
-    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(new RegExp(`нет 1 из \\d+ записей, первая — ${seq - 1}`));
+    expect(logged(st, "log_ship")).toMatchObject([{ word: "line_too_long" }]);
+    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(/приняла не весь разговор: строка в файле talk-\d{4}-\d\d-\d\d\.jsonl не ушла/);
+    // последний ушёл: его подтвердил архив
+    await gone(st, s.rec.sessionId);
+  });
+
+  it("запись сделана уже после ухода сессии, и до истории она не дошла — прежняя память на месте", async () => {
+    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
+    f.lost = (r) => r.seq > seq;
+    expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    s.record({ kind: "end", stop: "done" });
+    f.bin = process.execPath;
+    await stayed(st, was);
+    expect(existsSync(old)).toBe(true);
+    expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq}, а у сессии была ${seq + 1}`);
   });
 });
 

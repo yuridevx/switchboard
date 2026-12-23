@@ -242,8 +242,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (b.more) continue;
         if (b.unread) throw new Error(b.unread);
         // отправлено всё — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
-        await sweep(places.get() ?? { sent });
-        host.memory.clean();
+        const done = places.get() ?? { sent };
+        await sweep(done);
+        host.memory.clean(done.skipped ?? []);
         if (!again) break;
         again = false;
       }
