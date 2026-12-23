@@ -1,6 +1,6 @@
 // «Работа»: сессии по проектам и папкам. Поиск, свои фильтры, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
 import { asks, found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type WsRow } from "@sb/protocol";
-import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
@@ -154,8 +154,9 @@ const Talk = memo(Conversation);
 const SHOWS = [["call", "Позывной"], ["doing", "Чем занята"], ["ticket", "Тикет"], ["when", "Время"], ["nested", "Дочерние под родителем"], ["asks", "Вопросы вам"], ["count", "Счёт по занятости"], ["map", "Карта сессий"]] as const;
 /** Шапка списка: поиск, фильтр и «Вид списка». Вид помнит устройство — шапка читает его сама. */
 const Head = memo(function Head({ q, setQ, field, found, filters, filter, pickFilter, editFilters, openFirst }: { q: string; setQ: (q: string) => void; field: RefObject<HTMLInputElement | null>; /** сколько найдено; не ищут — нет */ found?: number; filters: Filter[]; filter: Filter; pickFilter: (id: string) => void; editFilters: (v: boolean) => void; openFirst: () => void }) {
-  const [view, setView] = useView();
+  const [view, setView] = useView(), [shown, setShown] = useState(false);
   return (
+    <>
       <div className="pane-head" style={{ flexWrap: "nowrap" }}>
       <TextInput ref={field} size="xs" className="find" aria-label="Поиск сессии" placeholder="Поиск" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter") openFirst(); if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }}
@@ -168,14 +169,11 @@ const Head = memo(function Head({ q, setQ, field, found, filters, filter, pickFi
           <Menu.Item onClick={() => editFilters(true)}>Свои фильтры…</Menu.Item>
         </Menu.Dropdown>
       </Menu>
-      {/* настройка вида — окошко у кнопки: список под ним меняется сразу, и варианты сравниваются на глазах */}
-      <Popover position="bottom-end" withinPortal>
-        <Popover.Target><Tooltip label="Вид списка"><ActionIcon variant="default" size="md" aria-label="Вид списка"><IconAdjustmentsHorizontal size={15} /></ActionIcon></Tooltip></Popover.Target>
-        <Popover.Dropdown>
-          <Stack gap="xs">{SHOWS.map(([key, label]) => <Switch key={key} size="xs" label={label} checked={view[key]} onChange={(e) => setView({ ...view, [key]: e.currentTarget.checked })} />)}</Stack>
-        </Popover.Dropdown>
-      </Popover>
-    </div>
+      <Tooltip label="Вид списка"><ActionIcon variant={shown ? "filled" : "default"} size="md" aria-label="Вид списка" aria-expanded={shown} onClick={() => setShown(!shown)}><IconAdjustmentsHorizontal size={15} /></ActionIcon></Tooltip>
+      </div>
+      {/* выключатели — полосой над списком: список сдвинут, а не накрыт, и видно, что меняется */}
+      {shown && <div className="viewbar">{SHOWS.map(([key, label]) => <Chip key={key} size="xs" checked={view[key]} onChange={(on) => setView({ ...view, [key]: on })}>{label}</Chip>)}</div>}
+    </>
   );
 }, alike);
 
