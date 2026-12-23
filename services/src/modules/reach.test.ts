@@ -35,13 +35,15 @@ describe("связь с людьми: веб-пуш", () => {
     expect(new TextDecoder().decode(init!.body as Uint8Array)).not.toContain("ветку");
   });
 
-  it("человек на связи — запрос принят, уведомление не ушло; force — ушло", async () => {
+  // чьё: тикет pmx6r0757-w1135 — из 24 сообщений сессий людям на устройство ушло 5: страница открыта почти всегда
+  it("страница человека открыта: зов машины — запрос принят, уведомление не ушло; message сессии — ушло", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     s.state.online.add("~anya@example.com");
     expect(await s.ask("reach.send", NOTE, "klaptop")).toMatchObject({ ok: true, result: { online: true, devices: [] } });
     expect(s.seen.net).toHaveLength(0);
-    expect((await s.ask("reach.send", { ...NOTE, force: true }, "klaptop")).result).toMatchObject({ online: true, devices: [expect.any(String)] });
+    expect(await s.ask("message", { to: NOTE.to, text: "Показ готов" }, "klaptop", "site@laptop")).toMatchObject({ ok: true, result: { online: true, devices: [expect.any(String)] } });
+    expect(s.seen.net).toHaveLength(1);
   });
 
   it("служба пушей ответила «подписки нет»: только что записанное устройство остаётся, старше минуты — убрано; чужому человеку пуш не идёт", async () => {

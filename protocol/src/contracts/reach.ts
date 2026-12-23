@@ -4,11 +4,11 @@ import { Callsign, Done, Empty, Person, request, z } from "../define.ts";
 /** endpoint — адрес подписки браузера у записи пуша: устройство сверяет по нему, что служба пишет на его нынешнюю подписку. */
 export const DeviceRow = z.object({ id: z.string(), kind: z.enum(["webpush", "telegram"]), label: z.string().optional(), at: z.number(), kid: z.string().optional(), endpoint: z.string().optional() });
 export type DeviceRow = z.infer<typeof DeviceRow>;
-/** Позвать человека: служба сама смотрит, на связи ли он; на связи — не шлёт. Сессия пишет человеку запросом message: вход служб ведёт его сюда.
+/** Позвать человека. Зов машины — «закончила», вопрос — человеку с открытой страницей не уходит: он видит ленту. Сессия пишет человеку запросом message: вход служб ведёт его сюда.
  *  title не назван — имя сессии, которая пишет. */
 export const reachSend = request("reach.send", {
   owner: "reach", target: "service",
-  input: z.object({ to: Person, title: z.string().optional(), text: z.string(), callsign: Callsign.optional(), kind: z.enum(["ask", "done", "failed", "message", "alert"]).optional(), force: z.boolean().optional(), /** номер вопроса и подписи вариантов: ответ кнопками */ ask: z.string().optional(), options: z.array(z.string()).optional() }),
+  input: z.object({ to: Person, title: z.string().optional(), text: z.string(), callsign: Callsign.optional(), kind: z.enum(["ask", "done", "failed", "message", "alert"]).optional(), /** номер вопроса и подписи вариантов: ответ кнопками */ ask: z.string().optional(), options: z.array(z.string()).optional() }),
   /** devices — устройства, принявшие сообщение: у подписки браузера — её служба пушей приняла пуш */
   output: z.object({ online: z.boolean(), devices: z.array(z.string()) }),
 });
