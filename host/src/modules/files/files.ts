@@ -109,12 +109,6 @@ export function make(): Module {
     });
   }
 
-  /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
-  const onDisk = (e: unknown): never => {
-    if (e instanceof Refusal || typeof (e as NodeJS.ErrnoException)?.syscall !== "string") throw e;
-    throw new Refusal("bad_dir", `папка сессии: ${(e as Error).message}`);
-  };
-
   /** Места файла в uploads/ по порядку: своё имя, дальше — рядом, с номером. */
   function* slots(dir: string, f: FileIn): Generator<string> {
     const name = diskName(f.name);
@@ -191,7 +185,7 @@ export function make(): Module {
       host = h;
     },
     on: { removed: (callsign) => void hashed.delete(callsign) },
-    api: { put, attach: (...a) => attach(...a).catch(onDisk) } satisfies FilesApi,
+    api: { put, attach } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
         const s = host.session(to)!;
