@@ -71,11 +71,12 @@ describe("сервер MCP", () => {
     expect(s.seen.fleetCalls).toHaveLength(1);
   });
 
-  // чьё: замер w640, 22 дек. 2026 — дочь на Claude искала board_do отдельным шагом в четырёх поручениях из пяти. Опыт 23 дек., claude 0.3.353: отмеченный
-  // инструмент уходит в запрос модели сразу, остальные инструменты сервера — по-прежнему за поиском
-  it("доска под рукой: у board_do отметка «не откладывать», у прочих инструментов её нет", async () => {
+  // чьё: опыты 23 дек. 2026. claude 0.3.353: отмеченный инструмент уходит в запрос модели сразу, остальные — за поиском. agy 1.6.1: то же своей отметкой,
+  // остальные называет именем, а форму модель читает файлом; все объявления разом — 28,7 тыс. токенов на шаг, с отмеченными — 16,8
+  it("под рукой — инструменты, которые зовут почти все: отметка «не откладывать» словами обоих харнесов; у прочих её нет", async () => {
     const tools = (await rpc(stand(), "tools/list", {})).body.result.tools as { name: string; _meta?: Record<string, unknown> }[];
-    expect(tools.filter((t) => t._meta).map((t) => [t.name, t._meta])).toEqual([["board_do", { "anthropic/alwaysLoad": true }]]);
+    const mark = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
+    expect(tools.filter((t) => t._meta).map((t) => [t.name, t._meta]).sort()).toEqual([["board_do", mark], ["board_get", mark], ["message", mark], ["session_now", mark]]);
   });
 
   // чьё: факт — опыт 11 дек. 2026, claude 0.3.332: на уведомление list_changed в ответе на вызов процесс перечитал tools/list

@@ -115,11 +115,11 @@ export const defineHandlers: Bound[] = [
     const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
     const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
     const def = check(got.text, project, open, { machines, members });
-    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны — определение
-    // не принято; каталог не ответил — определение принято, работника откроет его первая побудка
+    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны или такого уровня усилия
+    // у модели нет — определение не принято; каталог не ответил — определение принято, работника откроет его первая побудка
     const sh = shopOf(p, def);
     const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(sh, r)] as const)));
-    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
+    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.${x.bad}: ${x.why}`] : []));
     if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
     const home = { repo: from.repo, folder: folder?.folder ?? "", commit: got.commit };
     const persist = def.persist === undefined ? undefined : await named(ctx, home, "persist", def.persist);
@@ -171,7 +171,7 @@ export const defineHandlers: Bound[] = [
       if (why) { failed.push({ worker: callsign, why }); continue; }
       const x = exacts.get(role)!;
       if (!("model" in x)) { failed.push({ worker: callsign, why: x.why }); continue; }
-      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, model: x.model }) });
+      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, ...x }) });
       if (got.ok) opened.push(callsign);
       else failed.push({ worker: callsign, why: got.why });
     }

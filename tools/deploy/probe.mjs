@@ -6,6 +6,7 @@
 // Проба идёт только на дев-флоте с настоящей моделью: в коробке подмену проверяет «выкладка сборки», на прод идёт коммит, прошедший дев-флот.
 //   node tools/deploy/probe.mjs <флот> [устройство] — одна проба без подмены: открыть, отпустить, сверить
 import { pathToFileURL } from "node:url";
+import { rooted } from "../fleet/root.mjs";
 import { fleetCall, fleetMust } from "./machines.mjs";
 
 const MODEL = { key: "claude", model: "claude-haiku-5-5" };
@@ -74,6 +75,7 @@ export async function probeStart(fleet, device, from = Date.now() - 60_000) {
   const call = fleetMust(fleet, device), tag = Date.now().toString(36);
   const machines = (await call("fleet.list")).machines.filter((m) => m.online && m.kind !== "scripts").map((m) => m.name);
   const probes = [];
+  if (machines.length) await rooted(call, { project: PROJECT, machine: machines[0], ...MODEL });
   for (const machine of machines) {
     const name = `deploy-probe-${tag}`, callsign = `${name}@${machine}`;
     await onMachine(call, machine, `const d=${dirOf(name)};fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,"wait.mjs"),${JSON.stringify(WAIT)});`);

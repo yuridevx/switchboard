@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать.
-import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -69,7 +69,7 @@ export const repoOf = (v: string): string => v.trim().replace(/^(?:https?:\/\/)?
 const codeLine = (repo: string) => `Код: https://github.com/${repo} — клонируй в эту папку.`;
 /** Набранное в форме: едет с адресом разговора — компьютер не встал или сессия не открылась, и форма открывается с ним же. С экрана убранной
  *  сессии приходит одно набранное ей. */
-type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; /** подобрать к имени номер */ number: boolean; /** undefined — не выбирали: проект подскажут соседки; null — очистили, и пусто остаётся пустым */ project?: string | null; /** под какой сессией встанет; null — в корне проекта */ under: string | null };
+type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; /** подобрать к имени номер */ number: boolean; /** undefined — не выбирали: проект подскажут соседки; null — очистили, и пусто остаётся пустым */ project?: string | null; /** под какой сессией встанет; null — на верхнем уровне проекта */ under: string | null };
 
 /** Ответа не было: просьба могла и исполниться — это не отказ. */
 const unsaid = (e: unknown) => e instanceof CallError && NO_REPLY.has(e.word);
@@ -154,7 +154,7 @@ export function NewForm() {
     : grant.kind === "none" ? (project ? "Проекту не даны аккаунты" : "Аккаунты даны только проектам")
     : keys!.keys.some((k) => k.protocol === model.key && (grant.kind === "all" || grant.names.has(k.name))) ? undefined : `У проекта нет аккаунтов ${KIND_WORD[model.key]}`;
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
-  const { models, levels } = useEfforts(model?.key, model?.model);
+  const { models, levels, at: usual } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);
   // выбранный уровень идёт с моделью, только если она его берёт: модель сменилась сама (другая машина) — правило договора его снимает
   const kept = model ? effortCarry(models, model.model, effort ?? undefined).effort : null;
@@ -250,13 +250,15 @@ export function NewForm() {
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
         <ModelPicker field value={model ? { key: model.key, model: model.model, ...(kept ? { effort: kept } : {}) } : undefined} onPick={(o, e) => set({ chosen: o, effort: e })}
           face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {providerWord(model.key)}</span> : null}</span> : <span className="muted">выберите модель</span>} />
-        {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : "как у модели"} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
+        {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : usual ? effortWord(usual) : "как у модели"} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
           value={level ?? null}
           onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) set({ chosen: offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null }); else set({ effort: doc?.effort ?? null }); }} />}
         <Select label="Непрерывно" placeholder="выключено" clearable data={TERMS.map(([value, label]) => ({ value, label }))} value={term} onChange={(term) => set({ term })} />
         <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && set({ mode: v })} allowDeselect={false} />
-        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(project) => set({ project })} error={poor} />
-        <Select label="Под сессией" placeholder="в корне проекта" searchable clearable data={tops.map((s) => ({ value: s.callsign, label: nameOfRow(s) }))} value={top} onChange={(under) => set({ under })} />
+        <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(project) => set({ project })}
+          /* у нового проекта аккаунтов ещё нет — без них его первую сессию не открыть: админ даёт их здесь же, пулы поимённо — на «Ресурсах» */
+          error={poor && <><span>{poor}</span>{admin && project && grant?.kind === "none" && <> · <button type="button" className="linkbtn" onClick={() => void act(keysRoute, { project, all: true })}>дать все</button></>}</>} />
+        <Select label="Под сессией" placeholder="на верхнем уровне проекта" searchable clearable data={tops.map((s) => ({ value: s.callsign, label: nameOfRow(s) }))} value={top} onChange={(under) => set({ under })} />
         {own && <TextInput label="Стиль ответа" placeholder="обычный" value={style} onChange={(e) => set({ style: e.currentTarget.value })} />}
       </SimpleGrid>
       <Group gap="lg">

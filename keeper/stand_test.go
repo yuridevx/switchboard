@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_WRITE_WAIT")); err == nil {
 				setWriteWait(d)
 			}
+			nameHolder()
 			holderProbes()
 			os.Exit(runHolder(os.Args[1:]))
 		}
@@ -92,6 +93,11 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Setenv("KEEPER_TEST_CHILD", "1")
+	names, err := os.MkdirTemp("", "sb-holders-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv(holdersEnv, names)
 	os.Unsetenv("SB_HOME")
 	// группа ОС стенда: под ней держатели тестов ведут свои группы — и те, что запускает тест, и те, что запускает Keeper стенда
 	group, drop := standGroup()
@@ -100,6 +106,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	drop()
 	os.RemoveAll(filepath.Dir(holderFile()))
+	os.RemoveAll(names)
 	os.Exit(code)
 }
 
@@ -1208,7 +1215,23 @@ func heldOf(home, id string) (heldFile, bool) {
 	return heldFile{}, false
 }
 
-// killHolders — убрать за стендом: держатели и их процессы; возврат — когда вышли: ОС отпускает файлы папки. Уборка трогает только
+// holdersEnv — папка прогона, где каждый держатель стенда называет себя: файл — его pid, в нём папка флота и час запуска.
+const holdersEnv = "KEEPER_TEST_HOLDERS"
+
+// nameHolder — держатель называет себя до первого файла в папке флота. Своей записи в procs/ для уборки мало: он стирает её раньше, чем
+// дописал журнал и вышел.
+func nameHolder() {
+	b, _ := json.Marshal(namedHolder{Home: os.Getenv("SB_HOME"), At: time.Now()})
+	os.WriteFile(filepath.Join(os.Getenv(holdersEnv), strconv.Itoa(os.Getpid())), b, 0o600)
+}
+
+type namedHolder struct {
+	Home string
+	At   time.Time
+}
+
+// killHolders — убрать за стендом: держатели и их процессы; возврат — когда вышли: ОС отпускает файлы папки. Держатель, чья программа уже
+// вышла, записи не имеет — его выхода уборка ждёт по его имени. Уборка трогает только
 // своё — записи, которые писал держатель стенда в эту загрузку: запись-заготовку тест кладёт рычагом fakeRecord, тот убирает её раньше;
 // запись прежней загрузки (рычаг reboot) пропускается — её процессы стенд уже снял, их номера ОС могла отдать чужим процессам.
 func killHolders(home string) {
@@ -1219,6 +1242,14 @@ func killHolders(home string) {
 		for _, pid := range []int64{h.Pid, h.Holder} {
 			killPid(pid)
 			waitGone(pid)
+		}
+	}
+	names, _ := os.ReadDir(os.Getenv(holdersEnv))
+	for _, n := range names {
+		var h namedHolder
+		b, _ := os.ReadFile(filepath.Join(os.Getenv(holdersEnv), n.Name()))
+		if pid, err := strconv.Atoi(n.Name()); err == nil && json.Unmarshal(b, &h) == nil && h.Home == home {
+			pidGoneSince(pid, h.At)
 		}
 	}
 }
