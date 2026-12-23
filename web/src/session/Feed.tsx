@@ -71,8 +71,8 @@ const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
 const mark = (k: string) => (k === "old" ? "− " : k === "new" ? "+ " : "  ");
 
 /** Правка: было и стало одной лентой; общие куски свёрнуты до числа строк, нажатие раскрывает правку целиком. */
-export function Diff({ before, after }: { before: string; after: string }) {
-  const [whole, setWhole] = useState(false);
+export function Diff({ before, after, all }: { before: string; after: string; /** сразу целиком */ all?: boolean }) {
+  const [whole, setWhole] = useState(!!all);
   const lines = diffLines(before, after, whole ? Number.MAX_SAFE_INTEGER : 2);
   return (
     <pre className="diff">

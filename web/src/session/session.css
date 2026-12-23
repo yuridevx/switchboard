@@ -101,7 +101,7 @@
 .svgview { display: block; max-width: 100%; max-height: 420px; background: #fff; border-radius: 6px; margin: 6px 10px 10px; }
 .htmlframe.gone { height: auto; background: var(--surface); display: flex; gap: 12px; align-items: center; padding: 10px 12px; font-size: 13px; color: var(--muted); }
 /* правка одной лентой: общие куски свёрнуты */
-.tool-body pre.diff { padding: 6px 0; }
+pre.diff, .tool-body pre.diff { margin: 0; padding: 6px 0; border-radius: 6px; background: var(--surface-2); font-family: var(--mantine-font-family-monospace); font-size: 12px; }
 .diff .dl { display: block; padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-body pre.tool-err, .diff .dl.old { background: var(--st-failed-weak); }
 .diff .dl.new { background: var(--st-idle-weak); }

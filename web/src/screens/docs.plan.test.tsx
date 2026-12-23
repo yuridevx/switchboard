@@ -371,6 +371,12 @@ describe("словарь проекта — общим запросом рабо
     expect(all(".vkind").map((x) => x.textContent)).toContain("правила");
   });
 
+  it("экран и чат его сессии просят словарь один раз", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    docs("/docs/sb/at");
+    await waitFor(() => expect(document.querySelector('.docval[aria-label="Теги"]')).toBeTruthy());
+    expect(called(spy, workDictionary)).toEqual([{ project: "sb" }]);
+  });
   it("проект без словаря: записи видны — место под своим путём, вида у записи не видно: его имя — служебное слово; экран не пуст", async () => {
     // чьё: слово владельца — определение не применено: словарь пуст, отказа нет
     const call = apiModule.api.call.bind(apiModule.api);

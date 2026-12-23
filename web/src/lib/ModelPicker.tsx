@@ -5,8 +5,7 @@ import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "../api.ts";
-import { QUIET, useCall, usePins } from "../common.tsx";
+import { QUIET, readOf, useCall, usePins } from "../common.tsx";
 import { kilo } from "./time.ts";
 import { familyWord } from "./ModelIcon.tsx";
 import "./model-picker.css";
@@ -50,7 +49,7 @@ export function useOffers(quiet = false): Offer[] {
   const rows = keys.data?.keys ?? [];
   // провайдеры списка: аккаунты флота одного вида — один провайдер с общим каталогом (claude, gemini); ключ провайдера — сам себе провайдер
   const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...rows.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
-  const lists = useQueries({ queries: names.map((name) => ({ queryKey: ["keys.models", { name }], queryFn: () => api.call(keysModels, { name }), retry: false, staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
+  const lists = useQueries({ queries: names.map((name) => ({ ...readOf(keysModels, { name }), staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }
 
