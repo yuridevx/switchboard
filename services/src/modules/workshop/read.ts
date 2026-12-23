@@ -5,7 +5,6 @@ import type { Db } from "../../records.ts";
 import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { namesOf } from "./names.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
 
 export const rowOf = (project: string, s: Row, sessions: SessionRow[], errand?: Errand): WsRow => ({
@@ -33,19 +32,26 @@ async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
 const ENDED_MS = 2 * 86_400_000, FOUND_MAX = 60;
 type Linked = Row & { links: string };
 
+/** Имя в части для машин: запись (page/имя) либо файл кода — путём или одним именем. Адрес сайта и путь на диске — не имена проекта. */
+const NAME = /(?<![\w/.:~@-])(?:page\/[\w-]+|(?:[\w.-]+\/)*[\w.-]*\w\.(?:[cm]?[jt]sx?|css|html|go|rs|py|sql))(?![\w/-])/g;
+/** Что названо в тикете: каждое имя один раз, по порядку. К какому месту проекта это ложится, служба не знает — карту складывает страница. */
+const namesIn = (machine: string): string[] => [...new Set(machine.match(NAME))];
+
 /** Что странице нужно сверх строки: у того, что ждёт человека, — о чём, кто завёл, кто спросил и что сказано последним после постановки; у закрытого — когда слит запрос из его ссылок. */
 async function pageOf(d: Db, def: WorkshopDef, rows: Linked[], sessions: SessionRow[]): Promise<(s: Linked) => Partial<WsRow>> {
   const prs = (s: Linked) => (JSON.parse(s.links) as string[]).flatMap((l) => prOf(l) ?? []), mine = rows.filter((s) => s.state !== "closed" && forHuman({ owner: def.boards[s.board]?.owner ?? "" }, s));
   const ns = JSON.stringify(mine.map((s) => s.n));
-  const [refs, [asks, facts, words]] = await Promise.all([namesOf(d, rows.map((s) => s.n)), d.batch([
+  const [asks, facts, words, machines] = await d.batch([
     ["SELECT t.n, t.by, q.asker FROM tickets t LEFT JOIN questions q ON q.n = t.n WHERE t.n IN (SELECT value FROM json_each(?))", ns],
     ["SELECT link, min(at) AS at FROM facts WHERE word = 'merged' AND link IN (SELECT value FROM json_each(?)) GROUP BY link", JSON.stringify(rows.filter((s) => s.state === "closed").flatMap(prs))],
     [`SELECT n, at, by, text FROM lines WHERE rowid IN (SELECT max(l.rowid) FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by NOT LIKE '.%' AND l.at > t.since GROUP BY l.n)`, ns],
-  ]) as unknown as Promise<[{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[]]>]);
+    ["SELECT n, machine FROM tickets WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(rows.map((s) => s.n))],
+  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[], { n: number; machine: string }[]];
+  const refsOf = new Map(machines.map((m) => [m.n, namesIn(m.machine)]));
   const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, said]));
   return (s) => {
-    const a = askOf.get(s.n), at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
-    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.has(s.n) ? { refs: refs.get(s.n)! } : {}) };
+    const a = askOf.get(s.n), refs = refsOf.get(s.n) ?? [], at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
+    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.length ? { refs } : {}) };
   };
 }
 

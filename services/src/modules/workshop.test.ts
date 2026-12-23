@@ -189,6 +189,10 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
     expect((await apply(s)).ok).toBe(true);
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
+    // пустая строка — области — верхние места: словаря для неё не нужно
+    put({ ...DEF, map: "" }, "c8");
+    expect((await apply(s)).ok).toBe(true);
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "" } });
   });
 
   // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
@@ -521,19 +525,17 @@ describe("мастерская: доски и тикет", () => {
     });
 
     // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
-    it("full: что названо в тикете — файлы кода и записи из всех его частей, каждое один раз; адреса и пути на диске — нет; правка меняет ответ; без full имён нет", async () => {
+    it("full: что названо в части тикета для машин — файлы путём и одним именем, записи, каждое один раз; адреса и пути на диске — нет; у закрытого тоже; без full имён нет", async () => {
       const { s } = await shop();
       await apply(s);
-      const id = await post(s, "Форк прыгает: talk.ts", { gist: "Смотри web/src/session/talk.ts и page/session-fork.", machine: "Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; доска web/src/session/talk.ts:12", line: "Держит host/src/core/kernel.ts." });
-      const none = await post(s, "Проверить связь", { gist: "Версия 1.5.28 и т.д." });
-      const refs = async (x: string) => row(await read(s, { full: true }), x)!.refs;
-      expect([...(await refs(id))!].sort()).toEqual(["host/src/core/kernel.ts", "page/session-fork", "talk.ts", "web/src/session/talk.ts"]);
-      expect(await refs(none)).toBeUndefined();
-      // дописали строку — имя в ответе; повтор чтения без правки — тот же ответ
-      await s.ask("board.do", { do: "add", ticket: none, line: "Виновата services/src/env.ts" });
-      expect([await refs(none), await refs(none)]).toEqual([["services/src/env.ts"], ["services/src/env.ts"]]);
-      expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: expect.arrayContaining(["page/session-fork"]) } });
+      const id = await post(s, "Форк прыгает: words.ts", { machine: "Держит web/src/session/talk.ts и Feed.tsx, решено в page/d-fork. Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; ещё раз web/src/session/talk.ts:12, версия 1.5.28 и т.д." });
+      const none = await post(s, "Проверить связь", { gist: "Смотри web/src/a.ts" });
+      const names = ["web/src/session/talk.ts", "Feed.tsx", "page/d-fork"];
+      expect([row(await read(s, { full: true }), id)!.refs, row(await read(s, { full: true }), none)!.refs]).toEqual([names, undefined]);
+      expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: names } });
       expect(row(await read(s), id)).not.toHaveProperty("refs");
+      await close(s, id);
+      expect(row(await read(s, { full: true }), id)).toMatchObject({ state: "closed", refs: names });
     });
 
     it("full: у вопроса человеку — о чём, кто завёл и кто спросил; у своего дела человека спросившей нет; срок — числом, без full — прежние поля", async () => {

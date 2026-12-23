@@ -121,7 +121,7 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
-  /** место, чьи части — области карты проекта; пусто — верхние места; поля нет — карты у проекта нет */
+  /** карта проекта: место, чьи части — её области; пустая строка — области — верхние места; не названо — карты у проекта нет */
   map: z.string().optional(),
   /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
@@ -213,7 +213,8 @@ export const WsRow = z.object({
   said: WsLine.optional(),
   /** в полном ответе: закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
   merged: z.number().optional(),
-  /** в полном ответе: что названо в тикете — файлы кода и записи (page/имя), как они стоят в его тексте. Куда это ложится на карте, решает страница */
+  /** в полном ответе: что названо в его части для машин — файлы кода, путём или одним именем, и записи (page/имя). Куда это ложится на карте,
+   *  решает страница */
   refs: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
