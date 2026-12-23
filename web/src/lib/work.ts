@@ -61,7 +61,9 @@ export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRo
     const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
     // имя без номера — первая, ей метка не нужна: у копии номер свой, и начинается он с единицы. Одно имя на двух машинах различает машина
     const alone = (i: number) => rest.indexOf(rest[i]) === rest.lastIndexOf(rest[i]);
-    twins.forEach((s, i) => out.set(s.callsign, { label, tag: !alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)! }));
+    const tags = twins.map((s, i) => (!alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)!));
+    // метки всё же сошлись — слово одной оказалось именем или машиной другой: тогда позывной целиком
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: new Set(tags).size === tags.length ? tags[i] : s.callsign }));
   }
   return out;
 }
