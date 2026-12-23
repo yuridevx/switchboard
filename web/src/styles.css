@@ -239,7 +239,7 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .table-wrap { overflow-x: visible; }
   .md pre, .tool-body pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .md table { font-size: 12.5px; display: table; width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
-  .stats { gap: 6px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .stat { padding: 7px 8px; }
   .stat b { font-size: 15px; }
   .stat span { font-size: 10.5px; line-height: 1.25; }

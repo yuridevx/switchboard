@@ -30,7 +30,7 @@ export function Passes() {
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>
       <p className="sect">{title}</p>
-      <StackTable verticalSpacing={7}>
+      <StackTable verticalSpacing={7} head={["Имя", "Чьё", "Пригласил", "Последний раз", "Номер", ""]}>
         {rows.map((p) => (
           <Table.Tr key={p.kid}>
             <Table.Td className="mono">

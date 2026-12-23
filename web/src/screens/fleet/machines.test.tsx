@@ -8,7 +8,7 @@ import { journalWord } from "../../lib/journal.ts";
 import { hostLine, HostNumbers, seriesPoints, sessionsWord } from "../../lib/metrics.tsx";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { Machine } from "../Machine.tsx";
-import { installCommand } from "./Machines.tsx";
+import { installCommand, osWord } from "./Machines.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -16,6 +16,10 @@ vi.hoisted(() => {
 });
 
 describe("установка и журнал словами", () => {
+  it("система машины — словом, как бы её ни назвали Host и Keeper; незнакомая — как есть", () => {
+    // чьё: факт — дев-флот 23 дек.: «win32» в списке машин
+    expect(["win32", "windows amd64", "linux", "linux amd64", "darwin", "Ubuntu 24.04", undefined].map(osWord)).toEqual(["Windows", "Windows", "Linux", "Linux", "macOS", "Ubuntu 24.04", "—"]);
+  });
   it("команда установки: со ссылкой на Keeper сама его скачивает; приглашение идёт в stdin, не аргументом; на Windows — служба, пароль второй строкой stdin", () => {
     const link = { url: "https://f.example/builds/412/keeper-linux-amd64?sig=1", file: "keeper-linux-amd64" };
     const linux = installCommand("linux", "https://fleet.example", "home:k1:secret", link);

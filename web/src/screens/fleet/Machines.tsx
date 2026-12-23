@@ -14,6 +14,10 @@ import { NameInput, okName } from "../../lib/names.tsx";
 export const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
 
 export type MachineOs = "windows" | "linux" | "darwin";
+const OS_WORD: Record<MachineOs, string> = { windows: "Windows", linux: "Linux", darwin: "macOS" };
+/** Система машины по тому, как она себя назвала: Host — «win32», Keeper — «windows amd64». */
+const osOf = (os = ""): MachineOs | undefined => (/^win/i.test(os) ? "windows" : (["linux", "darwin"] as const).find((x) => os.startsWith(x)));
+export const osWord = (os?: string): string => { const known = osOf(os); return known ? OS_WORD[known] : os ?? "—"; };
 const OS_FILE: Record<MachineOs, string> = { windows: "keeper-windows-amd64.exe", linux: "keeper-linux-amd64", darwin: "keeper-darwin-arm64" };
 /** Слово вида машины в строке списка и на её странице. */
 export const KIND_WORD: Record<MachineKind, string> = { scripts: "для скриптов", hired: "заказанная" };
@@ -34,7 +38,7 @@ export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: ()
   const [name, setName] = useState(again?.name ?? "");
   const [made, setMade] = useState("");
   const [kind, setKind] = useState<"host" | MachineKind>(again?.kind ?? "host");
-  const [os, setOs] = useState<MachineOs>(again?.os?.startsWith("linux") ? "linux" : again?.os?.startsWith("darwin") ? "darwin" : "windows");
+  const [os, setOs] = useState<MachineOs>(osOf(again?.os) ?? "windows");
   const base = fleetBase || "https://fleet.example.com";
   // ссылка на файл Keeper сборки флота: есть — команда скачивает его сама, нет — файл кладут руками
   const link = useCall(buildsKeeper, made ? { os } : null);
@@ -47,7 +51,7 @@ export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: ()
       {!again && <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
         data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />}
       <SegmentedControl value={os} onChange={(v) => setOs(v)}
-        data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
+        data={(["windows", "linux", "darwin"] as const).map((value) => ({ value, label: OS_WORD[value], disabled: value === "darwin" && kind !== "scripts" }))} aria-label="Система машины" />
       {!made ? (
         <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(again ? { again: true } : kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
       ) : (
@@ -86,7 +90,7 @@ function MachineCard({ m }: { m: MachineRow }) {
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
-      {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{m.os}</Text>}
+      {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{osWord(m.os)}</Text>}
       <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
       <Group gap={6} wrap="nowrap">
         {!scripts && <Button size="compact-xs" variant="default" disabled={!m.online} onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
