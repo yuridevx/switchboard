@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Action, Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 
@@ -128,7 +128,9 @@ export type PermissionResult =
   | { behavior: "deny"; cancelled: true }
   | { behavior: "deny"; by: "human"; why?: string }
   | { behavior: "deny"; message: string };
-export type DecideOpts = { tool: string; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; blockedPath?: string; decisionReason?: unknown };
+/** Вопрос движка о вызове инструмента. act — вызов в общих полях рода; rule — что запишет «разрешать всегда», словами: форму suggestions знает
+ *  только движок; decisionReason — почему харнес спросил. */
+export type DecideOpts = { tool: string; act?: { kind: Action; input: Record<string, unknown> }; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; rule?: string; blockedPath?: string; decisionReason?: unknown };
 
 /** Модуль Host. У имени запроса, кадра и ключа документа один хозяин: два — Host не стартует. */
 export interface Module {

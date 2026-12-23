@@ -440,7 +440,8 @@ export function codexEngine(a: CodexOpts): Engine {
           // вопрос о разрешении действия: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             const command = method === "item/commandExecution/requestApproval";
-            const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal }));
+            const input = command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) };
+            const answer = await conn.question((signal) => o.decide(command ? COMMAND : "apply_patch", input, { act: { kind: command ? "command" : "edit", input }, toolUseID: id, signal, ...(p.reason ? { decisionReason: p.reason } : {}) }));
             if (answer.behavior === "allow") return { decision: "accept" };
             if ("by" in answer) reply.denied.set(id, answer.why ? { why: answer.why } : {});
             return { decision: "decline" };

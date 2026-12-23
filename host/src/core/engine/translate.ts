@@ -1,7 +1,8 @@
 // Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты.
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
-import { LIMIT_WORD, modelName, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { LIMIT_WORD, MODE_LABEL, modelName, toolWord, type Mode, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { MODES } from "../flags.ts";
 import { aborted, failed, failure, kindOf, named } from "./troubles.ts";
 
 type Input = Record<string, unknown>;
@@ -32,6 +33,20 @@ export const claudeCall = (name: string, input: Input): { kind: Action; input: I
   const kind = ACTION[name] ?? "other";
   return { kind, input: common(kind, input) };
 };
+
+/** Что запишет «разрешать всегда» — словами: действие и его образец, папки, режим. */
+export function ruleOf(suggestions: unknown): string | undefined {
+  const line = ((suggestions ?? []) as Array<{ type?: string; mode?: string; directories?: string[]; rules?: Array<{ toolName?: string; ruleContent?: string }> }>)
+    .map((s) => {
+      const mode = (Object.keys(MODES) as Mode[]).find((m) => MODES[m] === s.mode);
+      if (s.type === "setMode") return `режим «${mode ? MODE_LABEL[mode] : s.mode}»`;
+      if (s.type === "addDirectories") return `папка ${(s.directories ?? []).join(", ")}`;
+      return (s.rules ?? []).map((r) => [toolWord(r.toolName ?? "", ACTION[r.toolName ?? ""]), r.ruleContent].filter(Boolean).join(": ")).join(", ");
+    })
+    .filter(Boolean)
+    .join("; ");
+  return line || undefined;
+}
 
 /** Текст результата инструмента: строка либо текстовые блоки. */
 const resultText = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? (content as Block[]).flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "");

@@ -26,6 +26,8 @@ export const Effort = z.string().min(1);
 /** Режим разрешений: all — разрешено всё (по умолчанию), ask — спрашивать, plan — только план, edits — правки без вопросов, auto — решает классификатор Claude. */
 export const Mode = z.enum(["all", "ask", "plan", "edits", "auto"]);
 export type Mode = z.infer<typeof Mode>;
+/** Режим словами — одни на список «Режим» и на правило «разрешать всегда». */
+export const MODE_LABEL: Record<Mode, string> = { all: "разрешено всё", ask: "спрашивать", plan: "только план", edits: "правки без вопросов", auto: "решает Claude" };
 
 /** Документ сессии: у каждого ключа один хозяин. Ядро: name, cwd, model, effort, mode, fast, style, thinking, title, parent, project.
  *  accounts: key · memory: tags · persist: persist. */

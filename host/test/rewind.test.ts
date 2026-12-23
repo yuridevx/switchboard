@@ -268,14 +268,17 @@ describe("лента и вопросы", () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site", { mode: "ask" });
     await st.request("session.watch", { to: CS }, PULT);
-    const SUGGEST = [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm -rf dist *" }], behavior: "allow", destination: "localSettings" }];
+    const SUGGEST = [
+      { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm -rf dist *" }], behavior: "allow", destination: "localSettings" },
+      { type: "addDirectories", directories: ["/tmp/walk"], destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ];
     void proc.askWith("Bash", { command: "rm -rf dist" }, { suggestions: SUGGEST, blockedPath: "~/projects/site/dist", decisionReason: "папка вне правил проекта" }, "toolu_p1");
     const row = await until(() => (st!.link.rows(CS).at(-1)?.row as any)?.ask, "вопрос в строке");
-    expect(row).toMatchObject({ kind: "permission", rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "папка вне правил проекта" });
+    expect(row).toMatchObject({ kind: "permission", title: "Команда", text: "rm -rf dist", rule: "Команда: rm -rf dist *; папка /tmp/walk; режим «правки без вопросов»", blocked: "~/projects/site/dist", notes: "папка вне правил проекта" });
     await st.request("answer", { to: CS, ask: "toolu_p1", answer: { action: "allow" } }, PULT);
     await st.clock.due(WINDOW_MS);
     const done = events(st).find((e) => e.kind === "mark" && e.what === "answer");
-    expect(done).toMatchObject({ id: "toolu_p1", by: PULT, asked: { answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Bash(rm -rf dist *)" } } });
+    expect(done).toMatchObject({ id: "toolu_p1", by: PULT, asked: { answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Команда: rm -rf dist *; папка /tmp/walk; режим «правки без вопросов»" } } });
     expect(typeof done.at).toBe("number");
   });
 });
