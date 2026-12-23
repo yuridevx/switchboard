@@ -111,17 +111,18 @@ function Ring({ arc, dash, notch }: { arc?: number; dash?: string; notch?: numbe
  *  У сессии страница ничего не спрашивает. */
 function CtxRing({ s }: { s: SessionRow }) {
   const offers = useOffers();
-  const size = s.cache?.size ?? 0;
+  // после смены модели и у новой сессии занятое ещё не названо: первым его назовёт ответ модели — до него числа нет
+  const size = s.cache?.size;
   const window = offers.find((o) => o.key === (s.spec.key ?? CLAUDE) && o.model === (s.spec.model ?? ""))?.window;
-  const pct = window ? Math.min(100, Math.round((size / window) * 100)) : 0;
+  const pct = window && size !== undefined ? Math.min(100, Math.round((size / window) * 100)) : 0;
   // каталог ещё не ответил или окна в нём нет — занятое называется числом токенов
-  const said = window ? `${pct}%` : kilo(size);
-  const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said} · сжать`;
+  const said = size === undefined ? "" : window ? `${pct}%` : kilo(size);
+  const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said ? `${said} ` : ""}· сжать`;
   return (
     <Tooltip label={word}>
       <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
         <Ring arc={pct / 100} dash={s.compacting ? "2.5 3" : undefined} />
-        <span>{s.compacting ? "сжимаю" : said}</span>
+        {(s.compacting || said) && <span>{s.compacting ? "сжимаю" : said}</span>}
       </button>
     </Tooltip>
   );

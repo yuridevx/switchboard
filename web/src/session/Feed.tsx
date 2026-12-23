@@ -178,8 +178,9 @@ export const agentKind = (tool?: Tool): string => (typeof tool?.input?.subagent_
 export const nSteps = (n: number) => count(n, "шаг", "шага", "шагов");
 
 const TOOL_STATE_WORD: Record<string, string> = { denied: "отклонено", error: "ошибка", stopped: "остановлено", bg: "в фоне" };
-/** Чего ждёт вызов от человека: план — одобрения, остальное — разрешения. */
-const stateWord = (state: string, tool: Tool) => (state === "wait" ? (tool.kind === "plan" ? "ждёт одобрения" : "ждёт разрешения") : TOOL_STATE_WORD[state]);
+/** Чего ждёт вызов от человека. */
+const WAIT_WORD: { [k in NonNullable<Tool["kind"]>]?: string } = { plan: "ждёт одобрения", ask: "ждёт ответа" };
+const stateWord = (state: string, tool: Tool) => (state === "wait" ? ((tool.kind && WAIT_WORD[tool.kind]) ?? "ждёт разрешения") : TOOL_STATE_WORD[state]);
 
 function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   const env = useContext(Env);

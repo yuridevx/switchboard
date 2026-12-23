@@ -48,7 +48,7 @@ describe("«Работа»: большой проект", () => {
   it("счёт и карта — по всем сессиям, вопрос с доски — карточкой; строками — закончившая, вставшие и работающие, остальные — под складками", async () => {
     work();
     await ready();
-    expect(project().querySelector(".pcount")!.textContent).toBe("ждут вас 1встали 2работают 17свободны 66");
+    expect(project().querySelector(".pcount")!.textContent).toBe("ждут вас 1закончили 1встали 2работают 17свободны 66");
     expect(project().querySelectorAll(".pmap button")).toHaveLength(88);
     expect(project().querySelector(".pask")!.textContent).toContain("Закрыть старые ворота на время ремонта?");
     expect(rows()).toHaveLength(20);

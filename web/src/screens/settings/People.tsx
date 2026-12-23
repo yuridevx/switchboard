@@ -40,7 +40,7 @@ export function People() {
     <Stack>
       <StackTable verticalSpacing={8} head={["Человек", ...projects.map((p) => ({ children: p.name, ta: "center" as const })), { children: "Админ", ta: "center" }, "Достаёт до машин", "Устройства", ""]}>
         {everyone.map((p) => (
-          <Table.Tr key={p.person}>
+          <Table.Tr key={p.person} style={{ verticalAlign: "top" }}>
             <Table.Td>
               <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}<Text fw={500}>{p.name ?? personWord(p.person)}</Text></Group>
               {p.name && <Text size="xs" className="muted">{personWord(p.person)}</Text>}

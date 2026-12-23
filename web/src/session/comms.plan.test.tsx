@@ -81,6 +81,10 @@ describe("эталоны страницы «Связь сессий»", () => {
     setRow("site@laptop", { cache: { ...useFleet.getState().sessions["site@laptop"].cache!, size: 870_000 } });
     await waitFor(() => expect(ring.getAttribute("aria-label")).toBe("Контекст 87% · сжать"));
     expect(ring.className).toContain("bad");
+    // модель сменили: занятого ещё никто не назвал — числа нет, а не «0%»
+    setRow("site@laptop", { cache: undefined });
+    expect(ring.getAttribute("aria-label")).toBe("Контекст · сжать");
+    expect(ring.textContent).toBe("");
     // две минуты страница открыта: о занятости контекста у сессии она не спросила ни разу
     await flush(() => vi.advanceTimersByTimeAsync(120_000));
     expect(calls(spy, "session.call", "contextUsage")).toHaveLength(0);
