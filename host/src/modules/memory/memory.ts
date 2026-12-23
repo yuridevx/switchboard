@@ -419,7 +419,9 @@ export function make(o: { /** адрес репозитория для git; те
   /** Свежие правки других авторов, которые запись отменила целиком или убрала вместе с файлом, — замечаниями: чужая правка встаёт в копию под
    *  сессией, и файл, записанный из прежнего текста, стёр бы её молча. Отказа нет: чаще отмена — решение. */
   async function undone(c: Copy, w: Writing): Promise<Note[]> {
-    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === e.text ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
+    // тот же текст под новым именем — переименование: правка цела
+    const moved = (f: Writing["folders"][number], e: Entry) => f.now.some((x) => x.text === e.text && !f.was.some((y) => y.path === x.path));
+    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === e.text || (now === undefined && moved(f, e)) ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
     if (!files.size) return [];
     const edits = (await history(c, [...files.keys()], { since: host.clock.now() - FRESH_MS }, host.signal)).filter((x) => x.name !== c.author.name)
       .flatMap((x) => x.files.map(({ path }) => ({ path, by: x.name, commit: x.commit })));

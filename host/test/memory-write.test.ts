@@ -511,11 +511,20 @@ describe("гонка правок и остановка", () => {
       await written(b, "sent", 2 + n);
     }
     await until(() => existsSync(join(a.dir, MORE)) && readFileSync(join(a.dir, MORE), "utf8").includes("Правка 2."), "запись в копии a");
+    // переименование со свежей чужой правкой внутри — не удаление: текст цел
+    await a.turn("переименуй");
+    renameSync(join(a.dir, MORE), join(a.dir, "site/memory/other.md"));
+    a.edit("site/notes.txt", "файл вне раскладки");
+    await until(() => a.letters().length === 2, "замечание о раскладке");
+    expect(a.letters()[1]).not.toContain("отмена");
+    renameSync(join(a.dir, "site/memory/other.md"), join(a.dir, MORE));
+    a.edit("site/notes.txt", "ещё раз");
+    await until(() => a.letters().length === 3, "запись вернулась под своё имя");
     await a.turn("прибери");
     rmSync(join(a.dir, MORE));
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
-    await until(() => a.letters().length === 2, "замечание об удалении");
-    expect(a.letters()[1]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
+    await until(() => a.letters().length === 4, "замечание об удалении");
+    expect(a.letters()[3]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
   });
 
   // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
