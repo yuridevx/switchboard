@@ -262,7 +262,7 @@ describe.each(ALL)("память убранной сессии и архив · 
     await gone(st, id);
     expect(existsSync(file)).toBe(false);
     expect(logged(st).filter((l) => l.why.includes(id))).toHaveLength(1);
-    await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+    await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
   });
 
   it("архив молчит дольше предела — это отказ: файлы на месте", async () => {
@@ -442,7 +442,7 @@ it.each(ALL)("копия поднята из точки, её программа
   await remove(f, st, "two@laptop");
   await pass(st, () => wipes() === 2, "исходный убран");
   expect(existsSync(file)).toBe(false);
-  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+  await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
 });
 
 // чьё: условие code-chief — файл без отметки чей-то ещё: копию сняли с живой соседки, а её разговор ушёл с машины раньше
@@ -589,7 +589,7 @@ it("codex: на разговоре убранной сессии стоит чу
   await remove(f, st, late.callsign);
   await gone(st, root);
   expect(files.map(existsSync)).toEqual([false, false, false]);
-  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+  await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
 });
 
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
