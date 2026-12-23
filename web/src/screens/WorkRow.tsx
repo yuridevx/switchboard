@@ -84,9 +84,9 @@ export function timeOf(s: SessionRow, st: St, now = Date.now()): string {
   return min < 60 ? `${min || "<1"}м` : min < 1440 ? `${Math.floor(min / 60)}ч` : min < 14 * 1440 ? `${Math.floor(min / 1440)}д` : `${Math.floor(min / 10080)}н`;
 }
 
-/** Сколько под свёрнутым зовёт и работает. */
+/** Кто под свёрнутым зовёт и работает: только знаки, без чисел. */
 export const Lit = memo(function Lit({ sts }: { sts: St[] }) {
-  return <span className="lit">{LIT.map(({ st, of, word }) => { const n = sts.filter((x) => of.includes(x)).length; return n > 0 && <span key={st} title={`${word}: ${n}`}><StateMark st={st} size={12} />{n > 1 && n}</span>; })}</span>;
+  return <span className="lit">{LIT.map(({ st, of, word }) => sts.some((x) => of.includes(x)) && <span key={st} title={word}><StateMark st={st} size={12} /></span>)}</span>;
 }, (a, b) => a.sts.join() === b.sts.join());
 
 export type Shows = { doing: boolean; ticket: boolean; model: boolean; when: boolean; call: boolean };
