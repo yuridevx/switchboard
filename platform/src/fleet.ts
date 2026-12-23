@@ -205,9 +205,10 @@ export class FleetObject extends DurableObject<Env> {
     const find = (list: Branch<SessionRow>[]): Branch<SessionRow> | undefined => { for (const b of list) { const got = b.s.callsign === under ? b : find(b.kids); if (got) return got; } return undefined; };
     const top = under ? find(tree) : undefined;
     if (under && !top) throw new Refusal("not_found", `${under}: такой сессии ${project ? `в проекте ${project}` : "во флоте"} нет`);
-    const branches = top ? top.kids : tree, below = new Map(branches.map((b) => [b.s, b.all]));
-    const rows = (fold ? branches.map((b) => b.s) : branches.flatMap((b) => [b.s, ...b.all]))
-      .filter((s) => seen(machineOf(s.callsign)!) && (!state || s.state === state) && (!q || found(s, q)));
+    const branches = top ? top.kids : tree, fits = (s: SessionRow) => seen(machineOf(s.callsign)!) && (!state || s.state === state) && (!q || found(s, q));
+    // свёрнутый список найденного не прячет: верхняя остаётся, когда отбору подошла она или кто-то под ней, и счёт — подошедших
+    const below = new Map(branches.map((b) => [b.s, b.all.filter(fits)]));
+    const rows = fold ? branches.map((b) => b.s).filter((s) => fits(s) || below.get(s)!.length) : branches.flatMap((b) => [b.s, ...b.all]).filter(fits);
     const count = (list: SessionRow[]) => ({ sessions: list.length, busy: list.filter((s) => s.state === "busy").length, waiting: list.filter((s) => s.state === "waiting").length });
     // картину читает модель: по умолчанию — короткая строка, чтобы найти сессию и написать ей; документ, вопрос целиком и начало ответа — по full
     const sessions = rows.map((s) => ({ ...(full ? s : brief(s, over(s)?.callsign)), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));

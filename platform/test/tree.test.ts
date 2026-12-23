@@ -54,6 +54,14 @@ describe("картина флота деревом", () => {
     expect((await ask(t.fleet, t.yuri, { type: "fleet.list", fold: true })).result).not.toHaveProperty("spaces");
   });
 
+  it("fold с отбором: верхняя остаётся, когда подошла не она, а кто-то под ней, — счёт только подошедших; не подошёл никто — её нет", async () => {
+    const { list } = await fleet(TREE(), [placed("far@server", 6, { under: 1 })]);
+    expect(await list({ fold: true, state: "waiting" })).toMatchObject([{ callsign: "lead@laptop", below: { sessions: 1, busy: 0, waiting: 1 } }]);
+    expect(await list({ fold: true, q: "deep" })).toMatchObject([{ callsign: "lead@laptop", below: { sessions: 1, busy: 1, waiting: 0 } }]);
+    expect(names(await list({ fold: true, machine: "server" }))).toEqual(["lead"]);
+    expect(await list({ fold: true, q: "нет такой" })).toEqual([]);
+  });
+
   it("under: позывной — её ветка на любую глубину; сессии с таким позывным нет — отказ словом", async () => {
     const { t, list } = await fleet(TREE());
     expect(names(await list({ under: "lead@laptop" }))).toEqual(["b", "a", "deep"]);
@@ -111,7 +119,12 @@ describe("картина флота деревом", () => {
     const all = await page(t.fleet, t.yuri);
     his.send({ type: "machine.hello", build: 1, sessions: [placed("lead@oleg-mac", 1)] });
     hers.send({ type: "machine.hello", build: 1, sessions: [placed("kid@anya-pc", 2, { under: 1 })] });
-    for (const c of ["lead@oleg-mac", "kid@anya-pc"]) await all.next((x) => (x.type === "roster" || x.type === "roster.delta") && JSON.stringify(x).includes(c));
+    // машины здороваются разом: чей кадр придёт первым, неизвестно
+    const wait = new Set(["lead@oleg-mac", "kid@anya-pc"]);
+    await all.next((x) => {
+      if (x.type === "roster" || x.type === "roster.delta") for (const c of wait) if (JSON.stringify(x).includes(c)) wait.delete(c);
+      return !wait.size;
+    });
     expect((await list()).map((r) => [r.callsign, r.under])).toEqual([["lead@oleg-mac", undefined], ["kid@anya-pc", "lead@oleg-mac"]]);
     const mine = await list({}, t.anya);
     expect(mine.map((r) => r.callsign)).toEqual(["kid@anya-pc"]);

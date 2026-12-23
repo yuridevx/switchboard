@@ -218,7 +218,7 @@ export type OpenOpts = {
   opener?: () => Promise<Spec | undefined>;
 };
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
-export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; mkdir?: boolean; number?: boolean; title?: string; opener?: () => Promise<Spec | undefined> };
+export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; /** место названо просившим, а не поставлено ядром */ placed?: boolean; mkdir?: boolean; number?: boolean; title?: string; opener?: () => Promise<Spec | undefined> };
 
 /** Сессия, снятая на другом компьютере: её строки (SessionApi.rows) и то, что здесь у неё своё. memory — номер разговора харнеса, под которым
  *  встала её память; at — место снимка в разговоре флота; spec — правки документа; moved — прежняя машина её отпустила, а не умерла. */
