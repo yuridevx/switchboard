@@ -8,7 +8,7 @@ import { Failed, wordOf } from "../common.tsx";
 import type { Tool } from "../chat/fold.ts";
 import { answer } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
-import { ago, duration, kilo, resetWord } from "../lib/time.ts";
+import { ago, dueDay, duration, hhmm, kilo, resetWord } from "../lib/time.ts";
 import { askWord } from "../lib/work.ts";
 import { phaseOf } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
@@ -18,13 +18,20 @@ import { Md } from "./Md.tsx";
 export const TERMS = [["8h", "8 часов"], ["24h", "сутки"], ["3d", "трое суток"], ["7d", "неделя"]] as const;
 export const termEnd = (term: string): number => Date.now() + termMs(term);
 
+/** Срок у знака: «до чт 18:14»; в узком ряду остаётся главное — «чт», «30 дек.», сегодня — час. */
+function Until({ at }: { at: number }) {
+  const due = dueDay(at);
+  return <span className="w"><span className="more">до </span>{due || hhmm(at)}{due && <span className="more"> {hhmm(at)}</span>}</span>;
+}
+
 /** Знак ∞ в ряду значений документа: чем рисуется и что делает выбор срока. */
 export function persistChip(s: SessionRow) {
   const at = s.spec.persist;
   return {
-    label: "Непрерывно", word: at ? `до ${resetWord(at)}` : "выключено", options: at ? [...TERMS, ["off", `Выключить · стоит до ${resetWord(at)}`] as const] : TERMS,
+    label: "Непрерывно", word: at ? `до ${resetWord(at)}` : "выключено", options: at ? [...TERMS, ["off", "Выключить"] as const] : TERMS,
+    head: at ? `Непрерывно · до ${resetWord(at)}` : undefined,
     onPick: (v: string) => void patchDoc(s, { persist: v === "off" ? null : termEnd(v) }),
-    face: <span className={`persist-mark${at ? " on" : ""}`}><IconInfinity size={16} />{at && <span className="w">до {resetWord(at)}</span>}</span>,
+    face: <span className={`persist-mark${at ? " on" : ""}`}><IconInfinity size={16} />{at && <Until at={at} />}</span>,
   };
 }
 
