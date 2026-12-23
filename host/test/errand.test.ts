@@ -42,7 +42,7 @@ const unsure = () => st!.journal().filter((l) => l.msg === "work" && l.kind === 
 const HARNESS = {
   claude: async () => (await st!.proc(CS).point("Stop", { stop_hook_active: false })).back,
   gemini: async () => {
-    const r = await door("agy/config/hooks.json", (h) => h.fleet.Stop[0].command, "agy-hook", { conversationId: st!.agy(CS).sid, hookEventName: "Stop", continuationActive: false });
+    const r = await door("agy/config/hooks.json", (h) => h.fleet.Stop[0].command, "agy-hook", { conversationId: st!.agy(CS).sid, rootConversationId: st!.agy(CS).sid, hookEventName: "Stop", continuationActive: false });
     return r.decision === "continue" ? r.reason : undefined;
   },
   chatgpt: async () => {

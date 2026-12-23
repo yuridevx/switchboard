@@ -6,10 +6,11 @@ import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { okName } from "../../lib/names.tsx";
 import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
-import { Course, type Progress } from "./Course.tsx";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
+type Progress = "wait" | "run" | "done" | "failed";
 export type Step = { word: string; state: Progress; why?: string };
+const LAMP: Record<Progress, string> = { wait: "off", run: "busy", done: "idle", failed: "failed" };
 
 export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять на машине", copy: "Копия сессии", move: "Перенести на машину", rollback: "Откатить к точке" };
 
@@ -82,7 +83,9 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   const badName = kind !== "rollback" && kind !== "move" && !okName(name);
   if (steps) return (
     <Stack gap="sm">
-      <Course label="Ход" steps={steps.map((st, key) => ({ key, state: st.state, what: st.word, why: st.why }))} />
+      <div className="steps" role="status" aria-label="Ход">
+        {steps.map((st) => <div key={st.word} className="step"><span className={`lamp ${LAMP[st.state]}`} /><span style={{ minWidth: 0 }}>{st.word}{st.why && <Text size="sm" c="red">{st.why}</Text>}</span></div>)}
+      </div>
       {steps.some((st) => st.state === "failed") && <Group><Button variant="default" onClick={() => setSteps(null)}>Назад</Button><Button variant="subtle" onClick={onClose}>Закрыть</Button></Group>}
     </Stack>
   );

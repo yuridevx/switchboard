@@ -590,13 +590,13 @@ describe("движок agy", () => {
 
   // чьё: закреплённое «Не умеет — отказ с причиной»; факт — проба на дев-флоте 23 дек. 2026, agy 1.6.1: session/fork по месту после субагента —
   // отказ программы, а целиком и до задачи субагенту — работает. Отказ приходил сырым текстом и после перезапуска сессии
-  it("субагент у agy: откат и копия к сообщению после него — отказ словами, процесс тот же; к задаче субагенту и копия целиком — работают", async () => {
+  it.each(["invoke_subagent", "swarm"])("субагент у agy (%s): откат и копия к сообщению после него — отказ словами, процесс тот же; к задаче субагенту и копия целиком — работают", async (tool) => {
     await fleet();
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
     for (const [n, text] of ["раз", "поручи", "три"].entries()) {
       await say(text, n + 1);
-      if (text === "поручи") agy.help();
+      if (text === "поручи") agy.help(tool);
       agy.say("готово");
       agy.end("end_turn");
       await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
@@ -966,7 +966,7 @@ describe("запись результата инструмента: движок
     agy.result("t-1", "exit status 1", true);
     // запрет модуля точкой хода: хук отвечает отказом, agy называет вызов сбоем
     const door = hookDoor();
-    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
+    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, rootConversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
     expect(await hooked.json()).toEqual({ decision: "deny", reason: "тикет не взят" });
     agy.call("t-2", "run_command", "execute", { CommandLine: "ls" });
     agy.result("t-2", "тикет не взят", true);
@@ -997,7 +997,7 @@ async function hooked(says: Says, spec: { mode?: Mode }, ...more: Module[]) {
   await until(() => s.rec.sessionId === agy.sid, "номер разговора agy у сессии");
   const door = hookDoor();
   const hook = async (event: Record<string, unknown>) => {
-    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, rootConversationId: agy.sid, ...event }) });
     expect(r.status).toBe(200);
     return r.json();
   };
@@ -1326,6 +1326,31 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(await edit()).toEqual({ decision: "force_ask" });
   });
 
+  // чьё: дизайн «Паритет харнесов», «Одно действие — три харнеса»; факт — проба 23 дек. на настоящей Gemini, agy 1.6.1: события субагента несут
+  // номер его разговора и корневой — разговор сессии; правил он молча
+  it("субагент agy: о его правке в режиме «спрашивать» велят спросить, запрет модуля его держит; его обращение к модели, конец и сжатие ход сессии не трогают", async () => {
+    let why: string | undefined = "нельзя";
+    const { agy, s, hook } = await hooked({ before: () => why, end: () => "ещё не всё" }, { mode: "ask" }), log = transcript(hook);
+    const file = join(st!.home, "his.jsonl"), his = (event: Record<string, unknown>) => hook({ ...event, conversationId: "субагент", transcriptPath: file });
+    writeFileSync(file, "");
+    await log.at("PreInvocation", { invocationNum: 0 });
+    s.input("Поручи субагенту", { uuid: "u1", from: PULT, words: "Поручи субагенту" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    s.input("Ещё", { uuid: "u2", from: PULT, words: "Ещё" });
+    expect(await his({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "deny", reason: "нельзя" });
+    why = undefined;
+    expect(await his({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "force_ask" });
+    appendFileSync(file, `${JSON.stringify({ step_index: 1, type: "CHECKPOINT", content: "сжатие субагента" })}\n`);
+    expect([await his({ hookEventName: "PreInvocation", invocationNum: 1 }), await his({ hookEventName: "Stop" })]).toEqual([{}, {}]);
+    await his({ hookEventName: "PreToolUse", toolCall: writeCall });
+    const compacts = () => st!.talk().filter((r) => r.kind === "mark" && r.what === "compact").length;
+    expect(compacts()).toBe(0);
+    // своё сжатие сессии события субагента не заслонили, а сообщение, которое ждало границы шага, досталось ей самой
+    log.compact("сводка сессии");
+    expect(await log.at("PreInvocation", { invocationNum: 1 })).toEqual({ injectSteps: [{ userMessage: expect.stringContaining("Ещё") }] });
+    expect(compacts()).toBe(1);
+  });
+
   // чьё: факт прода 21 дек. — фоновая команда agy держит ход ACP до своего конца, сообщения ждут; проба 21 дек. (agy 1.6.1) — новый
   // session/prompt agy принимает сразу, прежний ход кончает end_turn, итог фона приходит в новый ход
   it("хвост хода: ответ кончен, agy держит ход ради фона — сообщение уходит новым prompt сразу; прежний ход — конец с последними словами, его поздний счёт — записью ответа; итог фона — в новом ходе", async () => {
@@ -1547,16 +1572,16 @@ describe("движок agy: точки хода хуками agy", () => {
   // чьё: код — дверь прокси: сессии с этим разговором нет — пустой ответ, хук ничего не меняет
   it("чужой разговор: событие с номером, которого нет ни у одной сессии, — 200 и пустой ответ, точки не позваны", async () => {
     const { seen, hook } = await pointed({ before: "запрет", end: "слова" });
-    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0, conversationId: "нет-такого" })).toEqual({});
-    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall, conversationId: "нет-такого" })).toEqual({});
-    expect(await hook({ hookEventName: "Stop", conversationId: "нет-такого" })).toEqual({});
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0, rootConversationId: "нет-такого" })).toEqual({});
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall, rootConversationId: "нет-такого" })).toEqual({});
+    expect(await hook({ hookEventName: "Stop", rootConversationId: "нет-такого" })).toEqual({});
     expect(seen).toEqual([]);
   });
 
   // чьё: условие совета программы «Switchboard на машине» — у хуков секрет файлом, не в строке запуска; дизайн «Пропуск машины не виден соседям»
   it("хук без секрета: событие своего разговора без секрета и со словом-заглушкой — 403, точки не позваны, строка журнала; хук-команда берёт секрет из файла рядом с собой", async () => {
     const { seen, agy, door } = await pointed({ before: "запрет" });
-    const event = JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: writeCall });
+    const event = JSON.stringify({ conversationId: agy.sid, rootConversationId: agy.sid, hookEventName: "PreToolUse", toolCall: writeCall });
     for (const headers of [{}, { authorization: "Bearer fleet" }]) {
       const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: event });
       expect(r.status).toBe(403);

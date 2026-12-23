@@ -12,7 +12,7 @@ import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { dueOf, filesOf, rollState } from "../lib/roll.ts";
 import { ago, day, hhmm } from "../lib/time.ts";
 import { byUrgency, hostDown, keeperOn, machineOfCall, useFleet } from "../store/fleet.ts";
-import { AddMachine, HOST_WORD, KIND_WORD, osWord } from "./fleet/Machines.tsx";
+import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
@@ -53,8 +53,8 @@ export function Machine() {
             <Text fw={600}>{tended ? "Сейчас" : "Последнее известное"}</Text>
             <dl className="kv">
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
-              {!scripts && <><dt>Host</dt><dd style={tended && k?.host.why ? { color: "var(--st-failed)" } : undefined}>{tended && k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}${k.host.since ? ` · с ${hhmm(k.host.since)}` : ""}` : `сборка ${m.build ?? "—"}`}</dd></>}
-              <dt>Keeper</dt><dd>{!tended ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
+              {!scripts && <><dt>Host</dt><dd style={k?.host.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{k?.host.since ? ` · с ${hhmm(k.host.since)}` : ""}</dd></>}
+              <dt>Keeper</dt><dd>{keeperWord(m, keeper)}</dd>
               {tended && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>
             </dl>

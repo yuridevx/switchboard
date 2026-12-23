@@ -9,7 +9,7 @@ import { day, duration, hhmm } from "./time.ts";
 const MIN = 60_000, HOUR = 60 * MIN;
 /** Периоды рядов: Host отдаёт числа раз в минуту, служба хранит их 7 дней. */
 export const SERIES_PERIODS: Array<[id: string, label: string, ms: number]> = [["1h", "Час", HOUR], ["24h", "Сутки", 24 * HOUR], ["7d", "7 дней", 7 * 24 * HOUR]];
-const ms = (n: number) => (n >= 1000 ? duration(n) : `${Math.round(n)} мс`);
+export const ms = (n: number) => (n >= 1000 ? duration(n) : `${Math.round(n)} мс`);
 
 export type SeriesPoint = {
   at: number; t: string;
@@ -89,10 +89,9 @@ const COLORS = { p50: "#5f7a71", p95: "#c77700", busy: "#2f6fde", waiting: "#c77
 /** Ряды машины за период: время ответа провайдера, сессии по состояниям, сбои процессов и отказы провайдера.
  *  memo: график после каждой отрисовки пишет своё состояние. Экран машины рисуется с каждым кадром картины, и пачка кадров с такими записями
  *  подряд — для React бесконечный цикл (ошибка 185), хотя ряды от картины не зависят. */
-export const HostSeries = memo(function HostSeries({ machine, period: given }: { machine: string; /** период задан снаружи — своего переключателя нет */ period?: string }) {
+export const HostSeries = memo(function HostSeries({ machine }: { machine: string }) {
   const wide = useWide();
-  const [own, setPeriod] = useState("24h");
-  const period = given ?? own;
+  const [period, setPeriod] = useState("24h");
   const span = SERIES_PERIODS.find(([id]) => id === period)![2];
   const series = useSpanCall(obsSeries, span, { machine, limit: Math.min(10_080, span / MIN) }, { refetch: 60_000 });
   // точки раскладываются по окну своего ответа: новые минуты входят в график, а не отбрасываются по старой границе
@@ -102,7 +101,7 @@ export const HostSeries = memo(function HostSeries({ machine, period: given }: {
   const axis = { tickLine: "none" as const, gridAxis: "y" as const, withXAxis: wide, withLegend: true, legendProps: { verticalAlign: "bottom" as const, height: 52 } };
   return (
     <div className="card" style={{ gap: 10 }}>
-      {!given && <SegmentedControl size="xs" w="fit-content" value={period} onChange={setPeriod} data={SERIES_PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период рядов" />}
+      <SegmentedControl size="xs" w="fit-content" value={period} onChange={setPeriod} data={SERIES_PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период рядов" />
       {series.error ? <Failed error={series.error} retry={series.refetch} /> : series.data && !points.length ? <Text size="sm" className="muted">За этот период чисел нет: Host присылает их раз в минуту</Text> : (
         <div className="cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", alignItems: "start" }}>
           <div>

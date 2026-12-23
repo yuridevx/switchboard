@@ -9,8 +9,8 @@
 // называет секцию. Комментарий идёт тем же путём: строка базы сайта, сообщение рабочей сессии. Секция, о которой человек сказал,
 // уходит из разбора до новой версии её документа — она у агента; вернулась с новой версией — снова ждёт слова.
 // Полоса сверху — колода плиткой в её порядке: что ждёт, что у агента; плитка открывает свою карточку.
-import { PART_WORD, fixed, type MemoryDoc, type MemoryPart } from "@sb/protocol";
-import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconMessage, IconPlayerSkipForward, IconX } from "@tabler/icons-react";
+import type { MemoryDoc, MemoryPart } from "@sb/protocol";
+import { IconArrowBackUp, IconBrush, IconCheck, IconMessage, IconPlayerSkipForward, IconX } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
@@ -46,12 +46,12 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   const [sent, setSent] = useLocal<Record<string, number>>(`docs.sent.${t.project}`, {});
   const away = (s: MemoryPart) => sent[s.id] === (docOf(s.doc)?.rev ?? 1);
   /** Секции карточки, что ждут слова; but — о которых только что сказано. */
-  const waits = (c: Card | undefined, but: string[] = []) => (c?.parts ?? []).filter((s) => s.state === "ask" && !away(s) && !but.includes(s.id));
+  const waits = (c: Card | undefined, but: string[] = []) => (c?.parts ?? []).filter((s) => !away(s) && !but.includes(s.id));
   // на виду — карточка по имени: колода считается из реестра, место в ней не хранится
   const [on, setOn] = useState("");
   const found = cards.findIndex((c) => c.id === on), first = cards.findIndex((c) => waits(c).length > 0);
   const at = found >= 0 ? found : first >= 0 ? first : 0;
-  const cur = cards[at], doc = cur && docOf(cur.doc), whole = !!cur?.parts[0]?.whole;
+  const cur = cards[at], doc = cur && docOf(cur.doc);
   // плитка карточки, что на виду, — в полосе на виду: на телефоне полоса идёт одной строкой и листается
   const strip = useRef<HTMLElement>(null);
   useEffect(() => { strip.current?.querySelector(".cur")?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [at, cards.length]);
@@ -65,16 +65,16 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   const frame = useRef<HTMLIFrameElement>(null);
   const [h, setH] = useState(0);
   const tell = useCallback((m: object) => frame.current?.contentWindow?.postMessage(m, "*"), []);
-  // страница показывает названные секции, в своём порядке; документ целиком — без имён
+  // страница показывает названные секции, в своём порядке
   const base = doc?.page ? t.urlOf(doc.page) : undefined, src = base ? new URL(base) : undefined;
-  if (src && !whole) for (const s of cur.parts) src.searchParams.append("part", onPage(s));
+  if (src) for (const s of cur.parts) src.searchParams.append("part", onPage(s));
   const { url, hash } = useStill(frame, cur?.id, { url: src?.href, hash: doc?.hash });
   useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url, bind, tell]);
 
   /** «Да» — всем ждущим секциям карточки одним словом. */
   const yes = () => { const w = waits(cur); if (!w.length) return; t.say(w.map((s) => sayOf(s, "yes"))); step(w.map((s) => s.id)); };
   /** Готовое слово — комментарий к каждой ждущей секции карточки: страница пишет его в базу сайта и говорит о нём, как о любом другом. */
-  const note = (words: string) => { for (const s of waits(cur)) tell({ sb: "note", id: s.whole ? null : onPage(s), text: words }); };
+  const note = (words: string) => { for (const s of waits(cur)) tell({ sb: "note", id: onPage(s), text: words }); };
   /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента; на карточке больше ничто
    *  не ждёт — разбор идёт дальше. part — секция, которую назвала страница; не назвала — сказано о карточке. */
   const said = (part?: string) => {
@@ -178,7 +178,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   if (!cards.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
   const press = (run: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.blur(); run(); };
-  const tileOf = (c: Card) => (waits(c).length ? "ask" : c.parts.some((s) => s.state === "ask") ? "work" : c.parts[0].state);
+  const tileOf = (c: Card) => (waits(c).length ? "ask" : "work");
   // слова человека, с которых начались предложения карточки: одна фраза — одна строка
   const words = cur ? [...new Set(cur.parts.flatMap((s) => (s.src?.words ? [s.src.words] : [])))] : [];
   const ready = waits(cur).length;
@@ -193,11 +193,11 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
       {cur && doc ? (
         <div ref={stage} className="scroll dkbody">
           {more && <div className="dknext" aria-hidden="true" />}
-          <article key={cur.id} ref={card} className={`dkcard${whole ? " whole" : ""}`} data-card={cur.id} data-parts={cur.parts.map((s) => s.id).join(" ")} data-state={tileOf(cur)}>
+          <article key={cur.id} ref={card} className="dkcard" data-card={cur.id} data-parts={cur.parts.map((s) => s.id).join(" ")} data-state={tileOf(cur)}>
             <header className="dkhead">
               <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0].id)}>{t.pathOf(doc.place)} / {doc.title}</button>
               <span className="grow" />
-              {ready ? null : cur.parts.some((s) => s.state === "ask") ? (t.unsent(cur.doc) ? <span className="schip ask">не отправлено</span> : <span className="schip work">у агента</span>) : <span className={`schip ${cur.parts[0].state}`}>{PART_WORD[cur.parts[0].state]}</span>}
+              {ready ? null : t.unsent(cur.doc) ? <span className="schip ask">не отправлено</span> : <span className="schip work">у агента</span>}
             </header>
             {(doc.about || words.length > 0) && (
               <div className="dkabout" data-about>
@@ -206,7 +206,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
               </div>
             )}
             <div className="dkpage">
-              {url && <iframe ref={frame} key={`${url}#${hash}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
+              {url && <iframe ref={frame} key={`${url}#${hash}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={{ height: h || 120 }} />}
             </div>
             {/* печать слова проступает, пока карточку ведут: по ней видно, что скажет жест */}
             <span className="dkstamp yes" aria-hidden="true">Да</span>
@@ -220,9 +220,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
         <button type="button" data-say="free" aria-label="Не закреплять" title="Не закреплять: оставить секции рабочими — S" disabled={!ready} onClick={press(() => note(FREE))}><IconX size={32} stroke={2.6} /><kbd className="wide-only">S</kbd></button>
         <button type="button" data-say="redraw" aria-label="Перерисовать" title="Перерисовать визуально — D" disabled={!ready} onClick={press(() => note(REDRAW))}><IconBrush size={24} stroke={2} /><kbd className="wide-only">D</kbd></button>
         <button type="button" data-say="own" aria-label="Сказать своё" title="Сказать своё: затем коснитесь секции — C" disabled={!cur} onClick={press(own)}><IconMessage size={24} stroke={2} /><kbd className="wide-only">C</kbd></button>
-        {cur && !ready && cur.parts.every(fixed)
-          ? <button type="button" data-word="drop" aria-label="Снять" title="Снять закреплённое" onClick={press(() => t.say(cur.parts.map((s) => sayOf(s, "drop"))))}><IconLockOpen size={26} stroke={2} /></button>
-          : <button type="button" data-word="yes" aria-label="Да" title={ready > 1 ? `Да: закрепить секции (${ready}) — F` : "Да: закрепить — F"} disabled={!ready} onClick={press(yes)}>{ready > 1 ? <b className="dkcount">{ready}</b> : null}<IconCheck size={32} stroke={2.6} /><kbd className="wide-only">F</kbd></button>}
+        <button type="button" data-word="yes" aria-label="Да" title={ready > 1 ? `Да: закрепить секции (${ready}) — F` : "Да: закрепить — F"} disabled={!ready} onClick={press(yes)}>{ready > 1 ? <b className="dkcount">{ready}</b> : null}<IconCheck size={32} stroke={2.6} /><kbd className="wide-only">F</kbd></button>
         <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — G" disabled={at >= cards.length - 1} onClick={press(() => setOn(cards[at + 1].id))}><IconPlayerSkipForward size={20} stroke={2} /><kbd className="wide-only">G</kbd></button>
       </footer>
     </div>

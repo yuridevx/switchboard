@@ -1,6 +1,7 @@
 // Блок «Стоит» на «Обзоре» мастерской: корни цепочек и вставшие тикеты.
 // чьё: дизайн ожиданий (page/d-deadlock, принят 22 дек.) и стык дизайнов того же дня: блок один, красное — только то, что стоит.
 import type { SessionRow, WsRow } from "@sb/protocol";
+import { ticketPath } from "../session/index.ts";
 import { cleanup, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,22 +30,22 @@ describe("что стоит", () => {
   });
   it("строка: сколько стоит и с какого часа, сколько за ним, кто ведёт; не стоит — часа и красного нет", () => {
     const rows = standing([row("head", { stands: NOW - 26 * H, behind: 4 }), row("day", { stands: NOW - 2 * H }), row("go", { behind: 1 })], {});
-    render(<MemoryRouter><Stands rows={rows} to={(id) => `/t/${id}`} says={(t) => <i>{t.holder ?? "никто не взял"}</i>} /></MemoryRouter>);
+    render(<MemoryRouter><Stands rows={rows} says={(t) => <i>{t.holder ?? "никто не взял"}</i>} /></MemoryRouter>);
     const text = (id: string) => [...document.querySelectorAll(`[data-stands="${id}"] .wwall-h > *`)].map((x) => x.textContent);
     expect(text("head")).toEqual(["Дело head", "стоит с 21 дек. 16:00", "за ним 4"]);
     expect(text("day")).toEqual(["Дело day", "стоит с 16:00"]);
     expect(text("go")).toEqual(["Дело go", "за ним 1"]);
     expect(document.querySelectorAll(".why")).toHaveLength(2);
-    expect(document.querySelector('[data-stands="head"]')!.getAttribute("href")).toBe("/t/head");
+    expect(document.querySelector('[data-stands="head"]')!.getAttribute("href")).toBe(ticketPath("head"));
   });
   it("счёт у заголовка — только стоящие, держащие — рядом; стоящих нет — блок зовётся «Держат других»", () => {
-    const head = (tickets: WsRow[]) => { cleanup(); render(<MemoryRouter><Stands rows={standing(tickets, {})} to={() => ""} says={() => null} /></MemoryRouter>); return [...document.querySelectorAll("header > *")].map((x) => x.textContent); };
+    const head = (tickets: WsRow[]) => { cleanup(); render(<MemoryRouter><Stands rows={standing(tickets, {})} says={() => null} /></MemoryRouter>); return [...document.querySelectorAll("header > *")].map((x) => x.textContent); };
     expect(head([row("a", { stands: NOW - H, behind: 2 }), row("b", { behind: 1 })])).toEqual(["Стоит", "1", "держат других 2"]);
     expect(head([row("a", { stands: NOW - H })])).toEqual(["Стоит", "1"]);
     expect(head([row("b", { behind: 1 })])).toEqual(["Держат других", "1"]);
   });
   it("ничего не стоит — блока нет", () => {
-    render(<MemoryRouter><Stands rows={standing([row("calm")], {})} to={() => ""} says={() => null} /></MemoryRouter>);
+    render(<MemoryRouter><Stands rows={standing([row("calm")], {})} says={() => null} /></MemoryRouter>);
     expect(document.querySelector("section")).toBeNull();
   });
 });

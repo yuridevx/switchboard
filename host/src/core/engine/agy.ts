@@ -4,7 +4,8 @@
 // Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
 // (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
 // Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
-// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия
+// находится по корневому разговору события: у своих событий это её разговор, у событий субагента и его субагентов — тоже он (проба 23 дек., agy 1.6.1).
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: настройки Claude Code из вкладов модулей; форму сервера
 // инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
@@ -222,6 +223,8 @@ const ABLE: Able = {
   },
 };
 
+/** Инструменты, которыми agy зовёт субагентов: после любого из них разговор по месту не режется (проба 23 дек. 2026, agy 1.6.1). */
+const HELPERS = new Set(["invoke_subagent", "swarm"]);
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
  *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели;
  *  helped — до места работал субагент. */
@@ -234,7 +237,7 @@ type Kept = { v: 1; running: Array<[string, string]>; bg: string[]; tail: boolea
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
-  const serve = a.door.route(HOOK_PATH, "conversationId");
+  const serve = a.door.route(HOOK_PATH, "rootConversationId");
 
   return {
     harness: AGY,
@@ -466,7 +469,7 @@ export function agyEngine(a: AgyOpts): Engine {
             } else if (u.sessionUpdate === "agent_message_chunk") {
               reread.user = false;
               if (!reread.found) reread.last = String(u.messageId);
-            } else if (u.sessionUpdate === "tool_call" && u.name === "invoke_subagent" && !reread.found) reread.helped = true;
+            } else if (u.sessionUpdate === "tool_call" && HELPERS.has(u.name) && !reread.found) reread.helped = true;
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
@@ -683,7 +686,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
         async hook(event, sent) {
           const p = o.points, name = event.hookEventName;
-          const step = compacted(event.transcriptPath);
+          // субагент работает в своём разговоре: его действия решаются как действия сессии, а его обращения к модели, конец и сжатие — не её ход
+          const own = event.conversationId === sid;
+          if (!own && name !== "PreToolUse") return {};
+          const step = own ? compacted(event.transcriptPath) : undefined;
           if (step !== undefined) {
             const text = summaryOf(step);
             conn.emit({ records: [{ kind: "mark", what: "compact", ...(text ? { text } : {}) }] });
