@@ -616,7 +616,7 @@ describe("история отказала", () => {
   });
 
   it("у копии разговора после отказа над её началом встаёт и прошлое исходной", async () => {
-    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { parent: null }, source: { session: C } }))) as { callsign: string };
+    const { callsign } = (await ask(apiModule.api.call(sessionOpen, { to: "@laptop", spec: {}, source: { session: C } }))) as { callsign: string };
     await ask(apiModule.api.call(sessionHistory, { to: callsign }));
     calls.length = 0;
     let down = true;

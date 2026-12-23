@@ -10,8 +10,6 @@ import { resetWord as till } from "../lib/time.ts";
 import { NewForm } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
-import { deedOf, Sum } from "../screens/WorkTop.tsx";
-import { cellOf, CELLS, handsOf } from "../lib/worklist.ts";
 import { Conversation } from "./Conversation.tsx";
 import "./Markdown.tsx";
 
@@ -119,16 +117,15 @@ describe("строка над вводом", () => {
     const wait = Date.now() + HOUR / 2, limited = (o: object) => set(RESTS, { wait, ...o });
     limited({});
     expect(bar()!.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
-    // шапка и лампа говорят то же, в счёт отдыхающих она не идёт
+    // шапка и лампа говорят то же
     const head = document.querySelector<HTMLElement>(".conv-head")!;
     expect(head.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
     expect(within(head).queryByRole("img", { name: "отдыхает" })).toBeNull();
-    expect(cellOf(row(RESTS), "~me@x.y")).toBe("free");
     limited({ rest: undefined });
     expect(bar()!.textContent).toContain(`ждёт сброса лимита до ${till(wait)}`);
   });
   // чьё: слово хозяйки доски 22 дек. — порядок один на все места: сброс лимита, работа, отдых
-  it("ход кончен, а фон идёт — «работает» везде: лампа, шапка, строка, список; час отдыха стоит в строке рядом", async () => {
+  it("ход кончен, а фон идёт — «работает» везде: лампа, шапка, строка; час отдыха стоит в строке рядом", async () => {
     open(RESTS);
     await waitFor(() => expect(bar()!.textContent).toContain("отдыхает до"));
     set(RESTS, { background: true });
@@ -137,7 +134,6 @@ describe("строка над вводом", () => {
     expect(head.textContent).toContain("идёт фоновая работа");
     expect(head.textContent).not.toContain("отдыха");
     expect(within(head).getByRole("img", { name: "работает" })).toBeTruthy();
-    expect([cellOf(row(RESTS), "~me@x.y"), deedOf(row(RESTS), "~me@x.y").text]).toEqual(["run", "идёт фоновая работа"]);
   });
   it("ждёт ответа человека — строка говорит о вопросе; фраза «сейчас» стоит со своим возрастом", async () => {
     open(WORKS);
@@ -181,31 +177,7 @@ it("лента: названный отдых — строкой «отдых 1 
   expect([...document.querySelectorAll(".feed .tool")].map((x) => x.textContent)).toEqual([expect.stringContaining("fleet · session_rest")]);
 });
 
-// чьё: слово хозяйки доски 22 дек. — отдыхающая не свободна, но и не «работает»; отдых стоящего тикета не оправдывает («Не встаёт молча»)
-it("в счёте и на карте отдыхающая — свой вид после работающих, со словами отдыха; взятый тикет у неё стоит, как у всех", () => {
-  const s = row(RESTS), me = "~me@x.y", ticket = { id: "t", board: "b", title: "t", state: "taken" as const, since: 1, moved: 1, holder: RESTS };
-  // стоит ли тикет, говорят службы
-  const hands = (o: object) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...o }] }], { [RESTS]: s }).get(RESTS);
-  expect([cellOf(s, me), cellOf(s, me, hands({ waits: ["x#1"] })), cellOf(s, me, hands({ stands: 1 }))]).toEqual(["rest", "rest", "stuck"]);
-  expect(CELLS.indexOf("rest")).toBe(CELLS.indexOf("run") + 1);
-  expect(deedOf(s, me).text).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
-  // прерванная сама не продолжит — свободна
-  expect(cellOf(row(CUT), me)).toBe("free");
-});
 // чьё: слово владельца 23 дек. — «связать концептуально session_now с её именем»
-it("подпись сессии: вопрос, сбой, лимит и отдых, непрочитанный итог, её фраза «сейчас», чем занят ход — первое, что есть", () => {
-  const me = "~me@x.y", hour = Date.now() + HOUR, all = { ...row(PLAIN), rest: undefined, now: { text: "жду весов", at: 1 }, result: "Готово", unread: [me], doing: undefined };
-  const ask = { id: "q", kind: "question" as const, text: "Куда?", at: 1, to: me }, rest = { until: hour, text: "держится ли" };
-  expect(deedOf({ ...all, state: "waiting", ask }, me)).toEqual({ text: "Куда?" });
-  expect(deedOf({ ...all, state: "failed", error: "нет входа" }, me)).toEqual({ text: "нет входа" });
-  expect(deedOf({ ...all, wait: hour }, me).text).toContain(till(hour));
-  expect(deedOf({ ...all, rest }, me)).toEqual({ text: `отдыхает до ${till(hour)} · держится ли` });
-  expect(deedOf(all, me)).toEqual({ text: "Готово" });
-  const read = { ...all, unread: [] }, busy = { state: "busy" as const, doing: "правит src/a.ts" };
-  // возраст — только у фразы, которую пишет сама сессия: она могла устареть
-  expect([deedOf(read, me), deedOf({ ...read, ...busy }, me)]).toEqual([read.now, read.now]);
-  expect([deedOf({ ...read, now: undefined, ...busy }, me), deedOf({ ...read, now: undefined }, me).text]).toEqual([{ text: busy.doing }, undefined]);
-});
 it("шапка разговора: фраза «сейчас» с возрастом — в ходе вместо слов о нём, у стоящей — за словом состояния; вопрос, сбой, лимит, отдых, сжатие и нет связи говорят сами", async () => {
   open(PLAIN);
   const under = () => document.querySelector<HTMLElement>(".conv-head .undername")!, hour = Date.now() + HOUR;
@@ -223,15 +195,13 @@ it("шапка разговора: фраза «сейчас» с возраст
     expect(under().querySelector(".aged")).toBeNull();
   }
   expect(says({ wait: hour })).toContain(`ждёт сброса лимита до ${till(hour)}`);
-  // слова о родителе — последними: места мало — обрезаются первыми
-  set(PLAIN, { spec: { ...row(PLAIN).spec, parent: WORKS } });
-  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин · задача от ${WORKS}`);
+  // под кем стоит — последним, ссылками от корня: места мало — обрезается первым
+  const top = row(WORKS), path = `${row(RESTS).title} › ${top.title}`;
+  set(WORKS, { spec: { ...top.spec, under: row(RESTS).serial } });
+  set(PLAIN, { spec: { ...row(PLAIN).spec, under: top.serial } });
+  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин · ${path}`);
   expect([...under().children].map((x) => x.className)).toEqual(["trunc", "aged", "trunc who"]);
+  expect([...under().querySelectorAll("a")].map((x) => x.getAttribute("href"))).toEqual([`/work/${RESTS}`, `/work/${WORKS}`]);
   act(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, online: false } } })));
-  expect(under().textContent).toBe(`${PLAIN} · нет связи · было: правит src/a.ts · задача от ${WORKS}`);
-});
-it("счёт и карта: отдыхающие — своим числом и своей клеткой, среди работающих их нет", () => {
-  page(<Sum project="site" rows={[RESTS, WORKS, CUT].map(row)} hands={new Map()} me="~me@x.y" count map onPick={() => {}} />);
-  expect(document.querySelector(".pcount")!.textContent).toBe("работают 1отдыхают 1свободны 1");
-  expect(document.querySelector(`.pmap [data-of="${RESTS}"]`)!.getAttribute("data-cell")).toBe("rest");
+  expect(under().textContent).toBe(`${PLAIN} · нет связи · было: правит src/a.ts · ${path}`);
 });

@@ -1,7 +1,6 @@
 /// <reference types="node" />
-// «Работа» на проекте в 88 сессий с досками мастерской: папки, знаки тикета на строке, вопросы человеку числом, выключатели вида, счёт и карта.
-// Источник: слово владельца 23 дек. 2026 — «папки и вложенность», «держат тикеты, свободны и так далее — это визуал поверх сессии, а не группировка»,
-// «сделать переключатели видимости новых фич».
+// «Работа» на большом проекте с досками мастерской: список стоит, занятость и тикеты — знаками, меню строки и «Вид списка».
+// чьё: дизайн «иерархия сессий и спокойный список», подтверждён владельцем 23 дек. 2026; решения хозяйки страницы того же дня.
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -18,7 +17,7 @@ vi.hoisted(() => {
 vi.mock("../session/Conversation.tsx", () => ({ Conversation: () => null }));
 
 import * as apiModule from "../api.ts";
-import { getLocal, setLocal } from "../lib/local.ts";
+import { setLocal } from "../lib/local.ts";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Work } from "./Work.tsx";
@@ -28,279 +27,208 @@ function work(at = "/work/stock-own-dock@server") {
   render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Routes><Route path="/work/:callsign?" element={<Work />} /><Route path="*" element={null} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
   return qc;
 }
-const project = () => document.querySelector<HTMLElement>('[data-drop-group="stock"]')!;
-const rows = () => [...project().querySelectorAll("[data-call]")].map((x) => x.getAttribute("data-call")!.replace(/^stock-|@server$/g, ""));
-const row = (c: string) => project().querySelector<HTMLElement>(`[data-call="stock-${c}@server"]`);
-const folders = () => [...project().querySelectorAll(".grp.sp .grp-name")].map((x) => `${x.querySelector(".mono")!.textContent} ${x.querySelector(".n")!.textContent}`);
+const project = (id = "stock") => document.querySelector<HTMLElement>(`[data-drop-group="${id}"]`)!;
+const rows = () => [...project().querySelectorAll<HTMLElement>("[data-call]")], calls = () => rows().map((x) => x.dataset.call!);
+const row = (c: string) => project().querySelector<HTMLElement>(`[data-call="stock-${c}@server"]`)!;
 const at = () => screen.getByTestId("at").textContent;
+const me = () => useFleet.getState().you!.person, session = (c: string) => useFleet.getState().sessions[`stock-${c}@server`];
 /** Что случилось с сессией: кадр картины. */
 const change = (c: string, o: object) => act(() => { const ss = useFleet.getState().sessions, k = `stock-${c}@server`; useFleet.setState({ sessions: { ...ss, [k]: { ...ss[k], ...o } } }); });
-const ALL = ["delo", "job", "judge", "judge-old", "own", "own-old"].map((w) => `+stock/stock-${w}`);
+const ask = (o: object = {}) => ({ id: "q", kind: "question", text: "Куда?", at: 1, to: me(), ...o });
+/** Все, кто стоит под сессией, на любую глубину. */
+const below = (c: string): string[] => { const all = Object.values(useFleet.getState().sessions), under = (serial?: string): string[] => all.filter((s) => s.spec.under === serial).flatMap((s) => [s.callsign, ...under(s.serial)]); return under(session(c).serial); };
+/** Раскрыть ветку сессии. */
+const unfold = (c: string) => fireEvent.click(row(c).querySelector<HTMLElement>('.chev[aria-expanded="false"]')!);
+/** Доски «Склада» — с этими вопросами человеку и этими правками тикетов. */
+function boarded(fix: (t: any) => object, human?: object[]) {
+  const call = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+    const r: any = await call(def, input, o);
+    return def.name === "board.get" && r.boards && input.project === "stock" ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.name === "human" && human ? human : b.tickets.map((t: any) => ({ ...t, ...fix(t) })) })) } : r;
+  }) as never);
+}
 
 beforeEach(async () => {
   await fleetUp();
-  for (const [k, v] of [["work.filter", "all"], ["work.closed", []], ["work.row", {}]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "all"], ["work.closed", []]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 /** Список собран: доски прочитаны, знаки стоят. */
-const ready = () => waitFor(() => expect(project().querySelector(".stuck")).toBeTruthy());
+const ready = () => waitFor(() => expect(project().querySelector(".tk")).toBeTruthy());
 
-describe("«Работа»: большой проект", () => {
-  // чьё: код — на широком экране «Работа» без сессии в адресе сразу открывает её: пустого разговора нет
-  it("под фильтром пусто, выбрали «Все» — разговор открывается сразу, а не со следующим кадром картины", async () => {
-    act(() => useFleet.setState((f) => ({ you: { ...f.you!, person: "~nobody@x", addr: "~nobody@x" } })));
-    setLocal("work.filter", "mine");
-    work("/work");
-    await waitFor(() => expect(document.body.textContent).toContain("Сессий нет"));
-    expect(at()).toBe("/work");
-    act(() => setLocal("work.filter", "all"));
-    await waitFor(() => expect(at()).toMatch(/^\/work\/./));
-  });
-  it("88 сессий — четыре свёрнутые папки и одиночные строки под ними; складок по занятости, счёта и карты нет; в папке видна открытая", async () => {
+describe("список стоит, занятость — знаком", () => {
+  // чьё: слова владельца — «убрать дрыгание и перестановку сессий из-за активности»
+  it("поток смен состояния: порядок строк, их устройство и число клеток справа — те же; меняются только знаки и слова", async () => {
     work();
     await ready();
-    expect(folders()).toEqual(["delo 11", "job 17", "judge 15", "own 32"]);
-    expect(rows()).toEqual(["own-dock", "arch", "arch-plan", "critic", "data", "design", "duty", "elder", "lead", "nightshift", "operator", "sage", "talk", "test-night"]);
-    expect(project().querySelector(".psum")).toBeNull();
-    expect(project().textContent).not.toMatch(/Свободны|Держат/);
+    unfold("lead");
+    const shape = () => rows().map((x) => [x.dataset.call, x.children.length, x.querySelector(".end")!.children.length, x.querySelectorAll(".st").length > 0]);
+    const was = shape(), marks = new Set<string>(), T = Date.now();
+    expect(was.length).toBeGreaterThan(8);
+    const kinds: object[] = [{ state: "busy", doing: "читает" }, { state: "idle", doing: undefined }, { state: "waiting", ask: ask() }, { state: "failed", error: "сбой" }, { state: "idle", unread: [me()], result: "Готово" }, { state: "idle", now: { text: "жду", at: T } }, { state: "busy", wait: T + 9e6 }, { state: "stopped" }];
+    for (let i = 0; i < 24; i++) {
+      for (const [k, c] of calls().entries()) if ((k + i) % 3 === 0) change(c.slice(6, -7), { ask: undefined, error: undefined, unread: undefined, wait: undefined, ...kinds[(i + k) % kinds.length], last: T - i });
+      expect(shape()).toEqual(was);
+      marks.add(rows().map((x) => x.querySelector(".st")!.getAttribute("aria-label")).join());
+    }
+    expect(marks.size).toBeGreaterThan(6);
   });
-  it("под свёрнутым зовут — видно на нём: «?» и точка стоят у папки, у проекта и у родителя; прочитали — знака нет", async () => {
+  it("свёрнутая ветка и свёрнутый проект: зовёт под ними — первым знаком, работает — вторым; рядом — сколько всего, у знаков чисел нет", async () => {
+    // вставшие тикеты — своя проверка ниже
+    boarded(() => ({ stands: undefined }));
     work();
     await ready();
-    const head = (w: string) => [...project().querySelectorAll<HTMLElement>(".grp.sp")].find((x) => x.querySelector(".mono")!.textContent === w)!, me = useFleet.getState().you!.person;
-    const mark = (x: HTMLElement) => x.querySelector(".qmark, .newdot")?.className ?? null, ask = { id: "q", kind: "question", text: "Куда?", at: 1, to: me };
-    expect([head("judge").querySelectorAll(".lamp.busy").length, head("delo").querySelectorAll(".lamp").length, mark(head("delo"))]).toEqual([3, 0, null]);
-    change("delo-3", { unread: [me], result: "Готово" });
-    expect(mark(head("delo"))).toBe("newdot");
-    change("delo-7", { state: "waiting", ask });
-    expect([mark(head("delo")), mark(head("job"))]).toEqual(["qmark", null]);
-    // дочерняя под свёрнутым родителем
-    fireEvent.click(screen.getByRole("button", { name: "Свернуть дочерние: stock-arch@server" }));
-    expect(mark(row("arch")!)).toBeNull();
-    change("arch-plan", { state: "waiting", ask });
-    expect(mark(row("arch")!)).toBe("qmark");
-    change("arch-plan", { state: "idle", ask: undefined });
-    expect(mark(row("arch")!)).toBeNull();
-    // проект: вопрос снят — осталось непрочитанное
-    const top = () => project().querySelector<HTMLElement>(".grp:not(.sp)")!;
-    expect(mark(top())).toBeNull();
+    for (const c of below("lead")) change(c.slice(6, -7), { state: "idle", doing: undefined, unread: undefined, background: undefined });
+    const signs = (x: Element) => [...x.querySelectorAll(".end .ic")].map((i) => i.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "");
+    const lead = () => row("lead"), kid = below("lead").find((c) => c.includes("own-pick@"))!.slice(6, -7);
+    expect(lead().querySelector(".tm")!.textContent).toBe(String(below("lead").length));
+    change(kid, { state: "busy" });
+    expect(signs(lead())).toEqual(["", "работает"]);
+    change(kid, { state: "waiting", ask: ask() });
+    expect(signs(lead())).toEqual(["ждёт вас", ""]);
+    // проект: свёрнут — те же знаки; сколько в нём сессий — при имени
+    const top = () => project().querySelector(".grp")!, total = Object.values(useFleet.getState().sessions).filter((s) => s.spec.project === "stock").length;
+    expect(top().querySelector(".n")!.textContent).toBe(String(total));
+    expect(top().querySelector(".lit")).toBeNull();
     fireEvent.click(top().querySelector(".grp-name")!);
-    expect(mark(top())).toBe("qmark");
-    change("delo-7", { state: "idle", ask: undefined });
-    expect(mark(top())).toBe("newdot");
-    for (const c of ["delo-3", "lead"]) change(c, { unread: [] });
-    expect(mark(top())).toBeNull();
+    expect([rows().length, signs(top())[0]]).toEqual([0, "ждёт вас"]);
+    expect(top().querySelector(".lit")!.textContent).toBe("");
+  });
+  it("вставший тикет под свёрнутой веткой светит в первой клетке — после тех, кто зовёт человека", async () => {
+    work();
+    await ready();
+    for (const c of below("lead")) change(c.slice(6, -7), { state: "idle", doing: undefined, unread: undefined, background: undefined });
+    // у own-dock тикет службы назвали стоящим, а ход её кончился
+    const first = () => row("lead").querySelector(".end .ic [aria-label]")?.getAttribute("aria-label");
+    expect(first()).toBe("тикет стоит");
+    change("own-pick", { unread: [me()], result: "Готово" });
+    expect(first()).toBe("закончила — не прочитано");
+  });
+  it("свой вставший тикет свёрнутая верхняя не прячет", async () => {
+    // под ведущей никто не стоит, а у неё самой тикет встал
+    boarded((t) => ({ stands: undefined, ...(t.id === "stock-w41" ? { holder: "stock-lead@server", stands: 1 } : {}) }));
+    work();
+    await waitFor(() => expect(row("lead").querySelector(".end .ic [aria-label]")?.getAttribute("aria-label")).toBe("тикет стоит"));
+    unfold("lead");
+    expect(row("lead").querySelector(".end .tk")!.getAttribute("aria-label")).toBe("тикет стоит");
   });
   // чьё: слово пользователя «работа сразу должна открывать последнюю сессию»; последней нет — ту, что ждёт его
-  it("вход на устройстве без последней сессии открывает ждущую ответа, хотя она под свёрнутой папкой, — и она видна под ней", async () => {
+  it("вход на устройстве без последней сессии открывает ждущую ответа, хотя она под свёрнутой веткой, — и она видна под ней", async () => {
     setLocal("work.last", "");
-    const ss = useFleet.getState().sessions, me = useFleet.getState().you!.person, c = "stock-job-9@server";
-    useFleet.setState({ sessions: { ...Object.fromEntries(Object.entries(ss).map(([k, s]) => [k, { ...s, ask: undefined }])), [c]: { ...ss[c], state: "waiting", ask: { id: "q", kind: "question", text: "Куда?", at: 1, to: me } } } });
+    const c = below("lead").find((x) => x.includes("own-pick@"))!, ss = useFleet.getState().sessions;
+    useFleet.setState({ sessions: { ...Object.fromEntries(Object.entries(ss).map(([k, s]) => [k, { ...s, ask: undefined }])), [c]: { ...ss[c], state: "waiting", ask: ask() as never } } });
     work("/work");
     await waitFor(() => expect(at()).toBe(`/work/${c}`));
-    await waitFor(() => expect(row("job-9")!.classList.contains("sel")).toBe(true));
-    expect(folders()).toContain("job 17");
+    await waitFor(() => expect(row(c.slice(6, -7)).getAttribute("aria-current")).toBe("true"));
+    expect(row("lead").querySelector(".chev")!.getAttribute("aria-expanded")).toBe("false");
   });
-  it("занятость, вопрос, прочтение и тикет строку не двигают: меняются только знаки на ней", async () => {
-    setLocal("work.closed", ALL as never);
-    work();
-    await ready();
-    const place = rows(), me = useFleet.getState().you!.person;
-    fireEvent.click(row("lead")!);
-    await waitFor(() => expect(at()).toBe("/work/stock-lead@server"));
-    for (const [c, o] of [["lead", { unread: [] }], ["talk", { state: "busy", doing: "пишет", last: Date.now() }], ["job-9", { state: "waiting", ask: { id: "q", kind: "question", text: "Куда?", at: 1, to: me } }], ["own-dock", { state: "idle", doing: undefined }]] as const) {
-      change(c, o);
-      expect(rows()).toEqual(place);
-      // знаки приходят и уходят во второй строке: в первой — только имя, значок модели и время
-      expect([...row("lead")!.children].map((x) => x.className.split(" ")[0])).toEqual(["lamp", "t", "when", "sub"]);
-      expect(project().querySelector(".row .when :is(.qmark, .newdot, .stuck, .held, .lamps)")).toBeNull();
-    }
-    expect(row("job-9")!.querySelector(".qmark")).toBeTruthy();
-    // ход у держателя кончился: его тикет встал — на строке сменился знак
-    expect(row("own-dock")!.querySelector(".stuck")).toBeTruthy();
-  });
+});
+
+describe("доски на списке", () => {
   // чьё: просьба хозяйки страницы 22 дек. — доска есть у каждого проекта, а чтений не больше, чем проектов в списке
-  it("доски читаются по разу у проектов, чьи сессии в списке, — и без своего определения; без тикетов — ни вопросов, ни отказа чтения", async () => {
+  it("читаются по разу у проектов, чьи сессии в списке, — и без своего определения; без тикетов — ни вопросов, ни отказа чтения", async () => {
     const spy = vi.spyOn(apiModule.api, "call"), qc = work();
     await ready();
     const asked = spy.mock.calls.filter(([d]) => (d as { name: string }).name === "board.get").map(([, i]) => (i as { project: string }).project);
     expect(asked.sort()).toEqual([...new Set(Object.values(useFleet.getState().sessions).flatMap((s) => s.spec.project ?? []))].sort());
     expect(asked).toContain("site");
-    expect(document.querySelector('[data-drop-group="site"]')!.querySelector(".asks")).toBeNull();
+    expect(project("site").querySelector(".asks")).toBeNull();
     expect(failedReads(qc, [])).toEqual([]);
   });
-  it("вторая строка — подпись сессии: чем занята, её фраза «сейчас» или чем кончила; тикет в неё не идёт — он знаком; прочитали — итог уходит", async () => {
-    work();
-    await ready();
-    const sub = (c: string) => row(c)!.querySelector(".sub")!.textContent, me = useFleet.getState().you!.person;
-    expect(sub("own-dock")).toBe("сводит правку в общую ветку · own-dock@server");
-    expect(sub("arch")).toBe("делю модуль остатков, жду ответа по весам · 9 мин · arch@server");
-    expect(sub("duty")).toBe("сдала смену, жду утреннего расписания машин · 11 ч · duty@serverстоп 2");
-    expect(sub("sage")).toBe("sage@server");
-    // возраст фразы «сейчас» — отдельно от слов: они обрезаются, он виден всегда; у слов о ходе его нет
-    expect(["arch", "own-dock"].map((c) => row(c)!.querySelector(".sub > .aged")?.textContent)).toEqual([" · 9 мин", undefined]);
-    expect(sub("lead")).toBe("Приёмка быстрее на треть: 41 паллета в час против 31.\nсканер dock больше не читает дважды · lead@server");
-    change("lead", { unread: [] });
-    expect(sub("lead")).toBe("lead@server");
-    // ход сильнее прежнего итога
-    change("own-dock", { result: "Готово", unread: [me] });
-    expect(sub("own-dock")).toBe("сводит правку в общую ветку · own-dock@server");
-  });
-  it("тикет в руках — знак на строке: вставший — «стоп», остальные — значком, в подсказке тикет и чего он ждёт; один открывает его, несколько — доски", async () => {
-    setLocal("work.closed", ALL as never);
-    work();
-    await ready();
-    const sign = (c: string) => row(c)!.querySelector<HTMLAnchorElement>(".stuck, .held");
-    expect([sign("duty"), sign("own-return")].map((x) => [x!.className, x!.textContent])).toEqual([["stuck", "стоп 2"], ["stuck", "стоп"]]);
-    expect(["job", "judge-ship", "operator"].map((c) => [sign(c)!.className, sign(c)!.title])).toEqual([["held", "Довести сборку до одного круга · ждёт запроса #214"], ["held", "Окно отгрузки по средам · ждёт другого тикета"], ["held", "Проверить распродажу на копии склада"]]);
-    expect(sign("critic")).toBeNull();
-    fireEvent.click(sign("own-return")!);
-    await waitFor(() => expect(at()).toBe("/workshop/stock/t/stock-w41"));
-    cleanup();
-    work();
-    await ready();
-    fireEvent.click(sign("duty")!);
-    await waitFor(() => expect(at()).toBe("/workshop/stock/boards"));
-  });
-  it("тикет ждёт только срока — подсказка знака называет час", async () => {
-    const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date().setHours(23, 59, 0, 0), or: "снять замер суток" };
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
-      const r: any = await call(def, input, o);
-      return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map(({ waits, ...t }: any) => (waits ? { ...t, term } : t)) })) } : r;
-    }) as never);
-    setLocal("work.closed", ALL as never);
-    work();
-    await ready();
-    expect(row("job")!.querySelector<HTMLElement>(".held")!.title).toBe("Довести сборку до одного круга · ждёт до 23:59");
-  });
-  it("Enter на знаке тикета разговор не открывает: клавиша — ссылке, а не строке", async () => {
-    work();
-    await ready();
-    fireEvent.keyDown(row("duty")!.querySelector(".stuck")!, { key: "Enter" });
-    expect(at()).toBe("/work/stock-own-dock@server");
-    fireEvent.keyDown(row("duty")!, { key: "Enter" });
-    await waitFor(() => expect(at()).toBe("/work/stock-duty@server"));
-  });
-  it("вопросы человеку с доски — числом в шапке проекта, и у свёрнутого тоже; один открывает его", async () => {
+  it("вопросы человеку — знаком тикета в шапке проекта, и у свёрнутого тоже: один открывает его, несколько — доски", async () => {
+    const sign = () => waitFor(() => { const x = project().querySelector<HTMLAnchorElement>(".grp .asks"); expect(x).toBeTruthy(); return x!; });
     setLocal("work.closed", ["stock"] as never);
     work();
-    const asks = await waitFor(() => { const x = project().querySelector<HTMLAnchorElement>(".grp .asks"); expect(x).toBeTruthy(); return x!; });
-    expect([asks.textContent, asks.title]).toEqual(["1", "Закрыть старые ворота на время ремонта?"]);
-    fireEvent.click(asks);
+    expect((await sign()).title).toContain("Закрыть старые ворота на время ремонта?");
+    fireEvent.click(await sign());
     await waitFor(() => expect(at()).toBe("/workshop/stock/t/stock-w40"));
+    cleanup();
+    const q = (n: number) => ({ id: `stock-w${n}`, board: "human", title: `Вопрос ${n}`, state: "free", since: 1, moved: 1 });
+    boarded(() => ({}), [q(901), q(902)]);
+    setLocal("work.closed", []);
+    work();
+    fireEvent.click(await sign());
+    await waitFor(() => expect(at()).toBe("/workshop/stock/boards"));
   });
 });
 
-// чьё: слово владельца 23 дек. — «закрепить пересекает редактировать»
-describe("закрепление", () => {
-  it("булавка — часть первой строки, рядом со временем: нажатие закрепляет, а сессию не открывает; закреплённая встаёт наверх", async () => {
-    work();
+describe("меню строки", () => {
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')], word = (w: RegExp) => items().find((x) => w.test(x.textContent));
+  const open = async (c: string) => { fireEvent.click(row(c).querySelector(".handle")!); await waitFor(() => expect(items().length).toBeGreaterThan(0)); };
+  it("одно на список: открыли у другой строки — оно её; сама строка при этом не открывается", async () => {
+    work("/work/stock-critic@server");
     await ready();
-    const pin = (c: string) => row(c)!.querySelector<HTMLElement>(".when .tail > .pinbtn")!;
-    expect(pin("talk").getAttribute("aria-label")).toBe("Закрепить");
-    expect(pin("talk").parentElement!.querySelector(".ago")).toBeTruthy();
-    fireEvent.click(pin("talk"));
-    await waitFor(() => expect(rows()[0]).toBe("talk"));
-    expect([pin("talk").getAttribute("aria-label"), at()]).toEqual(["Открепить", "/work/stock-own-dock@server"]);
-    fireEvent.keyDown(pin("talk"), { key: "Enter" });
-    expect(at()).toBe("/work/stock-own-dock@server");
-    fireEvent.click(pin("talk"));
-    await waitFor(() => expect(rows()[0]).toBe("own-dock"));
+    await open("critic");
+    await open("sage");
+    await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1));
+    expect(at()).toBe("/work/stock-critic@server");
+    for (const w of [/^Поставить под/, /^Выше/, /^Ниже/, /^Новая сессия под ней/, /^Новая папка под ней/, /^Переименовать/]) expect([w, !!word(w)]).toEqual([w, true]);
+    // она в корне, не папка и тикетов не держит
+    for (const w of [/^В корень проекта/, /^Убрать папку/, /тикет/i]) expect([w, !!word(w)]).toEqual([w, false]);
+  });
+  it("тикет в руках открывается отсюда: один — его страница, несколько — доски проекта", async () => {
+    work("/work/stock-critic@server");
+    await ready();
+    await open("own-return");
+    fireEvent.click(word(/тикет/i)!);
+    await waitFor(() => expect(at()).toBe("/workshop/stock/t/stock-w41"));
+    cleanup();
+    work("/work/stock-critic@server");
+    await ready();
+    await open("duty");
+    fireEvent.click(word(/тикет/i)!);
+    await waitFor(() => expect(at()).toBe("/workshop/stock/boards"));
   });
 });
 
 describe("«Вид списка»: одна вещь — один выключатель", () => {
-  /** Чем каждая вещь видна в списке. */
-  const SEEN: Array<[label: string, sign: string, on: boolean]> = [
-    ["Позывной", ".row .sub .mono", true], ["Чем занята", ".row .sub > .said", true], ["Тикет", ".row .stuck, .row .held", true], ["Время", ".row .ago", true],
-    ["Дочерние под родителем", ".kidsbtn", true], ["Вопросы вам", ".asks", true], ["Счёт по занятости", ".pcount", false], ["Карта сессий", ".pmap", false],
-  ];
-  const seen = () => SEEN.map(([, sign]) => !!project().querySelector(sign));
-  it("по умолчанию счёт и карта выключены, остальное видно; каждый выключатель меняет ровно своё, и это помнит устройство", async () => {
+  /** Чем каждая вещь видна в строке. Клетка справа есть только у первых трёх; на месте позывного у тёзок стоит метка — её не считаем. */
+  const has = (css: string) => (x: HTMLElement) => !!x.querySelector(css);
+  const SEEN: Array<[label: string, sign: (x: HTMLElement) => boolean, on: boolean]> = [["Тикет", has(".tk"), true], ["Модель", has(".modelmark"), true], ["Время", has(".tm"), true], ["Чем занята", has(".said"), true], ["Позывной", (x) => x.textContent.includes(x.dataset.call!), false]];
+  // раскрытые строки обычных сессий: у свёрнутых и у папок правый край свой
+  const plain = () => rows().filter((x) => !x.querySelector('.chev[aria-expanded="false"]') && x.querySelector(".st:not(.fold)"));
+  const seen = () => SEEN.map(([, sign]) => plain().some(sign)), cells = () => [...new Set(plain().map((x) => x.querySelector(".end")?.children.length ?? 0))];
+  const bar = () => document.querySelector<HTMLElement>(".viewbar"), knob = () => screen.getByRole("button", { name: "Вид списка" });
+  // чьё: слово владельца 23 дек. — «отключение тикета, времени или модели должно двигать рамки текста»
+  it("каждый меняет ровно своё; клетка выключенного уходит у всех строк разом — место отдано словам; что выбрано, помнит устройство", async () => {
     work();
     await ready();
-    await waitFor(() => expect(seen()).toEqual(SEEN.map(([, , on]) => on)));
-    fireEvent.click(screen.getByRole("button", { name: "Вид списка" }));
-    const knobs = () => [...document.querySelectorAll<HTMLInputElement>('.viewbar input')];
-    await waitFor(() => expect(knobs()).toHaveLength(SEEN.length));
+    fireEvent.click(knob());
+    expect([seen(), cells()]).toEqual([SEEN.map(([, , on]) => on), [3]]);
+    expect(bar()!.querySelectorAll("input")).toHaveLength(SEEN.length);
     for (const [i, [label]] of SEEN.entries()) {
-      const knob = () => screen.getByLabelText<HTMLInputElement>(label), was = seen();
+      const was = seen();
+      fireEvent.click(screen.getByLabelText(label));
+      expect([label, seen(), cells()]).toEqual([label, was.map((v, k) => (k === i ? !v : v)), [i < 3 ? 2 : 3]]);
+      cleanup();
+      work();
+      await waitFor(() => expect(plain().length).toBeGreaterThan(3));
+      await waitFor(() => expect(seen()).toEqual(was.map((v, k) => (k === i ? !v : v))));
       fireEvent.click(knob());
-      expect([label, seen()]).toEqual([label, was.map((v, k) => (k === i ? !v : v))]);
-      expect(Object.values(getLocal<Record<string, boolean>>("work.row", {})).filter((v, k) => v !== SEEN[k][2])).toHaveLength(1);
-      fireEvent.click(knob());
-      expect(seen()).toEqual(was);
+      fireEvent.click(screen.getByLabelText(label));
+      // тикеты приходят со своим чтением досок
+      await waitFor(() => expect(seen()).toEqual(was));
     }
   });
-  // чьё: слово владельца 23 дек. — выключатели списка не накрывают: он сдвинут, и видно, что меняется
-  it("выключатели — полосой между шапкой и списком: открыта — все строки на месте; нажали — список сменился, полоса открыта; закрывает её та же кнопка", async () => {
+  it("полоса — между шапкой и списком: он сдвинут, а не накрыт; закрывает её та же кнопка", async () => {
     work();
     await ready();
-    const knob = () => screen.getByRole("button", { name: "Вид списка" }), bar = () => document.querySelector<HTMLElement>(".viewbar"), was = rows();
+    const was = calls();
     expect([knob().getAttribute("aria-expanded"), bar()]).toEqual(["false", null]);
     fireEvent.click(knob());
-    expect(knob().getAttribute("aria-expanded")).toBe("true");
-    // в самой панели, а не окном поверх неё: шапка, полоса, список
-    const pane = bar()!.parentElement!;
-    expect(pane.getAttribute("aria-label")).toBe("Работа");
-    expect([...pane.children].map((x) => x.className.split(" ")[0])).toEqual(["pane-head", "viewbar", "scroll"]);
-    expect(rows()).toEqual(was);
-    expect(project().querySelector(".pmap")).toBeNull();
-    fireEvent.click(screen.getByLabelText("Карта сессий"));
-    expect(project().querySelector(".pmap")).toBeTruthy();
-    expect([rows(), !!bar()]).toEqual([was, true]);
+    expect([...bar()!.parentElement!.children].map((x) => x.className.split(" ")[0])).toEqual(["pane-head", "viewbar", "scroll"]);
+    expect([knob().getAttribute("aria-expanded"), calls()]).toEqual(["true", was]);
     fireEvent.click(knob());
-    expect([knob().getAttribute("aria-expanded"), bar(), !!project().querySelector(".pmap")]).toEqual(["false", null, true]);
+    expect([knob().getAttribute("aria-expanded"), bar()]).toEqual(["false", null]);
   });
-  it("запись прежнего вида — из трёх полей: она действует, а новые части встают по умолчанию — дочерние остаются под родителем", async () => {
-    setLocal("work.row", { call: true, doing: true, when: false } as never);
-    work();
-    await ready();
-    expect(project().querySelector(".row .ago")).toBeNull();
-    expect(screen.getByRole("button", { name: "Свернуть дочерние: stock-arch@server" })).toBeTruthy();
-    expect(project().querySelector(".psum")).toBeNull();
-  });
-  it("всё, что устройство помнит от прежнего списка, — доска, группы по машинам, складки — чтению не мешает: список встаёт, свёрнутое и раскрытое на месте", async () => {
-    for (const [k, v] of [["work.view", "board"], ["work.group", "machine"], ["work.spaces", false], ["work.nested", false], ["work.row", { call: true, doing: true, when: true }], ["work.closed", ["@server", "site", "stock/~waits", "+stock/~free", "stock-arch@server", "+stock/stock-delo"]]] as const) setLocal(k, v as never);
+  it("всё, что устройство помнит от прежнего списка, — доска, группы по машинам, папки, складки, вид из трёх полей — чтению не мешает", async () => {
+    for (const [k, v] of [["work.view", "board"], ["work.group", "machine"], ["work.spaces", false], ["work.nested", false], ["work.row", { call: true, doing: false, when: false }], ["work.closed", ["@server", "site", "stock/~waits", "+stock/~free", "+stock/stock-delo", "stock-arch@server"]]] as const) setLocal(k, v as never);
     work();
     await ready();
     expect([...document.querySelectorAll('[aria-label="Работа"] [data-drop-group]')].map((x) => x.getAttribute("data-drop-group"))).toEqual(expect.arrayContaining(["stock", "site", "infra"]));
-    expect(document.querySelectorAll('[data-drop-group="site"] [data-call]')).toHaveLength(0);
-    expect(folders()).toEqual(["delo 11", "job 17", "judge 15", "own 32"]);
-    expect(rows().slice(0, 11)).toEqual(Array.from({ length: 11 }, (_, i) => `delo-${i + 2}`));
-    expect(rows().slice(11, 14)).toEqual(["own-dock", "arch", "critic"]);
-  });
-});
-
-describe("счёт и карта — включены человеком", () => {
-  beforeEach(() => setLocal("work.row", { count: true, map: true } as never));
-  it("счёт и карта — по всем сессиям проекта, а не по фильтру; держащая тикет без хода — среди свободных", async () => {
-    setLocal("work.filter", "mine" as never);
-    work();
-    await ready();
-    expect(project().querySelector(".pcount")!.textContent).toBe("закончили 1встали 2работают 17свободны 68");
-    expect(project().querySelectorAll(".pmap button")).toHaveLength(88);
-  });
-  it("клетка карты открывает сессию, список под ней не прокручивается; после щелчка по клетке уже открытой следующая открытая строка прокручивается на вид", async () => {
-    work();
-    await ready();
-    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
-    const cell = (c: string) => project().querySelector(`[data-of="stock-${c}@server"]`)!;
-    fireEvent.click(cell("duty"));
-    await waitFor(() => expect(at()).toBe("/work/stock-duty@server"));
-    fireEvent.click(cell("duty"));
-    expect(scrolled).not.toHaveBeenCalled();
-    fireEvent.click(row("lead")!);
-    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
-  });
-  it("клетка сессии из свёрнутой папки: открытая встаёт строкой под папкой, ушли с неё — папка снова одной строкой", async () => {
-    work();
-    await ready();
-    fireEvent.click(project().querySelector('[data-of="stock-job-7@server"]')!);
-    await waitFor(() => expect(rows()[0]).toBe("job-7"));
-    expect(row("job-7")!.classList.contains("sel")).toBe(true);
-    expect(folders()).toEqual(["delo 11", "job 17", "judge 15", "own 32"]);
-    fireEvent.click(row("critic")!);
-    await waitFor(() => expect(row("job-7")).toBeNull());
+    expect(project("site").querySelectorAll("[data-call]")).toHaveLength(0);
+    // ветки свёрнуты сами: прежние пометки о папках к ним не относятся
+    expect(row("lead").querySelector(".chev")!.getAttribute("aria-expanded")).toBe("false");
+    expect(calls().length).toBeGreaterThan(5);
   });
 });
