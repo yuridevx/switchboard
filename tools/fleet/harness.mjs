@@ -47,13 +47,14 @@ export const launchBrowser =() => chromium.launch({ channel: process.platform ==
 /** Флот в коробке: проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
 export { local };
 
-/** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
 /** Проект сессий проверок: аккаунт сессия получает только через проект, этому проекту даны все ресурсы.
  *  Заводит его запуск списка (live.mjs), а не проверка: запись — общая для флота. */
 export const LIVE_PROJECT = "live";
 /** Второй проект проверок, с теми же ресурсами: в нём стоит сессия, которая по проверке чужая сессиям первого (spec.project у t.session). */
 export const LIVE_PROJECT_OTHER = "live-other";
-export const newTag = () => crypto.randomBytes(3).toString("hex");
+/** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. Одни цифры, первая
+ *  не ноль: букву рядом с русским словом модель пишет русской — «слово-fff40д» вместо fff40d (дев-флот 23 дек. 2026). */
+export const newTag = () => String(crypto.randomInt(100_000, 1_000_000));
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
@@ -429,10 +430,11 @@ export function kit(o) {
   const journalOf = async ({ session, machine = session ? session.slice(session.indexOf("@") + 1) : o.machine, ...q } = {}) => (await must("machine.journal", { to: "@" + machine, since: began, limit: 200, ...(session ? { session } : {}), ...q })).lines;
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
-   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). */
+   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). Предел в ней виден: команду без предела модель
+   *  отказалась передать другой сессии (дев-флот 23 дек. 2026); он больше бюджета любой проверки. */
   function gate(machine, dir) {
     const id = newId("g"), file = `${dir}/gate-${id}`;
-    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');(function w(){fs.existsSync('${file}')?console.log('${word}'):setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
+    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');const end=Date.now()+10*60*1000;(function w(){fs.existsSync('${file}')?console.log('${word}'):Date.now()<end&&setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
   }
   const dirs = new Map();
   /** Своя папка на машине — во временной папке машины под её настоящим именем (на Windows os.tmpdir() бывает коротким: RUNNER~1). */
