@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, sessionName } from "@sb/protocol";
+import { buildsList, dueOf, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -72,7 +72,7 @@ export function Machine() {
             <div className="here">{here.map((s) => {
               const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
               return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
-                tag={[sessionName(s.callsign), ownerOf(s, me)].filter(Boolean).join(" · ")} />;
+                tag={[s.spec.name, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
             })}</div>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}
