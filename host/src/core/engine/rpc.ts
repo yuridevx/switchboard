@@ -93,8 +93,9 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     // строку разобрал отвод: в stdout она не идёт
     return false;
   };
-  // процесса больше нет — ждать ответа некому. Процесс жив, а связь потеряна — ответ на запрос хода придёт следующему подключению
-  void hold.exited.then((x) => { for (const w of waits.values()) if (!x.lost || !w.now) w.fail(new Error(x.lost ? `связь с процессом ${who} оборвалась` : `процесс ${who} вышел`)); waits.clear(); });
+  // процесса больше нет — ждать ответа некому. Запрос хода отказа не получает: умер процесс — оборванный ход ведёт ядро, жив, а потеряна связь —
+  // ответ придёт следующему подключению
+  void hold.exited.then((x) => { for (const w of waits.values()) if (!w.now) w.fail(new Error(x.lost ? `связь с процессом ${who} оборвалась` : `процесс ${who} вышел`)); waits.clear(); });
   const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
   return {
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос

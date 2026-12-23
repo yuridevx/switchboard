@@ -433,8 +433,9 @@ export function agyEngine(a: AgyOpts): Engine {
       const conn = connect(hold, "agy", o, {
         busy: () => busy,
         edge: () => (reply.empty ? remember({ running: [...running], bg: [...bg], tail, prompt: active }) : undefined),
-        // процесса нет — его фоновых работ тоже
+        // процесса нет — его фоновых работ тоже. Прерванный ход кончился вместе с ним, как у Codex; оборванный смертью ведёт ядро
         gone() {
+          if (busy && interrupted) finish("interrupted", undefined);
           if (bg.size) conn.emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" })) }), bg.clear();
         },
         note(method, params) {

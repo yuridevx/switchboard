@@ -288,7 +288,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -575,6 +575,8 @@ export class Session {
         this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...open });
       }
       this.judge(run);
+      // процесс умер у свободной сессии и ничего с собой не унёс: говорить не о чем
+      if (rec.broken) rec.broken = rec.broken.turn || rec.broken.lost ? { ...rec.broken, told: true } : undefined;
       this.rising?.ok();
       const next = run.seen ?? (run.joined ? rec.state! : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
@@ -616,8 +618,8 @@ export class Session {
       const run = this.run!;
       this.turns++;
       this.resulted = true;
-      if (this.rec.turn) {
-        this.rec.turn = undefined;
+      if (this.rec.turn || this.rec.broken) {
+        this.rec.turn = this.rec.broken = undefined;
         this.save();
       }
       // ход прерван перед снятием: дальше — закрытие ввода
@@ -844,6 +846,7 @@ export class Session {
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
+      this.breaks("остановка ОС");
       return this.setState("stopped");
     }
     k.log.warn("session_exited", { callsign, stop: true, why: `процесс ${this.harness} вышел, ${words(x)}` });
@@ -860,10 +863,18 @@ export class Session {
       this.falls = [];
       return this.fail(why);
     }
+    // новый процесс встал, узнал о смерти прежнего и умер, не кончив хода: второй сбой подряд — дальше решает человек
+    if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${this.rec.broken.why} · ${words(x)}`);
+    this.breaks(words(x));
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
     this.raise("resume");
+  }
+
+  /** Процесс умирает не по просьбе: что он оборвал, скажут новому. Умер, не дождавшись готовности, — остаётся сказанное о прежнем. */
+  private breaks(why: string): void {
+    this.rec.broken ??= { why, ...(this.rec.turn && !this.rec.service ? { turn: true as const } : {}) };
   }
 
   /** Поля записи, какие они сейчас: с ними правка отменяется. */
@@ -946,13 +957,16 @@ export class Session {
     if (state !== "starting" || this.launched !== "attach") this.rec.state = state;
     this.rec.error = state === "failed" ? error : undefined;
     // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним. Сессию отпускают на другую машину — очередь её и
-    // уходит в снимок, а не вышел перенос, ждёт здесь следующего процесса
-    if (state === "stopped" || state === "failed") this.moving ? this.regain() : this.drop(this.messages());
+    // уходит в снимок, а не вышел перенос, ждёт здесь следующего процесса. Остановка ОС — не уход: сессия поднимется, и очередь ждёт её
+    const down = state === "stopped" || state === "failed", waits = state === "stopped" && !this.rec.stopped && this.rec.remove === undefined;
+    if (down && this.moving) this.regain();
+    else if (down && !waits) this.lose(this.messages(), state === "failed" ? "сессия остановилась со сбоем" : "сессию остановили");
     if (!isBusy(state)) this.rec.service = undefined;
     // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     // процесс ушёл без конца хода: хода больше нет. Подключение к пережившему процессу ход не обрывает
     if (state === "stopped" || state === "failed" || (state === "starting" && this.launched !== "attach")) this.rec.turn = undefined;
+    if (down && !waits) this.rec.broken = undefined;
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     // новый ход: «ответила» и «итог был» — о нём. Ход, подхваченный у прежнего Host, не новый: что модель в нём уже ответила, хранит запись
@@ -1117,9 +1131,8 @@ export class Session {
       }
       const why = "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется";
       this.k.log.warn("input_unknown", { callsign: this.callsign, message: id, why: `сообщение ${id} ${why}` });
-      // отправителю было отвечено «принято»: след снятого остаётся в разговоре — кто отправил, что и почему не дошло
-      if (w.rec?.kind === "in") this.record({ kind: "mark", what: "dropped", id, ...(w.rec.from ? { from: w.rec.from } : {}), text: w.rec.text, why });
-      this.drop([id]);
+      if (w.rec?.kind === "in" && this.rec.broken) (this.rec.broken.lost ??= []).push({ ...(w.rec.from ? { from: w.rec.from } : {}), text: w.rec.text });
+      this.lose([id], why);
     }
   }
 
@@ -1318,6 +1331,7 @@ export class Session {
 
   /** Первый запуск открытой сессии: способ и собранные части называет открывающий. */
   begin(kind: Launch, cause: Cause, parts?: Parts): Promise<void> {
+    if (cause.why === "boot") this.breaks("процесс не пережил перезапуск компьютера или Host");
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
     return this.rising?.done ?? Promise.resolve();
   }
@@ -1504,6 +1518,15 @@ export class Session {
   private queued(id: string, w: Waiting): Live {
     const r = w.rec?.kind === "in" ? w.rec : undefined;
     return { t: "queue", id, status: "queued", at: w.at, text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
+  }
+
+  /** Снять принятое, которое до хода не дошло. Отправителю было отвечено «принято»: след остаётся в разговоре — кто отправил, что и почему не дошло. */
+  private lose(ids: string[], why: string): void {
+    for (const id of ids) {
+      const rec = this.waiting.get(id)?.rec;
+      if (rec?.kind === "in") this.record({ kind: "mark", what: "dropped", id, ...(rec.from ? { from: rec.from } : {}), text: rec.text, why });
+    }
+    this.drop(ids);
   }
 
   /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */

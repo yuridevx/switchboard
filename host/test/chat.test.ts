@@ -368,9 +368,10 @@ describe("chat", () => {
     await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
     const next = st.proc(CS);
     await st.request("message", { to: CS, text: "тикет: поправь закреплённое" }, "docs@server");
-    await until(() => next.inputs.length === 1, "сообщение сессии во вводе");
+    // перед ним во вводе — весть о смерти прежнего процесса
+    await until(() => next.inputs.length === 2, "сообщение сессии во вводе");
     next.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
-    next.send({ type: "assistant", uuid: "b0", user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
+    next.send({ type: "assistant", uuid: "b0", user_message_uuids: next.inputs.map((i) => i.uuid), message: { content: [] } });
     await until(() => st!.talk().some((r) => r.kind === "in" && r.from === "docs@server"), "ход взял сообщение сессии");
     expect(api.word(CS)).toBeNull();
     expect(human()).toBe(true);

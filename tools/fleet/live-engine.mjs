@@ -380,6 +380,8 @@ await check(async (t) => {
   /* ===== жизнь процесса ===== */
   let l;
   // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: записи прошлого на месте, ход после подъёма принят и кончен
+  /** Сколько процессов поднимала машина этой сессии. */
+  const launches = async (s) => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.filter((x) => x.msg === "launch").length;
   await partLife("Ф17 своя память и Ф24 остановка свободной сессии: процесс остановлен и поднят — разговор на месте, ход принят и кончен", async () => {
     l = await t.session({ name: "eng-life" });
     const word = "память-" + tag;
@@ -625,6 +627,26 @@ await check(async (t) => {
     if (reply.end.stop !== "done") throw new Failed(`ход открытого разговора: ${short(reply.end)}`);
     if (t.lacks("mind") && !said(reply.scripted, tag)) throw new Failed(`слово не названо: ${short(reply.scripted)}`);
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ход кончен на месте ${reply.end.seq}`;
+  });
+
+  await partLife("процесс убит посреди хода: новый один, узнаёт об этом одним вводом и доводит ход; разговор цел", async () => {
+    const hold = await l.hold(), { serial } = await l.row(), was = await launches(l);
+    // записи процессов — в папке флота на машине; её называет SB_HOME, а нет — место по умолчанию
+    const killed = await t.must("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `
+      import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+      const dir = path.join(process.env.SB_HOME ?? path.join(os.homedir(), ".switchboard2", ${JSON.stringify(t.fleet)}), "procs");
+      const r = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"))).find((x) => x.owner === "host" && x.id === ${JSON.stringify(serial)});
+      process.kill(r.pid, "SIGKILL"), console.log("убит", r.pid);` });
+    if (killed.code) throw new Failed(`процесс не убит: ${short(killed.out, 200)}`);
+    let all = [];
+    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("умер посреди хода")));
+    const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
+    if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
+    if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);
+    const born = (await launches(l)) - was;
+    if (born !== 1) throw new Failed(`новых процессов: ${born}`);
+    await l.idle();
+    return `${killed.out.trim()} · весть на месте ${news.seq}, конец хода ${end.seq}`;
   });
 
   await partLife("Ф24 остановка посреди хода: ход прерван записью конца хода, процесс вышел", async () => {
