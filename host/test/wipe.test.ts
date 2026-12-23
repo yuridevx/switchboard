@@ -2,7 +2,8 @@
 // последняя точка дописывается потом: следующим проходом или подъёмом этой сессии.
 // чьё: слово пользователя 22 дек. — «Удалять с диска»; проба совета прода 66, 23 дек. — архив отказал последней точке, а память стёрта, и поднять
 // сессию нечем; условие vizmem-lead — архив отказал, файлы на месте, сессия поднимается со всем прошлым.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -405,6 +406,63 @@ it("исходный разговор копии машина не клала: �
   await remove(f, st, "copy@laptop");
   await stayed(st, id);
   expect(existsSync(file)).toBe(true);
+});
+
+// чьё: условие code-chief, 23 дек. 2026 (pmx6r0757-w835) — прошлая память уходит у каждой программы и от каждой причины, и вернуться к ней можно
+describe.each(ALL.flatMap((h) => (["очистка", "откат", "смена программы"] as const).map((why) => [h, why] as const)))("прошлый разговор убранной сессии · %s · %s", (h, why) => {
+  const M = HARNESS[h];
+  /** Память разговора на диске: Codex стенда пишет её сам, за Claude и Antigravity пишет тест. */
+  const fileOf = (st: Stand, id: string) => {
+    if (h !== "codex") return M.talk(st, id, "слово ГРАНАТ");
+    const dir = join(st.home, "codex", "sessions");
+    return join(dir, (readdirSync(dir, { recursive: true }) as string[]).find((f) => f.endsWith(`${id}.jsonl`))!);
+  };
+  const turn = async (st: Stand, text: string) => {
+    const s = st.kernel.sessions.get(CS)!, ends = () => st.talk().filter((r) => r.kind === "end").length, was = ends();
+    expect((await st.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+    if (h === "claude") await st.settle(CS), await st.turn(CS, [{ type: "assistant", uuid: randomUUID(), message: { id: randomUUID(), model: "claude-fable-5-2", content: [{ type: "text", text: "ок" }] } }], "ок");
+    else {
+      const p = h === "codex" ? st.codex(CS) : st.agy(CS);
+      await until(() => p.busy, "ход начат");
+      p.say("ок"), p.end();
+    }
+    await until(() => ends() > was && s.state === "idle", "ход кончен");
+  };
+
+  it("файлов разговора на диске нет, хоть архив и не видел конца прошлого; точка до перемены открывается со своей памятью", async () => {
+    const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc);
+    await turn(st, "слово ГРАНАТ");
+    await turn(st, "лишнее");
+    const was = s.rec.sessionId, old = fileOf(st, was);
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    const past = f.saved.at(-1), ins = st.talk().filter((r) => r.kind === "in").map((r) => r.id!);
+    if (h === "claude") (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? ins.flatMap((uuid, n) => [{ type: "user", uuid, message: { role: "user", content: `слово ${n}` } }, { type: "assistant", uuid: `a${n}`, message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]) : {}) });
+    if (why === "смена программы") {
+      const moved = st.request("session.update", { to: CS, patch: { key: "claude", model: "claude-fable-5-2", ...HARNESS[h === "claude" ? "agy" : "claude"].doc } }, PULT);
+      // прежняя модель сперва пишет суть
+      await until(() => JSON.stringify(h === "claude" ? st.proc(CS).inputs : h === "agy" ? st.agy(CS).prompts : st.codex(CS).turns).includes("gist"), "просьба о сути");
+      if (h === "claude") await st.turn(CS, [{ type: "assistant", uuid: "g1", message: { id: "m1", model: "claude-fable-5-2", content: [{ type: "text", text: "СУТЬ" }] } }], "СУТЬ");
+      else for (const p of [h === "codex" ? st.codex(CS) : st.agy(CS)]) await until(() => p.busy, "суть пишется"), p.say("СУТЬ"), p.end();
+      expect((await moved).ok).toBe(true);
+    } else expect(await st.request("session.rewind", { to: CS, ...(why === "откат" ? { upto: ins[1] } : {}) }, PULT)).toMatchObject({ ok: true });
+    // новый разговор после очистки Claude Code называет сам процесс
+    if (h === "claude" && why === "очистка") st.proc(CS).send({ type: "system", subtype: "init", session_id: "11111111-2222-4333-8444-555555555555", model: "m" });
+    // откат у Claude Code и Codex остаётся в том же разговоре, у Antigravity он — ветка; остальное начинает новый у всех
+    const same = why === "откат" && h !== "agy";
+    await until(() => s.state === "idle" && (s.rec.sessionId === was) === same, "перемена");
+    expect((s.rec.old ?? []).some((o) => o.id === was)).toBe(!same);
+    M.add(old, "конец, которого архив не видел");
+    await remove(f, st);
+    for (const x of new Set([was, s.rec.sessionId])) await gone(st, x);
+    expect(existsSync(old)).toBe(false);
+    f.bin = CODEX_BIN;
+    const back = await st.request("session.open", { to: "@laptop", spec: { name: "past" }, source: { talk: past.talk, point: past.point } }, PULT);
+    expect(back.result).toEqual({ callsign: "past@laptop" });
+    await until(() => st.kernel.sessions.get("past@laptop")!.state === "idle", "прошлое открыто");
+    expect(words(old)).toContain("ГРАНАТ");
+    expect(words(old)).not.toContain("не видел");
+    expect(st.journal().filter((l: any) => l.level === "error")).toEqual([]);
+  });
 });
 
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)
