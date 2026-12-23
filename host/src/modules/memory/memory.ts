@@ -66,6 +66,8 @@ type Passed = Extract<Verdict, { ok: true }>;
 type Compared = Record<"was" | "now", Folder> & { key: string };
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
+/** Внешнее запуска под одним сроком — см. outerOf; late — срок вышел. */
+type Outer = { late: AbortSignal; wait: <T>(ask: () => Promise<T>) => Promise<T> };
 /** Ветка в клоне получена: cold — клон создан этим получением; во что оно обошлось — процессы git и время. */
 type Branch = Cost & { cold: boolean; ms: number };
 
@@ -89,6 +91,8 @@ const LOG_PAGE = 100;
 const ANSWER_MAX = 20_000;
 /** Сколько потоку поиска даётся на один шаблон. */
 const GREP_MS = 2_000;
+/** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своей копии. */
+const OUTER_MS = 5_000;
 /** Поток поиска: строки каждого текста, где шаблон совпал, парой «номер, текст». */
 const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
 const re = new RegExp(pattern, "iu");
@@ -222,33 +226,39 @@ export function make(o: { /** адрес репозитория для git; те
     host.log.info("memory", { why: "copy_removed", dir: c.dir });
   });
 
-  /** Рабочая копия сессии к запуску процесса: нет — клон и копия на нынешней ветке; есть — получает правки ветки. Ветка недоступна,
-   *  а копия есть — сессия идёт с тем, что на диске: разницу принесёт следующий сигнал. */
-  async function prepare(s: SessionApi, p: Place, signal: AbortSignal, cost: Cost, took: Record<string, number>): Promise<Given> {
+  /** Рабочая копия сессии к запуску процесса: нет — клон и копия на нынешней ветке; есть — получает правки ветки. Ветка недоступна
+   *  или не пришла в срок внешнего, а копия есть — сессия идёт с тем, что на диске: разницу принесёт следующий сигнал. */
+  async function prepare(s: SessionApi, p: Place, signal: AbortSignal, outer: Outer, cost: Cost, took: Record<string, number>): Promise<Given> {
     const kept = s.store<Given>().get(), dir = dirOf(s);
     // адрес папки проекта сменился — копия прежнего адреса убирается
     if (kept && !same(kept, p)) await discard({ repo: kept.repo, dir });
-    const branch = fetched(p.repo).then((b) => ((cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms)));
-    return inLine(p.repo, async () => {
-      const c = await copyOf(s, p, cost);
-      let at: string;
-      const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
-      if (mine) {
-        let from = 0;
-        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at));
-        if (from) took.receive = host.clock.now() - from;
-      } else {
+    const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
+    /** Ветка получена — шаг копии в очереди репозитория. */
+    const step = <T>(name: string, fn: (c: Copy) => Promise<T>): Promise<T> => {
+      const branch = fetched(p.repo).then((b) => ((cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms)));
+      branch.catch(() => {});
+      return inLine(p.repo, async () => {
         await branch;
-        const from = host.clock.now();
-        at = await addCopy(c, signal);
-        took.copy = host.clock.now() - from;
-      }
-      // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
-      const given: Given = { ...mine, ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
-      s.store<Given>().set(given);
-      copies.set(s.callsign, { repo: p.repo, dir });
-      return given;
-    });
+        const c = await copyOf(s, p, cost), from = host.clock.now();
+        return fn(c).finally(() => (took[name] = host.clock.now() - from));
+      });
+    };
+    const at = mine
+      ? await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { fetched: true }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at))
+      : await step("copy", (c) => addCopy(c, signal));
+    // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
+    const given: Given = { ...mine, ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
+    s.store<Given>().set(given);
+    copies.set(s.callsign, { repo: p.repo, dir });
+    return given;
+  }
+
+  /** Срок внешнего — флота и получения ветки — у запуска, которому есть с чем встать: копия и данная память на диске. Срок один на все
+   *  вопросы: вышел — ждущий отпадает, следующий не задаётся. У остальных запусков срок — предел вклада у ядра. */
+  function outerOf(own: boolean): Outer {
+    const late = new AbortController(), end = host.clock.now() + OUTER_MS;
+    const gone = () => (late.abort(), new Refusal("timeout", `флот и ветка памяти не ответили за ${OUTER_MS / 1000} с`));
+    return { late: late.signal, wait: (ask) => (!own ? ask() : late.signal.aborted ? Promise.reject(gone()) : within(ask(), end - host.clock.now(), gone, host.clock)) };
   }
 
   /** Память целиком текстом: папки копии как они лежат на диске — общая, затем проект. Индекс и закреплённое собираются из файлов сейчас.
@@ -648,8 +658,17 @@ export function make(o: { /** адрес репозитория для git; те
       const kept = s.store<Given>().get(), dir = dirOf(s);
       // процесс пережил подмену Host: память у него в контексте, копия на диске — службу и сеть вклад не спрашивает
       if (s.info.launch === "attach") return PART;
+      const made = !existsSync(dir), from = host.clock.now(), own = made ? undefined : kept, outer = outerOf(!!own);
+      // словарь — вне очереди репозитория и рядом с остальным: срок у них общий. Отказ — только первому открытию сессии (ни запуска, ни записи
+      // разговора у неё ещё не было): существующую — без единого хода или остановленную до старта Host — молчание служб не роняет.
+      // Срок внешнего вышел — право то, с которым память дана: иначе она пришла бы целиком второй раз
+      const asked = quietly(outer.wait(() => writes(s, !s.info.launch && !s.info.seq)).catch((e: unknown) => {
+        if (!own) throw e;
+        warn(s, "список пишущих память не получен: право — прежнее")(e);
+        return !!own.full && canOf({ full: own.full });
+      }));
       // флот не назвал проекты: сессия идёт с памятью, которая у неё есть; памяти ей ещё не давали — отказ: «не узнали» — не «папки нет»
-      const p = await placeOf(s.spec.project).catch((e: unknown) => {
+      const p = await outer.wait(() => placeOf(s.spec.project)).catch((e: unknown) => {
         if (!kept) throw e;
         warn(s, "папка памяти проекта не узнана")(e);
         return kept;
@@ -664,13 +683,9 @@ export function make(o: { /** адрес репозитория для git; те
         return PART;
       }
       // копии до этого вклада не было — он её создаёт и, не доведённый до конца, убирает; копию с правками сессии не трогает
-      const made = !existsSync(dir), from = host.clock.now(), cost: Cost = { git: 0 }, took: Record<string, number> = {};
+      const cost: Cost = { git: 0 }, took: Record<string, number> = {};
       try {
-        // словарь — вне очереди репозитория и рядом с подготовкой копии: предел вклада у них общий. Отказ — только первому открытию сессии
-        // (ни запуска, ни записи разговора у неё ещё не было): существующую — без единого хода или остановленную до старта Host — молчание
-        // служб не роняет
-        const asked = quietly(writes(s, !s.info.launch && !s.info.seq));
-        const given = await prepare(s, p, signal, cost, took);
+        const given = await prepare(s, p, signal, outer, cost, took);
         const can = await asked;
         // разговор продолжен, и память целиком — этим тегам и с этим правом писать — в нём уже есть: готовому процессу уйдёт разница с тем, что
         // дано ему. Целое для другого разговора, которое ход не взял, снимается: в том разговоре его нет
@@ -684,7 +699,9 @@ export function make(o: { /** адрес репозитория для git; те
         }
         s.store<Given>().set({ ...given, full: undefined, were });
         const read = host.clock.now();
-        const w = await inLine(given.repo, () => whole(s, given, can, signal, cost));
+        const text = () => whole(s, given, can, signal, cost);
+        // срок внешнего вышел — очередь репозитория может стоять на том же получении ветки: своя копия читается мимо неё
+        const w = await (outer.late.aborted ? text() : inLine(given.repo, text));
         took.read = host.clock.now() - read;
         signal.throwIfAborted();
         texts.set(s.callsign, w);

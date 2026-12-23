@@ -1,7 +1,7 @@
 // Эталоны модуля памяти машины (дизайн «память проекта — папка в git», шаг 4). Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий,
 // удалённый репозиторий — папка (memory-world.ts). Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
 // чьё: слово пользователя 10 дек. — «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +35,7 @@ const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string, type = "fact") => `---\nname: ${name}\ndescription: о чём ${name}\ntype: ${type}\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const END = "Конец памяти. Дальше — сообщение, на которое нужно ответить.";
 
-const { base, remote, commit } = world([["seed", "начало", {
+const { base, remote, commit, sh } = world([["seed", "начало", {
   "fleet/CLAUDE.md": "Общие инструкции флота\n",
   "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
   "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
@@ -622,6 +622,46 @@ describe("ключ, проект и копия", () => {
     // разговор прежний, память в нём — перед первым же сообщением
     expect((st!.sdk.of(CS).at(-1)!.options as { resume?: string }).resume).toBe(talk);
     expect((await said("порт?")).map((c) => c.text).join("\n")).toContain("порт 8799");
+  });
+
+  // чьё: опыт в коробке 23 дек. 2026 — флот висел дольше предела вклада, и после перезагрузки машины все её сессии с памятью встали в failed
+  it.each([
+    ["флот висит, git отвечает", "fleet"],
+    ["git висит, флот отвечает", "git"],
+  ] as const)("после перезагрузки машины %s: сессия с данной памятью через 5 с встаёт со своим разговором и своей копией; память целиком второй раз не идёт, правки ветки приходят разницей, когда внешнее ответило", async (_name, hung) => {
+    const holders = new FakeHolders(), old = await fleet({ holders });
+    await open(CLAUDE);
+    await said("привет");
+    await old.turn(CS);
+    const talk = session().rec.sessionId, given = old.stored("host-memory").sessions[CS];
+    await old.kernel.shutdown("перезагрузка машины");
+    await holders.reboot();
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    // висящий git: получение ветки ждёт файла free
+    const free = join(old.home, "free"), clones = join(old.home, "memory", "clones");
+    if (hung === "git") sh(join(clones, readdirSync(clones)[0]!), ["config", "remote.origin.uploadpack", `while [ ! -e ${JSON.stringify(free.replaceAll("\\", "/"))} ]; do sleep 0.1; done; git-upload-pack`]);
+    const asked = new Set<string>();
+    let answer = () => {};
+    const wait = new Promise<void>((r) => (answer = r));
+    const up = fleet({ home: old.home, holders }, (h) => {
+      for (const name of ["people.list", "work.dictionary", "github.token"] as const) {
+        const was = h[name]!;
+        h[name] = async (f: any) => { asked.add(name); if (hung === "fleet") await wait; return (was as any)(f); };
+      }
+    });
+    // вопросы к флоту идут разом: словарь не ждёт ответа о проектах. Токен спрашивают перед самым получением ветки
+    await until(() => (hung === "git" ? asked.has("github.token") : asked.has("people.list") && asked.has("work.dictionary")), "запуск ждёт внешнего");
+    st!.clock.advance(5_000);
+    await up;
+    await until(() => session().state === "idle", "сессия поднята");
+    expect((st!.sdk.of(CS).at(-1)!.options as { resume?: string }).resume).toBe(talk);
+    expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ at: given.at, full: given.full });
+    expect(await said("ты здесь?")).toEqual([{ type: "text", text: "ты здесь?" }]);
+    answer();
+    writeFileSync(free, "");
+    changed();
+    await until(() => told("changed").length > 0, "разница пришла");
+    expect(told("changed")[0]).toMatchObject({ from: given.at, at: tip, told: true });
   });
 
   // чьё: тикет pmx6r0757-w477 — в сохранённых записях сессий остались ключи memory и pieces, хозяина у них больше нет
