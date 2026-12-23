@@ -4,8 +4,8 @@ import { type Bound, changed, handle } from "../../env.ts";
 import { type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { serviceEvent } from "../workshop/contract.ts";
-import { refuse, renewed } from "./login.ts";
-import { channelsOf, db, egress, hasLogin, isOff, keyOf, kindOf, markOf, marksOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
+import { cured, refuse } from "./login.ts";
+import { channelsOf, db, egress, keyOf, kindOf, markOf, marksOf, NAME, optsOf, poolOf, type PoolRow, type Route, type Seen, SELECT, type Stored, tailOf, told, WINDOWS_OF, type Zero } from "./store.ts";
 
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -18,6 +18,8 @@ const moved = (w: Seen | undefined, l: { used: number; resets?: number; at: numb
   const was = w?.resets ?? 0;
   return Math.abs((l.resets ?? 0) - was) > JITTER_MS && ((w?.used ?? 0) + l.used > 0 || l.at >= was);
 };
+/** Новый вход отвергнут раньше этого срока после отказа прежнему — обмен аккаунт не лечит: вход умер. */
+const CURE_MS = 3_600_000;
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, сроков оплаты и того, что дано проектам.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 export async function ladder(d: Db, who: Pick<Who, "foreign">): Promise<Ladder> {
@@ -58,20 +60,10 @@ export const ladderHandlers: Bound[] = [
     const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
     const freed = await d.all<{ name: string; win: string }>(`DELETE FROM windows WHERE used >= 1 AND over = 0 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
     for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — снова открыто словом «лимиты сброшены»` });
-    // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
-    // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
-    // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
-    // отметка новой версии остаётся
+    // выбывший аккаунт вида без пробы: вход проверяет служба — обменом, лимит он не тратит. Не прошёл — аккаунт выбывшим и остаётся до следующего слова.
+    // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто
     const marks = await marksOf(d);
-    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && markOf(marks, x))) {
-      try {
-        const tail = tailOf(s);
-        await renewed(ctx, s);
-        if ((await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", s.name, tail)).length) ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
-      } catch (e) {
-        ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
-      }
-    }
+    for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => markOf(marks, x))) await cured(ctx, s);
     await changed(ctx, NAME, changedWhat("limits"), t);
     return {};
   }),
@@ -84,8 +76,8 @@ export const ladderHandlers: Bound[] = [
    *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
    *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
    *  Тот же ok от выбывшего аккаунта — он снова отвечает (проба посредника): отметка снята, аккаунт вернулся в выбор, машинам «изменилось».
-   *  dead — «вход умер» на версии tail: о прежней версии значения — не записывается; о нынешней — аккаунт закрыт каналам, машинам «изменилось»,
-   *  проекту сессии — событие правила account; повтор о нынешней версии (проба выбывшего) двигает только час отказа. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
+   *  dead — провайдер не принял значение версии tail: о прежней версии — не записывается; о нынешней — вход меняется обменом (cured), машинам
+   *  «изменилось». Обмена у вида нет или он не помог — вход умер: аккаунт закрыт каналам, проекту сессии — событие правила account; повтор о нынешней версии (проба выбывшего) двигает только час отказа. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
    *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
   handle(keysLimits, async (i, ctx) => {
     const d = db(ctx.env, ctx.fleet);
@@ -108,8 +100,10 @@ export const ladderHandlers: Bound[] = [
     // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
     if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
     // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
-    const now = !!i.dead && i.dead.tail === tailOf(s);
-    const died = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
+    const now = !!i.dead && i.dead.tail === tailOf(s), before = now ? (await marksOf(d)).find((m) => m.name === i.name) : undefined;
+    const fresh = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
+    // отметка — раньше обмена: остальные машины и вызовы второго не просят, их сессии ждут «ключи изменились»
+    const died = fresh && !(Date.now() - (before?.at ?? 0) > CURE_MS && (await cured(ctx, s)));
     if (i.dead && !now) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
     const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;
     if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
@@ -117,7 +111,7 @@ export const ladderHandlers: Bound[] = [
     const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));
     // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
     const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && moved(w, l); });
-    if (reopened || died || back) await told(ctx);
+    if (reopened || fresh || back) await told(ctx);
     else if (shifted) await changed(ctx, NAME);
     // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
     const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || moved(w, l) || !!w.over !== !!l.over)); });
