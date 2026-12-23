@@ -191,10 +191,11 @@ export interface Engine {
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
-  /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); place — куда и что из файлов снимка
+  /** Память харнеса на диске машины. files — файлы памяти разговора и их корень (разговора ещё нет — пусто); kids — и память его субагентов,
+   *  отдельных разговоров, которых drop уносит вместе с ним; place — куда и что из файлов снимка
    *  лечь, чтобы разговор встал в рабочей папке, и под каким номером он встанет: кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его
    *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
-  readonly memory: { files(id: string, cwd: string): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
+  readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }
