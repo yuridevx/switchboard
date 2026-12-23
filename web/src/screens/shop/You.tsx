@@ -38,7 +38,7 @@ export function You({ list, now, home }: { list: Item[]; now: number; home: stri
             <span className="you-foot"><small className="clamp2" title={cost(x, now)}>{cost(x, now)}</small><button type="button" onClick={() => set(x.t.id)}>{x.t.term ? "Возразить" : !x.t.by || kindOf(x.t.by) === "session" ? "Ответить" : "Сделано"}</button></span>
           </div>
         ))}
-        {!at && list.length > (phone ? 12 : 3) && <Link to={`${home}/boards?b=human`} className="you-more">ещё {list.length - (phone ? 12 : 3)}</Link>}
+        {!at && list.length > (phone ? 12 : 3) && <Link to={`${home}/boards?b=human`} className="you-more">все {list.length}</Link>}
       </div>
     </section>
   );

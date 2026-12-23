@@ -2,7 +2,7 @@
 import { type BookNumber, crewOf, goalUnit, type SessionRow, type WorkshopDef } from "@sb/protocol";
 import { Link } from "react-router";
 import { ST_WORD, type St, StateMark, stIn } from "../../lib/state.tsx";
-import { plural } from "../../lib/time.ts";
+import { count, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Cause, Item, Shop } from "./model.ts";
@@ -33,11 +33,14 @@ export const boardOf = (h: Hand, def: WorkshopDef): string | undefined => {
 function doing(s: Shop): Array<{ to: Item; title: string; list: Item[] }> {
   const by = new Map<Item, Item[]>();
   for (const x of s.open) if (x.fate === "work") { const d = s.deeds.find((d) => d.open.includes(x))?.deed ?? x; by.set(d, [...(by.get(d) ?? []), x]); }
-  const weight = ([d, l]: [Item, Item[]]) => l.length * 10 + Math.max(d.t.behind ?? 0, ...l.map((x) => x.t.behind ?? 0));
-  return [...by].sort((a, b) => weight(b) - weight(a) || b[0].t.moved - a[0].t.moved).map(([to, list]) => ({ to, title: nameParts(to.t.title)[0], list }));
+  const weight = ([d, l]: [Item, Item[]]) => (d.t.asker ? -100 : 0) + l.length * 10 + Math.max(d.t.behind ?? 0, ...l.map((x) => x.t.behind ?? 0));
+  const all = [...by].sort((a, b) => weight(b) - weight(a) || b[0].t.moved - a[0].t.moved).map(([to, list]) => ({ to, title: nameParts(to.t.title)[0], list })), seen = new Map<string, number>();
+  // сперва по одному с каждой доски: видно всё, чем занят проект, а не одну доску
+  return all.map((x) => { const turn = seen.get(x.to.t.board) ?? 0; seen.set(x.to.t.board, turn + 1); return { x, turn }; }).sort((a, b) => a.turn - b.turn).map(({ x }) => x);
 }
 const Marks = ({ list, cap = 99 }: { list: Hand[]; cap?: number }) => <>{list.length > cap && <small>+{list.length - cap}</small>}{list.slice(0, cap).map(({ s, st }) => <Link key={s.callsign} to={`/work/${s.callsign}`} data-session={s.callsign} aria-label={`${s.callsign}: ${ST_WORD[st]}`}><StateMark st={st} /></Link>)}</>;
 
+const DOING = 4;
 /** Сколько в деле и над чем. Никто не в деле — все работники одной россыпью: видно, свободны они, стоят или без связи. */
 export function Crew({ hands, to, s, home }: { hands: Hand[]; to: string; s: Shop; home: string }) {
   const busy = hands.filter((h) => h.st !== "back" && h.live), rest = new Map<string, number>(), now = doing(s);
@@ -45,8 +48,8 @@ export function Crew({ hands, to, s, home }: { hands: Hand[]; to: string; s: Sho
   return (
     <section className="ps" aria-label="Сессии">
       <h2><Link to={to}><b>{busy.length}</b> {plural(busy.length, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>
-      {busy.length ? <div className="ps-lines">{now.slice(0, 3).map(({ to: d, title, list }) => <Link key={d.t.id} to={ticketPath(d.t.id)} data-ticket={d.t.id}><span className="ps-marks">{list.slice(0, 4).map((x) => <i key={x.t.id} className="tmk work" />)}</span><span className="clamp1">{title}</span></Link>)}</div> : <div className={`ps-crew${hands.length > 34 ? " many" : ""}`}><Marks list={hands} /></div>}
-      <p>{busy.length > 0 && now.length > 3 && <><Link to={`${home}/boards?p=work`}>и ещё {now.length - 3}</Link> · </>}{[...rest].map(([g, n]) => `${g} ${n}`).join(" · ")}</p>
+      {busy.length ? <div className="ps-lines">{now.slice(0, DOING).map(({ to: d, title, list }) => <Link key={d.t.id} to={ticketPath(d.t.id)} data-ticket={d.t.id}><span className="ps-marks">{list.slice(0, 4).map((x) => <i key={x.t.id} className="tmk work" />)}</span><span className="clamp1">{title}</span></Link>)}</div> : <div className={`ps-crew${hands.length > 34 ? " many" : ""}`}><Marks list={hands} /></div>}
+      <p>{busy.length > 0 && now.length > DOING && <><Link to={`${home}/boards?p=work`}>и ещё {now.length - DOING}</Link> · </>}{[...rest].map(([g, n]) => `${g} ${n}`).join(" · ")}</p>
     </section>
   );
 }
@@ -123,7 +126,7 @@ export function Goals({ list, home }: { list: BookNumber[]; home: string }) {
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ n, s, list, home }: { n?: BookNumber; s: Shop; list: BookNumber[]; home: string }) {
   const bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>;
-  const { done, left, last } = sumOf(s);
+  const { done, left, last, none } = sumOf(s);
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
@@ -137,7 +140,8 @@ export function Main({ n, s, list, home }: { n?: BookNumber; s: Shop; list: Book
     <section className="ps" aria-label="Дела">
       <h2><b>{left}</b> {plural(left, "часть", "части", "частей")} осталось</h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
-      <p>из {done + left}{last > 0 && ` · не раньше ${dueWord(last, s.now)}`}</p>
+      <p>{count(s.deeds.length, "дело", "дела", "дел")}, сделано {done} из {done + left}</p>
+      <p>{[last && `не раньше ${dueWord(last, s.now)}`, none && `без срока ${none}`].filter(Boolean).join(" · ")}</p>
       {off}
     </section>
   );
@@ -149,18 +153,18 @@ function Why({ c, s, most, to, first }: { c: Cause; s: Shop; most: number; to: s
   return (
     <Link to={x ? ticketPath(x.t.id) : to} className={`why${c.hot ? " hot" : ""}`} data-ticket={x?.t.id}>
       <span className="why-n"><i style={{ width: `${Math.max(16, (c.n / most) * 100)}%` }}>{c.n}</i></span>
-      <span className="clamp1">{x ? nameParts(c.title)[0] : c.title}</span>
+      <span className={first ? "clamp2" : "clamp1"}>{x ? nameParts(c.title)[0] : c.key === "you" ? "Ждут вашего ответа" : c.title}</span>
       <span className="why-when">{when || nameOf(c.who)}</span>
-      {first && x && <small className="clamp1">за ней {plural(c.n, "ждёт", "ждут", "ждут")} {c.n} · {[c.who && `ведёт ${nameOf(c.who)}`, x.fate === "stuck" && !c.who ? "никто не берёт" : x.t.term?.or.split(/[:;]/)[0] ?? (x.fate === "work" ? "в работе" : whyOf(x, s.now))].filter(Boolean).join(": ")}</small>}
+      {first && x && <small>за ней {plural(c.n, "ждёт", "ждут", "ждут")} {c.n} · {[c.who && `ведёт ${nameOf(c.who)}`, x.fate === "stuck" && !c.who ? "никто не берёт" : x.t.term?.or.split(/[:;]/)[0] ?? (x.fate === "work" ? "в работе" : whyOf(x, s.now))].filter(Boolean).join(": ")}</small>}
     </Link>
   );
 }
 export function Holds({ s, home, live }: { s: Shop; home: string; /** кто-то в деле */ live: boolean }) {
-  const you = s.causes.find((c) => c.key === "you")?.n ?? 0, n = s.stuck.length + you, top = s.causes.slice(0, 3), most = Math.max(1, ...top.map((c) => c.n)), wait = s.open.filter((x) => x.fate === "wait").length;
+  const you = s.causes.find((c) => c.key === "you")?.n ?? 0, n = s.stuck.length + you, top = s.causes.slice(0, 3), most = Math.max(1, ...top.map((c) => c.n)), wait = s.open.filter((x) => x.fate === "wait"), queue = wait.filter((x) => x.root).length;
   return (
     <section className="ps" aria-label="Стоит">
       <h2><Link to={`${home}/boards?p=${n ? "stuck" : "wait"}`}>
-        {n ? <><b className="hot">{n}</b> стоит</> : live || !wait ? <><b className="ok">Ничего</b> не стоит</> : <><b>{wait}</b> {plural(wait, "ждёт", "ждут", "ждут")} часа или друг друга</>} <span>{top.some((c) => !c.hot) && (n || live) ? "· очередь держат" : ""}</span>
+        {n ? <><b className="hot">{n}</b> стоит{queue > 0 && <span> · за другими ждут {queue}</span>}</> : live && queue ? <><b>{queue}</b> {plural(queue, "ждёт", "ждут", "ждут")} за другими</> : wait.length ? <><b>{wait.length}</b> {plural(wait.length, "ждёт", "ждут", "ждут")} своего часа</> : <><b className="ok">Ничего</b> не стоит</>}
       </Link></h2>
       <div className="ps-why">{top.map((c, i) => <Why key={c.key} c={c} s={s} most={most} first={i === 0} to={c.key === "you" ? `${home}/boards?p=you` : `${home}/boards?p=stuck`} />)}</div>
     </section>

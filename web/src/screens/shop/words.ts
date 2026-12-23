@@ -17,7 +17,7 @@ export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "
 export const long = (t: number, now: number) => { const h = (now - t) / 3_600_000; return h < 1 ? ago(t, now) : h < 48 ? `${Math.floor(h)} ч` : `${Math.floor(h / 24)} дн`; };
 
 /** Что сказала мера — без служебного имени и повтора «рано». */
-export const checkWord = (w = "") => { const pr = /#(\d+)$/.exec(w); return pr ? `запрос ${pr[1]} ещё не слит` : w.replace(/^check:\S+(?: — )?/, "").replace(/^(?:рано:? ?)+/, ""); };
+export const checkWord = (w = "") => { const pr = /#(\d+)$/.exec(w); return pr ? `запрос ${pr[1]} ещё не слит` : w.replace(/^check:\S+(?: — )?/, "").replace(/^(?:рано:? ?)+/, "").replace(/ *\([^)]*\)/g, ""); };
 /** Почему ещё не кончено — одной фразой: кто должен двинуть и чего ждёт. */
 export function whyOf(x: Item, now: number): string {
   const who = nameOf(x.t.holder);
