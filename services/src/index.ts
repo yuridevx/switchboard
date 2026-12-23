@@ -15,11 +15,11 @@ export { Records } from "./records.ts";
 export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, hooks, sites, strategy, rewrite, workshop, book, memory, hire];
 const handlers = handlersOf(MODULES);
 
-// Строки warn и error журнала служб с именем флота — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
+// Строки warn и error журнала служб с именем флота, отказы запросам и строки о действиях человека (поле use) — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
 // рядом, без очереди. Строка без флота остаётся в консоли: в истории у неё нет читателя. Запись не держит ответ; не легла — строка в консоли
 // мимо журнала служб (иначе отказ записи писал бы сам себя), повторов нет.
 logTo((l) => {
-  if (l.level === "info" || !l.fleet) return;
+  if ((l.level === "info" && l.ok !== false && !l.use) || !l.fleet) return;
   waitUntil(journal(bound as unknown as Env, outbound, [l]).catch((e: unknown) => console.warn(JSON.stringify({ t: Date.now(), level: "warn", part: "services", msg: "строка журнала служб не легла в историю", ...errFields(e) }))));
 });
 

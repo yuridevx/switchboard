@@ -40,9 +40,9 @@ describe("мастерская: доски и тикет", () => {
     const { s } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1", roles: 2, boards: 2 } });
     const id = await post(s, "Бот стоит у двери арены", { gist: "За сутки бот 14 раз стоял у закрытой двери.", ready: "застреваний у двери за сутки — 0", line: "нашёл, 14 случаев", machine: "журнал: door.log" });
-    // номер тикета — проект-wчисло; другая форма — отказ словом
+    // номер тикета — проект-w41; другая форма — отказ словом
     expect(id).toBe("site-w1");
-    expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("проект-wчисло") });
+    expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("проект-w41") });
     const got = await Promise.all([act(s, "coder@laptop", { do: "take", ticket: id }), act(s, "coder-2@laptop", { do: "take", ticket: id })]);
     expect(got.filter((r) => r.ok)).toHaveLength(1);
     const winner = got[0].ok ? "coder@laptop" : "coder-2@laptop", loser = got[0].ok ? "coder-2@laptop" : "coder@laptop";

@@ -51,8 +51,8 @@ export const ownerOf = (s: SessionRow, me: string): string | undefined => {
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
 export const QUIET = { meta: { quiet: true } } as const;
 /** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
+export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean; /** ответ верен, пока верно это: сменилось или экран закрыт — прежний не показывается, спрашивается снова */ while?: unknown } = {}): UseQueryResult<OutputOf<D>> {
+  return useQuery({ queryKey: [def.name, input, ...("while" in opts ? [opts.while] : [])], queryFn: () => api.call(def, input as InputOf<D>), ...("while" in opts ? { gcTime: 0, staleTime: 0 } : {}), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
@@ -120,12 +120,13 @@ export function useShown(error: unknown) {
   }, [error]);
 }
 
-export function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
+/** say — своими словами вместо слова отказа с причиной. */
+export function Failed({ error, retry, say = sayError(error) }: { error: unknown; retry?: () => void; say?: string }) {
   useShown(error);
   return (
     <div className="hole">
       <Stack align="center" gap="xs">
-        <Text>{sayError(error)}</Text>
+        <Text>{say}</Text>
         {retry && <Button variant="default" size="xs" onClick={retry}>Повторить</Button>}
       </Stack>
     </div>

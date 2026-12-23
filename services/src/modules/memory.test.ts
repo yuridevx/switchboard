@@ -142,36 +142,37 @@ describe("память проекта: запросы экрана — маши�
     answers(s);
     // сессии проекта — на server и на машине не на связи: laptop стоит в списке раньше, но клон тёплый у server
     s.state.sessions = [session("design@server", 4), session("old@oleg-mac", 5), session("alien@laptop", 6, "other")];
-    expect(result(await s.ask("memory.project.book", { project: "site" }))).toEqual(BOOK);
-    expect(asked(s, "memory.book").map((f) => [f.to, f.from, f.project])).toEqual([["@server", ".memory", "site"]]);
+    expect(result(await s.ask("memory.book", { project: "site" }))).toEqual(BOOK);
+    expect(asked(s, "memory.book").map((f) => [f.to, f.from, f.project])).toEqual([["@server", "pult~yuri@example.com", "site"]]);
     // сессий проекта нет нигде — первая машина на связи; машина для скриптов клона не держит
     s.state.sessions = [];
     s.machines[0]!.kind = "scripts";
-    await s.ask("memory.project.book", { project: "site" });
+    await s.ask("memory.book", { project: "site" });
     expect(asked(s, "memory.book").at(-1)!.to).toBe("@server");
     for (const m of s.machines) m.online = false;
-    expect(await s.ask("memory.project.book", { project: "site" })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("нет машины на связи") });
+    expect(await s.ask("memory.book", { project: "site" })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("нет машины на связи") });
     expect(asked(s, "memory.book")).toHaveLength(2);
   });
 
   it("эталон 9 · спрашивает участник проекта: чужому — отказ, машину не спрашивают; отказ машины идёт спросившему тем же словом", async () => {
     const s = await fleet();
     answers(s);
-    expect(await s.ask("memory.project.book", { project: "site" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
+    // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота; машина, названная в запросе, сверки не обходит
+    for (const [type, fields] of Object.entries({ "memory.book": {}, "memory.log": {}, "memory.grep": { pattern: "порт" }, "memory.text": {}, "memory.say": { says: [{ record: "plan", word: "yes" }] } }))
+      expect(await s.ask(type, { project: "site", to: "@laptop", ...fields }, "koleg1"), type).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("не ваш") });
     expect(s.seen.delivered).toHaveLength(0);
-    expect(await s.ask("memory.project.grep", { project: "site", pattern: "(" }, "kanya1")).toMatchObject({ ok: false, error: "bad_pattern", why: "шаблон не разобран: Unterminated group" });
+    expect(await s.ask("memory.grep", { project: "site", pattern: "(" }, "kanya1")).toMatchObject({ ok: false, error: "bad_pattern", why: "шаблон не разобран: Unterminated group" });
     expect(asked(s, "memory.grep")[0]).toMatchObject({ to: "@laptop", project: "site", pattern: "(" });
   });
 
-  it("эталон 10 · слово человека с устройства уходит машине с его почтой и именем; от сессии — no_word, машину не спрашивают", async () => {
+  it("эталон 10 · слово человека с устройства уходит машине от его имени; от сессии и от машины — отказ, машину не спрашивают", async () => {
     const s = await fleet();
     answers(s);
-    s.state.fleetAnswer = (f) => ok(f.id!, { people: [{ person: YURI, name: "Юра", admin: true, projects: ["site"], at: 1 }], projects: [] });
     const says = [{ record: "plan", section: "color", word: "yes" }];
-    expect(await s.ask("memory.project.say", { project: "site", says }, "klaptop", AUTHOR)).toMatchObject({ ok: false, error: "no_word" });
+    for (const as of [AUTHOR, undefined]) expect(await s.ask("memory.say", { project: "site", says }, "klaptop", as)).toMatchObject({ ok: false, error: "forbidden", why: expect.stringContaining("только с устройства человека") });
     expect(asked(s, "memory.say")).toHaveLength(0);
-    expect(result(await s.ask("memory.project.say", { project: "site", says }))).toEqual({ commit: "c10" });
-    expect(asked(s, "memory.say")).toMatchObject([{ to: "@laptop", from: ".memory", project: "site", by: YURI, name: "Юра", says }]);
+    expect(result(await s.ask("memory.say", { project: "site", says }))).toEqual({ commit: "c10" });
+    expect(asked(s, "memory.say")).toMatchObject([{ to: "@laptop", from: "pult~yuri@example.com", project: "site", says }]);
     // слово само событий не заводит: они придут сигналом о коммите
     expect(await board(s)).toEqual([]);
   });

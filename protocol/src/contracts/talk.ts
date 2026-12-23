@@ -8,8 +8,8 @@ import { isHuman } from "../frame.ts";
 export const Kind = z.enum(["task", "message", "result", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
 /** Тег входящего от флота: вид и ticket — поручение, с которым оно пришло. Собирает тег только модуль разговора — видом из Kind; у записи прежних сборок вид бывает и снятым
- *  (ticket, question): история её не теряет, поэтому схема записи берёт любое слово. */
-export const Tag = z.object({ kind: z.string(), ticket: z.string().optional() });
+ *  (ticket, question): история её не теряет, поэтому схема записи берёт любое слово. cut — весть машины сессии об обрыве: по ней считают второй обрыв подряд. */
+export const Tag = z.object({ kind: z.string(), ticket: z.string().optional(), cut: z.literal(true).optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -245,8 +245,8 @@ export type TroubleAt = z.infer<typeof TroubleAt>;
  *  troubles — беды сессии за время отрезка из журнала машины: в таблице разговоров их нет. people — только переписка с людьми. */
 export const sessionHistory = request("session.history", {
   owner: "analytics", target: "service",
-  tool: "Прочитать разговор сессии записями с конца. Бери, чтобы узнать, что сессия делала и что ответила. to — позывной (или talk — номер разговора из talk_find); limit — сколько записей (по умолчанию 80, не больше 200); before — место записи, раньше которого читать дальше назад; after — место, позже которого; people: true — только переписка с людьми. Запись: in — входящее, out — ответ модели частями (текст, рассуждение, вызов инструмента), tool — результат инструмента, end — конец хода с итогом, mark — событие разговора. cut: true — отрезок упёрся в limit: в разговоре есть записи дальше.",
-  example: { to: "site@laptop", limit: 40 }, reads: true,
+  tool: "Прочитать разговор сессии записями с конца. Бери, чтобы узнать, что сессия делала и что ответила. to — позывной (или talk — номер разговора из talk_find); limit — сколько записей (по умолчанию 80, не больше 200); before — место записи, раньше которого читать дальше назад; after — место, позже которого; people: true — только переписка с людьми. Запись: in — входящее, out — ответ модели частями (текст, рассуждение, вызов инструмента), tool — результат инструмента, end — конец хода с итогом, mark — событие разговора. cut: true — вошло не всё: дальше читай с before — местом (seq) первой записи ответа, а читая вперёд — с after, местом последней.",
+  example: { to: "site@laptop", limit: 40 }, reads: true, long: { list: "records", oldFirst: true, beside: "troubles" },
   input: z.object({ to: Callsign.optional(), talk: z.string().optional(), before: z.number().int().optional(), after: z.number().int().optional(), limit: z.number().int().min(1).max(200).optional(), people: z.boolean().optional() }),
   output: z.object({ talk: z.string(), records: z.array(TalkRecord), cut: z.boolean(), troubles: z.array(TroubleAt).optional() }),
 });

@@ -3,11 +3,13 @@ import { invite, peopleList, peopleRemove, peopleSet, projectSet } from "@sb/pro
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
+import { newPath } from "../../shell/NewSession.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
@@ -17,6 +19,7 @@ export function inviteFor(person: string, kind: "device" | "machine", name: stri
 }
 
 export function People() {
+  const go = useNavigate();
   const list = useCall(peopleList, {});
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
@@ -82,7 +85,8 @@ export function People() {
           <NameInput label="Его устройство" value={device} onName={setDevice} w={120} />
           <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !okName(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />
-          <Button variant="default" disabled={!project.trim()} onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) setProject(""); }}>Создать проект</Button>
+          <Button variant="default" disabled={!project.trim()} /* у проекта всегда есть корневая сессия, и первая становится ею сама: проект создан — сразу форма его первой сессии */
+            onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) void go(newPath({ project: id })); }}>Создать проект</Button>
         </Group>
       )}
       <Page opened={!!made} onClose={() => setMade("")} title="Приглашение" name="link"><InviteLink invite={made} /><Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setMade("")}>Готово</Button></Page>

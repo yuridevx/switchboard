@@ -12,7 +12,7 @@ import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, useCall, useShown } from "../common.tsx";
-import { STATE_WORD } from "../lib/state.tsx";
+import { STATE_WORD, stIn } from "../lib/state.tsx";
 import { useLocal } from "../lib/local.ts";
 import { type Titles, titlesOf, waitHuman, waitWord, whyStands } from "../lib/tickets.ts";
 import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
@@ -365,6 +365,7 @@ export function WorkshopTicket() {
   const got = useCall(boardGet, { project, ticket: id });
   const { read, def } = useDef(project), known = !read.isPending;
   const t = got.data?.ticket, near = useCall(boardGet, t?.waits?.length ? { project } : null);
+  const seat = useFleet((f) => { const s = f.sessions[t?.holder ?? ""]; return s && stIn(f, s); });
   const home = path(project);
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
   if (!t) return <RoutePage title={id} home={home}>{null}</RoutePage>;
@@ -382,7 +383,7 @@ export function WorkshopTicket() {
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
           {/* чего ждёт и кто хозяин доски, знают доски и определение: пока их нет — только «стоит с», а не догадка */}
-          <Marks t={t} why={def && (near.data || !t.waits?.length) ? whyStands(t, titlesOf(near.data?.boards ?? []), def.checks, forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) : undefined} />
+          <Marks t={t} why={def && (near.data || !t.waits?.length) ? whyStands(t, titlesOf(near.data?.boards ?? []), { checks: def.checks, human: forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t), seat }) : undefined} />
           {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
