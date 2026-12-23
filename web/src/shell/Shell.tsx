@@ -1,7 +1,7 @@
 // Оболочка: панель разделов слева (на телефоне — снизу), горячие клавиши, полоса «нет связи», место для страницы шага.
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
-import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconDots, IconFileText, IconLayoutList, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useNow, useUi } from "../common.tsx";
@@ -117,7 +117,7 @@ export function Shell() {
       <nav className="tabbar" aria-label="Разделы">
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
-        <NavLink to="/docs"><IconLock size={21} stroke={1.6} />Документы</NavLink>
+        <NavLink to="/docs"><IconFileText size={21} stroke={1.6} />Документы</NavLink>
         {["/workshop", "/fleet"].map((at) => { const [to, word, I] = NAV.find(([t]) => t === at)!; return <NavLink key={to} to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>

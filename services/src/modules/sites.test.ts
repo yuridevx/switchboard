@@ -334,6 +334,20 @@ describe("сайты: база и панель", () => {
     await none.text();
   });
 
+  // чьё: решение code-design-shop 23 дек. — вид страниц записей один и лежит у сайта: правка вида не трогает страниц
+  it("общий вид страниц: стиль и его шрифты отдаёт каждый сайт файлами сборки; повтор с отпечатком — 304; чужого имени нет", async () => {
+    const s = await fleet(), seen: string[] = [];
+    const assets = { fetch: async (r: Request) => { seen.push(new URL(r.url).pathname); return r.headers.get("if-none-match") === '"c1"' ? new Response(null, { status: 304, headers: { etag: '"c1"' } }) : new Response("body {}", { headers: { etag: '"c1"' } }); } } as unknown as Fetcher;
+    const w = stand(s.fleet, { env: { ASSETS: assets } }), { url } = (await put(s)).result!;
+    const css = await w.http(new URL("/_sb/page.css", url).href);
+    expect([css.status, css.headers.get("content-type"), css.headers.get("etag"), await css.text()]).toEqual([200, "text/css; charset=utf-8", '"c1"', "body {}"]);
+    expect((await w.http(new URL("/_sb/page.css", url).href, { headers: { "if-none-match": '"c1"' } })).status).toBe(304);
+    const font = await w.http(new URL("/_sb/onest-latin-wght-normal.woff2", url).href);
+    expect([font.headers.get("content-type"), await font.text()]).toEqual(["font/woff2", "body {}"]);
+    const no = await w.http(new URL("/_sb/other.css", url).href);
+    expect([no.status, await no.text(), seen]).toEqual([404, "такого адреса нет\n", ["/_sb/page.css", "/_sb/page.css", "/_sb/onest-latin-wght-normal.woff2"]]);
+  });
+
   it("эталон 8 · отправить: 3 черновика — одно сообщение с 3 пунктами сессии, которая выложила сайт, строки помечены его номером; черновиков нет — сообщения нет", async () => {
     const s = await fleet(), got = mail(s);
     const { url } = (await put(s, { commit: "a1b2c3d" })).result!;

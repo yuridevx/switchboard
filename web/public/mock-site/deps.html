@@ -36,7 +36,7 @@
   const yOf = (i, n) => CY - ((n - 1) * (BH + GAP)) / 2 + i * (BH + GAP);
   const box = (id, x, y) => `<g id="s-${id}" data-to="at/${id}"><rect class="box" x="${x}" y="${y - BH / 2}" width="${BW}" height="${BH}" rx="9"/><text class="c" x="${x + BW / 2}" y="${y + 5}">${T[id]}</text></g>`;
   const at = (id) => { const i = ins.findIndex(([from]) => from === id); if (i >= 0) return { y: yOf(i, ins.length), left: true }; const o = outs.findIndex(([, to]) => to === id); return { y: yOf(o, outs.length), left: false }; };
-  const arrow = (id, d, text, st, pin, cls = "", extra = "") => `<g id="${id}" class="${cls}"${st ? ` data-part="${st}"` : ""}><path class="hit" d="${d}"/><path class="ln" d="${d}" marker-end="url(#ar)"/>${extra}${text}${st ? `<circle data-part-pin cx="${pin[0]}" cy="${pin[1]}" r="1" opacity="0"/>` : ""}</g>`;
+  const arrow = (id, d, text, st, pin, cls = "", extra = "") => `<g id="${id}" class="${cls}"${st ? ` data-sect="${st}"` : ""}><path class="hit" d="${d}"/><path class="ln" d="${d}" marker-end="url(#ar)"/>${extra}${text}</g>`;
   // число у стрелки — сколько мест в коде держат эту зависимость
   const num = (x, y, n) => `<text class="s c" x="${x}" y="${y}">${n}</text>`;
   const parts = [];

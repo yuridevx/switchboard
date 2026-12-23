@@ -142,6 +142,9 @@ const HEADERS = { "x-content-type-options": "nosniff", "cache-control": "no-cach
 /** Скрипт панели в странице: строка одна и всегда та же, её добавляет только сервер. Настройки сайта приходят вместе со скриптом. */
 export const KIT_LINE = `\n<script src="/_sb/kit.js"></script>\n`;
 const KIT_PATH = "/_sb/kit.js";
+/** Общий вид страниц записей: стиль и его шрифт — файлы страницы флота, один на все сайты. Правка вида — один файл, страницы о ней не знают. */
+const PAGE_CSS = "/_sb/page.css";
+const LOOK: Record<string, string> = { [PAGE_CSS]: "text/css; charset=utf-8", "/_sb/onest-cyrillic-wght-normal.woff2": "font/woff2", "/_sb/onest-latin-wght-normal.woff2": "font/woff2" };
 
 const text = (body: string, status: number) => new Response(body + "\n", { status, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -281,10 +284,10 @@ async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
  *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
-const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## Часть {#part}\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## Без имени\n\n`код`\n";
 let drawnAs: Promise<string> | undefined;
 const drawing = (): Promise<string> =>
-  (drawnAs ??= sha256hex(recordPage(PROBE, "probe").html + KIT_LINE).then((h) => h.slice(0, 16)));
+  (drawnAs ??= sha256hex(recordPage(PROBE, "probe", PAGE_CSS).html + KIT_LINE).then((h) => h.slice(0, 16)));
 /** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
  *  отпечаток не той формы — undefined: файл читается заново. */
 function known(asked: string | null, draw: string): string | undefined {
@@ -310,6 +313,12 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
         if (!kit?.ok) return text("скрипта панели в этой сборке нет", 404);
         const about = { name: s.name, comments: s.comments, marks: s.marks, ...(s.commit ? { commit: s.commit, dirty: !!s.dirty } : {}) };
         return new Response(`window.sbSite=${JSON.stringify(about)};\n${await kit.text()}`, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8" } });
+      }
+      if (LOOK[url.pathname] && req.method === "GET") {
+        const asked = req.headers.get("if-none-match"), got = env.ASSETS ? await env.ASSETS.fetch(new Request(new URL(url.pathname, req.url), asked ? { headers: { "if-none-match": asked } } : {})) : null;
+        if (!got || (!got.ok && got.status !== 304)) return text("стиля страниц в этой сборке нет", 404);
+        const etag = got.headers.get("etag");
+        return new Response(got.body, { status: got.status, headers: { ...HEADERS, "content-type": LOOK[url.pathname]!, ...(etag ? { etag } : {}) } });
       }
       if (url.pathname === "/_sb/db" && req.method === "POST") {
         const q = await body<{ sql?: unknown; params?: unknown }>(req);
@@ -353,7 +362,7 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
     const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(got.record && !page ? { "access-control-allow-origin": "*" } : {}) };
     if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
-    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
+    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record, PAGE_CSS).html : null;
     const out = drawn === null && !page ? got.body : new TextEncoder().encode((drawn ?? new TextDecoder().decode(got.body)) + KIT_LINE);
     return new Response(req.method === "HEAD" ? null : out, { headers: { ...headers, "content-length": String(out.length) } });
   }
