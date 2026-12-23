@@ -259,7 +259,7 @@ describe("перевод разговора между харнесами", () =
   });
 
   // чьё: дев-флот 23 дек. — новая модель не назвала слова, и по журналу не узнать, отдали ли ей прошлое
-  it("прошлое ушло новой модели с сообщением: в журнале строка — каким вложением и с каким сообщением", async () => {
+  it("прошлое ушло новой модели с сообщением: в журнале строка — какое вложение, сколько знаков и с каким сообщением", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
@@ -268,7 +268,8 @@ describe("перевод разговора между харнесами", () =
     const given = () => st!.journal().filter((l) => l.msg === "attach" && l.name === "history");
     await until(() => given().length > 0, "строка о прошлом");
     const asked = recordsOf(s.rec.talk).find((r) => r.kind === "in" && r.text === "Какое слово?");
-    expect(given()).toMatchObject([{ callsign: CS, message: asked?.kind === "in" ? asked.id : "записи нет" }]);
+    expect(given()).toMatchObject([{ callsign: CS, message: asked?.kind === "in" ? asked.id : "записи нет", size: historyOf(st!.agy(CS).prompts[0]!.prompt as any[]).length }]);
+    expect(JSON.stringify(given())).not.toContain("ГРАНАТ"); // самого разговора в журнале нет
   });
 
   it("эталон 11 «История не влезает»: разговор больше окна новой модели — смена встаёт, вид — по окну: начало, номера пропущенного и конец", async () => {
