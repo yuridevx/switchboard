@@ -23,7 +23,7 @@ import { addCopy, agreed, alike, branch, changed, clone, type Commit, type Copy,
 import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
-import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
+import { anew, OUTER_MS, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 
 /** Ветка памяти в репозитории. */
@@ -94,8 +94,6 @@ const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 const LOG_PAGE = 100;
 /** Сколько потоку поиска даётся на один шаблон. */
 const GREP_MS = 2_000;
-/** Сколько запуск, которому есть с чем встать, ждёт внешнего. Меньше предела вклада у ядра (12 с): остаток — на чтение своей копии. */
-const OUTER_MS = 5_000;
 /** Поток поиска: есть ли в каждом тексте строка, где шаблон совпал. */
 const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
 const re = new RegExp(pattern, "iu");
