@@ -158,13 +158,20 @@ export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Pro
   return rev(g, "HEAD");
 }
 
+/** Файлы копии с правкой, которой в ветке нет. Файл, которому вернули прежний текст, git status ещё называет: в индексе лежит снимок неушедшей записи. */
+export async function waiting(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<string[]> {
+  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
+  if (!changed.length) return [];
+  await stage(g, c.roots, changed);
+  return names((await g.ok(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", ...only(c.roots)])).out);
+}
+
 /** Правка копии, которой в ветке нет: at — коммит ветки, от которого она, diff — заплатка git (base64). С ней та же копия встаёт в другом клоне. */
 export type Unsent = { at: string; diff: string };
 /** Чего из копии в ветке нет; всё ушло — ничего. */
 export async function unsent(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<Unsent | undefined> {
-  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
-  if (!changed.length) return undefined;
-  await stage(g, c.roots, changed);
+  const g = git(c, c.dir, signal);
+  if (!(await waiting(c, signal)).length) return undefined;
   // после своей отправки копия стоит на своём коммите, пока не взяла ветку: другому клону взять его неоткуда, а общий предок в ветке есть. Правка
   // той же строки поверх отправленной от него — спор: его сведёт автор, текст цел
   const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();

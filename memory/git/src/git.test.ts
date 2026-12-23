@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -166,6 +166,15 @@ it("правка, которой в ветке нет, встаёт в копи�
   expect(remoteFile("sbdev/memory/rule.md")).toContain("правило sbdev, новое");
   expect(remoteFile("sbdev/memory/other.md")).toContain("чужое");
   expect(sh(remote, "ls-tree", "-r", "--name-only", "main", "shared")).toBe("");
+});
+
+// видимое · чьё: тот же случай — в точке сессии заплатка есть, только когда есть что везти: пустую git на новом компьютере не поставит
+it("запись не ушла из-за сбоя, и автор вернул файлу прежний текст: неотправленного нет", async () => {
+  put(a, NOTE, PORTS.replace("порт 443", "порт 8443"));
+  await expect(write({ ...a, env: { ...ENV, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(root, "нет")}.insteadOf`, GIT_CONFIG_VALUE_0: remote } }, { message: () => "запись a", judge: yes })).rejects.toThrow("git fetch");
+  expect(await waiting(a)).toEqual([NOTE]);
+  put(a, NOTE, PORTS);
+  expect([await unsent(a), await waiting(a)]).toEqual([undefined, []]);
 });
 
 // видимое · чьё: тот же случай; копия после отправки ждёт на своём коммите, которого у удалённого репозитория нет

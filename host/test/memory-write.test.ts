@@ -539,6 +539,81 @@ describe("гонка правок и остановка", () => {
     expect(readFileSync(join(dir, "site/memory/stand.md"), "utf8")).toContain(down ? "Стенд на машине s1." : "без шапки");
   });
 
+  // чьё: слово владельца 23 дек. о памяти — «потерь и молчания»: сбой назван автору, а не только журналу
+  it("запись не ушла из-за сбоя: автору — одно письмо с файлом, посреди хода и на повторный сбой писем нет; его ход отправляет правку; ушла она или автор её убрал — новый сбой снова назван", async () => {
+    const st = await machine(), a = await open(st, "a");
+    const failed = () => st.journal().filter((l) => String(l.why).startsWith("запись копии в ветку не прошла")).length, off = () => renameSync(remote, `${remote}.off`), on = () => renameSync(`${remote}.off`, remote);
+    /** Всё, что начато с копиями, кончено: сигнал о ветке, которой нет, встаёт в ту же очередь последним и пишет в журнал отказ. */
+    const quiet = async () => {
+      const said = () => st.journal().filter((l) => String(l.why).startsWith("правки ветки не получены")).length, had = said();
+      st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+      await until(() => said() > had, "очередь копий пуста");
+      await st.proc(a.cs).settle();
+    };
+    const stand = (text: string) => writeFileSync(join(a.dir, "site/memory/stand.md"), record("stand", ["ui"], text));
+    /** Письмо стало ходом: процесс взял его. */
+    const reading = async () => {
+      const uuid = st.proc(a.cs).inputs.at(-1)!.uuid as string;
+      st.proc(a.cs).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      await until(() => a.s.state === "busy", "ход идёт");
+      st.proc(a.cs).send({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
+      await st.proc(a.cs).settle();
+    };
+    await a.turn("запиши");
+    off();
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await until(() => failed() === 1, "сбой посреди хода");
+    await quiet();
+    expect(a.letters()).toEqual([]);
+    await a.end();
+    await until(() => a.letters().length === 1, "письмо о сбое");
+    expect(a.letters()[0]).toMatch(/Запись памяти не ушла в ветку: .*сбой связи, а не отказ.*site\/memory\/stand\.md/s);
+    // письмо стало ходом; ветки всё ещё нет — второго письма о том же не будет
+    await reading();
+    await a.end();
+    await until(() => failed() === 3, "повторный сбой");
+    on();
+    await a.turn("дальше");
+    await a.end();
+    await written(a, "sent");
+    expect(a.letters()).toHaveLength(1);
+    await a.turn("ещё");
+    off();
+    stand("Стенд на машине s2.");
+    await a.end();
+    await until(() => a.letters().length === 2, "письмо о новом сбое");
+    // автор вернул файлу прежний текст: отправлять нечего, а следующий сбой — уже о другом
+    await reading();
+    stand("Стенд на машине s1.");
+    await a.end();
+    await quiet();
+    on();
+    await a.turn("и ещё");
+    off();
+    stand("Стенд на машине s3.");
+    await a.end();
+    await until(() => a.letters().length === 3, "письмо о третьем сбое");
+    on();
+  });
+
+  // чьё: то же слово и слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
+  it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("остановили сессию, чья правка не ушла (%s): узнаёт проект, копия на месте; с ушедшей правкой остановка молчит", async (_why, down) => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b"), unsent = () => st.services.of("memory.unsent");
+    await a.turn("запиши");
+    if (down) renameSync(remote, `${remote}.off`);
+    a.edit("site/memory/stand.md", down ? record("stand", ["ui"], "Стенд на машине s1.") : "без шапки");
+    await a.end();
+    for (const x of [b, a]) expect((await st.request("session.stop", { to: x.cs }, PULT)).ok).toBe(true);
+    await until(() => unsent().length > 0, "проект узнал");
+    expect(unsent()).toEqual([expect.objectContaining({ project: "site", by: a.cs, dir: a.dir, files: ["site/memory/stand.md"], stands: true })]);
+    expect(existsSync(join(a.dir, "site/memory/stand.md"))).toBe(true);
+    if (!down) return;
+    renameSync(`${remote}.off`, remote);
+    expect((await st.request("session.start", { to: a.cs }, PULT)).ok).toBe(true);
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+  });
+
   it("ветка не отвечала в последнем ходе, потом ответила: правка свободной сессии уходит с ближайшим сигналом о ветке, хода не ждёт", async () => {
     const st = await machine(), a = await open(st, "a");
     await a.turn("запиши");
