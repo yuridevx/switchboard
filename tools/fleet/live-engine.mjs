@@ -659,11 +659,15 @@ await check(async (t) => {
   });
 
   await partLife("процесс убит посреди хода: новый один, узнаёт об этом одним вводом и доводит ход; разговор цел", async () => {
-    const hold = await l.hold(), [was] = await launches(l), killed = await kill(l);
+    const [was] = await launches(l), hold = await l.hold();
+    await hold.still();
+    const killed = await kill(l);
     let all = [];
-    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("завершился посреди хода")));
+    // раньше вести стоит обычный конец хода — он успел кончиться между сверкой и убийством
+    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).slice(all.findIndex((r) => r.id === hold.uuid) + 1).find((r) => (r.kind === "in" && r.tag?.kind === "news") || (r.kind === "end" && r.stop === "done")));
+    if (!news.text?.includes("завершился посреди хода")) throw new Failed(`процесс убит не посреди хода: ${short(news)}`);
     // команда хода ждёт ворот: проверит модель, прошла ли она, или запустит снова, решает она — ход кончается и так, и так
-    await hold.release();
+    await hold.open();
     const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
     if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
     if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);

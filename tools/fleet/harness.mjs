@@ -91,7 +91,9 @@ export const HARNESS = {
 // Codex: команда — exec_command; правка файла — инструмент свободной формы apply_patch (вход — текст заплатки); чтение и поиск он делает
 // командами — род действия движок берёт из разбора команды самим Codex; инструменты сервера — mcp__<сервер>__<имя>
 HARNESS.codex = {
-  command: (command) => tool("exec_command", { cmd: command }),
+  // команда отпускает вызов раньше своего конца: сама — через 10 с, по просьбе — не позже 30. Номер идущей команды модель при этом теряла и кончала
+  // ход, который держит проверка (дев-флот 23 дек. 2026): ждать конца её просят словами
+  command: (command) => ({ ...tool("exec_command", { cmd: command, yield_time_ms: 30_000 }), note: "Ответ exec_command с session_id значит, что команда ещё идёт: опрашивай её через write_stdin с пустым chars, пока она не кончится, и только потом делай следующий шаг." }),
   // в фон команду уводит срок ожидания вызова: модель получает ответ через секунду, команда идёт дальше
   background: (command) => tool("exec_command", { cmd: command, yield_time_ms: 1000 }),
   write: (path, content) => tool("apply_patch", { input: `*** Begin Patch\n*** Add File: ${path}\n+${content}\n*** End Patch\n` }),
@@ -596,7 +598,8 @@ export function kit(o) {
       },
       ended, after, alive,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
-       *  Ответ — release(): отпустить и дождаться итога хода. */
+       *  Ответ — still(): ход ещё идёт, иначе красный сразу: модель вправе кончить его, не дождавшись команды; release(): отпустить идущий ход и
+       *  дождаться его итога; open() — только открыть ворота: тому, кто ход уже оборвал. */
       async hold(...then) {
         const g = gate(machine, cwd);
         const uuid = await send(script(TOOLS.command(g.command()), ...(then.length ? then : [say("готово")])));
@@ -610,7 +613,11 @@ export function kit(o) {
           await alive(uuid, all);
         }, () => seen);
         // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
-        return { uuid, gate: g.id, release: async (how) => (await g.open(), ended(uuid, how)) };
+        const still = async () => {
+          const all = await records(), end = all.slice(all.findIndex((r) => r.kind === "in" && r.id === uuid) + 1).find((r) => r.kind === "end");
+          if (end) throw new Failed(`ход ${cs} кончился раньше, чем проверка его отпустила: «${String(end.text ?? end.stop).slice(0, 80)}»`);
+        };
+        return { uuid, gate: g.id, still, open: g.open, release: async (how) => (await still(), await g.open(), ended(uuid, how)) };
       },
       /** Ход, чью правку файлов проверка потом откатывает: вызовы then идут, только когда снимок файлов к этому сообщению сделан. Claude Code
        *  снимает файлы в начале хода и модель не ждёт: двойник отвечает за десятки миллисекунд, и правка попадала в снимок — возвращать было
