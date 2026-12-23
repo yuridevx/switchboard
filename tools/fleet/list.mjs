@@ -113,6 +113,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["смена модели", "live-switch.mjs", [fleet, device, machine, ...pairs], {}, "коробка флот", QUIET],
   // заводит и убирает негодный аккаунт Claude флота: при нём чужой ход на Claude получил бы лишний переход — идёт до всех
   ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
+  // меняет вход единственному аккаунту ChatGPT и выключает остальные: чужому ходу на Codex идти было бы некуда
+  ["аккаунты ChatGPT: токен отвергнут посреди работы", "live-login.ts", [fleet, device, machine, second], { ...CODEX }, "коробка", ALONE, ["codex"]],
   // машина для скриптов коробки — служба без Host (её имя называет коробка: SB2_SCRIPTS); на живом флоте такой машины у проверки нет.
   // Идёт одна, до остальных: «выкладка сборки» подменяет службу каждой машины, и этой тоже. Строка — последняя: долей прежних строк не сдвигает
   ["машина для скриптов", "live-scripts.mjs", [fleet, device, process.env.SB2_SCRIPTS ?? ""], {}, "коробка", ALONE],

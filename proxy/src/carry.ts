@@ -175,7 +175,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
       /** тело с именем модели маршрута: имя у вызова одно — модель пары; считается раз и уходит на каждом проходе — повтор и следующий аккаунт */
       let renamed: { anth: Json; bytes: Buffer } | undefined;
-      /** Тот же вызов уходит снова: следующим аккаунтом — этот отказал — либо, same, на том же. Пока маршрута нет, итог называет аккаунт, который отказал. */
+      /** Тот же вызов уходит снова: следующим аккаунтом — этот отказал — либо, same, на том же, чей вход служба сменила. Пока маршрута нет, итог называет аккаунт, который отказал. */
       const next = async (same = false): Promise<void> => {
         if (!same) tried.add(route!.account!);
         waited = same;
@@ -257,7 +257,12 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           await pass(up, res, refused, d.status?.(up.status), ear);
           return ear.ended();
         }
-        if (verdict.act === "wait" && verdict.ms) await sleep(verdict.ms, signal);
+        if (verdict.act === "wait" && verdict.ms) {
+          // короткая пауза провайдера: тот же вызов на том же аккаунте — место не выбирается заново
+          waited = true;
+          await sleep(verdict.ms, signal);
+          continue;
+        }
         await next(verdict.act === "wait");
       }
     } catch (e) {
