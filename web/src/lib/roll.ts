@@ -1,5 +1,5 @@
 // Машина в раскатке: назначена ли ей сборка, встала ли на неё и что мешает — словами. Правило «встала» — договора (behind), его же зовёт выкладка.
-import { behind, buildParts, type BuildFile, type buildsList, type keeperState, type MachineRow, type OutputOf } from "@sb/protocol";
+import { behind, buildParts, type BuildFile, type buildsList, type keeperState, type MachineRow, type OutputOf, partIn } from "@sb/protocol";
 import { partWord } from "../common.tsx";
 import { hostDown, keeperOn } from "../store/fleet.ts";
 
@@ -25,5 +25,5 @@ export function rollState(m: Pick<MachineRow, "online" | "keeper" | "build" | "k
   if (!behind(keeper, m, buildParts(files))) return { lamp: "idle", word: `на сборке ${target}`, done: true };
   if (!keeper) return { lamp: "busy", word: "служба машины не отвечает", done: false };
   if (keeper.parts.some((p) => MOVING.includes(p.state))) return { lamp: "busy", word: `обновляется: Keeper ставит ${target}`, done: false };
-  return { lamp: "busy", word: `${m.kind === "scripts" ? `Keeper сборки ${keeper.build}` : `сборка ${keeper.host.build}`}, ждёт план ${target}`, done: false };
+  return { lamp: "busy", word: `${m.kind === "scripts" ? `Keeper сборки ${keeper.build}` : `сборка ${partIn(keeper, "host")?.build ?? m.build ?? "—"}`}, ждёт план ${target}`, done: false };
 }
