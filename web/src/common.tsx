@@ -85,6 +85,12 @@ export function useNow(on = true, every = 1000): number {
   return Date.now();
 }
 
+/** Нажатие с ответом машины: пока ответа нет, кнопка неактивна — видно, что нажато, и второй просьбы не уйдёт. */
+export function usePress(run: () => unknown, off = false): { disabled: boolean; onClick(): void } {
+  const [busy, setBusy] = useState(false);
+  return { disabled: off || busy, onClick: () => { setBusy(true); void Promise.resolve(run()).finally(() => setBusy(false)); } };
+}
+
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
 export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="с новым процессом" title="с новым процессом" /> : <span className="after-turn">с новым процессом</span>);
 /** Пустой список: один на всех, иначе «нет значения» каждый показ — новый список. */

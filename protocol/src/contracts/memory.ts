@@ -8,12 +8,11 @@ import { Repo } from "./github.ts";
 /** Место p лежит в месте at или ниже. */
 export const under = (at: string, p: string) => !at || p === at || p.startsWith(`${at}/`);
 
+const WORDS: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*" }, shapes = new Map<string, RegExp>();
+/** Образец строки шапки. Их десятки, а спрашивают о каждом файле каждого тикета: собирается один раз. */
+const shapeOf = (c: string): RegExp => shapes.get(c) ?? shapes.set(c, new RegExp(`^${c.replace(/\*\*\/|\*\*|\*|[^\w/]/g, (x) => WORDS[x] ?? `\\${x}`)}${c.endsWith("/") ? ".*" : ""}$`)).get(c)!;
 /** Держит ли запись файл path: code — строки её шапки. Строка — файл, папка или образец: * — в пределах одного имени, ** — на любую глубину. */
-export const holds = (code: readonly string[], path: string): boolean => code.some((c) => {
-  if (!c.includes("*")) return under(c.replace(/\/$/, ""), path);
-  const words: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*" };
-  return new RegExp(`^${c.replace(/\*\*\/|\*\*|\*|[^\w/]/g, (x) => words[x] ?? `\\${x}`)}${c.endsWith("/") ? ".*" : ""}$`).test(path);
-});
+export const holds = (code: readonly string[], path: string): boolean => code.some((c) => (c.includes("*") ? shapeOf(c).test(path) : under(c.replace(/\/$/, ""), path)));
 
 /** Имя сайта записей проекта. Имена с этим началом заняты: выкладка папкой на них получает отказ. */
 export const DOCS_SITE = "docs-";

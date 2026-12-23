@@ -91,7 +91,7 @@ describe("сетка", () => {
 describe("вопросы человеку", () => {
   it("на роадмапе — только число ссылкой на их доску; ни карточек, ни полосы", async () => {
     open("/workshop/arena/deeds");
-    const ask = await screen.findByRole("link", { name: "1 вопрос" });
+    const ask = await screen.findByRole("link", { name: "1 вопрос вам" });
     expect([ask.getAttribute("href"), ask.className]).toEqual(["/workshop/arena/boards?b=human", "sh-ask"]);
     await row("all");
     expect(document.querySelector(".page.shop")!.textContent).not.toContain("Перекач");

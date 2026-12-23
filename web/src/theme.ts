@@ -1,5 +1,5 @@
 // Тема: цвет есть только у состояния; всё остальное — тихая шкала «чернил».
-import { createTheme, defaultVariantColorsResolver, type MantineColorsTuple, useMantineColorScheme, type VariantColorsResolver } from "@mantine/core";
+import { createTheme, type CSSVariablesResolver, defaultVariantColorsResolver, type MantineColorsTuple, useMantineColorScheme, type VariantColorsResolver } from "@mantine/core";
 import { IconMoon, IconSun } from "@tabler/icons-react";
 import { useCallback } from "react";
 
@@ -15,7 +15,7 @@ const variantColorResolver: VariantColorsResolver = (input) => {
   return base;
 };
 
-export const theme = createTheme({
+const theme = createTheme({
   fontFamily: "Onest Variable, system-ui, -apple-system, Segoe UI, sans-serif",
   fontFamilyMonospace: "JetBrains Mono Variable, ui-monospace, Cascadia Mono, Consolas, monospace",
   headings: { fontFamily: "Onest Variable, system-ui, sans-serif", fontWeight: "600" },
@@ -35,6 +35,18 @@ export const theme = createTheme({
     Tabs: { defaultProps: { keepMounted: false } },
   },
 });
+
+/** Цвета библиотеки — токены styles.css: своих чисел у темы нет. Правило в стилях страницы слабее правил библиотеки, поэтому переменные отдаёт она сама. */
+const tokens = {
+  "--mantine-color-body": "var(--bg)", "--mantine-color-dimmed": "var(--muted)", "--mantine-color-placeholder": "var(--muted)", "--mantine-color-error": "var(--st-failed)",
+  "--mantine-color-default": "var(--surface)", "--mantine-color-default-hover": "var(--surface-2)", "--mantine-color-default-border": "var(--line)", "--mantine-color-disabled": "var(--surface-2)",
+};
+/** В тёмной теме меню, таблицы, переключатели и поля берут цвет ступенями её серой шкалы: рамка, под курсором, поверхность, фон. */
+const dark = { ...tokens, "--mantine-color-dark-4": "var(--line)", "--mantine-color-dark-5": "var(--surface-2)", "--mantine-color-dark-6": "var(--surface)", "--mantine-color-dark-7": "var(--bg)" };
+const cssVariablesResolver: CSSVariablesResolver = () => ({ variables: {}, light: tokens, dark });
+
+/** Вид страницы — один на все её корни. */
+export const look = { theme, cssVariablesResolver, defaultColorScheme: "auto" } as const;
 
 /** Светлая или тёмная: слово и значок другой и смена — у всех трёх переключателей одни. */
 export function useScheme() {

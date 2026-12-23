@@ -1,7 +1,7 @@
 // Шапка проекта — одна на все его разделы: имя с меню проектов, идёт ли работа, разделы, вопросы, «Задача» и «Пауза». «Документы» стоят под ней же.
 import { peopleList, type Project, shopPath, workshopGet, workshopPause, type WsBoard } from "@sb/protocol";
 import { Menu } from "@mantine/core";
-import { IconChevronDown, IconChevronLeft, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronLeft, IconHelpCircle, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useShallow } from "zustand/react/shallow";
@@ -11,7 +11,7 @@ import { useProjectBoards } from "../../lib/boards.ts";
 import { useLocal } from "../../lib/local.ts";
 import { AT_WORK, stIn } from "../../lib/state.tsx";
 import { byHand } from "../../lib/work.ts";
-import { count } from "../../lib/time.ts";
+import { count, plural } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { useHands } from "./hands.ts";
 import { seatsIn, shopOf } from "./model.ts";
@@ -40,7 +40,7 @@ function Projects({ project, tab, word, children }: { project: string; tab: stri
   const lay = () => { const all = [...projects].sort(byHand(hand ?? NONE)); setList(ready ? [...all.filter(full), ...all.filter((p) => !full(p))] : all); };
   return (
     <Menu position="bottom-start" offset={4} width={300} onOpen={lay}>
-      <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
+      <Menu.Target><button type="button" className="sh-proj" aria-label="Проект"><span className="trunc">{projects.find((p) => p.id === project)?.name ?? project}</span><IconChevronDown size={16} stroke={2} style={{ flex: "none" }} /></button></Menu.Target>
       <Menu.Dropdown className="sh-menu">
         {list.map((p) => { const at = { p, tab, boards: boards.get(p.id), bare: ready && !full(p) }; return p.id === project ? <Pick key={p.id} {...at} on word={word} /> : <Other key={p.id} {...at} />; })}
         {children}
@@ -70,9 +70,9 @@ export function ProjectHead({ project, tab, shop, working }: { project: string; 
       {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
-      {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")}</Link>}
+      {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask" aria-label={`${count(s.you.length, "вопрос", "вопроса", "вопросов")} вам`}><IconHelpCircle size={18} stroke={1.7} />{s.you.length}<span>{plural(s.you.length, "вопрос", "вопроса", "вопросов")} вам</span></Link>}
       {/* без досок ролей завести задачу некуда */}
-      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new"><IconPlus size={16} stroke={2} />Задача</Link>}
+      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Задача"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>}
       {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
     </header>
   );

@@ -238,6 +238,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   // в рамке пульта страница стоит в полный рост: прокрутка одна, у пульта. Высоту он узнаёт отсюда, и о перемене — тоже
   if (hosted && typeof ResizeObserver !== "undefined") {
+    // высота «во всё окно» в такой рамке растёт за самой рамкой без конца: здесь окна нет
+    document.body.style.minHeight = "0";
     const size = () => { const s = getComputedStyle(document.body); tell({ sb: "size", h: Math.ceil(document.body.offsetHeight + parseFloat(s.marginTop || 0) + parseFloat(s.marginBottom || 0)) }); };
     new ResizeObserver(size).observe(document.body);
   }

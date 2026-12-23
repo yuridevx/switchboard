@@ -11,7 +11,6 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
-import "../session/Markdown.tsx";
 import { all, at, called, docs, one } from "../test-docs.tsx";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
@@ -50,6 +49,16 @@ it("«Сказать» — сообщение корневой сессии пр
   fireEvent.keyDown(field, { key: "Enter" });
   await waitFor(() => expect(called(spy, message)).toEqual([{ to: LEAD, text: "[Бой / Карточки боссов · page/rewind]\nкороче и без таблиц" }]));
   await waitFor(() => expect(field.value).toBe(""));
+});
+it("ушли на другую запись, не дописав, — слова ждут у своей; у другой поле своё", async () => {
+  docs("/docs/arena/page/rewind");
+  const field = (title: string) => screen.findByRole<HTMLTextAreaElement>("textbox", { name: `Сказать о «${title}»` });
+  fireEvent.change(await field("Карточки боссов"), { target: { value: "короче" } });
+  const go = (name: string) => fireEvent.click(all(".tnode").find((x) => x.textContent === name)!);
+  go("Выбор цели");
+  expect((await field("Выбор цели")).value).toBe("");
+  go("Карточки боссов");
+  expect((await field("Карточки боссов")).value).toBe("короче");
 });
 it("отказали — слова остаются в поле", async () => {
   docs("/docs/arena/page/rewind");

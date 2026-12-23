@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { reads } from "../../reads.ts";
 import { useFleet } from "../../store/fleet.ts";
+import { shopOf } from "./model.ts";
+import { atlasOf, spotOf } from "./useMap.ts";
 import { all, open, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
@@ -30,6 +32,29 @@ describe("карта", () => {
     expect(marks(await row("farm"))).toEqual(expect.arrayContaining(["w66", "w61"]));
     const once = ["fight", "move", "farm", "rest"].flatMap((id) => marks(document.querySelector(`[data-line="${id}"]`)!));
     expect(new Set(once).size).toBe(once.length);
+  });
+  it("счёт пользования не ответил — столбиков нет, области и работа на месте", async () => {
+    served((def, r) => { if (def === "use.get") throw new CallError("unknown_request", "use.get здесь не обслуживается"); return r; });
+    open("/workshop/arena");
+    const fight = await row("fight");
+    await still();
+    expect([all(".ft").length, screen.queryByRole("button", { name: "чем пользуются" }), marks(fight).length > 0]).toEqual([0, null, true]);
+  });
+  it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
+    const { unmount } = open("/workshop/arena");
+    await row("fight");
+    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > a")]).toEqual([["что есть"], null]);
+    unmount();
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : def === "memory.book" ? { ...r, docs: [...r.docs, { id: "move", place: "move", kind: "view", title: "Как бот ходит" }] } : r));
+    reads.clear();
+    open("/workshop/arena");
+    await row("move/doors");
+    expect(document.querySelector(".rr-is > a")!.getAttribute("href")).toBe("/docs/arena/page/move");
+  });
+  it("сменилось состояние сессии — раскладка тикетов та же: по записям она считается один раз на реестр", async () => {
+    const s = shopOf([], { machines: {}, sessions: {}, you: undefined } as never, Date.now()), def = { map: "", places: [{ path: "fight", title: "Бой" }], boards: {} } as never, book = { docs: [{ id: "rewind", place: "fight", kind: "feature", title: "Карточки", code: ["bot/**"] }], refs: [] }, spot = spotOf(def, book);
+    expect(atlasOf(s, def, book).feats.get("rewind")!.area).toBe("fight");
+    expect([spotOf(def, book) === spot, spotOf(def, { ...book }) === spot]).toEqual([true, false]);
   });
   it("строка ведёт на страницу области; справа — куда она идёт, а не сказано — пусто", async () => {
     open("/workshop/arena");
@@ -78,7 +103,7 @@ describe("карта", () => {
     open("/workshop/arena");
     await row("fight");
     await still();
-    expect(all(".ft").filter((x) => !x.classList.contains("un"))).toEqual([]);
+    expect(all(".ft")).toEqual([]);
     expect(screen.queryByRole("button", { name: "чем пользуются" })).toBeNull();
   });
   it("память не ответила — причина и «Повторить» на месте областей, числа и разделы целы", async () => {

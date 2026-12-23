@@ -179,7 +179,7 @@ function Health() {
       <div className="card" style={{ gap: 4 }}>
         <Group justify="space-between"><Text size="sm" fw={600}>Отказы флота</Text><SegmentedControl size="xs" value={period} onChange={setPeriod} data={PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период отказов" /></Group>
         {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={100} data={bars.map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ domain: [0, top], ticks: [0, top], interval: 0 }} barChartProps={{ margin: { bottom: wide ? 0 : 8 } }} />
+          <BarChart h={100} data={bars.map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "var(--st-failed)" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ domain: [0, top], ticks: [0, top], interval: 0 }} barChartProps={{ margin: { bottom: wide ? 0 : 8 } }} />
         )}
       </div>
       {d?.hosts && d.hosts.length > 0 && (

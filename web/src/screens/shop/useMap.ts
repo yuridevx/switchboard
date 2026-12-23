@@ -14,23 +14,33 @@ import { DAY } from "./words.ts";
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт, словами «Направления»; не сказано — пусто. */
 export type Area = { path: string; title: string; about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
-export type Atlas = { vision?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
+export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
 /** Новое в записи стареет: неделю назад — уже не новое. */
 const NEWS = 7 * DAY;
+/** Записи карты: стоят в её областях; общая папка флота в неё не входит. */
+const onMap = (def: WorkshopDef, book: Book): Array<{ doc: MemoryDoc; area: string }> => { const places = new Set(def.places.map((p) => p.path)); return book.docs.flatMap((doc) => { const area = areaOf(doc.place, def.map ?? ""); return doc.shared || !area || !places.has(area) ? [] : [{ doc, area }]; }); };
+let last: { def: WorkshopDef; book: Book; spot: ReturnType<typeof spotter> } | undefined;
+/** Куда ложится тикет. Зависит от записей и определения, а не от сессий, и помнит уже встреченные имена: строится один раз на реестр, и карта, область и
+ *  запись берут одну. */
+export function spotOf(def: WorkshopDef, book: Book) {
+  if (last?.def !== def || last.book !== book) last = { def, book, spot: layOf(def, book) };
+  return last.spot;
+}
+const layOf = (def: WorkshopDef, book: Book) => spotter(onMap(def, book).map(({ doc }) => ({ id: doc.id, place: doc.place, code: doc.code ?? [] })), book.refs.map((r) => ({ from: r.from, to: r.to.replace(/^page\//, "") })), def.map ?? "", def.boards);
 export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<typeof useGet>): Atlas {
   const root = def.map ?? "", used = new Map(use?.rows.map((r) => [r.page, r])), aims = new Map(book.direction?.to.map((x) => [x.place, x.text]));
   const areas = def.places.filter((p) => areaOf(p.path, root) === p.path).map((p): Area => ({ ...p, to: aims.get(p.path) ?? "", feats: [], done: [], open: [] })), byPath = new Map(areas.map((a) => [a.path, a]));
-  const feats = new Map(book.docs.flatMap((doc): Array<[string, Feat]> => { const area = areaOf(doc.place, root); return doc.shared || !area || !byPath.has(area) ? [] : [[doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, use: used.get(doc.id) }]]; }));
+  const feats = new Map(onMap(def, book).map(({ doc, area }): [string, Feat] => [doc.id, { id: doc.id, area, doc, news: doc.news && doc.news.at > s.now - NEWS ? doc.news.text : undefined, use: used.get(doc.id) }]));
   for (const f of feats.values()) byPath.get(f.area)!.feats.push(f);
-  const spot = spotter([...feats.values()].map((f) => ({ id: f.id, place: f.doc.place, code: f.doc.code ?? [] })), book.refs.map((r) => ({ from: r.from, to: r.to.replace(/^page\//, "") })), root, def.boards), spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };
+  const spots = new Map<string, Spot>(), rest: Atlas["rest"] = { done: [], open: [] };
   for (const x of s.items.values()) {
-    const at = spot(x.t), line = byPath.get(at.area ?? "") ?? rest;
+    const at = spotOf(def, book)(x.t), line = byPath.get(at.area ?? "") ?? rest;
     spots.set(x.t.id, at);
     if (x.fate === "done") line.done.push(x); else if (x.t.state !== "closed" && x.fate !== "you") line.open.push(x);
   }
-  return { vision: book.direction?.vision, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
+  return { vision: book.direction?.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
 /** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. Пользование видит админ: остальным служба

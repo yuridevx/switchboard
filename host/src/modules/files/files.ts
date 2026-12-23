@@ -5,7 +5,8 @@ import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
-import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
+import { siteNotes } from "@memory/core";
+import { CALL_MS, filesGet, filesPut, type Note, Refusal, SITE_CHECK, sitesPut, type FileIn, type FileNote } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { clientPath } from "../../core/paths.ts";
 import { fileHash, refuse, sha256, storeInto, storePut } from "./store.ts";
@@ -46,6 +47,10 @@ export function make(): Module {
   const alive = (within: AbortSignal, step: string): void => {
     if (within.aborted) refuse(within.reason, step);
   };
+
+  /** Замечания к странице сайта глазами человека: меры — одни с проверкой памяти проекта, место замечания — блок страницы. */
+  const notesOf = async ({ path, file }: { path: string; file: string }): Promise<Array<{ path: string; note: Note }>> =>
+    siteNotes(await readFile(file, "utf8"), path).map(({ sign, text, section }) => ({ path, note: { sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) } }));
 
   /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
   const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);
@@ -214,8 +219,18 @@ export function make(): Module {
           };
           const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
           const at = await commitOf(root);
+          const pages = found.files.filter(({ path }, n) => path.endsWith(".html") && files[n]!.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages);
+          let checked: Awaited<ReturnType<typeof notesOf>> | undefined = [];
+          try {
+            // по одной: страница в полмегабайта занимает главный поток на 20–40 мс, и между страницами он свободен
+            for (const page of pages) checked.push(...(await notesOf(page)));
+          } catch (e) {
+            // замечания — подсказка автору: их сбой сайт записать не мешает
+            checked = undefined;
+            ctx.log.warn("site_notes", { site: name, why: `замечания выкладки не посчитаны: ${(e as Error).message}` });
+          }
           alive(within, "запись сайта");
-          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(title ? { title } : {}), ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...(checked ? { notes: checked } : {}), ...at, ...(title ? { title } : {}), ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
           return { found, files, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
@@ -226,7 +241,7 @@ export function make(): Module {
         return { url, files: files.length, size, ...at, notes };
       },
 
-      // проверка страниц без выкладки: в хранилище ничего не идёт — текст первых страниц уходит службе в самом запросе
+      // проверка страниц без выкладки: в хранилище ничего не идёт
       async "site.check"({ to, dir }: { to: string; dir: string }, ctx: Ctx) {
         const s = host.session(to)!;
         const t0 = host.clock.now();
@@ -235,15 +250,15 @@ export function make(): Module {
         if (!statSync(root).isDirectory()) throw new Refusal("not_dir", `${dir}: это файл, а проверяют папку со страницами — назови папку, где он лежит`);
         const seen = { dirs: 0 };
         const { pages, notes } = await limited(ctx.signal, async (within) => {
-          const pages: Array<{ path: string; text: string }> = [];
+          const pages: Array<Awaited<ReturnType<typeof notesOf>>> = [];
           // обход кончается на последней нужной странице: каталоги после неё не читаются
           for await (const { path, file } of tree(root, within, seen)) {
             if (!path.endsWith(".html") || (await stat(file)).size > SITE_CHECK.bytes) continue;
-            pages.push({ path, text: await readFile(file, "utf8") });
+            pages.push(await notesOf({ path, file }));
             alive(within, "чтение страниц");
             if (pages.length === SITE_CHECK.pages) break;
           }
-          return { pages, ...(await host.call(sitesCheck, { callsign: to, pages })) };
+          return { pages, notes: pages.flat().map((x) => x.note) };
         });
         ctx.log.info("site_check", { callsign: to, pages: pages.length, dirs: seen.dirs, notes: notes.length, ms: host.clock.now() - t0 });
         return { pages: pages.length, notes };
