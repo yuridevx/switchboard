@@ -139,7 +139,7 @@ export function useStill<T>(frame: React.RefObject<HTMLIFrameElement | null>, of
     };
     addEventListener("message", on);
     return () => { removeEventListener("message", on); hold(null); };
-  }, [of]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [frame, of]);
   return shown;
 }
 export const DocsProvider = Ctx.Provider;

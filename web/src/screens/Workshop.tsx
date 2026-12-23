@@ -321,7 +321,7 @@ export function Workshop() {
   useEffect(() => {
     if (!project && pick) go(path(pick), { replace: true });
     if (project && project !== last) setLast(project);
-  }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project, pick, go, last, setLast]);
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Проектов нет" : null}</div>;
   return <Shop project={project} tab={tab} projects={projects} />;

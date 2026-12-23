@@ -1,5 +1,5 @@
 // Память этого устройства: пропуск, черновики, вид, свёрнутость, выбранный фильтр. Живёт в браузере и не уходит на другие устройства.
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 /** Слово под ключом. Хранилище недоступно (частное окно, запрет) — чтение пусто, запись молчит: значение живёт до перезагрузки у того, кто его держит. */
 export const kept = {
@@ -31,7 +31,7 @@ export const getLocal = read;
 /** Значение устройства и запись в него. */
 export function useLocal<T>(key: string, initial: T): [T, (v: T) => void] {
   const v = useSyncExternalStore((cb) => (subs.add(cb), () => void subs.delete(cb)), () => read(key, initial));
-  return [v, (next) => setLocal(key, next)];
+  return [v, useCallback((next: T) => setLocal(key, next), [key])];
 }
 
 /** Стереть всё, что страница хранит на устройстве: пропуск, настройки вида, копию для сервис-воркера. */

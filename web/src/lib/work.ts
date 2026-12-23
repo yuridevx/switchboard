@@ -11,7 +11,7 @@ export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, {
 export const NO_PROJECT = "";
 
 /** Подходит ли сессия под фильтр. Закреплённые входят в «Мои», даже если открыл их другой. */
-export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): boolean {
+export function matches(p: Pick<Picture, "sessions" | "you">, s: SessionRow, f: Filter, pins: string[]): boolean {
   if (f.who === "mine" && !isMine(p, s) && !pins.includes(s.callsign)) return false;
   if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
@@ -20,7 +20,7 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
 }
 
 /** Строки списка: закреплённые выше, затем свой порядок, затем срочность. */
-export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): SessionRow[] {
+export function rowsOf(p: Pick<Picture, "sessions" | "you">, f: Filter, pins: string[], order: string[]): SessionRow[] {
   const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6, urgency = byUrgency(p.you?.person ?? "");
   return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || urgency(a, b));
 }
@@ -75,7 +75,7 @@ export const parentOf = (s: SessionRow): string | undefined => (s.spec.parent &&
 
 /** Дерево списка: дочерние идут под родителем с отступом; nested false — без отступов.
  * closed — свёрнутые строки: их потомки в список не идут, а лежат у строки в folded. */
-export function treeOf(p: Picture, rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
+export function treeOf(rows: SessionRow[], nested = true, closed: string[] = []): TreeRow[] {
   const here = new Set(rows.map((s) => s.callsign));
   const up = (s: SessionRow) => {
     const u = parentOf(s);

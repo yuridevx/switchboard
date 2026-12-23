@@ -3,7 +3,7 @@
 import { ProxyRule, rewriteGet, rewriteSet, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { IconGripVertical, IconTrash } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
@@ -104,11 +104,12 @@ export function ProxyRules() {
     setTested(null);
   };
   // вызов открылся — модель проверки его, в проверку идёт последнее входящее, иначе первая из частей
-  useEffect(() => {
+  const opened = useEffectEvent(() => {
     if (!call) return;
     setModel(call.model ?? "");
     take([...parts].reverse().find((p) => p.scope === "user") ?? parts[0]);
-  }, [call?.talk, call?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => opened(), [call?.talk, call?.seq]);
   const box = useRef<HTMLDivElement>(null);
   const drag = useRowDrag({ box, enabled: admin, onDrop: ({ id, before }) => {
     const order = reorder((rules ?? []).map((_, i) => String(i)), id, before);

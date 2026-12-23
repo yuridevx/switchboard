@@ -7,6 +7,7 @@ import { notifications } from "@mantine/notifications";
 import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
@@ -119,6 +120,10 @@ export function useNow(on = true): number {
 
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
 export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="с новым процессом" title="с новым процессом" /> : <span className="after-turn">с новым процессом</span>);
+/** Пустой список: один на всех, иначе «нет значения» каждый показ — новый список. */
+export const NONE: never[] = [];
+/** Прежний список, пока в нём те же значения: собранное на показе само по себе изменением не считается. */
+export const useSame = <T,>(list: T[]): T[] => useShallow((x: T[]) => x)(list);
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();
@@ -133,7 +138,7 @@ export function useMyPrefs() {
 
 /** Закреплённое человеком — список номеров под своим именем настройки. same — под какими ещё номерами он мог закрепить то же самое. */
 export function usePins(name: string) {
-  const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? [];
+  const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? NONE;
   return { pins, toggle: (id: string, same = [id]) => prefs.save(name, same.some((p) => pins.includes(p)) ? pins.filter((p) => !same.includes(p)) : [...pins, id]) };
 }
 

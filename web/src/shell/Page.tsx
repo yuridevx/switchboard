@@ -2,7 +2,7 @@
 // Встаёт на место экрана в оболочке, пока открыта; в адресе — ?do=<имя шага>, «Назад» браузера её закрывает.
 import { ActionIcon, Button, Group } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useInRouterContext, useLocation, useNavigate, useSearchParams } from "react-router";
 import { create } from "zustand";
@@ -18,14 +18,15 @@ function Url({ name, onClose }: { name: string; onClose: () => void }) {
   const mine = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  const enter = useEffectEvent(() => {
     // шаг сменил шаг (форма → итог): запись истории одна
     const replace = params.has("do");
     // шаг встаёт в адрес страницы сразу, а не отложенным переходом: иначе «Назад» раньше отрисовки адреса сводит оба перехода в один,
     // страница не видит ни шага в адресе, ни его ухода — и остаётся открытой на адресе экрана
     setParams((p) => (p.set("do", name), p), { replace, flushSync: true });
     if (!replace) pushed = true;
-  }, []);
+  });
+  useEffect(() => enter(), []);
   const at = params.get("do");
   useEffect(() => {
     // шаг наш с момента, когда встал в адрес; пропал из адреса после этого — «Назад»
@@ -33,7 +34,7 @@ function Url({ name, onClose }: { name: string; onClose: () => void }) {
     if (!mine.current) return;
     pushed = false;
     close.current();
-  }, [at]);
+  }, [at, name]);
   return null;
 }
 
@@ -51,7 +52,7 @@ export function StepUrl() {
       else go(loc.pathname, { replace: true });
     }, 0);
     return () => clearTimeout(t);
-  }, [n, loc.search, loc.pathname]);
+  }, [n, loc.search, loc.pathname, go]);
   return null;
 }
 

@@ -40,7 +40,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
-  const cards = useMemo(() => cardsOf(listOf(t, spec, row)), [t.said, t.rows, spec, row.place]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cards = useMemo(() => cardsOf(listOf({ said: t.said, rows: t.rows }, spec, row)), [t.said, t.rows, spec, row]);
   const docOf = (id: string) => t.rows.find((r) => r.id === id);
   // у агента: человек сказал о секции, и новой версии её документа с тех пор не было — хранится версия, при которой сказано
   const [sent, setSent] = useLocal<Record<string, number>>(`docs.sent.${t.project}`, {});
@@ -65,16 +65,11 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   const frame = useRef<HTMLIFrameElement>(null);
   const [h, setH] = useState(0);
   const tell = useCallback((m: object) => frame.current?.contentWindow?.postMessage(m, "*"), []);
-  const fresh = useMemo(() => {
-    const base = doc?.page ? t.urlOf(doc.page) : undefined;
-    if (!base || !cur) return undefined;
-    const u = new URL(base);
-    // страница показывает названные секции, в своём порядке; документ целиком — без имён
-    if (!whole) for (const s of cur.parts) u.searchParams.append("part", onPage(s));
-    return u.href;
-  }, [doc?.page, cur?.id, cur?.parts.map((s) => s.id).join(), whole, t.urlOf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { url, hash } = useStill(frame, cur?.id, { url: fresh, hash: doc?.hash });
-  useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  // страница показывает названные секции, в своём порядке; документ целиком — без имён
+  const base = doc?.page ? t.urlOf(doc.page) : undefined, src = base ? new URL(base) : undefined;
+  if (src && !whole) for (const s of cur.parts) src.searchParams.append("part", onPage(s));
+  const { url, hash } = useStill(frame, cur?.id, { url: src?.href, hash: doc?.hash });
+  useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url, bind, tell]);
 
   /** «Да» — всем ждущим секциям карточки одним словом. */
   const yes = () => { const w = waits(cur); if (!w.length) return; t.say(w.map((s) => sayOf(s, "yes"))); step(w.map((s) => s.id)); };
@@ -178,7 +173,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
     addEventListener("message", onMsg);
     addEventListener("keydown", onKey, true);
     return () => { removeEventListener("message", onMsg); removeEventListener("keydown", onKey, true); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!cards.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
