@@ -10,10 +10,10 @@ import { ownerOf, personWord, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
-import { stateOf } from "../lib/state.tsx";
+import { byUrgency, stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
 import { nameOfRow } from "../lib/work.ts";
-import { byUrgency, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
+import { hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
 import { Row, RowList, saysOf, timeOf } from "./WorkRow.tsx";
@@ -26,7 +26,7 @@ export function Machine() {
   const { name = "" } = useParams();
   const go = useNavigate();
   const m = useFleet((f) => f.machines[name]);
-  const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? ""), admin = useFleet((f) => !!f.you?.admin);
+  const sessions = useFleet((f) => f.sessions), you = useFleet((f) => f.you), me = you?.person ?? "", admin = !!you?.admin;
   const [again, setAgain] = useState(false);
   // служба машины живёт и без Host: пока она на связи, причину сбоя и части спрашивают у неё
   const tended = !!m && keeperOn(m), down = !!m && hostDown(m), mine = m?.owner === me || admin;
@@ -37,7 +37,7 @@ export function Machine() {
   const scripts = m?.kind === "scripts";
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
   if (!m) return <div className="hole"><span>Такой машины нет: <span className="mono">{name}</span></span></div>;
-  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
+  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency({ machines: { [name]: m }, you }));
   const k = keeper.data, host = partIn(k, "host");
   return (
     <div className="scroll">

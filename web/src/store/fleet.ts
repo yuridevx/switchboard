@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, serials, works, type You } from "@sb/protocol";
+import { applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -26,7 +26,6 @@ export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
 /** Что со связью машины сессии: потеряна — до сессии не достать; заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
 export type Link = "off" | "asleep" | undefined;
 export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
-export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => linkOf(p.machines, c) === "off";
 export const useLink = (c: string): Link => useFleet((f) => linkOf(f.machines, c));
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
@@ -52,12 +51,6 @@ export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !=
 /** Где сейчас можно открыть или поднять сессию. */
 export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
 
-/** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
-export function waitsYou(p: Picture): boolean {
-  const me = p.you?.person ?? "";
-  return Object.values(p.sessions).some((s) => (asks(s, me) && !outOf(p, s.callsign)) || (s.state !== "failed" && s.unread?.includes(me)));
-}
-
 /** Открыл сессию сам этот человек — с любого своего устройства. */
 export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Номер → строка: одна карта на картину. Новый кадр — новый объект sessions; «Мои» спрашивают открывшую о каждой строке, и карта на вопрос
@@ -80,13 +73,3 @@ export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen
   const parent = openerOf(p, s);
   return parent ? isMine(p, parent, seen) : false;
 }
-
-/** Группа списка: ждёт этого человека — вопрос ему или сбой; работает — ходом или фоном; свободна; стоит. Вопрос другому — ход, который идёт. */
-export type Group = "wait" | "run" | "idle" | "down";
-export const groupOf = (s: SessionRow, me: string): Group => (s.state === "failed" || asks(s, me) ? "wait" : works(s) ? "run" : s.state === "idle" ? "idle" : "down");
-const ORDER: Group[] = ["wait", "run", "idle", "down"];
-/** Срочность для человека: вопрос ему, дальше — по группам; внутри — новые первыми. */
-export const byUrgency = (me: string) => {
-  const rank = (s: SessionRow) => (asks(s, me) ? -1 : ORDER.indexOf(groupOf(s, me)));
-  return (a: SessionRow, b: SessionRow) => rank(a) - rank(b) || (b.last ?? b.since) - (a.last ?? a.since);
-};

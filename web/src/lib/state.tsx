@@ -30,6 +30,21 @@ export function stateOf(s: SessionRow, me: string, link?: Link): St {
 }
 /** Состояние сессии по картине флота: глазами того, кто смотрит, и со связью её машины. */
 export const stIn = (f: Pick<Picture, "machines" | "you">, s: SessionRow): St => stateOf(s, f.you?.person ?? "", linkOf(f.machines, s.callsign));
+/** Группа состояния: зовёт человека, в деле, свободна, стоит. Она одна у фильтра списка и порядка строк — та же, что у знака. Ждущая чужого ответа
+ *  или сброса лимита — в деле: её ход не кончен. */
+export type Group = "wait" | "run" | "idle" | "down";
+export const GROUP: Record<St, Group> = {
+  ask: "wait", failed: "wait", done: "wait", busy: "run", back: "run", pack: "run", starting: "run", other: "run", limit: "run", rest: "idle", asleep: "idle", idle: "idle", stopping: "down", off: "down", stopped: "down",
+};
+const ORDER: Group[] = ["wait", "run", "idle", "down"];
+/** Срочность для человека: вопрос ему, дальше — по группам; внутри — новые первыми. */
+export const byUrgency = (f: Pick<Picture, "machines" | "you">) => {
+  const rank = (s: SessionRow) => { const st = stIn(f, s); return st === "ask" ? -1 : ORDER.indexOf(GROUP[st]); };
+  return (a: SessionRow, b: SessionRow) => rank(a) - rank(b) || (b.last ?? b.since) - (a.last ?? a.since);
+};
+/** Ждёт ли что-то этого человека — лампа на пункте «Работа»: в списке стоит вопрос ему или законченное, которого он не читал. Сбой без вопроса лампу
+ *  не держит: он бывает чужим и стоит днями. */
+export const waitsYou = (p: Picture): boolean => Object.values(p.sessions).some((s) => { const st = stIn(p, s); return st === "ask" || st === "done" || (st === "failed" && asks(s, p.you?.person ?? "")); });
 /** Состояние словами: работает — чем занята, ждёт часа — до какого. */
 export const wordOf = (s: SessionRow, st: St): string => (st === "limit" ? limitWait(s.wait!) : st === "rest" ? restWord(s.rest!) : ((st === "busy" || st === "back") && s.doing) || ST_WORD[st]);
 /** Слово о процессе, когда самой строки сессии под рукой нет: числа машины, работник мастерской. */

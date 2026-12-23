@@ -177,8 +177,8 @@ export function Work() {
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
   const { boards, hands, titles } = useBoards(people.data?.projects, sessions);
-  const all = useMemo(() => rowsOf({ sessions, you }, BUILTIN[1]), [sessions, you]);
-  const kept = useMemo(() => all.filter((s) => matches({ sessions, you }, s, filter)), [all, sessions, you, filter]);
+  const all = useMemo(() => rowsOf({ sessions, machines, you }, BUILTIN[1]), [sessions, machines, you]);
+  const kept = useMemo(() => all.filter((s) => matches({ sessions, machines, you }, s, filter)), [all, sessions, machines, you, filter]);
   const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
