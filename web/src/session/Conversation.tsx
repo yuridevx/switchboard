@@ -46,7 +46,7 @@ const MODE_ICON = { all: IconLockOpen, ask: IconHandStop, plan: IconListCheck, e
 
 /** Значения документа сессии одной строкой значков: режим, модель, усилие, теги проекта, контекст, час кэша. Аккаунта здесь нет: его выбирает машина.
  *  ask — «/model слова» из поля ввода: список моделей открывается с этим поиском. */
-function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }) {
+function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const d = useDoc(s);
   const offerWord = useModelWord();
@@ -321,7 +321,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   const [stuck, setStuck] = useState(true);
   const [rewindAt, setRewindAt] = useState<string | null>(null);
   const [drop, setDrop] = useState(false);
-  const [modelAsk, setModelAsk] = useState<{ n: number; q: string }>();
   const stick = useRef(true);
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
@@ -491,7 +490,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
           {/* машина без связи: писать некому, но инспектор и «ещё» остаются под рукой */}
           {offline
             ? <div className="composer-opts">{acts}</div>
-            : <Composer ref={composer} s={s} talk={saying} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
+            : <Composer ref={composer} s={s} talk={saying} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} values={(ask) => <DocValues s={s} ask={ask} />} acts={acts} top={slot?.top} />}
         </div>
       </div>
     </>

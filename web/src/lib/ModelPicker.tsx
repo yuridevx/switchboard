@@ -62,14 +62,14 @@ export function useModelWord(): (model?: string) => string {
   return (model) => offerWord(offers, model);
 }
 
-export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ ask?: { n: number; q: string } }) {
+export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ /** каждая просьба — новый объект */ ask?: { q: string } }) {
   const offers = useOffers();
   const { pins, toggle } = usePins(PINS);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const button = useRef<HTMLButtonElement>(null);
   // «/model» из поля ввода: кнопка модели в ряду может быть прокручена за край — список открывается у видимой кнопки
-  useEffect(() => { if (ask) (button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" }), setQ(ask.q), setOpen(true)); }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ask) (button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" }), setQ(ask.q), setOpen(true)); }, [ask]);
   const { pinned, groups } = arrange(offers, q, pins);
   const first = pinned[0] ?? groups[0]?.list[0];
   // уровень при смене модели — правилом договора: прежний уровень (effort или уровень линии) переходит, если он у новой модели есть
