@@ -1395,9 +1395,10 @@ export class Session {
     await this.gone;
   }
 
-  /** Правка настроек, которую живой процесс на ходу не берёт: её ключи ждут нового процесса — в записи сессии и в её строке. */
-  await(keys: string[]): void {
-    this.edit(() => (this.rec.waits = [...new Set([...(this.rec.waits ?? []), ...keys])]));
+  /** Правка keys у живой сессии: later — чего процесс на ходу не взял, те ждут нового; остальное он взял или с ним и поднят — его не ждут. */
+  await(keys: string[], later: string[]): void {
+    const waits = [...(this.rec.waits ?? []).filter((x) => !keys.includes(x)), ...later];
+    this.edit(() => (this.rec.waits = waits.length ? waits : undefined));
   }
 
   /** Перезапуск процесса после хода: новый документ или окружение вступают в силу. Остановленную и сбойную — запускает. */

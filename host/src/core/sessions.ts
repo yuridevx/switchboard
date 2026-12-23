@@ -279,7 +279,7 @@ export function coreModule(k: Kernel): CoreModule {
       // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
       if (dropped.includes("style") && before.spec.style) later.add("style");
       // перезапуска правка не ставит: ключи ждут нового процесса в записи сессии — подмену Host запись переживает
-      if (later.size) s.await([...later]);
+      if (later.size || s.rec.waits) s.await(keys, [...later]);
     } else later.clear();
     // новый харнес не встал — сессия уже продолжает на прежнем: просивший получает причину
     await launched?.catch((e: Error) => { throw new Refusal("open_failed", e.message); });

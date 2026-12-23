@@ -176,6 +176,10 @@ describe("смена на лету", () => {
     expect(swaps(q)).toEqual(["qwen-3.5-coder[1m]"]);
     expect(journal("model_switch").at(-1)).toMatchObject({ how: "waits" });
     expect([st!.sdk.queries.length, s.rec.after, [...(s.rec.waits ?? [])].sort()]).toEqual([queries, undefined, ["key", "model"]]);
+    // вернули прежнюю: процесс поднят с её окружением, ждать нечего — и строка сессии так и говорит
+    expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
+    expect([st!.sdk.queries.length, s.rec.waits]).toEqual([queries, undefined]);
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     // новый процесс — по просьбе: предел окна пары документа встаёт с ним, ждать больше нечего
     await s.restart("pult~yuri@example.com");
     expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model, launched().resume, s.rec.waits]).toEqual(["256000", "qwen-3.5-coder[1m]", s.rec.sessionId, undefined]);
