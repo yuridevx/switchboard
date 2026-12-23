@@ -22,7 +22,7 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
-import { cutOf } from "./broken.ts";
+import { cutLater, cutOf, turnOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
@@ -192,7 +192,7 @@ export class Kernel {
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
-    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.clock, this.log), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion, this.log), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
       this.disk = new Disk(join(o.home, "store"));
       this.removed = new Removed(this);
@@ -974,6 +974,7 @@ export class Kernel {
     const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
       const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = rows.session as CoreRecord;
+      const old = { ...(rows.session as CoreRecord), turn: turnOf(turn, this.machine) };
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
@@ -993,7 +994,7 @@ export class Kernel {
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         cut: (beat ? beat.kind === "in" : begun(turn)) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
-        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, later)), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
     }

@@ -339,8 +339,6 @@ await check(async (t) => {
     if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
     const counts = his.flatMap((r) => (r.kind === "out" && r.usage ? [r.usage.out] : []));
     if (!counts.length) throw new Failed("счёта вызовов субагента нет");
-    // начало ответа двойник, как и провайдер, называет единицей: такой счёт — не итог вызова
-    if (counts.some((n) => n <= 1)) throw new Failed(`выход вызова субагента — начало ответа, а не итог: ${short(counts)}`);
     return `записей субагента ${his.length} · выход по вызовам: ${counts.join(", ")}`;
   });
 

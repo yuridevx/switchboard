@@ -272,6 +272,106 @@ describe("процесс умер посреди хода", () => {
     expect(texts(st.proc(CS))).toEqual(["разберёмся"]);
   });
 
+  // чьё: стоп совета prod71 (Neon) 23 дек. — ход прерывают и ради точки, отката, очистки; за человеком он и тогда. Срочное сообщение — нет
+  it.each([["save", false], ["rewind", false], ["clear", false], ["message", true]] as const)("ход прерывали (%s), и процесс умер: сама продолжает — %s", async (why, goesOn) => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!;
+    s.edit(() => (s.rec.turn!.stopped = { why, by: PULT }));
+    const next = await killed(st);
+    await st.settle(CS);
+    expect(texts(next).some((x) => x.includes("Продолжи с места"))).toBe(goesOn);
+  });
+
+  it("процесс умер, пока ход прерывали ради отката: откат сделан, откаченного хода новый процесс не продолжает и не вспоминает", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!, was = st.proc(CS), asks = () => st.talk().flatMap((r) => (r.kind === "in" ? [r.id!] : []));
+    await st.turn(CS, [], "готово");
+    await tell(st, "второе дело");
+    await until(() => was.inputs.length === 2, "второе у процесса");
+    await busy(st, was);
+    const [first, second] = asks(), said = [first, second].flatMap((id, n) => [{ type: "user", uuid: id, message: { role: "user", content: `дело ${n}` } }, { type: "assistant", uuid: `a${n}`, message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
+    (st.sdk as unknown as { functions: object }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
+    was.noInterrupt = true;
+    const asked = st.request("session.rewind", { to: CS, upto: second }, PULT);
+    await until(() => s.rec.turn?.stopped?.why === "rewind", "ход прерывают ради отката");
+    was.exit(null, "", "SIGKILL");
+    expect(await asked).toMatchObject({ ok: true });
+    await tell(st, "после отката");
+    await until(() => (st.holders.procs.get(CS) ?? was) !== was && st.proc(CS).inputs.length > 0, "сообщение у нового процесса");
+    expect(texts(st.proc(CS))).toEqual(["после отката"]);
+    expect(s.rec.broken).toBeUndefined();
+  });
+
+  // чьё: вопрос code-tests 23 дек. — процесс уже мёртв, а Host о том ещё не знает, и сообщение отдано ему: не пропадёт ли оно совсем
+  it("сообщение отдано процессу, который уже умер: в ленте отметка, новый процесс узнаёт его дословно", async () => {
+    const st = await working(), was = st.proc(CS);
+    was.exit(null, "", "SIGKILL");
+    await tell(st, "срочное слово");
+    await until(() => (st.holders.procs.get(CS) ?? was) !== was && st.proc(CS).inputs.length > 0, "ввод у нового процесса");
+    expect(texts(st.proc(CS)).join("\n")).toContain("срочное слово");
+  });
+
+  // чьё: находка совета prod71 (Opus) 23 дек. — просьба прервать жила в памяти Host и уходила вместе с процессом
+  it.each(["процесс умер", "компьютер погиб", "Host сменился, и процесс умер"])("прервать велели до первого ответа модели, %s: сам ход не продолжается, следующее сообщение несёт об этом слово", async (how) => {
+    let st = keep(await stand({ holders: new FakeHolders(), modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    await tell(st, "задача");
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    proc.send(running);
+    await until(() => s.state === "busy", "ход идёт, модель ещё не ответила");
+    expect(s.info.turn).toBeUndefined();
+    // процесс на просьбу не ответил
+    void st.request("session.call", { to: CS, method: "interrupt", args: [] }, PULT);
+    await until(() => !!s.rec.turn?.stopped, "просьба записана");
+    if (how === "компьютер погиб") st = await REBOOT(st);
+    else {
+      if (how !== "процесс умер") {
+        st = keep(await crashed(st, { modules: [chat()] }));
+        await until(() => st.kernel.sessions.get(CS)!.state !== "starting", "новый Host подключился");
+      }
+      await killed(st);
+    }
+    await until(() => st.kernel.sessions.get(CS)!.state === "idle", "новый процесс готов");
+    await st.settle(CS);
+    expect(st.proc(CS).inputs).toHaveLength(0);
+    await tell(st, "что дальше?");
+    await until(() => st.proc(CS).inputs.length === 1, "сообщение у процесса");
+    expect(texts(st.proc(CS))[0]).toContain("Твой ход велели прервать");
+    expect(texts(st.proc(CS))[0]).not.toContain("Продолжи с места");
+  });
+
+  // чьё: стоп совета prod71 (Astra) 23 дек. — штатная остановка ОС закрывает ход раньше загрузки, и второй обрыв не был виден: «Продолжи» шло по кругу
+  it.each([
+    ["штатная остановка ОС", "модель уже отвечала"], ["штатная остановка ОС", "модель ещё не ответила"], ["обрыв питания", "модель ещё не ответила"],
+  ])("продолжение оборвала %s, %s: сессия стоит с причиной, процесса нет; человек запустил — сказанного о прежнем больше нет", async (how, answered) => {
+    const off = async (st: Stand) => {
+      const s = st.kernel.sessions.get(CS)!;
+      if (how === "обрыв питания") await st.settle(CS);
+      else {
+        st.proc(CS).exit(0, "", null, true);
+        await until(() => s.state === "stopped", "остановка ОС");
+      }
+      await st.holders.reboot();
+      const next = keep(await crashed(st, { modules: [chat()] }));
+      await until(() => next.kernel.sessions.get(CS)!.state !== "starting", "загрузка кончена");
+      return next;
+    };
+    let st = await off(await working());
+    await until(() => st.proc(CS).inputs.length === 1, "весть после первой загрузки");
+    expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
+    if (answered === "модель уже отвечала") await busy(st, st.proc(CS));
+    else {
+      st.proc(CS).send(running);
+      await until(() => st.kernel.sessions.get(CS)!.state === "busy", "модель думает");
+    }
+    const spawns = st.holders.spawns.length;
+    st = await off(st);
+    expect([st.kernel.sessions.get(CS)!.state, st.holders.spawns.length]).toEqual(["failed", spawns]);
+    expect(st.kernel.sessions.get(CS)!.row().error).toMatch(/второй раз подряд/);
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await tell(st, "разберёмся");
+    await until(() => st.proc(CS).inputs.length === 1, "сообщение у процесса");
+    expect(texts(st.proc(CS))).toEqual(["разберёмся"]);
+  });
+
   // чьё: приёмка code-triage 23 дек. (pmx6r0757-w931) — обновления Windows перезагружают компьютер дважды подряд
   it("весть сказана, а ход по ней не начат, и компьютер перезагрузился ещё и ещё раз: это не сбой — весть говорится снова; ход начат и оборван — стоит", async () => {
     let st = await REBOOT(await working());
