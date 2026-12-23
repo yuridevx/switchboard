@@ -9,6 +9,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import { visible } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
@@ -79,7 +80,10 @@ class Fleet {
   private silent = new Promise<void>((r) => (this.free = r));
   private blocks = new Map<string, Buffer>();
   private url = "";
-  private last = new Map<string, number>();
+  /** история флота: принятые записи разговоров по местам; скрытое откатом она не показывает */
+  private talks = new Map<string, Map<number, any>>();
+  /** какие записи до истории не дошли */
+  lost: (r: any) => boolean = () => false;
   async up(): Promise<Stand> {
     const s = createServer((req, res) => {
       const body: Buffer[] = [];
@@ -97,8 +101,11 @@ class Fleet {
   wire(st: Stand): Stand {
     stands.push(st);
     const on = st.services.handlers;
-    on["log.write"] = (f: any) => { for (const l of f.lines ?? f.files.flatMap((x: any) => x.lines)) { const r = JSON.parse(l); if (r.talk && r.seq) this.last.set(r.talk, r.seq); } return {}; };
-    on["session.history"] = (f: any) => ({ talk: f.talk, records: this.last.has(f.talk) ? [{ talk: f.talk, seq: this.last.get(f.talk)!, at: 1, session: CS, kind: "end", stop: "done" }] : [], cut: false });
+    on["log.write"] = (f: any) => { for (const l of f.lines ?? f.files.flatMap((x: any) => x.lines)) { const r = JSON.parse(l); if (r.talk && r.seq) (this.talks.get(r.talk) ?? this.talks.set(r.talk, new Map()).get(r.talk)!).set(r.seq, r); } return {}; };
+    on["session.history"] = (f: any) => {
+      const all = visible([...(this.talks.get(f.talk)?.values() ?? [])].sort((a, b) => a.seq - b.seq)).filter((r) => !this.lost(r) && (!f.before || r.seq < f.before)), n = f.limit ?? 80;
+      return { talk: f.talk, records: all.slice(-n), cut: all.length > n };
+    };
     on["points.put"] = (f: any) => {
       if (this.answer === "отказывает") throw { word: "store_failed", message: "хранилище ответило 503" };
       if (this.answer === "молчит") return this.silent.then(() => { throw { word: "store_failed", message: "хранилище ответило 503" }; });
@@ -339,12 +346,65 @@ describe.each(ALL)("сессия сменила программу и убран
 
   it("история флота приняла разговор не до конца — прежняя память на месте, причина в журнале", async () => {
     const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
-    st.services.handlers["session.history"] = (q: any) => ({ talk: q.talk, records: [{ talk: q.talk, seq: seq - 1, at: 1, session: CS, kind: "end", stop: "done" }], cut: false });
+    f.lost = (r) => r.seq === seq;
     await remove(f, st);
     await stayed(st, was);
     expect(existsSync(old)).toBe(true);
     expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq - 1}, а у сессии была ${seq}`);
   });
+
+  // чьё: условие code-chief, 23 дек. — последняя запись дошла, а предпоследняя нет: разговор в истории не весь
+  it("в истории дыра: последняя запись дошла, предпоследняя — нет — прежняя память на месте, причина называет запись", async () => {
+    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
+    f.lost = (r) => r.seq === seq - 1;
+    await remove(f, st);
+    await stayed(st, was);
+    expect(existsSync(old)).toBe(true);
+    expect(logged(st).find((l) => l.why.includes(was)).why).toMatch(new RegExp(`нет 1 из \\d+ записей, первая — ${seq - 1}`));
+  });
+});
+
+// чьё: проба code-2, 23 дек. 2026, dev-lin — исходный разговор копии на agy остался на диске навсегда: agy при запуске переписал его служебный файл;
+// условия code-chief — исходный уходит с последней копией, и только тот, что положила из архива сама машина
+it.each(ALL)("копия поднята из точки, её программа переписала исходный разговор · %s: копия жива — исходный на месте, и она встаёт новым процессом; убрана последняя — ушло всё", async (h: H) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
+  s.record({ kind: "mark", what: "clear" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  await remove(f, st);
+  await gone(st, id);
+  f.bin = CODEX_BIN;
+  const sid = f.saved.at(-1).sid;
+  for (const name of ["one", "two"]) expect((await st.request("session.open", { to: "@laptop", spec: { name }, source: { session: CS } }, PULT)).result).toEqual({ callsign: `${name}@laptop` });
+  expect([sid, existsSync(file)]).toEqual([id, true]);
+  M.add(file, "строка самой программы");
+  const wipes = () => logged(st).filter((l) => l.level === "info" && l.why.includes(id)).length, first = st.kernel.sessions.get("one@laptop")!.rec.sessionId;
+  await remove(f, st, "one@laptop");
+  await gone(st, first);
+  f.bin = CODEX_BIN;
+  expect([wipes(), existsSync(file)]).toEqual([1, true]);
+  for (const type of ["session.stop", "session.start"]) expect((await st.request(type, { to: "two@laptop" }, PULT)).ok).toBe(true);
+  const two = st.kernel.sessions.get("two@laptop")!;
+  await until(() => two.state === "idle", "копия встала новым процессом");
+  await remove(f, st, "two@laptop");
+  await pass(st, () => wipes() === 2, "исходный убран");
+  expect(existsSync(file)).toBe(false);
+  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+});
+
+// чьё: условие code-chief — файл без отметки чей-то ещё: копию сняли с живой соседки, а её разговор ушёл с машины раньше
+it("исходный разговор копии машина не клала: без подтверждения архива он на месте", async () => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS.claude, { s } = await st.open("site", M.doc), id = s.rec.sessionId;
+  M.talk(st, id, "начало");
+  s.record({ kind: "in", from: PULT, text: "привет" });
+  s.record({ kind: "end", stop: "done" });
+  expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
+  await remove(f, st);
+  await until(() => st.kernel.disk.removedAll().length === 1, "сессия в списке");
+  st.kernel.removed.taken(id);
+  const file = M.talk(st, id, "чужой разговор под тем же номером");
+  await remove(f, st, "copy@laptop");
+  await stayed(st, id);
+  expect(existsSync(file)).toBe(true);
 });
 
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)

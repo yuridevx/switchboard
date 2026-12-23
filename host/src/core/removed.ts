@@ -1,7 +1,7 @@
 // Память убранных сессий на диске машины: какие разговоры харнесов ещё лежат, чьи они и когда уходят. Разговор, на котором сессия кончила, уходит,
-// только когда архив подтвердил каждый файл; прошлые её разговоры — когда история флота приняла разговор до последней записи: поднимают сессию не
-// на них. Не подтвердили — файлы на месте, причина в журнале, пробует следующий проход.
-import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
+// только когда архив подтвердил каждый файл; прошлые её разговоры — когда история флота приняла разговор целиком: поднимают сессию не на них;
+// исходный разговор копии, который машина сама положила из архива, — с последней копией. Не подтвердили — файлы на месте, причина в журнале, пробует следующий проход.
+import { READ_MS, Refusal, say, sessionHistory, visible, within } from "@sb/protocol";
 import type { MemoryFile, Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord, Old, RemovedRow } from "./store.ts";
@@ -48,7 +48,7 @@ export class Removed {
       // сессию уже убирали и подняли: её прежние разговоры, которых она больше не вела, ещё ждут
       const talks = [...own, ...(disk.removed(serial).get()?.talks ?? [])];
       // исходный разговор копии: своей сессии у него может не быть — его положили на диск из точки архива
-      if (rec.base && !talks.some((t) => t.id === rec.base) && !this.holding(rec.base)) talks.push({ id: rec.base, key });
+      if (rec.base && !talks.some((t) => t.id === rec.base) && !this.holding(rec.base)) talks.push({ id: rec.base, key, ...(rec.laid ? { laid: true } : {}) });
       disk.removed(serial).set({ ...rows, talks });
     });
     this.owing = true;
@@ -112,7 +112,7 @@ export class Removed {
 
   /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия (ведёт этот разговор
    *  или она его копия) либо на памяти с диска сейчас открывают. */
-  private async wipe(r: RemovedRow, { id, key }: Old): Promise<string[] | undefined> {
+  private async wipe(r: RemovedRow, { id, key, laid }: Old): Promise<string[] | undefined> {
     const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
     if (busy()) return undefined;
     const { talk, seq, sessionId, old } = r.session;
@@ -121,15 +121,25 @@ export class Removed {
       const at = records.at(-1)?.seq ?? 0;
       if (at < seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${seq}`);
     }
-    // прошлый разговор: сессия сменила харнес или очистилась, и в последней точке его нет. Разговор хранит флот, а память харнеса — ускорение:
-    // вернётся поднятая сессия к прежней модели — та начнёт с сути и истории
-    const past = !!talk && !!seq && id !== sessionId && !!old?.some((o) => o.id === id);
-    if (!past) await this.kept(r, { id, key });
+    // прошлый разговор: сессия сменила харнес, очистилась или откатилась, и в последней точке его нет. Разговор хранит флот, а память харнеса —
+    // ускорение: вернётся поднятая сессия к прежней модели — та начнёт с сути и истории. Положенное из архива он и отдал: сверять его с архивом
+    // нечем — agy при запуске копии правит служебные файлы исходного (дев-флот, 23 дек. 2026)
+    if (talk && seq && id !== sessionId && old?.some((o) => o.id === id)) await this.accepted(talk);
+    else if (!laid) await this.kept(r, { id, key });
     // пока архив отвечал, на этой памяти могли начать открывать
     if (busy()) return undefined;
     const drop = this.k.engine({ key }).memory.drop(id);
     this.wiping = drop.catch(() => {}).finally(() => (this.wiping = undefined));
     return await drop;
+  }
+
+  /** История флота приняла каждую запись разговора, какая ещё есть на машине: последняя могла дойти, а запись перед ней — нет. Что скрыл откат, история
+   *  не показывает — этого здесь и не ждут. */
+  private async accepted(talk: string): Promise<void> {
+    const here = visible(this.k.talk.here(talk)), first = here[0]?.seq;
+    if (!first) return;
+    const there = new Set((await this.k.told(talk, first - 1)).map((x) => x.seq)), lost = here.filter((x) => !there.has(x.seq));
+    if (lost.length) throw new Error(`история флота приняла не весь разговор: нет ${lost.length} из ${here.length} записей, первая — ${lost[0]!.seq}`);
   }
 
   /** Все файлы разговора — в точках архива; нет — отказ с причиной. */

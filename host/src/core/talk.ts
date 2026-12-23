@@ -177,6 +177,11 @@ export class TalkLog {
     return this.read(() => [this.disk.ptrMsg(talk, id)].filter((p) => !!p))[0]?.seq;
   }
 
+  /** Все записи разговора, которые ещё лежат на машине. Файл, ушедший в историю целиком, через три дня убирают: чего здесь нет, то она приняла. */
+  here(talk: string): TalkRecord[] {
+    return this.read(() => this.disk.ptrs(talk, 0));
+  }
+
   /** Место последней записи разговора в файлах машины; записей нет — 0. */
   last(talk: string): number {
     return this.disk.ptrLast(talk);
