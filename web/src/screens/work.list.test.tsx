@@ -22,6 +22,22 @@ describe("«Работа» — экран", () => {
   afterEach(fleetDown);
   /** Запросы страницы за тест: что и с чем она звала. */
   const calls = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
+  // чьё: находка code-keeper 23 дек. (w785) — на обоих экранах, пульте и телефоне: раскладка списка у них одна
+  it("проект удалили — его сессии встают в «Без проекта», счёт и карта их считают, номера вместо имени нет", async () => {
+    for (const [k, v] of [["work.filter", "all"], ["work.group", "project"], ["work.closed", []]] as const) setLocal(k, v as never);
+    page(<Work />);
+    const head = (name: string) => screen.queryByRole("button", { name: new RegExp(`^${name}`), expanded: true });
+    await waitFor(() => expect(head("Инфра")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Действия с проектом Инфра" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Удалить" }));
+    expect(await screen.findByText(/встанут в «Без проекта» и аккаунтов получать не будут, пока им не назовут другой проект/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    await waitFor(() => expect(head("Без проекта")).toBeTruthy());
+    expect([head("Инфра"), head("infra")]).toEqual([null, null]);
+    const group = document.querySelector<HTMLElement>('[data-drop-group=""]')!, infra = Object.values(useFleet.getState().sessions).filter((s) => s.spec.project === "infra").map((s) => s.callsign);
+    expect(infra.length).toBeGreaterThan(0);
+    expect(infra.filter((c) => !group.querySelector(`[data-of="${c}"]`))).toEqual([]);
+  });
   // чьё: дизайн «Служебные записи флота — у своих хозяев» — имя сессии для людей есть её заголовок в документе сессии
   it("имя сессии — её заголовок: поле в шапке пишет session.update title, пустое — title: null, и заголовок снова даёт разговор", async () => {
     const spy = vi.spyOn(apiModule.api, "call");

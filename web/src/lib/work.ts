@@ -31,9 +31,12 @@ function grouped(rows: SessionRow[], key: (s: SessionRow) => string, name: (id: 
   for (const s of rows) by.set(key(s), [...(by.get(key(s)) ?? []), s]);
   return [...by].map(([project, list]) => ({ project, name: name(project), rows: list })).sort((a, b) => rank(a.project) - rank(b.project) || a.name.localeCompare(b.name, "ru"));
 }
+/** В чьей группе стоит сессия: проект — тот, что в её документе. Во флоте его уже нет — «Без проекта»: документ удаление не правит. names — имена
+ *  проектов флота; список ещё не прочитан — как в документе. */
+export const homeOf = (s: SessionRow, names?: Record<string, string>): string => { const id = s.spec.project ?? NO_PROJECT; return names && !(id in names) ? NO_PROJECT : id; };
 /** Группы по проектам в порядке человека: проект сессии — тот, что в её документе, по нему ей дают и аккаунт; проекты без места в порядке — после, по имени; «Без проекта» — последней. */
-export const groupsOf = (rows: SessionRow[], projectOrder: string[], names: Record<string, string>): Rows[] =>
-  grouped(rows, (s) => s.spec.project ?? NO_PROJECT, (id) => names[id] ?? (id || "Без проекта"), (id) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6));
+export const groupsOf = (rows: SessionRow[], projectOrder: string[], names?: Record<string, string>): Rows[] =>
+  grouped(rows, (s) => homeOf(s, names), (id) => names?.[id] ?? (id || "Без проекта"), (id) => (id === NO_PROJECT ? 1e9 : projectOrder.indexOf(id) + 1 || 1e6));
 /** Группы по машинам: тот же список, другой разрез. */
 export const groupsByMachine = (rows: SessionRow[]): Rows[] => grouped(rows, (s) => "@" + machineOfCall(s.callsign), (id) => id.slice(1), () => 0);
 
