@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { visible } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -272,6 +272,21 @@ describe.each(ALL)("память убранной сессии и архив · 
     expect(existsSync(file)).toBe(true);
     f.free();
   });
+});
+
+// чьё: случайный опыт w884, 23 дек. 2026 — архив держит блоки отрезками по именам точек: имя назад, и уборка прежней точки портит новую
+it("часы компьютера ушли назад на час: имя следующей точки всё равно позже прежнего", async () => {
+  const f = new Fleet(), st = await f.up(), { s } = await st.open("site"), file = HARNESS.claude.talk(st, s.rec.sessionId, "начало");
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const now = Date.now(), clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
+  try {
+    HARNESS.claude.add(file, "ещё слова");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+  const [was, next] = f.saved.filter((p) => p.sid === s.rec.sessionId).slice(-2);
+  expect(next.point > was.point).toBe(true);
 });
 
 it("папку живой сессии сменили, процесс пишет в прежнюю: память в точке, и после удаления она там же", async () => {

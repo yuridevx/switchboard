@@ -183,7 +183,8 @@ export function make(): Module {
     files.push({ path: SESSION_FILE, size: shot.rows.length, blocks: [rows] });
     const digest = sha256(Buffer.from(JSON.stringify(files)));
     if (was?.point && was.digest === digest && !label) return { point: was.point, same: true };
-    const point = `p${Date.now().toString(36)}`;
+    // имена точек линии только растут: по ним архив держит отрезки блоков. Часы ушли назад — имя следующее за прежним
+    const point = `p${Math.max(Date.now(), was?.point ? parseInt(was.point.slice(1), 36) + 1 : 0).toString(36)}`;
     const frame = {
       ...shot.head, point,
       // ветка линии: от прошлой точки этой сессии; первая точка поднятой копии — от точки, с которой подняли
