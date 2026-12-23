@@ -289,7 +289,7 @@ describe("план v2: отказы отката", () => {
     withTalk(st, SIX);
     await busy(CS);
     st.proc(CS).play("interrupt", (m) => m.type === "result");
-    await until(() => (s as any).turns === 1, "итог хода принят");
+    await until(() => !s.rec.turn, "итог хода принят");
     // хода у процесса уже нет: на прерывание он итогом не ответит
     st.proc(CS).noInterrupt = true;
     const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
