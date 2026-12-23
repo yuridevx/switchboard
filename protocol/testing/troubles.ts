@@ -14,5 +14,4 @@ export const TROUBLE_SAMPLES: TroubleSample[] = [
   { name: "важное уведомление Claude", level: "warn", event: { type: "system", subtype: "notification", key: "stop-hook-error", text: "Stop hook error occurred · ctrl+o to see", priority: "immediate" } },
   { name: "предупреждение Claude", level: "warn", event: { type: "system", subtype: "informational", content: "Контекст почти полон", level: "warning" } },
   { name: "повтор запроса", level: "info", event: { type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, error_status: 529, retry_delay_ms: 2000 } },
-  { name: "ход прерван человеком", level: "info", event: { type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"], duration_ms: 4704, num_turns: 2 } },
 ];

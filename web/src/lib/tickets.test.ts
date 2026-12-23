@@ -1,0 +1,44 @@
+// Тикет словами: почему стоит и чего ждёт — так, чтобы понять, не открывая тикета.
+// чьё: слово владельца 23 дек. 2026 — «часто у сессий появляется стоп и не понятно почему»
+import { describe, expect, it } from "vitest";
+import type { WsRow } from "@sb/protocol";
+import { ticketLines, ticketsSay, waitHuman, whyStands } from "./tickets.ts";
+import { resetWord } from "./time.ts";
+import { handsOf } from "./worklist.ts";
+
+const NOW = Date.now(), at = resetWord(NOW);
+const row = (id: string, more: Partial<WsRow> = {}): WsRow => ({ id, board: "work", title: `Дело ${id}`, state: "taken", since: 1, moved: 1, ...more });
+const titles = new Map([["site-w9", "Склад переезжает"]]);
+
+describe("тикет словами", () => {
+  it.each([
+    ["тикет проекта — заголовком, а не номером", { waits: ["site-w9"] }, "ждёт: Склад переезжает"],
+    ["цепочка — её концом, и сколько ожиданий ещё", { waits: ["site-w8", "acme/site#7"], root: "site-w9" }, "ждёт: Склад переезжает и ещё 1"],
+    ["тикет чужого проекта", { waits: ["other-w3"] }, "ждёт тикет другого проекта"],
+    ["запрос на слияние", { waits: ["acme/site#209"] }, "ждёт запрос на слияние #209"],
+    ["проверка — её ответом", { waits: ["check:after — рано: 12 минут из 30"] }, "ждёт проверку проекта — рано: 12 минут из 30"],
+    ["срок — до какого часа и что будет", { term: { at: NOW, or: "сниму леса" } }, `ждёт до ${at}: сниму леса`],
+    ["взят, а чего ждёт, не записано", {}, "дела по нему нет, а чего ждёт, держатель не сказал"],
+    ["никем не взят", { state: "free" }, "никто не взял"],
+  ] as Array<[string, Partial<WsRow>, string]>)("почему стоит: %s", (_what, more, words) => {
+    expect(whyStands(row("w1", more), titles)).toBe(words);
+  });
+
+  it("на доске человека — ждёт его, а не «никто не взял»", () => {
+    expect(whyStands(row("w1", { state: "free" }), titles, undefined, true)).toBe("ждёт ответа человека");
+  });
+
+  it("мера — её именем из определения, когда оно прочитано", () => {
+    expect(waitHuman("check:after — рано", { after: { title: "смертей в час" } })).toBe("меру «смертей в час» — рано");
+  });
+
+  it("стоящие — первыми и с часом; держатель взялся за дело — тикет уже не стоит, хотя доска ещё помнит", () => {
+    const stuck = row("w1", { holder: "a@m", stands: NOW }), holds = row("w2", { holder: "a@m", waits: ["site-w9"] }), free = row("w3", { holder: "a@m" });
+    const board = { name: "work", title: "", about: "", owner: "lead", closed: {}, tickets: [holds, stuck, free] };
+    const say = (state: "idle" | "busy") => ticketsSay(handsOf([board], { "a@m": { state } as never }).get("a@m")!, titles).split("\n");
+    expect(say("idle")).toEqual([`«Дело w1» — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал`, "«Дело w2» — ждёт: Склад переезжает", "«Дело w3» — в работе"]);
+    expect(say("busy")).toEqual(["«Дело w2» — ждёт: Склад переезжает", "«Дело w1» — в работе", "«Дело w3» — в работе"]);
+    expect(ticketLines({ stuck: [stuck], holds: [holds, free] }, titles)).toEqual([
+      { id: "w1", stuck: true, text: `Дело w1 — стоит с ${at}: дела по нему нет, а чего ждёт, держатель не сказал` }, { id: "w2", stuck: false, text: "Дело w2 — ждёт: Склад переезжает" }, { id: "w3", stuck: false, text: "Дело w3" }]);
+  });
+});

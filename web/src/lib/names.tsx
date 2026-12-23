@@ -1,5 +1,5 @@
 // Имена в адресах: имя устройства или машины — годно ли, каким стоит в адресе, поле, в которое его пишут; человек коротко. Правило имени — флота (NAME договора).
-import { NAME } from "@sb/protocol";
+import { type Halt, haltWord, NAME, personOf } from "@sb/protocol";
 import { TextInput, type TextInputProps } from "@mantine/core";
 
 export const okName = (name: string): boolean => NAME.test(name);
@@ -7,5 +7,10 @@ export const okName = (name: string): boolean => NAME.test(name);
 export const nameIn = (addr: string): string => (addr.startsWith("@") ? addr.slice(1) : addr.split("~")[0]);
 /** Человек коротко: имя из почты. */
 export const shortPerson = (person: string): string => person.slice(1).split("@")[0];
+/** Остановка человеку: почему и кто просил; остановила сама машина — без имени: её называет строка сессии. */
+export const haltSays = (h: Halt): string => {
+  const person = personOf(h.by), by = person ? shortPerson(person) : h.by.startsWith("@") ? "" : h.by === ".workshop" ? "мастерская" : h.by;
+  return [haltWord(h), by].filter(Boolean).join(" · ");
+};
 /** Поле имени: пишется строчными. */
 export const NameInput = ({ onName, ...p }: Omit<TextInputProps, "onChange"> & { onName: (name: string) => void }) => <TextInput className="mono" {...p} onChange={(e) => onName(e.currentTarget.value.toLowerCase())} />;
