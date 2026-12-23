@@ -12,8 +12,8 @@ import { AUTH_DOWN } from "./upstream.ts";
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
 /** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
 export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
-/** refusal — слова отказа провайдера из тела ответа. */
-export type Answered = { status: number; headers: Headers; waited: boolean; refusal?: string; line: Record<string, unknown> };
+/** refusal — слова отказа провайдера из тела ответа; mends — с этим отказом харнес справляется сам. */
+export type Answered = { status: number; headers: Headers; waited: boolean; refusal?: string; mends?: boolean; line: Record<string, unknown> };
 
 /** Короткая пауза провайдера: ждём не дольше. */
 const THROTTLE_MAX_S = 60;
@@ -33,7 +33,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
     const t = o.now(), name = c.account, fresh = read(c.kind, r.headers, t);
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
-    const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    const line = (kind?: string) => o.log[r.status < 400 || r.mends ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     const out = o.ladder.current()?.accounts.find((a) => a.name === name && a.tail === c.tail)?.ok === false;
     if (barred(c.kind, r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
