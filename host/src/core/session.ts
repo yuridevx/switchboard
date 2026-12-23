@@ -1609,11 +1609,11 @@ export class Session {
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
-  /** Процесс ушёл без конца хода: хода больше нет, а конец ставит ядро. */
+  /** Процесс ушёл без конца хода: конец ставит ядро. Модули видят его, пока ход ещё назван, — как обычный. */
   private endless(): void {
     if (!this.rec.turn) return;
-    this.rec.turn = undefined;
     this.cut(this.rec.broken?.why);
+    this.rec.turn = undefined;
   }
 
   /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора. */

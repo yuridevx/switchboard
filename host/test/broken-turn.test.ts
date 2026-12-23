@@ -2,7 +2,8 @@
 // чьё: слово code-chief 23 дек. — «сообщение о смерти процесса идёт тем же путём, каким сессия уже узнаёт о подъёме, одним вводом; называем его, а не
 // шлём второй раз»; закреплённая секция «Новый процесс — по просьбе или после смерти» — «второй сбой подряд — стоп, сессия зовёт человека».
 import { afterEach, describe, expect, it } from "vitest";
-import { make as chat } from "../src/modules/chat/chat.ts";
+import type { HostApi, Module } from "../src/core/contract.ts";
+import { type ChatApi, make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
@@ -85,6 +86,19 @@ describe("процесс умер посреди хода", () => {
     again.proc(CS).exit(0);
     await stopping;
     expect(ends(again)).toHaveLength(3);
+  });
+
+  // чьё: приёмка w865 — по концу хода память проекта узнаёт, по чьему слову он шёл: у конца от ядра ход ещё назван
+  it("модуль, услышав конец оборванного хода, знает слово человека, по которому ход шёл", async () => {
+    const heard: unknown[] = [];
+    let host: HostApi;
+    const ear: Module = { name: "ear", start: (h) => void (host = h), on: { record: (s, r) => void (r.kind === "end" && heard.push(host.module<ChatApi>("host-chat")!.word(s.callsign))) } };
+    const st = keep(await stand({ modules: [chat(), ear] })), { proc } = await st.open("site");
+    await tell(st, "поправь закреплённое");
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    await busy(st, proc);
+    await killed(st);
+    expect(heard).toMatchObject([{ who: PULT, words: "поправь закреплённое" }]);
   });
 
   it("умер у свободной сессии, ничего не унеся, — говорить не о чем", async () => {
