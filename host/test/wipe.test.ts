@@ -129,7 +129,7 @@ class Fleet {
 const logged = (st: Stand, msg = "memory_drop") => (st.journal() as any[]).filter((l) => l.msg === msg);
 /** Проходы удаления — такт за тактом отправки журнала, — пока не случится what. Пока проход идёт, часы стоят: иначе под нагрузкой они пробегают
  *  его пределы раньше, чем ответит архив. */
-const pass = (st: Stand, what: () => boolean, name: string) => until(() => what() || ((st.kernel as any).cleaning || st.clock.advance(SHIP_MS), false), name);
+const pass = (st: Stand, what: () => boolean, name: string) => until(() => what() || ((st.kernel.removed as any).cleaning || st.clock.advance(SHIP_MS), false), name);
 const gone = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.level === "info" && l.why.includes(id)), `память ${id} убрана`);
 const stayed = (st: Stand, id: string) => pass(st, () => logged(st).some((l) => l.word === "memory_kept" && l.why.includes(id)), `причина, почему память ${id} осталась`);
 const remove = async (f: Fleet, st: Stand, cs = CS) => {

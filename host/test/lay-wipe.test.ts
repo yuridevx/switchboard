@@ -153,7 +153,7 @@ describe.each(["claude", "agy", "codex"] as const)("открытие из арх
     expect(x.whole()).toBe(true);
     expect((await st!.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
     // пока проход идёт, часы стоят: иначе они пробегают его предел раньше, чем ответит архив
-    await until(() => !existsSync(x.file) || ((st!.kernel as any).cleaning || st!.clock.advance(SHIP_MS), false), "память убрана с диска");
+    await until(() => !existsSync(x.file) || ((st!.kernel.removed as any).cleaning || st!.clock.advance(SHIP_MS), false), "память убрана с диска");
   });
 });
 
