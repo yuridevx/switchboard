@@ -29,6 +29,7 @@ import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, talkHref } from "./addr.ts";
 import { usePlace } from "./place.ts";
+import { seated, useCrown, useRoots } from "../lib/roots.ts";
 import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
@@ -174,7 +175,8 @@ function save(name: string, text: string) {
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
-  const [placing, setPlacing] = useState(false);
+  // корневая стоит в заголовке проекта: места в списке у неё нет
+  const [placing, setPlacing] = useState(false), crown = useCrown(s);
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
@@ -187,7 +189,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>
+          {!crown && <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>}
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           {isFolder(s) ? <Menu.Item color="red" disabled={offline} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
@@ -254,7 +256,7 @@ const SELF = new Set<St>(["ask", "other", "failed", "limit", "rest", "pack", "of
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   // путь верхних: шапка рисуется заново, когда сменилась одна из них, а не на каждый кадр картины
   // открытый разговор прочитан: «не прочитано» мелькало бы в шапке с концом каждого хода
-  const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", above = useFleet(useShallow((f) => aboveOf(Object.values(f.sessions), s)));
+  const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
   const own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
   return (
@@ -263,7 +265,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       <StateMark st={st} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{crown && <span className="trunc who"> · корневая: {crown}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}

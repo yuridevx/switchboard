@@ -8,9 +8,19 @@ import { HostMetrics } from "./machine.ts";
 export const AlertPrefs = z.object({ off: z.boolean().optional(), min: z.number().int().min(1).optional(), to: z.array(Person).optional(), offline: z.number().min(0).optional(), failed: z.boolean().optional() });
 export type AlertPrefs = z.infer<typeof AlertPrefs>;
 /** set — что задано во флоте; defaults — значения службы для незаданного: их знает только она. */
-export const alertsGet = request("alerts.get", { owner: "obs", target: "service", reads: true, input: Empty, output: z.object({ set: AlertPrefs, defaults: z.object({ min: z.number(), offline: z.number() }) }) });
-/** Запись заменяет оповещения целиком. Пишет админ со своего устройства. */
-export const alertsSet = request("alerts.set", { owner: "obs", target: "service", admin: true, deviceOnly: true, input: AlertPrefs, output: Done });
+export const alertsGet = request("alerts.get", {
+  owner: "obs", target: "service", reads: true,
+  tool: "Когда флот зовёт людей о сбоях: set — что задано, defaults — чем служба заменяет незаданное. Бери на вопрос об этом и перед alerts_set.",
+  example: {},
+  input: Empty, output: z.object({ set: AlertPrefs, defaults: z.object({ min: z.number(), offline: z.number() }) }),
+});
+/** Запись заменяет оповещения целиком. */
+export const alertsSet = request("alerts.set", {
+  owner: "obs", target: "service", admin: true,
+  tool: "Поменять, когда флот зовёт людей о сбоях, — по просьбе админа. Запись заменяет прежнюю целиком: возьми set из alerts_get, поправь своё и пошли всё. min — сколько отказов за 5 минут; offline — сколько минут машина без связи, 0 — не звать; failed: false — не звать о сессии со сбоем; to — кого звать (~почта; без него — админов); off: true — не звать никого.",
+  example: { min: 80, offline: 15 },
+  input: AlertPrefs, output: Done,
+});
 
 /** Строка наблюдения — отказ запросу или ошибка, пойманная на месте (type report). Об удачном запросе строки нет: его хранит журнал Worker'ов. */
 export const ObsRow = z.object({

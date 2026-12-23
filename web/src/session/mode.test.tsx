@@ -35,7 +35,8 @@ async function pick(key: Key) {
 
 it("смена модели: режима у новой программы нет — «спрашивать» тем же запросом; есть — в запросе его нет", async () => {
   for (const [from, mode, to, want] of [["claude", "plan", "chatgpt", "ask"], ["claude", "auto", "gemini", "ask"], ["claude", "plan", "gemini", undefined], ["gemini", "edits", "chatgpt", "ask"], ["chatgpt", "ask", "claude", undefined], ["claude", undefined, "chatgpt", undefined]] as const) {
-    const r = await row(from, mode), spy = vi.spyOn(apiModule.api, "call");
+    // проверяется запрос: сама правка до мока не доходит — смена одного прохода встала бы посреди следующего
+    const r = await row(from, mode), real = apiModule.api.call, spy = vi.spyOn(apiModule.api, "call").mockImplementation(((d: unknown, i: never, o: never) => (d === sessionUpdate ? Promise.resolve({ now: [], later: [] }) : real(d as never, i, o))) as never);
     fireEvent.click(r.getByLabelText("Модель"));
     await pick(to);
     const sent = () => spy.mock.calls.filter((c) => c[0] === sessionUpdate).map((c) => (c[1] as { patch: { key?: string; mode?: string } }).patch);
