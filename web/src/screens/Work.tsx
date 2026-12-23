@@ -20,6 +20,7 @@ import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, na
 import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
+import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
 import { Peek, usePeek } from "./WorkPeek.tsx";
 import { alike, Lit, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
 import { Asks, humanOf, useBoards, useView } from "./WorkTop.tsx";
@@ -79,13 +80,13 @@ export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], 
 export const LIST_W = 380, LIST_MIN = 220, TALK_MIN = 420;
 
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */
-type On = RowActs & { go: (to: string) => void; order: () => void; rename: (id: string, name: string) => void; folder: (project: string, top?: string) => void; place: (c: string) => void; name: (c: string) => void; shift: (c: string, d: -1 | 1) => void };
-/** Заголовок проекта: свернуть, сколько в нём сессий, вопросы человеку с досок; у свёрнутого — кто в нём зовёт и работает. */
-const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu }: { id: string; word: string; /** состояния его сессий */ sts: St[]; /** у кого-то из них стоит тикет */ jam: boolean; shut: boolean; on: On; asks: WsRow[]; menu?: "own" | "admin" }) {
+type On = RowActs & { go: (to: string) => void; lift: (id: string, e: PointerEvent) => void; order: (id: string, d: -1 | 1) => void; rename: (id: string, name: string) => void; folder: (project: string, top?: string) => void; place: (c: string) => void; name: (c: string) => void; shift: (c: string, d: -1 | 1) => void };
+/** Заголовок проекта: потянуть — переставить проект, нажать — свернуть; сколько в нём сессий, вопросы человеку с досок; у свёрнутого — кто в нём зовёт и работает. */
+const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu, fixed }: { id: string; word: string; /** состояния его сессий */ sts: St[]; /** у кого-то из них стоит тикет */ jam: boolean; shut: boolean; on: On; asks: WsRow[]; menu?: "own" | "admin"; /** место не меняют: его нет вовсе или порядок ещё не прочитан — запись стёрла бы настоящий */ fixed: boolean }) {
   const Chevron = shut ? IconChevronRight : IconChevronDown;
   return (
-    <div className="grp">
-      <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => on.fold(id)}><Chevron className="st" /><span className="trunc">{word}</span><span className="n">{sts.length}</span></button>
+    <div className="grp" onPointerDown={fixed ? undefined : (e) => on.lift(id, e)}>
+      <button type="button" className="grp-name" data-grab aria-expanded={!shut} onClick={() => on.fold(id)}><Chevron className="st" /><span className="trunc">{word}</span><span className="n">{sts.length}</span></button>
       {asks.length > 0 && <Asks project={id} tickets={asks} />}
       {shut && <span className="end lit"><Lit sts={sts} jam={jam} /></span>}
       <span className="grp-acts">
@@ -96,7 +97,9 @@ const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu }: { id
             <Menu.Dropdown>
               <Menu.Item leftSection={<IconFolderPlus size={15} />} onClick={() => on.folder(id)}>Новая папка…</Menu.Item>
               <Menu.Divider />
-              <Menu.Item onClick={on.order}>Порядок проектов…</Menu.Item>
+              <Menu.Item disabled={fixed} leftSection={<IconArrowUp size={15} />} onClick={() => on.order(id, -1)}>Выше</Menu.Item>
+              <Menu.Item disabled={fixed} leftSection={<IconArrowDown size={15} />} onClick={() => on.order(id, 1)}>Ниже</Menu.Item>
+              <Menu.Divider />
               {menu === "admin" && <Menu.Item onClick={() => on.rename(id, word)}>Переименовать</Menu.Item>}
               {menu === "admin" && <Menu.Item color="red" onClick={() => confirmDanger({
                 title: `Удалить проект «${word}»?`, confirm: "Удалить",
@@ -212,8 +215,8 @@ export function Work() {
     const shut = !asked && isShut(closed, g.project);
     return { id: g.project, name: g.name, rows: g.rows, shut, nodes: asked ? g.rows.map((s) => ({ s, kids: [], all: [] })) : shut ? [] : treeOf(g.rows) };
   }), [asked, groups, closed]);
-  // короткие имена — по всем сессиям проекта, а не по фильтру: с ним они не меняются
-  const labels = useMemo(() => { const up = overOf(all); return new Map(groupsOf(all, NONE).flatMap((g) => [...labelsOf(g.rows, up)])); }, [all]);
+  // короткие имена — по всем сессиям группы, а не по фильтру: с ним они не меняются. Группы — те же, что на экране
+  const labels = useMemo(() => { const up = overOf(all); return new Map(groupsOf(all, NONE, names).flatMap((g) => [...labelsOf(g.rows, up)])); }, [all, names]);
   const flat = blocks.flatMap((b) => seenOf(b.nodes, closed, callsign)).map((s) => s.callsign);
   const held = callsign && flat.includes(callsign) ? callsign : undefined;
   const open = (c: string) => void go(`/work/${c}`);
@@ -241,7 +244,7 @@ export function Work() {
   useEffect(() => {
     box.current?.scrollTo?.({ top: 0 });
     showHeld();
-  }, [projectOrder]);
+  }, [prefs.ready]);
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
@@ -264,9 +267,12 @@ export function Work() {
     },
   });
   const taken = drag.dragging ? sessions[drag.dragging] : undefined, along = taken ? belowOf(all, taken).length : 0;
+  // проекты: порядок ведут все, кого человек знает, — и те, кого сейчас спрятал фильтр
+  const order = useMemo(() => [...new Set([...projectOrder, ...groupsOf(all, projectOrder, names).map((g) => g.project)])].filter((id) => id !== NO_PROJECT && (!names || id in names)), [all, projectOrder, names]);
+  const lift = useProjectOrder({ box, ghost, order, saved: projectOrder, seen: groups.map((g) => g.project).filter((id) => id !== NO_PROJECT), nameOf: (id) => names?.[id] ?? id, save: (next) => void prefs.save("projects", next) });
   const goes = across ? sessions[across.c] : undefined, goesWith = goes ? belowOf(all, goes).length : 0;
 
-  const [placing, setPlacing] = useState<string>(), [menu, setMenu] = useState<string>(), [orderProjects, setOrderProjects] = useState(false);
+  const [placing, setPlacing] = useState<string>(), [menu, setMenu] = useState<string>();
   const [naming, setNaming] = useState<Naming | null>(null);
   const nameSession = (c: string) => setNaming({ title: "Имя", label: "Имя", button: "Сохранить", name: nameOfRow(sessions[c]), empty: true, save: (name) => act(sessionUpdate, { to: c, patch: { title: name || null } }) });
   const nameProject = (id: string, name: string) => setNaming({ title: "Переименовать проект", label: "Название проекта", button: "Сохранить", name, save: (name) => act(projectSet, { project: id, name }, "Проект переименован") });
@@ -276,10 +282,9 @@ export function Work() {
     if (made && up && isShut(closed, branchId(up), true)) toggle(branchId(up), true);
     return made;
   } });
-  const projectIds = groups.map((g) => g.project).filter((p) => p !== NO_PROJECT);
   // с новыми действиями на каждый кадр рисовалась бы заново каждая строка: наружу идёт один объект, нынешнее он берёт из latest
   const acts = {
-    open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), order: () => setOrderProjects(true), rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession,
+    open, fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), menu: setMenu, go: (to: string) => void go(to), lift: lift.grab, order: lift.shift, rename: nameProject, folder: nameFolder, place: setPlacing, name: nameSession,
     shift: (c: string, d: -1 | 1) => { const seen = new Set(rows.map((s) => s.callsign)); shift(c, d, (s) => seen.has(s.callsign)); },
     filter: (id: string) => (setPast(false), setFilterId(id)), back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
   };
@@ -311,18 +316,20 @@ export function Work() {
         <div className="scroll dragbox" ref={box} {...watch}>
           {!rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
+          {lift.line !== null && <div className="dragline whole" style={{ top: lift.line }} />}
           {blocks.map((b) => (
-            <div key={b.id} className="proj" data-drop-group={asked ? undefined : b.id}>
+            <div key={b.id} className={`proj${lift.lifted === b.id ? " dragging" : ""}`} data-drop-group={asked ? undefined : b.id} {...(lift.lifted && b.id !== NO_PROJECT ? { "data-drag-id": b.id, "data-drag-group": ORDER } : {})}>
               {asked ? <div className="grp"><span className="grp-name"><span className="st" /><span className="trunc">{b.name}</span><span className="n">{b.rows.length}</span></span></div>
-                : <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={b.shut && stands(b.rows)} shut={b.shut} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} />}
-              {b.nodes.map((n) => branch(b.id, n, 0))}
+                : <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={(b.shut || !!lift.lifted) && stands(b.rows)} shut={b.shut || !!lift.lifted} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />}
+              {!lift.lifted && b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
           {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
-      {card && carded && !taken && <Peek s={carded} st={stOf(carded)} above={aboveOf(all, carded)} hands={hands.get(card.c)} owner={ownerOf(carded, me)} at={card} />}
+      {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(all, carded)} hands={hands.get(card.c)} owner={ownerOf(carded, me)} at={card} />}
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
+      {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
       {callsign && (
         <section className="pane detail">
@@ -330,9 +337,6 @@ export function Work() {
         </section>
       )}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
-      <Page name="order" opened={orderProjects} onClose={() => setOrderProjects(false)} title="Порядок проектов">
-        <Sortable ids={projectIds} label={(id) => names?.[id] ?? id} onOrder={(ids) => void prefs.save("projects", ids)} row={(id) => <div className="line" style={{ borderTop: 0 }}><span className="grow trunc">{names?.[id] ?? id}</span></div>} />
-      </Page>
       <Place c={placing} onClose={() => setPlacing(undefined)} />
       <NamePage of={naming} onClose={() => setNaming(null)} />
       <Page name="across" opened={!!goes} onClose={() => setAcross(null)} title="Перенести в другой проект">

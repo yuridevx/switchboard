@@ -7,7 +7,7 @@ import { act, actSession, sayError } from "../api.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo } from "../lib/time.ts";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { machineOfCall, openerOf, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
 
@@ -24,7 +24,7 @@ function Overview({ s }: { s: SessionRow }) {
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
   const os = useFleet((f) => f.machines[machine]?.os);
-  const later = s.later ?? [];
+  const later = s.later ?? [], opener = useFleet((f) => openerOf(f, s)?.callsign) ?? s.by;
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
@@ -40,7 +40,7 @@ function Overview({ s }: { s: SessionRow }) {
         <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       </>}
       <dl className="kv">
-        <dt>Открыл</dt><dd className="mono">{kindOf(s.by) === "session" ? <Link to={`/work/${s.by}`}>{s.by}</Link> : personWord(s.by)}</dd>
+        <dt>Открыл</dt><dd className="mono">{kindOf(s.by) === "session" ? <Link to={`/work/${opener}`}>{opener}</Link> : personWord(s.by)}</dd>
         <dt>Открыта</dt><dd>{ago(s.since)}</dd>
         {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
         {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}

@@ -88,21 +88,23 @@ export const partRestart = request("part.restart", {
 
 /** «Спроси план»: служба выпусков → Keeper, без данных. */
 export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
-/** Виды «изменилось»: что перечитывает машина и какая служба это шлёт. named — у вида есть имя: проект.
+/** Виды «изменилось»: что перечитать и какая служба это шлёт. to — кому идёт вид: машинам или открытым страницам; named — у вида есть имя.
  *  Строка таблицы — один вид одного хозяина: служба перестала слать — строка удаляется, функции ниже не меняются. */
 export const CHANGED = {
   /** ключи флота и их порядок */
-  keys: { owner: "keys", named: false },
+  keys: { owner: "keys", to: "host", named: false },
   /** правила переписывания запросов к моделям */
-  rewrite: { owner: "rewrite", named: false },
+  rewrite: { owner: "rewrite", to: "host", named: false },
   /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */
-  limits: { owner: "keys", named: false },
+  limits: { owner: "keys", to: "host", named: false },
   /** память проекта в git, имя — репозиторий вида владелец/имя: в его ветке новый коммит — машина получает ветку и отдаёт сессиям разницу */
-  memory: { owner: "memory", named: true },
+  memory: { owner: "memory", to: "host", named: true },
   /** число книги метрик ушло от цели или вернулось в неё, имя — проект: отдыхающую сессию оно может будить */
-  book: { owner: "book", named: true },
-  /** страница вошла или вышла: записи флота прежние, сменилось лишь, кто на связи. Кадр — только страницам */
-  presence: { owner: "fleet", named: false },
+  book: { owner: "book", to: "host", named: true },
+  /** страница вошла или вышла: записи флота прежние, сменилось лишь, кто на связи */
+  presence: { owner: "fleet", to: "page", named: false },
+  /** мастерская проекта: тикеты, определение, пауза; имя — проект: чтения других проектов прежние */
+  workshop: { owner: "workshop", to: "page", named: true },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
@@ -124,7 +126,7 @@ export function changedKind(what: unknown): Changed | null {
   return name === undefined ? { kind: kind as ChangedKind } : { kind: kind as ChangedKind, name };
 }
 /** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
- *  страницам чьи записи, говорит адрес from (serviceOf); what им — только presence. at — час события, мс: его несёт вид limits. */
+ *  страницам чьи записи, говорит адрес from (serviceOf), what — только вид для страниц (to). at — час события, мс: его несёт вид limits. */
 export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional(), at: z.number().optional() }) });
 
 /* ===== Порт двери ===== */

@@ -268,3 +268,21 @@ it("кадр страницам: записанная точка и удален
   await remove(s, { sid: "one" });
   expect(s.pages()).toEqual(one);
 });
+
+// чьё: pmx6r0757-w965, 23 дек. 2026 — два запроса по номеру записи молчали минуту и полторы, и какая из машин держала ответ, узнать было неоткуда
+it("архив одной машины молчит: запись по номеру ищут по всем — отказ через десять секунд называет эту машину, ничего не удалено", async () => {
+  const s = stand();
+  await save(s, "one", "p1", ["а"]);
+  let asked = 0;
+  const real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/archive/server`).toString();
+  s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const got = remove(s, { sid: "one" });
+  // остальные машины ответили: стоят только предел молчащей и предел всего запроса
+  await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 2]));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("архив машины server не ответил за 10 с") });
+  vi.useRealTimers();
+  s.env.RECORDS = real;
+  expect((await list(s)).sessions).toMatchObject([{ sid: "one", point: "p1" }]);
+});

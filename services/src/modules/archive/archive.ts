@@ -1,6 +1,6 @@
 // Архив сессий: последняя точка каждой памяти харнеса. Точка — место в разговоре флота, память харнеса и строки сессии у Host: файлы блоками в R2
 // под именем хэша содержимого, в папке этой записи; запись — строка на память в записях машины. Разговор точка не хранит: его отдаёт история флота.
-import { ArchSession, canReach, isUp, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { ArchSession, canReach, isUp, machineOf, READ_MS, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -62,12 +62,12 @@ function machinesOf(ctx: Ctx, machine?: string): string[] {
 /** Чем запись назвали: номером памяти, разговором флота, постоянным номером сессии или позывным. */
 const NAMED = { sid: "сессии", talk: "разговора", serial: "сессии с номером", session: "сессии" } as const;
 type Name = Partial<Record<keyof typeof NAMED, string>>;
-/** Записи с этим именем на машинах, до которых человек достаёт, новые первыми. По разговору и номеру их бывает несколько: очистка и смена харнеса
+/** Записи с этим именем на машинах, до которых человек достаёт, новые первыми. Молчит архив одной — отказ с её именем: какая держит ответ, больше узнать неоткуда. По разговору и номеру их бывает несколько: очистка и смена харнеса
  *  начинают новую память. */
 async function named(ctx: Ctx, i: Name): Promise<Found[]> {
   const by = (Object.keys(NAMED) as (keyof typeof NAMED)[]).find((k) => i[k]);
   if (!by) throw new Refusal("bad_input", "запись архива называют sid, talk или session");
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ?`, i[by]!)).map((row) => ({ machine, row }))));
+  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ?`, i[by]!), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.at - a.row.at);
 }
 /** Последняя из них; нет ни одной — отказ с именем. */

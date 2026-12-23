@@ -8,7 +8,7 @@
 // Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел;
 // «ключ/модель» чужого провайдера — SB2_FOREIGN.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
-// не красит, её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
+// не красит. Так же — проверку, у которой внешний мир не дал проверить один шаг, на любом живом флоте. Её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -86,9 +86,9 @@ async function check([title, file, args, env, , laneOf]) {
   if (end === UNPROVEN) for (const s of steps) if (!s.ok) s.unproven = true;
   if (STEPS) appendSteps(STEPS, steps);
   const lines = out.split("\n").filter((l) => /^[✓✗]/.test(l));
-  const ok = steps.filter((s) => s.ok).length, bad = steps.length - ok;
+  const ok = steps.filter((s) => s.ok && !s.unproven).length, bad = steps.length - ok, shut = steps.filter((s) => s.unproven);
   const sec = (r.ms / 1000).toFixed(0);
-  const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : end === UNPROVEN ? " · " + UNPROVEN : " · код " + r.status;
+  const why = end === PASSED ? "" : end === UNPROVEN ? " · " + UNPROVEN : r.status === null ? " · предел проверки вышел" : " · код " + r.status;
   const block = [`\n== ${title}: ${ok} из ${ok + bad} · ${sec} с${why}`];
   // журнал прогона открыт всем: строки идут на любом флоте, без секретов пропусков и почт
   for (const l of lines) block.push(sealed(l).slice(0, 260));
@@ -100,8 +100,8 @@ async function check([title, file, args, env, , laneOf]) {
   strayedAll += steps.filter((s) => s.strayed).length;
   badAll += bad;
   if (end === RED) (failed++, fell.push(tag), reds.push(...steps.filter((s) => !s.ok)));
-  if (end === UNPROVEN) unproven.push({ title, cause: sealed(steps.find((s) => !s.ok).cause) });
-  table.push(`| ${MARK[end]} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
+  if (end === UNPROVEN) unproven.push({ title: r.status === 0 ? `${title}: ${shut.map((s) => s.msg).join(", ")}` : title, cause: sealed(shut[0].cause) });
+  table.push(`| ${MARK[end]} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok || s.unproven).map((s) => s.cause).join(", ")} |`);
 }
 /** Сколько ядер у машины проверок: спрашивается у неё самой. */
 let cores;

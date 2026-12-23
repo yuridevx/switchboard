@@ -78,6 +78,8 @@ class Fleet {
   /** сколько байт несёт пачка отправки журнала */
   batch: number | undefined;
   answer: "принимает" | "отказывает" | "молчит" = "принимает";
+  /** чьи точки архив не принимает, что бы ни отвечал остальным: номера разговоров харнеса */
+  refused = new Set<string>();
   saved: any[] = [];
   bin = CODEX_BIN;
   /** молчавший архив отозвался отказом */
@@ -113,7 +115,7 @@ class Fleet {
       return { talk: f.talk, records: all.slice(-n), cut: all.length > n };
     };
     on["points.put"] = (f: any) => {
-      if (this.answer === "отказывает") throw { word: "store_failed", message: "хранилище ответило 503" };
+      if (this.answer === "отказывает" || this.refused.has(f.sid)) throw { word: "store_failed", message: "хранилище ответило 503" };
       if (this.answer === "молчит") return this.silent.then(() => { throw { word: "store_failed", message: "хранилище ответило 503" }; });
       const upload = Object.fromEntries(f.files.flatMap((x: any) => x.blocks).filter((b: string) => !this.blocks.has(`/${b}`)).map((b: string) => [b, this.url + b]));
       if (Object.keys(upload).length) return { upload, done: false };
@@ -260,7 +262,7 @@ describe.each(ALL)("память убранной сессии и архив · 
     await gone(st, id);
     expect(existsSync(file)).toBe(false);
     expect(logged(st).filter((l) => l.why.includes(id))).toHaveLength(1);
-    await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+    await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
   });
 
   it("архив молчит дольше предела — это отказ: файлы на месте", async () => {
@@ -440,7 +442,7 @@ it.each(ALL)("копия поднята из точки, её программа
   await remove(f, st, "two@laptop");
   await pass(st, () => wipes() === 2, "исходный убран");
   expect(existsSync(file)).toBe(false);
-  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+  await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
 });
 
 // чьё: условие code-chief — файл без отметки чей-то ещё: копию сняли с живой соседки, а её разговор ушёл с машины раньше
@@ -587,7 +589,7 @@ it("codex: на разговоре убранной сессии стоит чу
   await remove(f, st, late.callsign);
   await gone(st, root);
   expect(files.map(existsSync)).toEqual([false, false, false]);
-  await until(() => st.kernel.disk.removedAll().length === 0, "записей нет");
+  await pass(st, () => st.kernel.disk.removedAll().length === 0, "записей нет");
 });
 
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
@@ -627,6 +629,88 @@ it.each(["agy", "codex"] as const)("память убранной сессии �
   expect(r.result).toEqual({ callsign: "back@laptop" });
   expect(logged(st).filter((l) => l.word === "memory_broken")).toMatchObject([{ level: "warn", why: expect.stringContaining("подъём идёт из последней точки архива") }]);
   expect(words(file)).toContain("хорошие слова");
+});
+
+// чьё: совет prod67 (Opus), 23 дек. — имена проб и кодеров повторяются, и отказ архива по давней тёзке не давал поднять свежую
+describe.each(ALL)("две убранные с одним именем · %s", (h) => {
+  const M = HARNESS[h];
+  async function pair(): Promise<{ f: Fleet; st: Stand; old: string; id: string; file: string }> {
+    const f = new Fleet(), st = await f.up(), one = async (word: string) => {
+      const { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, `${word}: начало`);
+      expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+      M.add(file, `${word}: последнее`);
+      f.refused.add(id);
+      await remove(f, st);
+      await stayed(st, id);
+      f.bin = CODEX_BIN;
+      return { id, file };
+    };
+    const { id: old } = await one("давняя");
+    return { f, st, old, ...(await one("свежая")) };
+  }
+  const raise = (st: Stand) => st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT);
+
+  it.each([["ещё в списке", false], ["уже в архиве, и записи о ней нет", true]])("архив отказывает давней, свежая %s — по имени поднимается свежая", async (_what, passed) => {
+    const { f, st, old, id, file } = await pair();
+    f.refused.delete(id);
+    if (passed) {
+      const { s: near } = await st.open("near", M.doc);
+      await remove(f, st, near.callsign);
+      await gone(st, id);
+      f.bin = CODEX_BIN;
+      expect(st.kernel.disk.removedAll().map((r) => r.session.sessionId)).toEqual([old]);
+    }
+    expect((await raise(st)).result).toEqual({ callsign: "back@laptop" });
+    expect(f.saved.at(-1).sid).toBe(id);
+    expect(words(file)).toContain("свежая: последнее");
+  });
+
+  it("архив отказывает давней, а с её именем идёт живая — копия точки живой по имени открывается", async () => {
+    const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc);
+    M.talk(st, s.rec.sessionId, "давняя");
+    f.refused.add(s.rec.sessionId);
+    await remove(f, st);
+    await stayed(st, s.rec.sessionId);
+    f.bin = CODEX_BIN;
+    const { s: live } = await st.open("site", M.doc);
+    M.talk(st, live.rec.sessionId, "живая");
+    live.record({ kind: "mark", what: "clear" });
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: f.saved.at(-1).point } }, PULT)).result).toEqual({ callsign: "copy@laptop" });
+  });
+
+  // чьё: проба приёмки code-triage, 23 дек. — ранняя точка ложилась поверх слов, которых архив не принял, и их не оставалось нигде
+  it.each([["живая", true], ["убранная", false]])("копия из ранней точки давней по имени, которое теперь носит %s: архив отказал — отказ, слова и запись целы; принял — дописана и открыта", async (_what, live) => {
+    const f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc), old = s.rec.sessionId, file = M.talk(st, old, "давняя: начало");
+    s.record({ kind: "mark", what: "clear" });
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    const early = f.saved.at(-1).point;
+    M.add(file, "давняя: последнее");
+    f.refused.add(old);
+    await remove(f, st);
+    await stayed(st, old);
+    f.bin = CODEX_BIN;
+    const { s: next } = await st.open("site", M.doc);
+    M.talk(st, next.rec.sessionId, "новая");
+    if (!live) {
+      await remove(f, st);
+      f.bin = CODEX_BIN;
+    }
+    const copy = () => st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, point: early } }, PULT);
+    expect(await copy()).toMatchObject({ ok: false, error: "store_failed" });
+    expect(words(file)).toContain("давняя: последнее");
+    expect(st.kernel.disk.removedAll().map((r) => r.session.sessionId)).toContain(old);
+    f.refused.delete(old);
+    const n = f.saved.filter((p) => p.sid === old).length;
+    expect((await copy()).result).toEqual({ callsign: "copy@laptop" });
+    expect(f.saved.filter((p) => p.sid === old)).toHaveLength(n + 1);
+  });
+
+  it("архив отказывает свежей — подъём по имени отказан: давнюю вместо неё не поднимают", async () => {
+    const { f, st, old } = await pair();
+    f.refused.delete(old);
+    expect((await raise(st)).error).toBe("store_failed");
+  });
 });
 
 // чьё: приёмка code-triage, 23 дек. — прежняя машина дописывала субагентов своей точкой, когда сессия уже шла на новой

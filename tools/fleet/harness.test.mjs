@@ -6,6 +6,7 @@ import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
 import { ALONE, answerOf, Failed, HARNESS, kit, Refused, Strayed, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
+import { slowHistory, Unproven } from "./harness.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
@@ -334,6 +335,39 @@ test("поступок настоящей модели: шаг зелёный, �
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
   assert.equal(await box.finish(box.t.run(body)), 1);
   assert.deepEqual(box.out, ["✗ назвала · утверждение · слово дошло, модель его не назвала"]);
+});
+
+// чьё: факт 23 дек. 2026 — прогон 51347761039: «Расход» не дождался базы истории, занятой соседним проектом, и метка рабочего флота не встала; решение
+// хозяйки проверок — «не проверен» только при отказе базы по времени, любой другой отказ красный
+test("внешний мир не дал проверить один шаг: «не проверено» с причиной в заметке и в строке журнала, проверка идёт дальше; в коробке — красный", async () => {
+  const body = async (t) => {
+    await t.step("/spend", async () => { throw new Unproven("отказов чтения 1", "история: ClickHouse не ответил за предел"); });
+    await t.step("/fleet", async () => {});
+  };
+  const live = stand({ kit: { lacks: () => false } }), cause = "окружение (история: ClickHouse не ответил за предел)";
+  assert.equal(await live.finish(live.t.run(body)), 0);
+  assert.deepEqual(live.out, [`✓ /spend · не проверено: ${cause} · отказов чтения 1 · 0 мс`, "✓ /fleet · 0 мс"]);
+  assert.deepEqual(live.lines.map((l) => [l.ok, l.unproven, l.cause, l.why]), [[true, true, cause, "отказов чтения 1"], [true, undefined, undefined, undefined]]);
+  const box = stand({ kit: { lacks: (what) => what === "mind" } });
+  assert.equal(await box.finish(box.t.run(body)), 1);
+  assert.deepEqual(box.out, ["✗ /spend · утверждение · отказов чтения 1"]);
+});
+
+test("отказ базы истории по времени на экране: только он один; сломанный запрос, лежащая и неподключённая база, отказ рядом с ним и пустой список — нет", () => {
+  const slow = "Не загрузилось: analytics.query — Аналитика недоступна: The operation was aborted due to timeout";
+  assert.equal(slowHistory([slow]), true);
+  assert.equal(slowHistory([slow, "Аналитика недоступна: The operation was aborted due to timeout\nПовторить"]), true); // разрез — своим блоком на экране
+  for (const other of [
+    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier",
+    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 502: error code: 502",
+    "Не загрузилось: analytics.query — Аналитика недоступна: аналитика не подключена",
+    "Не загрузилось: people.list — Нет ответа вовремя: The operation was aborted due to timeout",
+    "Неверный запрос: since\nПовторить",
+  ]) {
+    assert.equal(slowHistory([other]), false, other);
+    assert.equal(slowHistory([slow, other]), false, other);
+  }
+  assert.equal(slowHistory([]), false);
 });
 
 // чьё: факт 18 дек. 2026 — списки 50318203408 и 50329695740: провайдер отказал вызову, ход кончился ошибкой, а шаги «ввод посреди хода» и

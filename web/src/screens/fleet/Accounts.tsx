@@ -11,8 +11,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
-import { type Column, columns, labelOf } from "../../lib/accounts.ts";
-import { Resources, useIcon } from "./Resources.tsx";
+import { type Column, columns } from "../../lib/accounts.ts";
+import { Resources, useIcon, Who } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
 import { ago, nSessions, num, plural } from "../../lib/time.ts";
@@ -71,11 +71,12 @@ export function folded(lines: LogRow[]): Array<LogRow & { times: number }> {
 
 /** Слова события: ресурс зовётся в них, как на «Ресурсах», а не полным именем ключа; удалённого ресурса в списке нет — тогда по его имени.
  *  Адрес человека (~почта) бывает той же почтой: он остаётся. */
-export function moveText(l: LogRow, cols: Column[]): string {
-  const own = cols.find((c) => c.name === l.account), short = own && `${resourceLabel(own.name)}:`;
-  let text = l.text ?? [l.session, l.account].filter(Boolean).join(" · ");
-  if (own && short && text.startsWith(short)) text = `${labelOf(own)}:${text.slice(short.length)}`;
-  return text.replace(/(?<![~\w.-])(?:(?:claude|chatgpt|gemini)\/)?[\w.+-]+@[\w.-]+\.\w+/g, (name) => { const c = cols.find((x) => x.name === name); return c ? labelOf(c) : name.includes("/") ? resourceLabel(name) : name; });
+export function moveText(l: LogRow, cols: Column[]): Array<string | Column> {
+  const own = cols.find((c) => c.name === l.account), text = l.text ?? [l.session, l.account].filter(Boolean).join(" · "), short = own && resourceLabel(own.name);
+  const led = own && text.startsWith(`${short}:`) ? [own] : [];
+  // нечётные куски — имена ключей
+  const parts = (led.length ? text.slice(short!.length) : text).split(/(?<![~\w.-])((?:(?:claude|chatgpt|gemini)\/)?[\w.+-]+@[\w.-]+\.\w+)/);
+  return [...led, ...parts.map((x, i) => (i % 2 ? cols.find((c) => c.name === x) ?? (x.includes("/") ? resourceLabel(x) : x) : x))];
 }
 /** Удачный обмен токена — служебный шаг, а не событие ресурса. */
 const routine = (l: LogRow) => l.msg === "account.out" && (l.data as { status?: number } | undefined)?.status === 200;
@@ -93,7 +94,7 @@ function Moves() {
         <div key={`${l.at}-${i}`} className="line move">
           <span className="move-at">{ago(l.at)}</span>
           <span className={`move-kind ${moveKind(l)}`} aria-hidden>{moveIcon(l)}</span>
-          <span className="grow" style={{ overflowWrap: "anywhere" }}>{moveText(l, cols)}</span>
+          <span className="grow" style={{ overflowWrap: "anywhere" }}>{moveText(l, cols).map((x, n) => (typeof x === "string" ? x : <Who key={n} c={x} />))}</span>
           {l.times > 1 && <span className="muted move-m">{num(l.times)} {plural(l.times, "раз", "раза", "раз")}</span>}
           <span className="mono muted move-m">{l.machine}</span>
         </div>
