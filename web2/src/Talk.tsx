@@ -29,17 +29,20 @@ export function TalkPage({ callsign }: { callsign: string }) {
 
 /* ===== Шапка ===== */
 
+/** Модель, которая ждёт смены; ждёт одна папка — модель в next нынешняя, и смены модели нет. */
+const swapOf = ({ next, spec }: SessionRow) => (next && (next.key !== (spec.key ?? CLAUDE) || next.model !== spec.model) ? next : undefined);
+
 function Head({ callsign, s }: { callsign: string; s?: SessionRow }) {
   const f = useFleet(), r = useRoute(), [open, setOpen] = useState(false);
   const back = r.in !== undefined ? { at: "room" as const, id: r.in } : { at: "today" as const };
-  const size = s?.cache?.size, window = useRead(keysModels, s?.spec.key ? { name: s.spec.key } : null).data?.models.find((m) => m.id === s?.spec.model)?.window;
+  const swap = s && swapOf(s), size = s?.cache?.size, window = useRead(keysModels, s?.spec.key ? { name: s.spec.key } : null).data?.models.find((m) => m.id === s?.spec.model)?.window;
   return (
     <header className="head">
       <a className="back" href={href(back)} aria-label="Назад">‹</a>
       {s && <LampDot lamp={lampOf(f, s)} />}
       <h1>{s ? titleOf(s) : callsign}</h1>
       {s && size && window ? <span className="gauge" title={`Занято ${Math.round(size / 1000)} из ${Math.round(window / 1000)} тыс. токенов`} style={{ "--full": Math.min(1, size / window) } as React.CSSProperties} /> : null}
-      {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{s.next ? `${modelWord(s.spec.model)} → ${modelWord(s.next.model)}` : `${modelWord(s.spec.model)}${s.spec.effort ? ` · ${s.spec.effort}` : ""}`}</button>}
+      {s && <button className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{swap ? `${modelWord(s.spec.model)} → ${modelWord(swap.model)}` : `${modelWord(s.spec.model)}${s.spec.effort ? ` · ${s.spec.effort}` : ""}`}</button>}
       {s && open && <Passport s={s} />}
     </header>
   );
@@ -80,7 +83,7 @@ const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "ход�
 function Passport({ s }: { s: SessionRow }) {
   const f = useFleet(), models = useModels();
   const [sure, setSure] = useState(false), [title, setTitle] = useState(titleOf(s));
-  const to = s.callsign, off = !isUp(s.state);
+  const to = s.callsign, off = !isUp(s.state), swap = swapOf(s);
   const patch = (p: SpecEdit) => act(sessionUpdate, { to, patch: p });
   const call = async (method: "compact" | "restart", done: string) => callSession(api, to, method).then(() => toast(done), (e) => toast(sayError(e), true));
   return (
@@ -88,14 +91,14 @@ function Passport({ s }: { s: SessionRow }) {
       <input aria-label="Название" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== titleOf(s) && patch({ title: title || null })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
       <div className="fields">
         {/* смена ждёт — выбрана уже новая: выбор прежней её снимает */}
-        <ModelSelect value={s.next ?? s.spec} onChange={(key, model) => {
+        <ModelSelect value={swap ?? s.spec} onChange={(key, model) => {
           const list = models.find((x) => x.key === key)!.models, was = effortsOf(models.find((x) => x.key === s.spec.key)?.models ?? [], s.spec.model ?? "").find((l) => l.model === s.spec.model && l.level === s.spec.effort)?.level ?? s.spec.effort;
           void patch({ key, ...effortCarry(list, model, was) });
         }} />
-        {!s.next && <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />}
+        {!swap && <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />}
       </div>
       <p className="meta">{[to, s.spec.cwd, s.account?.split("/").at(-1), f.sessions[s.by] && `открыла ${s.by}`].filter(Boolean).join(" · ")}</p>
-      {s.next && <p className="meta">Модель сменится после {WAITS[s.state] ?? "фоновой работы"}</p>}
+      {swap && <p className="meta">Модель сменится после {WAITS[s.state] ?? "фоновой работы"}</p>}
       {s.later && <p className="meta">{laterWords(s.later)}</p>}
       <div className="acts">
         {off ? <button onClick={() => act(sessionStart, { to })}>Запустить</button> : <button onClick={() => act(sessionStop, { to })}>Остановить</button>}

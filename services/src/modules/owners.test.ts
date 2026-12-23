@@ -13,22 +13,34 @@ const OWNERS = [
   { set: "alerts.set", get: "alerts.get", input: { to: ["~anya@example.com"] }, empty: { set: {} }, bad: { min: 0 }, frame: null },
   { set: "prices.set", get: "prices.get", input: { prices: { "claude-opus": { input: 5 } } }, empty: { prices: {} }, bad: { prices: { m: { input: "5" } } }, frame: null },
 ] as const;
+/** Пишутся только с устройства человека. */
+const DEVICE: readonly string[] = ["repos.set", "rewrite.set"];
 const read = async (s: S, type: string) => (await s.ask(type)).result as Record<string, unknown>;
 const stored = (o: (typeof OWNERS)[number]) => (o.get === "alerts.get" ? { set: o.input } : o.input);
 
 describe("хозяева служебных записей флота", () => {
-  it("не админ с устройства и сессия админа с пропуском машины — forbidden: запись хозяина прежняя, кадра нет", async () => {
+  // правила замены и репозитории сессия не пишет и по слову админа: правило меняет запрос к модели у всех сессий, подмену из чужого письма никто не увидит
+  it("не админ — с устройства и своей сессией — и сессия админа у правил и репозиториев — forbidden: запись хозяина прежняя, кадра нет", async () => {
     const s = stand();
     let refused = 0;
     for (const o of OWNERS) {
-      for (const [key, as] of [["kanya1"], ["klaptop", "site@laptop"]] as [string, string?][]) {
+      for (const [key, as] of [["kanya1"], ["kolegm", "bot@oleg-mac"], ...(DEVICE.includes(o.set) ? [["klaptop", "site@laptop"]] : [])] as [string, string?][]) {
         expect(await s.ask(o.set, o.input, key, as), o.set).toMatchObject({ ok: false, error: "forbidden" });
         refused++;
       }
       expect(await read(s, o.get), o.get).toMatchObject(o.empty);
     }
-    expect(refused).toBe(8);
+    expect(refused).toBe(10);
     expect(s.seen.broadcasts).toHaveLength(0);
+  });
+
+  // чьё: принцип пользователя 10 дек. — «настройка — через сессии и взаимодействие; всё управляется MCP»
+  it("сессия админа инструментом меняет порог оповещений и цену — страница видит новое", async () => {
+    const s = stand();
+    for (const o of OWNERS.filter((x) => !DEVICE.includes(x.set))) {
+      expect(await s.ask(o.set, o.input, "klaptop", "site@laptop"), o.set).toMatchObject({ ok: true });
+      expect(await read(s, o.get), o.get).toMatchObject(stored(o));
+    }
   });
 
   it("админ с устройства — четыре записи прошли; кадр «изменилось» машинам — только о правилах", async () => {

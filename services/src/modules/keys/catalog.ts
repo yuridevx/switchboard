@@ -60,7 +60,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     return { status: res.status, why: `ответ ${KIND_WORD[GEMINI]} — не JSON` };
   }
 }
-type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }> };
+type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }>; default_reasoning_level?: string };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
 async function chatgptCatalog(ctx: Out, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
   let res: Response, text: string;
@@ -83,14 +83,14 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   return {
     models: list.filter((m) => typeof m.slug === "string" && m.slug && m.visibility === "list").map((m) => ({
       id: m.slug!, ...(m.display_name && m.display_name !== m.slug ? { name: m.display_name } : {}), ...(m.context_window ? { window: m.context_window } : {}), protocol: CHATGPT,
-      ...efforts(m.supported_reasoning_levels?.flatMap((l) => (typeof l.effort === "string" && l.effort ? [l.effort] : []))),
+      ...efforts(m.supported_reasoning_levels?.flatMap((l) => (typeof l.effort === "string" && l.effort ? [l.effort] : [])), m.default_reasoning_level),
     })),
   };
 }
 type Listed = { id?: string; display_name?: string; name?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown;
   capabilities?: { effort?: Record<string, unknown> & { supported?: boolean } } };
-/** Поле уровней модели: пустой список — уровней нет, поля нет. */
-const efforts = (list: string[] | undefined) => (list?.length ? { efforts: list } : {});
+/** Поле уровней модели: пустой список — уровней нет, поля нет; usual — уровень по умолчанию, если провайдер его назвал и он из этих. */
+const efforts = (list: string[] | undefined, usual?: string) => (list?.length ? { efforts: list, ...(usual && list.includes(usual) ? { effortDefault: usual } : {}) } : {});
 /** Уровни модели Claude — capabilities.effort: каждый ключ, кроме supported, с supported: true, в порядке провайдера; effort.supported: false — уровней нет. */
 function claudeEfforts(m: Listed): string[] | undefined {
   const e = m.capabilities?.effort;

@@ -3,7 +3,7 @@ import type { Action, Changed, FileNote, Frame, Halt, InputOf, Live, Logger, Mar
 import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 import type { Broken } from "./broken.ts";
-export { type Broken, goes } from "./broken.ts";
+export { type Broken, goes, KILLED } from "./broken.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
@@ -262,6 +262,8 @@ export interface HostApi {
   /** Посадить сессии с другого компьютера, все или ни одной: номер, разговор флота, очередь и разделы у них прежние. Процессов не поднимает.
    *  История флота не ответила — отказ: без неё не узнать, каким номером продолжать разговор и что из очереди уже взято */
   seat(list: Landing[]): Promise<SessionApi[]>;
+  /** Просьба остановить сессию: корневую сессию проекта держит отказ root. */
+  keep(s: SessionApi, what: "остановить"): Promise<void>;
   /** файлы сессии у всех модулей — пути от dataDir */
   files(s: SessionApi): string[];
   /** Харнес, который ведёт сессию с этим провайдером — ключом документа. */
