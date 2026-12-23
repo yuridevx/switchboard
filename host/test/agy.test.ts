@@ -83,8 +83,10 @@ describe("движок agy", () => {
     expect(opened.cwd).toBe(s.rec.cwd);
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-answer-budget", value: "10000" }],
+      // чего харнес не умеет, модели не объявляют: сервер инструментов узнаёт об этом заголовком
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-lack", value: "turn_end" }, { name: "x-sb-answer-budget", value: "10000" }],
     });
+    expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
