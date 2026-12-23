@@ -728,6 +728,29 @@ describe("счёт фоновых работ и подмена Host", () => {
     expect(restarts(st)).toHaveLength(1);
   });
 
+  // чьё: код — то же без подмены Host: «агент кончил внутри идущего хода: перезапуск сразу после конца хода»
+  it("Host сменился посреди хода, агент кончил внутри этого хода: перезапуск сразу после его конца, ступени ожидания нет", async () => {
+    const holders = new FakeHolders();
+    const first = keep(await stand({ holders }));
+    const { s: was, proc } = await first.open("site");
+    was.input("привет", { uuid: "u-1", from: PULT });
+    await first.settle(CS);
+    proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
+    await busy(first);
+    proc.send(AGENT);
+    void was.restart(ASKER).catch(() => {});
+    await until(() => !!was.rec.turn && was.rec.tasks?.length === 1 && was.rec.after?.op === "restart", "ход идёт, агент работает, перезапуск ждёт");
+    await proc.settle();
+    await first.kernel.shutdown("подмена");
+    const st = keep(await stand({ holders, home: first.home }));
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "busy" && s.launched === "attach", "подключение застало ход");
+    proc.send(DONE);
+    await until(() => !s.rec.tasks, "конец агента принят");
+    endTurn(st);
+    await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
+  });
+
   it("процесс ушёл без Host: счёт работ прежнего процесса новому не достаётся — просьба не ждёт работ, которых нет", async () => {
     const { holders, first } = await left();
     await holders.reboot();
