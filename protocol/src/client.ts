@@ -1,6 +1,7 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
 import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
+import { whyOf } from "./log.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
@@ -155,7 +156,7 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
       try {
         got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key, ...(as ? { "x-sb-as": as } : {}) }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
       } catch (e) {
-        return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: e instanceof Error ? e.message : String(e), trace: frame.trace };
+        return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: whyOf(e), trace: frame.trace };
       }
       const r = parseFrame(got.text);
       if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + got.status, trace: frame.trace };
