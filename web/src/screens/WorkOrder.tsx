@@ -13,8 +13,8 @@ const ROOM = 96;
 
 /** order — порядок всех проектов, saved — каким он записан; seen — проекты на экране, без «Без проекта»; box — список. */
 export function useProjectOrder({ box, ghost, order, saved, seen, nameOf, save }: { box: RefObject<HTMLDivElement | null>; ghost: RefObject<HTMLElement | null>; order: string[]; saved: string[]; seen: string[]; nameOf: (id: string) => string; save: (order: string[]) => void }) {
-  /** Откуда взяли заголовок и как стоял список; land — куда проект лёг: его видно там же и когда список раскрылся. */
-  const from = useRef<{ top: number; scroll: number; land?: { id: string; y: number; saved: string[] } } | null>(null);
+  /** Откуда взяли заголовок и как стоял список; up — его понесли, а не просто нажали; land — куда проект лёг: его видно там же и когда список раскрылся. */
+  const from = useRef<{ top: number; scroll: number; up?: boolean; land?: { id: string; y: number; saved: string[] } } | null>(null);
   const put = (id: string, before: string | null, how: string) => {
     const next = placed(order, seen, id, before);
     if (next.join() === order.join()) return false;
@@ -36,6 +36,7 @@ export function useProjectOrder({ box, ghost, order, saved, seen, nameOf, save }
       // список собрался вокруг руки: взятый заголовок — там же, где был. Влезают все — все и на виду, у края им не тесно
       const head = el.querySelector(`[data-drag-id="${CSS.escape(lifted)}"]`);
       if (!head) return;
+      was.up = true;
       el.scrollTop = 0;
       const end = el.lastElementChild!.getBoundingClientRect().bottom - el.getBoundingClientRect().top, room = el.clientHeight - EDGE - end, up = Math.max(head.getBoundingClientRect().top - was.top, room > 0 ? -room : -Infinity);
       el.style.paddingTop = `${Math.max(0, -up)}px`;
@@ -43,9 +44,12 @@ export function useProjectOrder({ box, ghost, order, saved, seen, nameOf, save }
       el.scrollTop = Math.max(0, up);
       return;
     }
+    if (!was.up) return;
     el.style.paddingTop = el.style.paddingBottom = "";
     el.scrollTop = was.scroll;
-    if (was.land) el.scrollTop += el.querySelector(`[data-drop-group="${CSS.escape(was.land.id)}"]`)!.getBoundingClientRect().top - was.land.y;
+    // проекта в списке может уже не быть: его удалили или спрятал фильтр
+    const laid = was.land && el.querySelector(`[data-drop-group="${CSS.escape(was.land.id)}"]`);
+    if (laid) el.scrollTop += laid.getBoundingClientRect().top - was.land!.y;
     // новый порядок приходит следующим показом: до него место не забываем
     if (was.land?.saved !== saved) from.current = null;
   }, [lifted, saved, box]);

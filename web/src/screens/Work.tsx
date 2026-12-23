@@ -81,10 +81,10 @@ export const LIST_W = 380, LIST_MIN = 220, TALK_MIN = 420;
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */
 type On = RowActs & { go: (to: string) => void; lift: (id: string, e: PointerEvent) => void; order: (id: string, d: -1 | 1) => void; rename: (id: string, name: string) => void; folder: (project: string, top?: string) => void; place: (c: string) => void; name: (c: string) => void; shift: (c: string, d: -1 | 1) => void };
 /** Заголовок проекта: потянуть — переставить проект, нажать — свернуть; сколько в нём сессий, вопросы человеку с досок; у свёрнутого — кто в нём зовёт и работает. */
-const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu }: { id: string; word: string; /** состояния его сессий */ sts: St[]; /** у кого-то из них стоит тикет */ jam: boolean; shut: boolean; on: On; asks: WsRow[]; menu?: "own" | "admin" }) {
+const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu, fixed }: { id: string; word: string; /** состояния его сессий */ sts: St[]; /** у кого-то из них стоит тикет */ jam: boolean; shut: boolean; on: On; asks: WsRow[]; menu?: "own" | "admin"; /** место не меняют: его нет вовсе или порядок ещё не прочитан — запись стёрла бы настоящий */ fixed: boolean }) {
   const Chevron = shut ? IconChevronRight : IconChevronDown;
   return (
-    <div className="grp" onPointerDown={id ? (e) => on.lift(id, e) : undefined}>
+    <div className="grp" onPointerDown={fixed ? undefined : (e) => on.lift(id, e)}>
       <button type="button" className="grp-name" data-grab aria-expanded={!shut} onClick={() => on.fold(id)}><Chevron className="st" /><span className="trunc">{word}</span><span className="n">{sts.length}</span></button>
       {asks.length > 0 && <Asks project={id} tickets={asks} />}
       {shut && <span className="end lit"><Lit sts={sts} jam={jam} /></span>}
@@ -96,8 +96,8 @@ const Grp = memo(function Grp({ id, word, sts, jam, shut, on, asks, menu }: { id
             <Menu.Dropdown>
               <Menu.Item leftSection={<IconFolderPlus size={15} />} onClick={() => on.folder(id)}>Новая папка…</Menu.Item>
               <Menu.Divider />
-              <Menu.Item leftSection={<IconArrowUp size={15} />} onClick={() => on.order(id, -1)}>Выше</Menu.Item>
-              <Menu.Item leftSection={<IconArrowDown size={15} />} onClick={() => on.order(id, 1)}>Ниже</Menu.Item>
+              <Menu.Item disabled={fixed} leftSection={<IconArrowUp size={15} />} onClick={() => on.order(id, -1)}>Выше</Menu.Item>
+              <Menu.Item disabled={fixed} leftSection={<IconArrowDown size={15} />} onClick={() => on.order(id, 1)}>Ниже</Menu.Item>
               <Menu.Divider />
               {menu === "admin" && <Menu.Item onClick={() => on.rename(id, word)}>Переименовать</Menu.Item>}
               {menu === "admin" && <Menu.Item color="red" onClick={() => confirmDanger({
@@ -320,7 +320,7 @@ export function Work() {
           {blocks.map((b) => (
             <div key={b.id} className={`proj${lift.lifted === b.id ? " dragging" : ""}`} data-drop-group={asked ? undefined : b.id} {...(lift.lifted && b.id !== NO_PROJECT ? { "data-drag-id": b.id, "data-drag-group": ORDER } : {})}>
               {asked ? <div className="grp"><span className="grp-name"><span className="st" /><span className="trunc">{b.name}</span><span className="n">{b.rows.length}</span></span></div>
-                : <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={(b.shut || !!lift.lifted) && stands(b.rows)} shut={b.shut || !!lift.lifted} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} />}
+                : <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={(b.shut || !!lift.lifted) && stands(b.rows)} shut={b.shut || !!lift.lifted} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} fixed={b.id === NO_PROJECT || !prefs.ready} />}
               {!lift.lifted && b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
