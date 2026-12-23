@@ -1,30 +1,16 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" class="plain">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Запись</title>
 <!-- Образец страницы записи памяти проекта (папка в git) для прототипа «Документы». Настоящую страницу служба рисует из файла записи
-     в момент запроса; здесь её рисует эта страница из записи мока флота: секции со знаком — блоки (data-block, data-part) с рисунком
-     и короткими строками, рабочий текст — ниже и свёрнут. Данные частей страница несёт в себе (script#sb-parts), как настоящая:
-     после слова человека свежей её делает перезагрузка. Какая запись — в адресе: site (проект) и page (имя записи). -->
-<link rel="stylesheet" href="/mock-site/page.css">
-<style>
-section[data-part] svg { max-width: 360px; margin: 0 auto 10px; }
-section[data-part] svg rect { fill: var(--soft); stroke: var(--line); stroke-width: 1.5; }
-section[data-part] svg path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
-section[data-part] svg marker path { fill: var(--muted); stroke: none; }
-section[data-part] svg [data-tip] { cursor: pointer; }
-section[data-part] ul { margin: 0; padding-left: 18px; }
-details.work { color: var(--muted); }
-.thumb details.work { display: none; }
-.sb-only details.work { display: none; }
-</style>
+     в момент запроса; здесь её рисует эта страница из записи мока флота: секции — блоки (data-block) с рисунком
+     и короткими строками, начало записи — своим блоком над ними. Какая запись — в адресе: site (проект) и page (имя записи). -->
+<link rel="stylesheet" href="/_sb/page.css">
 </head>
 <body>
-<main>
-  <section id="head" data-block><div class="top"><h1 id="title"></h1><span id="about"></span></div></section>
-</main>
+<header><h1 id="title"></h1><p id="about"></p></header>
 <script>
 (() => {
   const q = new URLSearchParams(location.search), site = q.get("site") ?? "sb", name = q.get("page") ?? "";
@@ -36,21 +22,17 @@ details.work { color: var(--muted); }
   const on = (e) => {
     if (e.data?.sbReply !== -1) return;
     removeEventListener("message", on);
-    const r = e.data, main = document.querySelector("main");
+    const r = e.data;
     document.title = r.title ?? name;
     document.getElementById("title").textContent = r.title ?? name;
     document.getElementById("about").textContent = r.about ?? "";
+    if (r.work) { const d = document.createElement("div"); d.className = "lead"; d.id = "lead"; d.dataset.block = ""; d.innerHTML = `<p>${esc(r.work)}</p>`; document.body.append(d); }
     for (const s of r.sections ?? []) {
       const el = document.createElement("section");
-      el.dataset.block = ""; el.dataset.part = s.id; el.id = s.id;
+      el.dataset.block = ""; el.id = s.id;
       el.innerHTML = `<h2>${esc(s.title)}</h2>${s.pic}<ul>${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
-      main.append(el);
+      document.body.append(el);
     }
-    if (r.work) { const d = document.createElement("details"); d.className = "work"; d.innerHTML = `<summary>Рабочий текст</summary><p>${esc(r.work)}</p>`; main.append(d); }
-    const data = document.createElement("script");
-    data.type = "application/json"; data.id = "sb-parts";
-    data.textContent = JSON.stringify({ own: name, rows: (r.sections ?? []).map((s) => ({ id: s.id, title: s.title, text: s.lines.join("\n"), state: s.state, doc: name, docTitle: r.title ?? name })) });
-    document.body.append(data);
     scripts();
   };
   addEventListener("message", on);

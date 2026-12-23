@@ -120,7 +120,7 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 }
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у секции записи памяти, которая ждёт слова. */
+ *  служебного — те же, что у страниц памяти. */
 function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);

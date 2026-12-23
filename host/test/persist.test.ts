@@ -188,7 +188,7 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
 
   it("10 · контекст начат заново посреди отдыха на 3 часа: час пробуждения прежний, текст режима и сводка приходят с ним", async () => {
     await going(h);
-    writeFileSync(join(st!.home, "persist", `${s().rec.serial}.md`), "- **Направление** — удали дубликаты\n");
+    writeFileSync(join(st!.home, "persist", `${s().rec.serial}.md`), "- **Задача** — удали дубликаты\n");
     await rest("3h", "мерка");
     await h.answer("отдыхаю");
     const until3 = row().rest!.until, n = h.inputs().length;
@@ -354,12 +354,12 @@ describe("непрерывный режим", () => {
     await say(claude, "дальше");
     expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
     await claude.answer("готово");
-    // продолженному разговору текст уже дан: новый процесс служб о нём не спрашивает
+    // продолженному разговору текст уже дан: новый процесс служб о нём не спрашивает; один вопрос — об окне сжатия, его задаёт каждый запуск
     const asked = () => st!.services.of("work.dictionary").length, n = asked();
     await st!.request("session.stop", { to: CS }, PULT);
     await st!.request("session.start", { to: CS }, PULT);
     await until(() => s().state === "idle", "сессия снова готова");
-    expect(asked()).toBe(n);
+    expect(asked()).toBe(n + 1);
     persist = undefined;
     expect((await st!.request("session.update", { to: CS, patch: { persist: now() + 9 * HOUR } }, PULT)).ok).toBe(true);
     await say(claude, "ещё");

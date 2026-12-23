@@ -31,12 +31,6 @@ type Part = { people?: string[]; unread?: string[]; result?: string; /** тек�
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
 type Attrs = Omit<Tag, "kind" | "cut">;
-/** Что модуль разговора отдаёт соседям этого Host. */
-export type ChatApi = {
-  /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
-   *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
-  word(callsign: string): { who: string; words: string; id?: string } | null;
-};
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
@@ -99,8 +93,9 @@ export function make(): Module {
   /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { cut?: string; tag?: Tag; files?: FileNote[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
-    const waits = s.state !== "idle";
-    s.input(body, { priority, uuid, from, words: text, ...more });
+    // письмо «к сведению» — вложение: свободной сессии хода не начинает, прерывать ему нечего
+    const quiet = priority === "quiet", waits = quiet || s.state !== "idle", { cut, ...rest } = more;
+    s.input(body, { ...(quiet ? { attach: "letter" } : { priority, cut }), uuid, from, words: text, ...rest });
     return { queued: waits, uuid };
   }
 
@@ -109,7 +104,7 @@ export function make(): Module {
     const was = uuid === undefined ? undefined : s.got(uuid);
     if (!was) return undefined;
     if ((personOf(was.from) ?? was.from) !== (personOf(from) ?? from)) throw new Refusal("not_owner", `${s.callsign}: номер ${uuid} уже у сообщения от ${was.from}`);
-    return { queued: was.waits && s.state !== "idle", uuid: uuid! };
+    return { queued: was.waits && (!!was.quiet || s.state !== "idle"), uuid: uuid! };
   }
 
   /** Принимает ли сессия сообщение сейчас: повтор прежнего — ответ на прежнее, не работает — отказ. */
@@ -228,13 +223,8 @@ export function make(): Module {
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
   }
 
-  /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
-  function word(cs: string): { who: string; words: string; id?: string } | null {
-    const s = host.session(cs);
-    const turn = s?.info.turn;
-    if (!turn) return null;
-    return s.tail(turn.since - 1)?.map(wordOf).findLast((w) => w) ?? null;
-  }
+  /** В идущий ход взято слово человека — сообщение или ответ на вопрос сессии: по записям разговора с места начала хода. */
+  const withHuman = (s: SessionApi): boolean => !!s.info.turn && !!s.tail(s.info.turn.since - 1)?.some(wordOf);
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
   function track(s: SessionApi, r: Extract<TalkRecord, { kind: "out" }>): void {
@@ -253,7 +243,6 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { word } satisfies ChatApi,
     start(h) {
       host = h;
     },
@@ -362,7 +351,7 @@ export function make(): Module {
       "turn.end"({ to }: { to: string }) {
         const can = session(to).info.turnEnd;
         if (can !== true) throw new Refusal("not_supported", can);
-        if (word(to)) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
+        if (withHuman(session(to))) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
         return {};
       },
 

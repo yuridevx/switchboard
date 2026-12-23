@@ -15,7 +15,7 @@ import { troubles } from "../src/core/engine/troubles.ts";
 import { launchEnv } from "../src/modules/model/pair.ts";
 
 /** Ходы, у которых провайдер назвал такие размеры разговора. calls — вызовы по порядку: размер либо «сводка»; later — сочла ли программа модель незнакомой. */
-async function run(model: string, window: number, sizes: number[]): Promise<{ calls: Array<number | "сводка">; later: boolean; asked: string[]; summed: string[]; told: string[] }> {
+async function run(model: string, window: number, sizes: number[], compact?: number): Promise<{ calls: Array<number | "сводка">; later: boolean; asked: string[]; summed: string[]; told: string[] }> {
   const asked: string[] = [], summed: string[] = [], told: string[] = [];
   const seen: Array<number | "сводка"> = [], home = mkdtempSync(join(tmpdir(), "sb2-ahead-"));
   const server = createServer((req, res) => {
@@ -48,7 +48,7 @@ async function run(model: string, window: number, sizes: number[]): Promise<{ ca
   })();
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC)/.test(k)));
   try {
-    const env = { ...own, ...launchEnv({ key: "claude", model, protocol: "claude", window }), CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-stand", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_UPDATES: "1" };
+    const env = { ...own, ...launchEnv({ key: "claude", model, protocol: "claude", window }, compact), CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-stand", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_UPDATES: "1" };
     const q = query({ prompt: input, options: { cwd: home, model: procModel(model, window), settingSources: [], env, hooks: compactHooks((x) => void summed.push(x)) } }), later = strange(await q.initializationResult(), procModel(model, window));
     for await (const m of q) {
       told.push(...troubles(m).map((l) => `${l.level} ${l.msg}`));
@@ -66,6 +66,11 @@ it.each([["окно в миллион", 1_000_000, 970_000], ["окно в 200 �
   const { calls, later } = await run("claude-later-9-9", window, [20_000, size]);
   expect(calls.slice(0, 3)).toEqual([20_000, size, "сводка"]);
   expect(later).toBe(true);
+});
+
+// чьё: решение code-chief 24 дек. (pmx6r0757-w1104) — порог называет проект, первым sbdev: 400 тысяч
+it.each([["знакомая", "claude-opus-4-8", 1_000_000, 370_000], ["вышла позже программы", "claude-later-9-9", 1_000_000, 370_000], ["окно уже проектного", "claude-later-9-9", 200_000, 170_000]])("проект назвал окно в 400 тысяч, модель — %s: разговор сжат по меньшему из окон", async (_name, model, window, size) => {
+  expect((await run(model, window, [20_000, size], 400_000)).calls.slice(0, 3)).toEqual([20_000, size, "сводка"]);
 });
 
 it("прежняя модель, которую программа знает, незнакомой не названа", async () => {

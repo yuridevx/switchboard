@@ -84,7 +84,7 @@ describe("сервер MCP", () => {
   it("инструменты «о себе» адреса не просят: его ставит сервер из пропуска; названный — идёт как назван; поля не модели в схеме и примере не видны", async () => {
     const s = stand(), tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[];
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
-    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "memory_word", "session_now", "session_rest", "site_check", "site_publish", "turn_end"]);
+    expect(contract.tools().filter((d) => d.hidden?.includes("to")).map((d) => toolName(d.name)).sort()).toEqual(["file_send", "session_now", "session_rest", "site_check", "site_publish", "turn_end"]);
     for (const d of contract.tools()) for (const k of d.hidden ?? []) {
       const t = by[toolName(d.name)]!;
       expect([Object.keys(t.inputSchema.properties).includes(k), !!t.inputSchema.required?.includes(k), k in JSON.parse(t.description.split("\nПример: ")[1]!)], `${t.name}: ${k}`).toEqual([false, false, false]);

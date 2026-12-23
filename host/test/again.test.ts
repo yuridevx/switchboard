@@ -378,7 +378,7 @@ describe("новый компьютер под прежним именем", () 
     await send(was, "убери дубли");
     await was.settle(CS);
     remember(was, CS, "убери дубли");
-    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Направление** — убери дубли\n");
+    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Задача** — убери дубли\n");
     expect((await was.request("session.rest", { to: CS, in: "3h", text: "проверить сборку" }, CS)).ok).toBe(true);
     await was.turn(CS);
     const rest = was.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest;
@@ -467,6 +467,24 @@ describe("перенос занятой сессии", () => {
     expect(heard(now, MOVED_CS).split("второе из очереди")).toHaveLength(2);
     expect(got()).toEqual(ids);
     expect(was.kernel.sessions.has(CS)).toBe(false);
+  });
+
+  // чьё: дизайн «Единый API», секция «Письмо „к сведению“ не будит» — письмо, которого ход не взял, не теряется
+  it("письма «к сведению» переезжают: отданное процессу и слитое с невзятым сообщением — по разу, перед его словами", async () => {
+    const { was, now, s, move } = await busy([]);
+    const letter = (text: string) => was.request("message", { to: CS, text, priority: "quiet" }, "docs@laptop");
+    await letter("ветка слита");
+    await until(() => heard(was).includes("ветка слита"), "письмо у процесса");
+    s.pause("rewind", true);
+    await letter("поезд ушёл");
+    await send(was, "что с веткой?");
+    s.pause("rewind", false);
+    await until(() => heard(was).includes("что с веткой?"), "сообщение у процесса");
+    expect(await move()).toMatchObject({ ok: true });
+    await until(() => heard(now, MOVED_CS).includes("что с веткой?"), "очередь дошла");
+    const text = heard(now, MOVED_CS), at = ["ветка слита", "поезд ушёл", "что с веткой?"].map((x) => text.indexOf(x));
+    expect(at.every((n, i) => n >= 0 && (!i || n > at[i - 1]!)), text).toBe(true);
+    for (const x of ["ветка слита", "поезд ушёл"]) expect(text.split(x)).toHaveLength(2);
   });
 
   it("очередь пуста — оборванный ход начинает уведомление о переезде", async () => {

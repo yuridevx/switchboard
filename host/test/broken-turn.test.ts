@@ -4,8 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { KILLED } from "../src/core/broken.ts";
-import type { HostApi, Module } from "../src/core/contract.ts";
-import { type ChatApi, make as chat } from "../src/modules/chat/chat.ts";
+import type { HostApi } from "../src/core/contract.ts";
+import { make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
@@ -117,19 +117,6 @@ describe("процесс умер посреди хода", () => {
     expect(host.session(CS)!.info.turn).toBeUndefined();
     proc.send({ type: "assistant", uuid: randomUUID(), message: { id: "m-3", role: "assistant", content: [{ type: "text", text: "иду" }] } });
     await until(() => !!host.session(CS)!.info.turn, "ход виден");
-  });
-
-  // чьё: приёмка w865 — по концу хода память проекта узнаёт, по чьему слову он шёл: у конца от ядра ход ещё назван
-  it("модуль, услышав конец оборванного хода, знает слово человека, по которому ход шёл", async () => {
-    const heard: unknown[] = [];
-    let host: HostApi;
-    const ear: Module = { name: "ear", start: (h) => void (host = h), on: { record: (s, r) => void (r.kind === "end" && heard.push(host.module<ChatApi>("host-chat")!.word(s.callsign))) } };
-    const st = keep(await stand({ modules: [chat(), ear] })), { proc } = await st.open("site");
-    await tell(st, "поправь закреплённое");
-    await until(() => proc.inputs.length === 1, "задача у процесса");
-    await busy(st, proc);
-    await killed(st);
-    expect(heard).toMatchObject([{ who: PULT, words: "поправь закреплённое" }]);
   });
 
   it("умер у свободной сессии, ничего не унеся, — говорить не о чем", async () => {
@@ -544,6 +531,24 @@ describe("процесс умер посреди хода", () => {
     await busy(st, st.proc(CS));
     st = await off(st);
     await until(() => st.kernel.sessions.get(CS)!.state === "failed", "второй обрыв хода — стоит");
+  });
+
+  // чьё: приёмка code-triage 23 дек. (pmx6r0757-w1094) — стык письма «к сведению» со счётом обрывов: взятое ходом — слова сессии, как любое сообщение
+  it.each([["ход его не взял — счёт прежний, сессия стоит", false], ["ход его взял — счёт заново, сессия продолжает", true]])("продолжение идёт, пришло письмо «к сведению», процесс умер снова: %s", async (_, taken) => {
+    const st = await working(), next = await killed(st), s = st.kernel.sessions.get(CS)!;
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await busy(st, next);
+    await tell(st, "ветка слита", BOSS, { priority: "quiet" });
+    await until(() => next.inputs.length === 2, "письмо у процесса");
+    if (taken) {
+      next.send({ type: "assistant", uuid: randomUUID(), user_message_uuids: [next.inputs[1]!.uuid], message: { content: [] } });
+      await until(() => st.talk().some((r) => r.kind === "in" && r.text === "ветка слита"), "письмо взято");
+    }
+    await st.settle(CS);
+    next.exit(null, "", "SIGKILL");
+    await until(() => (taken ? st.holders.procs.get(CS) !== next && st.holders.procs.get(CS)?.inputs.length === 1 : s.state === "failed"), "второй обрыв разобран");
+    if (taken) expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
+    else expect(s.row().error).toMatch(/второй раз подряд/);
   });
 
   it("продолжение кончилось само, и компьютер погиб посреди следующего хода: счёт с начала — сессия продолжает", async () => {

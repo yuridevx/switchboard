@@ -1,60 +1,27 @@
-// Договор памяти проекта в git: слово человека для записи памяти, сверка слова по ссылке и сигнал машины о новом коммите ветки.
+// Договор памяти проекта в git: чтения для экрана и сигнал машины о новом коммите ветки.
 // Формат записи, проверку и текст сообщения памяти знает проект памяти (@memory/core); здесь — только то, что ходит между частями флота.
 import { Callsign, Empty, request, z } from "../define.ts";
 import { Repo } from "./github.ts";
-import { EntityState } from "./work.ts";
 
 /* ===== Слова о записи: ими говорят служба, машина и экран ===== */
 
 /** Место p лежит в месте at или ниже. */
 export const under = (at: string, p: string) => !at || p === at || p.startsWith(`${at}/`);
 
-/** Чем держится закреплённая секция: проверка кода при слиянии, порядок работы, эталон, число. У секции без проверки этого поля нет:
- *  она «на слове». */
-export const Held = z.enum(["code", "process", "etalon", "number"]);
-export type Held = z.infer<typeof Held>;
-/** Состояние секции. ask — предложена, ждёт слова человека. Остальные — закреплена: ok — держится; bad — нарушена; work — жизнь к ней
- *  ещё сводят; none — на слове, проверки нет. */
-export const PartState = EntityState;
-export type PartState = EntityState;
-/** Секция закреплена: её меняет только слово человека. */
-export const fixed = (p: { state: PartState }) => p.state !== "ask";
-/** Слова состояния секции и того, чем она держится, — одни для службы и страницы. */
-export const PART_WORD: Record<PartState, string> = { ask: "ждёт слова", bad: "нарушено", work: "сводят", none: "на слове", ok: "держится" };
-export const HELD_WORD: Record<Held, string> = { code: "проверка кода", process: "порядок работы", etalon: "эталон", number: "число" };
-
 /** Имя сайта записей проекта. Имена с этим началом заняты: выкладка папкой на них получает отказ. */
 export const DOCS_SITE = "docs-";
 export const docsSite = (project: string) => `${DOCS_SITE}${project}`;
 
-/** Слово человека о секции или записи: yes — «да», закрепить предложенное; drop — снять закреплённое. Слова «нет» нет: неверное человек
- *  просит переделать комментарием к секции. */
-export const Say = z.enum(["yes", "drop"]);
-export type Say = z.infer<typeof Say>;
-/** Где человек сказал слово другой сессии: её позывной и номер его сообщения (id входящей записи разговора). */
-export const WordAt = z.object({ session: Callsign, id: z.string().min(1) });
-export type WordAt = z.infer<typeof WordAt>;
-
-/** Строка журнала памяти: что с записью сделали и откуда это взялось. drew — запись положена; offer — предложена секция; yes, drop —
- *  слово человека; check — секция названа нарушенной; gone — запись убрана. words — слова человека дословно; session — разговор, в
- *  котором сессия положила запись. */
-export const LogWhat = z.enum(["drew", "offer", "yes", "drop", "check", "gone"]);
+/** Строка журнала памяти: что с записью сделали и откуда это взялось. drew — запись положена; gone — убрана. session — разговор, в котором сессия
+ *  положила запись. */
+export const LogWhat = z.enum(["drew", "gone"]);
 export type LogWhat = z.infer<typeof LogWhat>;
-export const LogEntry = z.object({
-  id: z.string(), at: z.number(), doc: z.string(), part: z.string().optional(), who: z.string(), what: LogWhat, text: z.string(),
-  words: z.string().optional(), session: z.string().optional(),
-  /** где человек сказал слово этой строки: сессия и номер его сообщения в её разговоре */
-  said: z.object({ session: z.string(), id: z.string() }).optional(),
-});
+export const LogEntry = z.object({ id: z.string(), at: z.number(), doc: z.string(), who: z.string(), what: LogWhat, text: z.string(), session: z.string().optional() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
 /** Ссылка записи from: to — «page/имя» или «at/путь». */
 export const Ref = z.object({ from: z.string(), to: z.string() });
 export type Ref = z.infer<typeof Ref>;
-
-/** Принятое слово человека: кто сказал, его слова дословно и где они сказаны — сессия и номер его сообщения в её разговоре. */
-export const Said = z.object({ who: z.string(), words: z.string(), at: WordAt.optional() });
-export type Said = z.infer<typeof Said>;
 
 /** Скилы сессии — тем же списком, что идёт ей в сообщении памяти: их показывает меню «/» у любого харнеса. Сессия не на памяти — пусто. */
 export const memorySkills = request("memory.skills", {
@@ -63,39 +30,16 @@ export const memorySkills = request("memory.skills", {
   output: z.object({ skills: z.array(z.object({ name: z.string(), about: z.string() })) }),
 });
 
-/** Следующая запись памяти в этом ходе идёт по слову человека. Без ссылки — его сообщение взято в идущий ход (сверяет машина);
- *  at: session и id — его сообщение в разговоре другой сессии проекта (сверяет служба по истории флота). Слова в коммит берёт машина
- *  из сверенного сообщения. Слова нет или ссылка не сошлась — отказ no_word. */
-export const memoryWord = request("memory.word", {
-  owner: "host-memory", target: "session", hidden: ["to"],
-  tool: "Назвать слово человека для записи памяти: записи памяти до конца этого хода идут по его слову. Бери перед правкой закреплённого (секция 🔒, запись fixed: whole), когда человек сам сказал её сделать, чтобы закрепить секцию, которой он сказал «да», и перед предложением (секция 🟡), которое пишешь с его слов: у него будет видно, с чьих оно слов. Без слова правка закреплённого получает отказ. Без полей — его сообщение или ответ на твой вопрос пришли в этот ход: берётся последнее из них. Сказал он другой сессии проекта — at: {session, id}: её позывной и номер его сообщения в её разговоре (поле id входящей записи в session_history). Ответ: who и words — кто и что сказал; они дословно встанут в коммит. Отказы: no_word — сообщения человека в этом ходе нет или ссылка не сошлась с историей: предложи замену секцией 🟡 — она будет ждать слова; no_memory — сессия не на памяти проекта.",
-  example: { to: "design@server" },
-  input: z.object({ to: Callsign, at: WordAt.optional() }),
-  output: Said,
-});
-
-/** Сверка слова человека по ссылке на его сообщение: запись разговора сессии session с номером id в истории флота, сессия — в проекте
- *  project. Кто и что сказал — из записи. Не сошлось — отказ no_word. Зовёт машина, которая судит запись. */
-export const talkWord = request("talk.word", {
-  owner: "analytics", target: "service", machineOnly: true, reads: true,
-  input: z.object({ project: z.string().min(1), at: WordAt }),
-  output: Said,
-});
-
-/** Секция в исходе проверки записи: файл (путь от корня репозитория), имя и заголовок. */
-const Mark = z.object({ path: z.string(), name: z.string(), title: z.string(), held: z.string().optional() });
 /** Машина отправила в ветку памяти новый коммит. Служба памяти проекта шлёт машинам флота и страницам кадр «изменилось» вида memory —
- *  машины получают ветку, экран перечитывает реестр — и делает из исхода проверки записи события проекту: records — положенные записи
- *  (path — файл от корня репозитория, name — имя записи, kind — вид из шапки; у коммита-слова человека пусто: слово меняет знаки секций, а не кладёт запись), sites — сайты папки проекта, чьи файлы коммит тронул
- *  (gone — папки сайта в ветке больше нет), что закреплено и снято словом человека, что ждёт слова, что названо нарушенным.
+ *  машины получают ветку, экран перечитывает реестр — и будит роли, которые ждут записей: records — положенные записи (path — файл от корня
+ *  репозитория, name — имя записи, kind — вид из шапки), sites — сайты папки проекта, чьи файлы коммит тронул (gone — папки сайта в ветке больше нет).
  *  Ответ: sites — адреса тронутых сайтов; fresh — адрес выдан этим сигналом; why — адреса нет и почему (имя занято, не годится в адрес).
  *  Повтор сигнала о том же коммите событий не даёт. */
 export const memoryPushed = request("memory.pushed", {
   owner: "memory", target: "service", machineOnly: true,
   input: z.object({
-    repo: Repo, commit: z.string().min(1), project: z.string().min(1), /** кто писал: позывной сессии или человек ~почта */ by: z.string().min(1), word: Said.optional(),
+    repo: Repo, commit: z.string().min(1), project: z.string().min(1), /** кто писал: позывной сессии или человек ~почта */ by: z.string().min(1),
     paths: z.array(z.string()), records: z.array(z.object({ path: z.string(), name: z.string(), kind: z.string() })), sites: z.array(z.object({ name: z.string(), gone: z.boolean().optional() })),
-    fixed: z.array(Mark), dropped: z.array(Mark), asked: z.array(Mark), broken: z.array(Mark.extend({ broken: z.array(z.string()) })),
   }),
   output: z.object({ sites: z.array(z.object({ name: z.string(), url: z.string().optional(), fresh: z.boolean().optional(), why: z.string().optional() })) }),
 });
@@ -113,41 +57,27 @@ export const memoryUnsent = request("memory.unsent", {
 
 /** Запись памяти для экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
  *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
- *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста, state — ask: в записи есть секция, которая ждёт слова; bad — закреплённая названа нарушенной.
+ *  коммитов его правили, drawn — час последней правки страницы, нарисованной сессией рядом (имя.html); нет — её рисует сайт из текста.
  *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
 export const MemoryDoc = z.object({
   id: z.string(), place: z.string(), kind: z.string(), title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
-  state: EntityState, page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
+  page: z.string().nullish(), hash: z.string().nullish(), at: z.number().nullish(), rev: z.number().nullish(), drawn: z.number().optional(), shared: z.boolean().optional(),
 });
 export type MemoryDoc = z.infer<typeof MemoryDoc>;
-/** Секция записи со знаком: id — «запись#секция» (у записи, закреплённой целиком, — имя записи и whole),
- *  text — заголовок и текст секции строками, state — ask: ждёт слова; у закреплённой — bad: названа нарушенной (note — чем),
- *  ok — держится проверкой held, none — на слове. src — у закреплённой:
- *  кто, когда и какими словами закрепил (из коммита закрепления); у ждущей — кто и когда предложил. Рабочие секции — текст записи, частями не идут. */
-export const MemoryPart = z.object({
-  id: z.string(), name: z.string(), doc: z.string(), place: z.string(), title: z.string(), text: z.string(), state: PartState,
-  held: Held.optional(), whole: z.boolean().optional(), note: z.string().optional(), shared: z.boolean().optional(),
-  src: LogEntry.pick({ who: true, at: true, words: true, session: true, said: true }).optional(),
-});
-export type MemoryPart = z.infer<typeof MemoryPart>;
-
 /** Чтения: о новом коммите ветки говорит служба памяти, а чья папка у проекта и кто в нём — запись проекта у флота; сменилось то или другое —
  *  прочитанное устарело. */
 const reading = { owner: "host-memory", target: "project" as const, reads: true, uses: ["memory", "fleet"] };
 
-/** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке, их секции со знаком и ссылки записей
- *  (page/имя, at/место). agreed — сколько секций папки проекта человек закрепил
- *  за последние QUEUE_DAYS суток: от него предел очереди на его слово. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
+/** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке и ссылки записей
+ *  (page/имя, at/место). Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
 export const memoryBook = request("memory.book", {
   ...reading,
   input: z.object({ project: z.string().min(1) }),
-  output: z.object({ docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })), agreed: z.number().int() }),
+  output: z.object({ docs: z.array(MemoryDoc), refs: z.array(Ref.extend({ shared: z.boolean().optional() })) }),
 });
 
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
- *  shared — запись или место общей папки флота. Строка: кто (автор коммита; у слова человека — он), когда, что — drew: запись положена,
- *  gone: убрана, offer: секция предложена, yes и drop: закреплена и снята словом человека (words — его слова из коммита),
- *  check: закреплённая названа нарушенной (text — чем). Новое сверху; more — сколько коммитов постарше не вошло. */
+ *  shared — запись или место общей папки флота. Строка: кто (автор коммита), когда, что — drew: запись положена, gone: убрана. Новое сверху; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   ...reading,
   input: z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional() }),
@@ -168,22 +98,4 @@ export const memoryText = request("memory.text", {
   ...reading,
   input: z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() }),
   output: z.object({ text: z.string() }),
-});
-
-/** Слово человека с устройства о секциях памяти: yes — ждущая секция закреплена (🟡 → 🔒; секция с instead заменяет прежнюю
- *  закреплённую — та убирается тем же коммитом), drop — ждущая секция убрана, закреплённая снова рабочая (знак снят, текст остаётся);
- *  section не названа — все ждущие секции записи разом. whole — слово о записи целиком: yes закрепляет её (fixed: whole в шапке),
- *  drop отпускает.
- *  Один вызов — один коммит от имени человека, чьё устройство просит; слова — в коммите. Коммит идёт той же записью в ветку, что у сессии:
- *  проверка ядра, сведение, отправка, сигнал. Сессия называет слово человека инструментом memory_word. Тикета слово не заводит: закрепление
- *  дойдёт до проекта событием из сигнала о коммите. Отказы: no_doc, no_part — записи или ждущей секции уже нет; conflict, race — запись
- *  изменилась и не свелась; отказ проверки ядра — её словом. */
-export const memorySay = request("memory.say", {
-  owner: "host-memory", target: "project", deviceOnly: true,
-  input: z.object({
-    project: z.string().min(1),
-    says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), /** слово о записи целиком */ whole: z.literal(true).optional(), shared: z.boolean().optional(), word: Say })
-      .refine((s) => !(s.section !== undefined && s.whole), "слово — о секции (section) либо о записи целиком (whole), не о том и другом")).min(1),
-  }),
-  output: z.object({ commit: z.string() }),
 });

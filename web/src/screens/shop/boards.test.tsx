@@ -51,7 +51,7 @@ describe("«Доски»", () => {
     const says = async (id: string) => { const el = await line(id); return [el.querySelector(".tr-why")?.textContent, el.querySelector(".who")!.textContent]; };
     expect([await says("w65"), await says("w66"), await says("w57")]).toEqual([["поручил move-owner", "coder-2"], ["принимает", "crowd-owner"], ["за ним 1", "coder-2"]]);
   });
-  // чьё: закреплённая секция «Тикет лежит на доске» (слово владельца 12 дек.) — видно, сколько тикет ждёт
+  // чьё: слово владельца 12 дек. («Тикет лежит на доске») — видно, сколько тикет ждёт
   it("возраст — тикета, а не последней правки", async () => {
     open("/workshop/arena/boards");
     // заведён 74 минуты назад, правлен 44

@@ -100,7 +100,7 @@ export const onApply = (run: Applying): void => void APPLYING.push(run);
 /** Словарь документов проекта из его определения. Копии нет: читается в момент вопроса. */
 export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
   const { def } = await applied(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
-  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}) };
+  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}), ...(def.compact ? { compact: def.compact } : {}) };
 }
 
 export const defineHandlers: Bound[] = [
