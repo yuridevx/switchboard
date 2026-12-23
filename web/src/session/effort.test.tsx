@@ -74,6 +74,22 @@ describe("эталоны страницы «Усилие у каждого ха�
     expect(within(r).queryByRole("button", { name: "Усилие" })).toBeNull();
   });
 
+  it("уровень не выбран: каталог его назвал — слово и ступеньки его, в ряду и в форме; не назвал — «как у модели»", async () => {
+    // чьё: слово code-chief 23 дек. — «как у модели» не говорит, какое усилие; источник один — каталог провайдера
+    for (const [key, model, word, on] of [["chatgpt", "gpt-6.3-astra", "низкое", 1], ["claude", "claude-opus-5-5", "как у модели", 0]] as const) {
+      cleanup();
+      await spec("docs@laptop", { key, model, effort: undefined });
+      const b = await within(await row("docs@laptop")).findByRole("button", { name: "Усилие" });
+      await waitFor(() => expect([b.title, b.querySelectorAll("rect.on").length]).toEqual([`Усилие: ${word}`, on]));
+      cleanup();
+      page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
+      fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
+      const list = await screen.findByRole("listbox", { name: "Модели" });
+      fireEvent.click(await waitFor(() => { const el = list.querySelector(`[data-offer="${key}/${model}"] .mp-pick`); expect(el).toBeTruthy(); return el as HTMLElement; }));
+      await waitFor(() => { const x = screen.getAllByLabelText<HTMLInputElement>("Усилие").find((e) => e.tagName === "INPUT")!; expect([x.placeholder, x.value]).toEqual([word, ""]); });
+    }
+  });
+
   it("6 · выбор уровня у Claude — effort документа; у линии Antigravity — смена модели линии, effort не идёт", async () => {
     // чьё: дизайн — у Antigravity уровень — модель линии
     const spy = vi.spyOn(apiModule.api, "call");

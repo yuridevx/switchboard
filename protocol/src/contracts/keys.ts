@@ -262,10 +262,11 @@ export const keysSet = request("keys.set", {
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
 /** efforts — уровни усилия, которые модель берёт параметром, в порядке провайдера (Claude — capabilities.effort, Codex —
- *  supported_reasoning_levels); нет — параметра усилия у модели нет. line — у Antigravity уровень — сама модель: строка — уровень level линии name,
+ *  supported_reasoning_levels); нет — параметра усилия у модели нет. effortDefault — на каком из них модель идёт, когда уровень не выбран: слово провайдера
+ *  (Codex — default_reasoning_level); Anthropic его не называет — поля нет. line — у Antigravity уровень — сама модель: строка — уровень level линии name,
  *  соседи по линии — её остальные уровни; main — уровень линии по умолчанию (defaultThinkingSuffix каталога; не назван — первая модель линии в списке агента). */
 export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional(),
-  efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string(), main: z.boolean().optional() }).optional() });
+  efforts: z.array(z.string()).optional(), effortDefault: z.string().optional(), line: z.object({ name: z.string(), level: z.string(), main: z.boolean().optional() }).optional() });
 export type Model = z.infer<typeof Model>;
 /* Правило уровня усилия — одно для страницы и машины: какие уровни у модели, что пишется в документ при выборе уровня и что станет
    с уровнем при смене модели. Списка уровней у флота нет: их называет каталог провайдера. */
@@ -295,7 +296,7 @@ export function effortCarry(models: Model[], to: string, was: string | undefined
 }
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Gemini). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Gemini). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort, effortDefault — уровень без него, если провайдер его назвал; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Человек сбросил лимиты у провайдера: служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново. */
