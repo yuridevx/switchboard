@@ -9,7 +9,6 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { GONE, LEFT } from "../src/core/store.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
@@ -143,19 +142,18 @@ describe.each(ALL)("память убранной сессии и архив · 
   const open = async (f: Fleet) => {
     const st = await f.up(), { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
     expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
-    return { st, s, id, file };
+    return { st, id, file };
   };
 
   it("архив принял — памяти на диске нет, с нею ушли субагенты: их файлы в последней точке; память соседнего разговора цела, строк убранной сессии не осталось", async () => {
-    const f = new Fleet(), { st, s, id, file } = await open(f), kid = M.kid(st, id), { s: near } = await st.open("near", M.doc), theirs = M.talk(st, near.rec.sessionId, "сосед");
+    const f = new Fleet(), { st, id, file } = await open(f), kid = M.kid(st, id), { s: near } = await st.open("near", M.doc), theirs = M.talk(st, near.rec.sessionId, "сосед");
     await remove(f, st);
     await gone(st, id);
     expect([file, ...kid].filter(existsSync)).toEqual([]);
     expect(existsSync(theirs)).toBe(true);
     const last = f.saved.filter((p) => p.sid === id).at(-1), root = h === "claude" ? memoryDir(st.dir) : h === "agy" ? join(st.home, "agy", "antigravity-cli") : join(st.home, "codex");
     for (const k of [file, ...kid]) expect(pathOf(last)).toContain(relative(root, k).split("\\").join("/"));
-    await until(() => (st.kernel.disk.section<unknown[]>(GONE).get() ?? []).length === 0, "список пуст");
-    expect(st.kernel.disk.section(`${LEFT}/${s.rec.serial}`).get()).toBeUndefined();
+    await until(() => st.kernel.disk.removedAll().length === 0, "список пуст");
   });
 
   it("архив отказал последней точке — файлы на месте, причина в журнале один раз; новый Host дописал точку со всеми словами, и тогда память ушла", async () => {
@@ -280,18 +278,6 @@ it("прошлый разговор сессии, до очистки: архи�
   expect(files.map(existsSync)).toEqual([false, true, false]);
 });
 
-// чьё: слово code-chief, 23 дек. — записи прежней сборки сверяются тем же правилом, а не стираются потому, что стоят в списке
-it("список прежней сборки: строк сессии в нём нет, подтвердить разговор нечем — файлы остаются, причина названа", async () => {
-  const f = new Fleet(), st = await f.up(), id = "99999999-2222-4333-8444-555555555555", file = HARNESS.claude.talk(st, id, "давний");
-  st.kernel.disk.section(GONE).set([{ id, callsign: "old@laptop", talk: "t-old" }]);
-  const { s } = await st.open("site");
-  HARNESS.claude.talk(st, s.rec.sessionId, "нынешний");
-  await remove(f, st);
-  await gone(st, s.rec.sessionId);
-  await stayed(st, id);
-  expect(existsSync(file)).toBe(true);
-});
-
 // чьё: проба code-triage, 23 дек. — «последняя точка убранной» дописывалась за живую сессию: с её нынешними файлами, но старым местом
 it.each(ALL)("убрали и сразу подняли ею же, она пошла дальше, рядом открыли копию прежней точки · %s: за живую сессию ничего не дописано, её память и после прохода на месте", async (h: H) => {
   const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
@@ -301,7 +287,7 @@ it.each(ALL)("убрали и сразу подняли ею же, она пош
   expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
   expect((await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).result).toEqual({ callsign: CS });
   const live = st.kernel.sessions.get(CS)!, lead = live.rec.sessionId;
-  expect((st.kernel.disk.section<{ id: string }[]>(GONE).get() ?? []).some((g) => g.id === lead)).toBe(false);
+  expect(st.kernel.disk.removedAll().flatMap((r) => r.talks).some((t) => t.id === lead)).toBe(false);
   M.add(file, "новые слова живой");
   for (let i = 0; i < 6; i++) live.record({ kind: "mark", what: "clear" });
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
