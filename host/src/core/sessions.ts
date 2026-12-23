@@ -7,6 +7,7 @@ import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
 import type { After } from "./store.ts";
+type Move = NonNullable<After["move"]>;
 
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
@@ -106,18 +107,16 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
-  const after = (s: Session, op: After): void => {
-    if (op.op === "remove") return void quiet(s.remove(op.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
+  const after = (s: Session, { remove, move }: After): void => {
+    if (remove) return void quiet(s.remove(remove.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
     // перевод на другой харнес, переход в папку и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
-    const ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
-    const was = s.launches;
+    const op = move!, ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
     quiet(Promise.resolve().then(() => {
       // смена ждала сжатия, а процесса больше нет: сжатие не дошло, и окно новой модели проверить нечем — документ прежний
       if (op.prior === "compact" && (s.state === "stopped" || s.state === "failed")) throw new Refusal("too_long", "процесс остановлен до конца сжатия разговора");
       return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.prior ? { prior: op.prior } : {}) }, ctx);
     })
-      // перезапуск, который просили вместе со сменой: другой харнес и другая папка уже дали новый процесс, смена модели на лету — нет
-      .finally(() => void (op.restart && s.launches === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
+      .finally(() => s.changed())
       .catch((e: unknown) => {
         const why = `${moveWords(op.patch)} не состоялось — ${say(e)}`;
         // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
@@ -186,7 +185,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Правка документа сессии. Порядок: проверка у хозяев ключей → запись документа одной строкой → согласие хозяев (applied) → и только после
    *  него настройки живому процессу. Отказ хозяина возвращает документ одной записью; процесс и заголовок при этом не тронуты. */
-  async function update({ to, patch: given, prior }: { to: string; patch: SpecEdit; /** ход прежней модели, который правка уже попросила: называет его только отложенная операция */ prior?: After["prior"] }, ctx: Ctx) {
+  async function update({ to, patch: given, prior }: { to: string; patch: SpecEdit; /** ход прежней модели, который правка уже попросила: называет его только отложенная операция */ prior?: Move["prior"] }, ctx: Ctx) {
     const s = session(to);
     const view = s.facade(self);
     // null — снять поле: в документ null не идёт, ключ из него уходит
@@ -202,7 +201,7 @@ export function coreModule(k: Kernel): CoreModule {
     // Смена ждёт конца хода и фоновых работ, как перезапуск: до неё документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     const turning = s.moves(patch), moving = turning || cwd !== s.rec.cwd;
-    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
+    const wait = (asked = prior) => (s.later({ move: { by: ctx.from, patch: given, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) } }), { now: [], later: keys });
     // другой выбор вместо ждавшей смены: модель, которая встаёт на ходу, или нынешняя папка — свою половину они и снимают
     if (!turning && (patch.key !== undefined || patch.model !== undefined)) s.unmove("model");
     if (patch.cwd !== undefined && cwd === s.rec.cwd) s.unmove("cwd");
@@ -223,6 +222,8 @@ export function coreModule(k: Kernel): CoreModule {
     // пришедшее с этого места берёт новая модель; отпускает ввод конец правки либо, когда просят суть, — конец смены
     if (moving) s.pause("move", true);
     const alive = isReady(view.state);
+    /** Правка живого процесса не принята: назад идут ключи, которые она меняла, и только они — остальное за это время могло уйти вперёд. */
+    const undo = (names: string[]) => s.edit(() => (s.rec.spec = { ...s.rec.spec, ...Object.fromEntries(names.map((key) => [key, before.spec[key as keyof Spec]])) }));
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
     // смена папки: документ и папка — одной записью, разговор прежний. Смена харнеса: новый документ, номер разговора харнеса и место его памяти ложатся в строку сессии одной записью — и только потом
@@ -248,9 +249,8 @@ export function coreModule(k: Kernel): CoreModule {
       // хозяин ключа отказал применить правку: запись возвращает ядро — разом, одним правилом для любого хозяина; своё хозяин вернул сам.
       // Смена харнеса не состоялась — прежний поднимается на своей памяти. Посредник мог принять снимок с отказанной правкой: за откатом уходит
       // снимок с прежним документом
-      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()));
-      if (moving) await s.renew(ctx.from, back, true).catch(() => {});
-      else s.edit(back);
+      if (moving) await s.renew(ctx.from, () => (Object.assign(s.rec, before), void quiet(k.snapshot())), true).catch(() => {});
+      else undo(keys), void quiet(k.snapshot());
       // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
       // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
       if (!moving && alive && !prior && e instanceof Refusal && e.word === "too_long") {
@@ -269,7 +269,7 @@ export function coreModule(k: Kernel): CoreModule {
     if (tuned.length && (alive || rising) && !moving) {
       const applied = rising ? false : await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key] ?? null]))).catch((e: unknown) => {
         // харнес отказал настройке: её ключи в документе — прежние, остальная правка принята
-        s.edit(() => (s.rec.spec = { ...s.rec.spec, ...Object.fromEntries(tuned.map((key) => [key, before.spec[key]])) }));
+        undo(tuned);
         if (e instanceof Refusal) throw e;
         throw new Refusal("sdk_error", `${to}: ${tuned.join(", ")} — ${(e as Error).message}`);
       });
@@ -424,7 +424,7 @@ export function coreModule(k: Kernel): CoreModule {
         if (!spot) return done;
         return { ...done, now: [...done.now.filter((x) => x !== "under" && x !== "at"), "place"] };
         // ввод, придержанный сработавшей сменой, отпускает любой исход правки, и отказ до первой из них тоже
-      }).finally(() => { if (s.rec.after?.prior !== "gist") s.pause("move", false); });
+      }).finally(() => s.pause("move", false));
     },
 
     "machine.sleep"({ force }: { force?: boolean }, ctx) {
@@ -453,7 +453,7 @@ export function coreModule(k: Kernel): CoreModule {
       await k.roots.keep(s, "убрать");
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
-        s.later({ op: "remove", by: ctx.from });
+        s.later({ remove: { by: ctx.from } });
         return { after_turn: true };
       }
       await s.remove(ctx.from);
