@@ -3,8 +3,8 @@
 import { CopyButton, Text } from "@mantine/core";
 import {
   IconChevronRight,
-  IconAlertTriangle, IconAnchor, IconArchive, IconArrowsLeftRight, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
-  IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
+  IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
+  IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
 import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
@@ -58,9 +58,9 @@ export const useFeedEnv = (): FeedEnv => useContext(Env);
 const ICONS: Record<string, typeof IconTool> = {
   terminal: IconTerminal2, "file-pen": IconFilePencil, "file-plus": IconFilePlus, "file-text": IconFileText, search: IconSearch, "folder-search": IconFolderSearch, globe: IconWorld,
   "list-checks": IconChecklist, bot: IconRobot, sparkles: IconSparkles, "message-circle-question": IconMessageQuestion, "clipboard-list": IconClipboardList, square: IconPlayerStop,
-  "refresh-cw": IconRefresh, archive: IconArchive, info: IconInfoCircle, "book-open": IconBook,
-  "notebook-pen": IconNotebook, radar: IconRadar, "calendar-clock": IconCalendarClock, bell: IconBell, "git-branch": IconGitBranch, "shield-off": IconShieldOff, anchor: IconAnchor,
-  "arrow-left-right": IconArrowsLeftRight, gauge: IconGauge, "triangle-alert": IconAlertTriangle, zap: IconBolt, "rotate-ccw": IconRotate, "messages-square": IconMessages, x: IconX, "circle-check": IconCircleCheck,
+  "refresh-cw": IconRefresh, archive: IconArchive, info: IconInfoCircle,
+  "notebook-pen": IconNotebook, radar: IconRadar, "calendar-clock": IconCalendarClock, bell: IconBell, "git-branch": IconGitBranch, "shield-off": IconShieldOff,
+  "arrow-left-right": IconArrowsLeftRight, gauge: IconGauge, "triangle-alert": IconAlertTriangle, "rotate-ccw": IconRotate, "messages-square": IconMessages, "circle-check": IconCircleCheck,
 };
 const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
   const I = (name && ICONS[name]) || IconTool;
@@ -167,10 +167,9 @@ export function TodoList({ todos, fold }: { todos: Todo[]; fold?: boolean }) {
   );
 }
 
-/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же; времени вызова нет — то, что сказал харнес. */
-export const toolSecs = (tool: Pick<Tool, "at" | "secs">, now: number): number => (tool.at !== undefined ? Math.max(0, Math.floor((now - tool.at) / 1000)) : (tool.secs ?? 0));
+/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же. */
 function Running({ tool }: { tool: Tool }) {
-  const n = toolSecs(tool, useNow());
+  const now = useNow(), n = Math.floor((now - (tool.at ?? now)) / 1000);
   return n >= 3 ? <span className="muted">идёт {duration(n * 1000)}</span> : null;
 }
 
@@ -357,8 +356,6 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   );
 }
 
-const VIA: Record<string, string> = { session: "сессия", service: "служба" };
-
 /** Текст входящего; длинный свёрнут и сворачивается обратно. */
 function Clamp({ text, children }: { text: string; children: ReactNode }) {
   const [whole, setWhole] = useState(false);
@@ -366,27 +363,19 @@ function Clamp({ text, children }: { text: string; children: ReactNode }) {
   return <><div className={whole ? undefined : "peer-clamp"}>{children}</div><button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button></>;
 }
 
-/** Слова машины сессии и сообщение без вида — строкой с отправителем. */
-function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
-  const env = useContext(Env), session = r.via === "session", acts = session ? fromHere(env, r) : [];
-  return (
-    <div className={`peer via-${r.via}`} data-row={r.key}>
-      <Text size="xs" className="muted peer-from">
-        {session ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && !session ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
-      </Text>
-      <Clamp text={r.text}><Md text={r.text} /></Clamp>
-      {acts.length > 0 && <div className="me-note">{acts}</div>}
-    </div>
-  );
-}
+/** Слова машины сессии — строкой с отправителем: вида у них нет. */
+const Incoming = ({ r }: { r: Extract<Row, { k: "in" }> }) => (
+  <div className="peer" data-row={r.key}>
+    <Text size="xs" className="muted peer-from"><span><span className="mono">{r.from}</span> · служба{r.at ? ` · ${r.at}` : ""}</span></Text>
+    <Clamp text={r.text}><Md text={r.text} /></Clamp>
+  </div>
+);
 
 /** Облик карточки входящего от флота по виду: слово и значок; цвет полосы — в стилях. У сообщения соседа слова нет: отправителя достаточно. */
 const PEER: Record<string, { word?: string; icon: string }> = {
   task: { word: "Задача", icon: "clipboard-list" },
   message: { icon: "messages-square" },
   result: { word: "Итог", icon: "circle-check" },
-  question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
   wake: { word: "Побудка", icon: "bell" },
 };
@@ -394,12 +383,10 @@ const PEER: Record<string, { word?: string; icon: string }> = {
 const ERRAND: typeof PEER = { task: { word: "Поручение", icon: "clipboard-list" }, result: { word: "Поручение вернулось", icon: "circle-check" } };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
- *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
-function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
+ *  Длинный текст свёрнут. */
+function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
   const env = useContext(Env);
   const kind = r.kind ?? "message", errand = r.ticket ? ERRAND[kind] : undefined, look = errand ?? PEER[kind] ?? PEER.message;
-  // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
-  const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
     <div className={`pcard pk-${kind}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${r.from}`}>
       <div className="pcard-head">
@@ -410,9 +397,8 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && fromHere(env, r, true)}
       </div>
-      <Clamp text={r.text}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</Clamp>
+      <Clamp text={r.text}><Md text={r.text} /></Clamp>
       <Attachments files={r.files} />
-      {answered && <div className="pcard-answer"><IconCheck size={13} /><span>отвечено: {String(answered.input?.answer ?? "")}</span></div>}
     </div>
   );
 }
@@ -425,8 +411,8 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "me":
       return <Mine r={r} />;
     case "in":
-      // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
-      return r.kind ? <PeerCard r={r} view={view} /> : <Incoming r={r} />;
+      // входящее от флота несёт вид — карточка вида; слова машины — строкой с отправителем
+      return r.kind ? <PeerCard r={r} /> : <Incoming r={r} />;
     case "reply":
       return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;
     case "cmd":
@@ -450,13 +436,9 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "sys":
     case "line":
       return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;
-    case "task": {
-      // идущая задача стоит строкой в блоке «Идут сейчас» над полем ввода; в ленте — только законченная
-      const t = view.tasks[r.id];
-      return t?.end ? (
-        <div className="sysline"><IconRobot size={14} /><span>{t.desc}{t.summary ? ` — ${t.summary}` : ""}{t.steps ? ` · ${nSteps(t.steps)}` : ""}</span></div>
-      ) : null;
-    }
+    case "task":
+      // идущая работа стоит в блоке «Идут сейчас» над полем ввода; кончилась — на её месте строка итога (свёртка)
+      return null;
     case "ban":
       return (
         <div className={`ban ${r.tone}`} {...(r.tone === "bad" ? { role: "alert" } : {})}>

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -141,6 +141,47 @@ it("копия с неотправленной правкой не сносит�
   expect(aside!.files).toEqual(["memory/code/stand.md"]);
   expect(existsSync(a.dir)).toBe(false);
   expect(readFileSync(join(aside!.dir, "memory/code/stand.md"), "utf8")).toContain("адрес стенда");
+});
+
+// видимое · чьё: слово code-chief 23 дек. о потерянной правке; компьютер уничтожают вместе с копией, сессия продолжает на новом
+it("правка, которой в ветке нет, встаёт в копии другого клона: новый, поправленный и убранный файл, картинка сайта; ветка за это время ушла вперёд", async () => {
+  const c = await machine("c", ["sbdev", "shared"]), pic = Buffer.from([0x89, 0x50, 0, 0xff, 0x0a, 0x0d, 0]);
+  expect(await unsent(c)).toBeUndefined();
+  put(c, "sbdev/memory/новая запись.md", record("new", "текст\n"));
+  put(c, "sbdev/memory/rule.md", record("rule", "правило sbdev, новое\n"));
+  rmSync(join(c.dir, "shared/memory/rule.md"));
+  mkdirSync(join(c.dir, "sbdev/sites/x"), { recursive: true });
+  writeFileSync(join(c.dir, "sbdev/sites/x/pic.png"), pic);
+  const left = await unsent(c);
+  put(b, "sbdev/memory/other.md", record("other", "чужое\n"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+
+  const d: Copy = { ...c, clone: join(root, "d", "clone"), dir: join(root, "d", "copy") };
+  await clone(d);
+  await addCopy(d, undefined, left);
+  expect(get(d, "sbdev/memory/новая запись.md")).toContain("текст");
+  expect(existsSync(join(d.dir, "shared/memory/rule.md"))).toBe(false);
+  expect(readFileSync(join(d.dir, "sbdev/sites/x/pic.png"))).toEqual(pic);
+  expect((await write(d, { message: () => "запись d", judge: yes })).state).toBe("sent");
+  expect(remoteFile("sbdev/memory/rule.md")).toContain("правило sbdev, новое");
+  expect(remoteFile("sbdev/memory/other.md")).toContain("чужое");
+  expect(sh(remote, "ls-tree", "-r", "--name-only", "main", "shared")).toBe("");
+});
+
+// видимое · чьё: тот же случай; копия после отправки ждёт на своём коммите, которого у удалённого репозитория нет
+it("правка поверх отправленной, пока копия не взяла ветку: другой клон ставит её; спор о той же строке — автору метками, текст цел", async () => {
+  const line = (text: string) => PORTS.replace("порт 8080", text);
+  put(b, NOTE, PORTS.replace("порт 443", "порт 8443"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+  put(a, NOTE, line("порт 1"));
+  expect((await write(a, { message: () => (put(a, NOTE, line("порт 2")), "запись a"), judge: yes })).state).toBe("sent");
+  const left = await unsent(a), d: Copy = { ...a, clone: join(root, "d", "clone"), dir: join(root, "d", "copy") };
+  await clone(d);
+  await addCopy(d, undefined, left);
+  expect(get(d, NOTE)).toContain("порт 2");
+  expect((await write(d, { message: () => "запись d", judge: clean })).state).toBe("conflict");
+  expect(get(d, NOTE)).toMatch(MARKS);
+  expect(get(d, NOTE)).toContain("порт 2");
 });
 
 // видимое · чьё: та же секция; папки проекта и общая — «Память проекта — одна папка в git»

@@ -8,8 +8,8 @@ import { isHuman } from "../frame.ts";
 export const Kind = z.enum(["task", "message", "result", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
 /** Тег входящего от флота: вид и ticket — поручение, с которым оно пришло. Собирает тег только модуль разговора — видом из Kind; у записи прежних сборок вид бывает и снятым
- *  (ticket, question с номером вопроса ask): история её не теряет, поэтому схема записи берёт любое слово. */
-export const Tag = z.object({ kind: z.string(), ask: z.string().optional(), ticket: z.string().optional() });
+ *  (ticket, question): история её не теряет, поэтому схема записи берёт любое слово. */
+export const Tag = z.object({ kind: z.string(), ticket: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -189,7 +189,7 @@ export const TASK_ENDS = ["done", "failed", "stopped", "gone"] as const;
 /** Живой кусок ленты — то, что видно, только пока идёт. Места в разговоре у него нет, в историю он не идёт; форма одна у любого харнеса: её строит движок,
  *  очередь ввода и беду — ядро Host.
  *  delta — печать части ответа: текст или рассуждение ответа, который ещё идёт; запись ответа её заменяет.
- *  run — ход вызова инструмента: сколько секунд идёт; note — сводка харнеса о сделанном.
+ *  run — ход вызова инструмента: note — сводка харнеса о сделанном.
  *  task — фоновая работа или субагент: call — вызов инструмента, которым она начата; title — что делает; agent — это субагент; bg — ушла в фон;
  *  text — сводка хода, last — последний инструмент, steps — сколько шагов; end — чем кончилась; at — когда началась на машине.
  *  queue — сообщение в очереди ввода: ждёт хода или снято; «взято» говорит запись входящего с тем же номером.
@@ -198,7 +198,7 @@ export const TASK_ENDS = ["done", "failed", "stopped", "gone"] as const;
  *  trouble — беда сессии. hint — подсказка следующего ввода. mode — режим разрешений сменили в самой сессии. */
 export const Live = z.discriminatedUnion("t", [
   z.object({ t: z.literal("delta"), part: z.enum(["text", "think"]), text: z.string(), under: z.string().optional() }),
-  z.object({ t: z.literal("run"), id: z.string(), secs: z.number().optional(), note: z.string().optional() }),
+  z.object({ t: z.literal("run"), id: z.string(), note: z.string().optional() }),
   z.object({
     t: z.literal("task"), id: z.string(), call: z.string().optional(), title: z.string().optional(), agent: z.boolean().optional(), bg: z.boolean().optional(),
     text: z.string().optional(), last: z.string().optional(), steps: z.number().optional(), end: z.enum(TASK_ENDS).optional(), at: z.number().optional(),

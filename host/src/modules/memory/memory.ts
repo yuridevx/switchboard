@@ -14,14 +14,15 @@
 // Экран: реестр, журнал, поиск и «что получит сессия» машина отдаёт по запросу из своего клона — ветка получена, копий сессий
 // запрос не трогает; слово человека с устройства приходит от службы и идёт в ветку той же записью, рабочей копии ей не нужно.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, write, type Writing } from "@memory/git";
 import { CALL_MS, writesMemory, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
+import type { PointsApi } from "../points/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 
@@ -59,6 +60,8 @@ type Given = Place & {
   held?: { tree: string; word?: string };
   /** о чём автору уже сказано — о метках в файлах или о замке git: пока это так, второй раз не говорится */
   torn?: string;
+  /** чего из копии в ветке не было, когда компьютер засыпал: на новом под тем же именем копия встаёт с этой правкой */
+  unsent?: Unsent;
 };
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
 type Passed = Extract<Verdict, { ok: true }>;
@@ -237,7 +240,6 @@ export function make(o: { /** адрес репозитория для git; те
     const kept = s.store<Given>().get(), dir = dirOf(s);
     // адрес папки проекта сменился — копия прежнего адреса убирается
     if (kept && !same(kept, p)) await discard(copies.get(s.callsign) ?? { repo: kept.repo, dir, project: s.spec.project! }, s.callsign);
-    const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
     /** Ветка получена — шаг копии в очереди репозитория. */
     const step = <T>(name: string, fn: (c: Copy) => Promise<T>): Promise<T> => {
       const branch = quietly(fetched(p.repo).then((b) => ((cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms))));
@@ -247,11 +249,15 @@ export function make(o: { /** адрес репозитория для git; те
         return fn(c).finally(() => (took[name] = host.clock.now() - from));
       });
     };
+    // компьютер новый, а сессия уснула с правкой, которой в ветке нет: копия встаёт такой, какой была
+    const left = kept && same(kept, p) && !existsSync(dir) ? kept.unsent : undefined;
+    if (left) await step("copy", (c) => addCopy(c, signal, left));
+    const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
     const at = mine
       ? await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { fetched: true }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at))
       : await step("copy", (c) => addCopy(c, signal));
     // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
-    const given: Given = { ...mine, ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
+    const given: Given = { ...mine, ...p, at, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
     s.store<Given>().set(given);
     copies.set(s.callsign, { repo: p.repo, dir, project: s.spec.project! });
     return given;
@@ -433,6 +439,8 @@ export function make(o: { /** адрес репозитория для git; те
   async function save(s: SessionApi, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
+    // сон не довели: снятая к нему правка устарела
+    if (g.unsent) s.store<Given>().set({ ...g, unsent: undefined });
     const t0 = host.clock.now(), word = wordOf(g, turn), cost: Cost = { git: 0 }, c = await copyOf(s, g, cost);
     let put: Put = { paths: [], records: [], sites: [] };
     const r = await online(g.repo, write(c, {
@@ -808,7 +816,20 @@ export function make(o: { /** адрес репозитория для git; те
       },
     },
     /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
-    save: settled,
     stop: settled,
+    /** Компьютер уничтожат вместе с копиями. Записи, которые идут, доходят до своего исхода; правка, которой в ветке нет, уезжает в точке своей сессии. Отложенной копии ехать не с кем — её
+     *  сессии нет: компьютер ждёт, пока правку разберут. */
+    async save() {
+      await settled();
+      const all = join(host.dataDir, "memory", "copies"), aside = existsSync(all) ? readdirSync(all).filter(isAside) : [];
+      if (aside.length) throw new Refusal("not_saved", `правка памяти убранной сессии лежит только здесь: ${aside.map((x) => join(all, x)).join(", ")}`);
+      for (const s of host.sessions()) {
+        const g = s.store<Given>().get(), dir = dirOf(s);
+        const left = g && existsSync(dir) ? await inLine(g.repo, () => unsent({ ...local(g.repo), dir, roots: g.roots }, host.signal)) : undefined;
+        if (!left) continue;
+        s.store<Given>().update((cur) => cur && { ...cur, unsent: left });
+        await host.module<PointsApi>("host-points")?.save(s);
+      }
+    },
   };
 }

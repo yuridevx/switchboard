@@ -52,9 +52,9 @@ func TestLateReadyNamesRevision(t *testing.T) {
 	asks := s.f.asksN()
 	h, _ := heldOf(s.home, "host")
 	release()
-	s.until("ready после позднего «готов»", partIs(k, "ready"))
-	if rev := stateOf(k).Rev; rev != 3 || s.f.asksN() != asks {
-		t.Fatalf("после позднего «готов» ревизия %d, вопросов о плане %d → %d", rev, asks, s.f.asksN())
+	s.until("ревизия после позднего «готов»", func() bool { return hostPart(k).State == "ready" && stateOf(k).Rev == 3 })
+	if s.f.asksN() != asks {
+		t.Fatalf("после позднего «готов» вопросов о плане %d → %d", asks, s.f.asksN())
 	}
 	if p := hostPart(k); p.Pid != h.Pid || !alive(h.Pid) || p.Why != "" || stateOf(k).Host.State != "running" || s.n("host_start") != 1 {
 		t.Fatalf("после позднего «готов» — не тот же процесс или осталась причина: %+v, запусков %d", stateOf(k), s.n("host_start"))

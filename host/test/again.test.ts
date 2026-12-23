@@ -1,16 +1,18 @@
 // Компьютер погиб, под тем же именем поставлен новый: Host на пустой базе забирает сессии своего имени и ведёт их дальше.
 // Договор «Машины и места», раздел 2; эталоны 3, 4, 5 и 7. Архив, история и картина флота — одни на оба компьютера, как в облаке.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
+import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
 import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { world } from "./memory-world.ts";
 
 const CS = "site@laptop", PULT = "pult~yuri@example.com", NOTICE = "Ты перенесена на новую машину";
 let stands: Stand[] = [], servers: Server[] = [];
@@ -370,5 +372,81 @@ describe("перенос занятой сессии", () => {
     const again = await busy();
     expect((await again.was.request("points.save", { to: CS, move: true }, PULT)).ok).toBe(true);
     expect(await again.was.request("message", { to: CS, text: "успею?" }, PULT)).toMatchObject({ ok: false, error: "stopped" });
+  });
+});
+
+/* ===== память проекта: копия под git живёт на диске компьютера, а он уходит ===== */
+const REPO = "team/kit", FABLE = "claude-fable-5-2", STAND = "site/memory/stand.md";
+const record = (body: string) => `---\nname: stand\ndescription: адрес стенда\ntype: fact\ntags: [ui]\n---\n${body}\n`;
+const git = world([["seed", "начало", { "site/memory/ports.md": record("порт 443").replace("stand", "ports") }]]);
+
+describe("правка памяти, которой в ветке нет, и сон компьютера", () => {
+  /** Компьютер с памятью проекта site и сессией на ней: она ответила на сообщение и оставила в копии правку, которая в ветку не ушла. */
+  async function wrote(c: Cloud, text: string, down: boolean) {
+    const was = await box(c), { s } = await was.open("site", { project: "site", tags: ["ui"], key: "claude", model: FABLE }, PULT);
+    await send(was, "запиши стенд");
+    await was.settle(CS);
+    remember(was, CS, "запиши стенд");
+    if (down) renameSync(git.remote, `${git.remote}.off`);
+    writeFileSync(join(copy(was, s.rec.serial), STAND), text);
+    await was.turn(CS, [answer("a1", "записала")]);
+    await until(() => was.journal().some((l) => l.msg === "memory" && (down ? String(l.why).startsWith("запись копии в ветку не прошла") : l.state === "refused")), "запись не прошла");
+    return { was, s };
+  }
+  const copy = (st: Stand, serial: string) => join(st.home, "memory", "copies", serial);
+  const box = async (c: Cloud): Promise<Stand> => {
+    const st = await c.computer({ modules: [chat(), points(), memory({ url: () => git.remote }), machine()], start: false });
+    Object.assign(st.services.handlers, {
+      "keys.list": () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }] }),
+      "keys.models": () => ({ models: [{ id: FABLE, window: 1_000_000 }] }),
+      "people.list": () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] }),
+      "github.token": () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER }),
+      "work.dictionary": () => ({ kinds: [], places: [], tags: [], asks: [] }),
+      "memory.unsent": () => ({}), "memory.pushed": () => ({ sites: [] }),
+    });
+    await st.kernel.start();
+    return st;
+  };
+  const sleep = (st: Stand) => st.request("machine.sleep", { to: "@laptop" }, HIRE);
+
+  // чьё: находка w830 — «сон заказанной машины неотправленное не проверяет — диск машины уходит вместе с копией»; договор «Машины и места»,
+  // раздел 4 — «свободен — досылает, отвечает saved»: сном деньги за машину не держит чужой отказ
+  it.each([["ветка недоступна", record("Стенд на 8799."), true], ["судья отказал", "без шапки", false]] as const)("%s: компьютер засыпает, сессия на новом продолжает с той же правкой, и та уходит в ветку", async (_why, text, down) => {
+    const c = await cloud(), { was, s } = await wrote(c, text, down);
+    // отказ судьи пришёл автору сообщением, а он закончил ход, ничего не поправив
+    if (!down) {
+      await until(() => heard(was).includes("Запись памяти не принята"), "отказ у автора");
+      await was.settle(CS);
+      await was.turn(CS, [answer("a1b", "потом поправлю")]);
+    }
+    expect(await sleep(was)).toMatchObject({ ok: true, result: { saved: true } });
+    await c.dead(was);
+    if (down) renameSync(`${git.remote}.off`, git.remote);
+    git.commit(["other", "чужая запись", { "site/memory/new.md": record("новое").replace("stand", "new") }]);
+
+    const now = await box(c), dir = copy(now, s.rec.serial);
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    expect(readFileSync(join(dir, STAND), "utf8")).toBe(text);
+    // чужое, что ветка прошла, пока компьютера не было, рядом
+    expect(existsSync(join(dir, "site/memory/new.md"))).toBe(true);
+    await send(now, "продолжай");
+    await until(() => heard(now).includes("продолжай"), "сообщение дошло");
+    if (!down) writeFileSync(join(dir, STAND), record("Стенд на 8799."));
+    await now.turn(CS, [answer("a2", "готово")]);
+    await until(() => now.journal().some((l) => l.msg === "memory" && l.state === "sent"), "запись ушла");
+    expect(git.inBranch(STAND)).toContain("Стенд на 8799.");
+  });
+
+  // чьё: слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»; договор save — «не вышло — отказ: компьютер останется»
+  it("сессию с такой правкой убрали: отложенной копии ехать не с кем — компьютер не засыпает и называет её; разобрали — засыпает", async () => {
+    const c = await cloud(), { was } = await wrote(c, record("Стенд на 8799."), true);
+    expect(await was.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => was.services.of("memory.unsent").length === 1, "проект узнал");
+    const { dir } = was.services.of("memory.unsent")[0] as unknown as { dir: string };
+    expect(await sleep(was)).toMatchObject({ ok: false, error: "not_saved", why: expect.stringContaining(dir) });
+    expect(was.link.state).toBe("open");
+    rmSync(dir, { recursive: true, force: true });
+    expect(await sleep(was)).toMatchObject({ ok: true, result: { saved: true } });
+    renameSync(`${git.remote}.off`, git.remote);
   });
 });
