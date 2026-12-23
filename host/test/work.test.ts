@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { serialOf, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -22,10 +22,11 @@ const take = async (p: FakeProc) => {
 };
 const lines = (s: Stand) => s.journal().filter((l) => l.msg === "work");
 const projects = (s: Stand) => void (s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] }));
-/** Картина флота: названные дочерние сессии design и рядом чужая. */
+/** Картина флота: сессии, которые design открыла и которые стоят под ней, и рядом чужая. */
 const away = (s: Stand, ...names: string[]) => {
-  const row = (callsign: string, parent: string) => ({ callsign, state: "idle", cwd: "~", parent });
-  s.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [row("other@server", "lead@server"), ...names.map((n) => row(n, "design@laptop"))] });
+  const project = s.kernel.sessions.get("design@laptop")?.rec.spec.project;
+  const row = (callsign: string, by: string, under?: string) => ({ callsign, serial: serialOf(callsign), state: "idle", since: 1, by, ...(under ? { under: by } : {}), spec: { name: callsign.split("@")[0]!, cwd: "~", ...(project ? { project } : {}), ...(under ? { under } : {}) } });
+  s.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [row("other@server", "lead@server"), ...names.map((n) => row(n, "design@laptop", s.kernel.sessions.get("design@laptop")?.rec.serial))] });
 };
 /** Сессия design проекта site, вне ролей мастерской: за ней ничего не числится. */
 const design = (s: Stand) => {
@@ -46,7 +47,7 @@ describe("сессия убирает себя", () => {
   it("эталоны 1 и 2 · сессия вне ролей мастерской с остатком себя не убирает: отказ называет дело, дочернюю сессию и сайт; сдала всё — вызов идёт; работника роли правило не касается", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await design(st);
-    await st.open("probe", { project: "site", parent: "design@laptop" });
+    await st.open("probe", { project: "site" }, "design@laptop");
     const job = { id: "site-w7", board: "code", title: "Обзор: куски у кодеров", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] };
     let panel: unknown[] = [{ callsign: "design@laptop", state: "busy", tickets: [job] }], sites = [{ name: "design-page" }];
     st.services.handlers["panel.get"] = () => ({ project: "site", workers: panel });
@@ -55,7 +56,7 @@ describe("сессия убирает себя", () => {
     // эталон 1: держит дело — отказ называет его словами, сессия жива
     const a = await remove();
     expect(a.deny).toMatch(/^Сессия не убрана — за тобой: дело «Обзор: куски у кодеров» \(site-w7\) — отдай со строкой/);
-    expect(a.deny).toContain("сессия probe@laptop — убери (session_remove) или отпусти");
+    expect(a.deny).toContain("сессия probe@laptop — убери (session_remove) или");
     expect(a.deny).toContain("сайт design-page — переведи комментарии на роль проекта");
     expect(lines(st).filter((l) => l.kind === "owes")).toHaveLength(1);
     expect(st.kernel.sessions.has("design@laptop")).toBe(true);
@@ -103,9 +104,9 @@ describe("сессия убирает себя", () => {
     st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
     st.services.handlers["site.list"] = () => ({ sites: [] });
     const { proc } = await st.open("design", spec);
-    await st.open("near", { ...spec, parent: "design@laptop" });
+    await st.open("near", spec, "design@laptop");
     const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE });
-    const kid = (callsign: string) => `сессия ${callsign} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`;
+    const kid = (callsign: string) => `сессия ${callsign} — убери (session_remove) или поставь в корень (session_update, place: {under: null})`;
     away(st, "far@server", "near@laptop");
     expect((await remove()).deny).toBe(`Сессия не убрана — за тобой: ${kid("near@laptop")}; ${kid("far@server")}. Сдай названное и вызови session_remove ещё раз.`);
     // своя дочь убрана, а в картине флота её строка ещё стоит: держит только дальняя
@@ -129,8 +130,8 @@ describe("сессия убирает себя", () => {
     await until(() => s.state === "busy", "ход");
     await leave();
     // до конца хода у сессии появилась дочерняя
-    await st.open("probe", { project: "site", parent: "design@laptop" });
-    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("Сессия не убрана — за тобой: сессия probe@laptop — убери (session_remove) или отпусти жить без родителя (session_update, parent: null). Сдай названное и вызови session_remove ещё раз.");
+    await st.open("probe", { project: "site" }, "design@laptop");
+    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("Сессия не убрана — за тобой: сессия probe@laptop — убери (session_remove) или поставь в корень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.");
     expect([leaving(), st.kernel.sessions.has("design@laptop")]).toEqual([undefined, true]);
     // дочерняя убрана, но до конца хода ей написал человек: отметка стоит — сама она не уходит
     await st.request("session.remove", { to: "probe@laptop" });

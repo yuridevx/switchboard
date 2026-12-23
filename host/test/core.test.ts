@@ -155,27 +155,26 @@ describe("ядро Host", () => {
   });
 
   // чьё: слово пользователя 15 нояб. — одна форма входящего: первая задача при открытии — тем же тегом
-  it("сессия открыла сессию: родителя ставит ядро, первая задача приходит тегом с отправителем", async () => {
+  it("сессия открыла сессию: она стоит под открывшей, первая задача приходит тегом с отправителем", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("lead");
-    // дочь открыта сессией lead: parent ставит ядро, первое сообщение — задача от родителя
     const r = await st.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st.dir }, prompt: "проверь тесты" }, "lead@laptop");
     expect(r.ok).toBe(true);
     const kid = st.kernel.sessions.get("kid@laptop")!;
-    expect(kid.rec.spec.parent).toBe("lead@laptop");
+    expect([kid.rec.spec.under, kid.rec.by]).toEqual([st.kernel.sessions.get("lead@laptop")!.rec.serial, "lead@laptop"]);
     await until(() => st!.proc("kid@laptop").inputs.length === 1, "задача дошла");
     expect(st.proc("kid@laptop").inputs[0]!.message.content).toBe('<fleet from="lead@laptop" kind="message">\nпроверь тесты\n</fleet>');
   });
 
   // чьё: слово пользователя 23 нояб. — «возможность у сессии удалять парента и просто держать в руте проекта из мсп»
-  it("дочь сняла с себя родителя: в документе и в строке картины его нет", async () => {
+  it("дочь сама встала в корень: верхней нет ни в документе, ни в строке картины", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("lead");
     await st.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st.dir }, prompt: "проверь тесты" }, "lead@laptop");
     await until(() => st!.proc("kid@laptop").inputs.length === 1, "задача дошла");
-    expect(await st.request("session.update", { to: "kid@laptop", patch: { parent: null } }, "kid@laptop")).toMatchObject({ ok: true });
-    expect(st.kernel.sessions.get("kid@laptop")!.rec.spec).not.toHaveProperty("parent");
-    expect(st.link.rows("kid@laptop").at(-1)!.row).not.toHaveProperty("spec.parent");
+    expect(await st.request("session.update", { to: "kid@laptop", place: { under: null } }, "kid@laptop")).toMatchObject({ ok: true });
+    expect(st.kernel.sessions.get("kid@laptop")!.rec.spec).not.toHaveProperty("under");
+    expect(st.link.rows("kid@laptop").at(-1)!.row).not.toHaveProperty("spec.under");
   });
 
   // чьё: карточка web-Work-10: договор принимает null и для этих полей

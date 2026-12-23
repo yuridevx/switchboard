@@ -11,6 +11,7 @@ import { effortWord } from "../lib/Effort.tsx";
 import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
+import { nameOfRow } from "../lib/work.ts";
 import { RoutePage } from "./Page.tsx";
 import { termEnd, TERMS } from "../session/index.ts";
 import { holdsSessions, isPlace, notUp, useFleet } from "../store/fleet.ts";
@@ -69,7 +70,7 @@ export const repoOf = (v: string): string => v.trim().replace(/^(?:https?:\/\/)?
 const codeLine = (repo: string) => `Код: https://github.com/${repo} — клонируй в эту папку.`;
 /** Набранное в форме: едет с адресом разговора — компьютер не встал или сессия не открылась, и форма открывается с ним же. С экрана убранной
  *  сессии приходит одно набранное ей. */
-type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; /** подобрать к имени номер */ number: boolean; /** undefined — не выбирали: проект подскажут соседки; null — очистили, и пусто остаётся пустым */ project?: string | null };
+type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; /** подобрать к имени номер */ number: boolean; /** undefined — не выбирали: проект подскажут соседки; null — очистили, и пусто остаётся пустым */ project?: string | null; /** под какой сессией встанет; null — в корне проекта */ under: string | null };
 
 /** Ответа не было: просьба могла и исполниться — это не отказ. */
 const unsaid = (e: unknown) => e instanceof CallError && NO_REPLY.has(e.word);
@@ -78,7 +79,7 @@ export function NewForm() {
   const go = useNavigate();
   // с какой машины или проекта пришли — в адресе страницы
   const [at] = useSearchParams();
-  const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined };
+  const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined, under: at.get("under") };
   // вернулись с сессии, которая не открылась, — в форме всё, что было набрано
   const was = (useLocation().state as { form?: Partial<Form> } | null)?.form;
   const machineRows = useFleet((f) => f.machines);
@@ -91,10 +92,10 @@ export function NewForm() {
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [form, setForm] = useState<Form>(() => ({
     machine: preset.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "", cwd: preset.cwd ?? (!preset.machine && firstPlace ? firstPlace.cwd : ""),
-    seat: null, size: null, repo: "", name: at.get("name") ?? "", prompt: "", tags: [], chosen: null, effort: null, mode: "all", term: null, fast: false, thinking: true, style: "", number: false, project: preset.project, ...was,
+    seat: null, size: null, repo: "", name: "", prompt: "", tags: [], chosen: null, effort: null, mode: "all", term: null, fast: false, thinking: true, style: "", number: false, project: preset.project, under: preset.under, ...was,
   })), set = (some: Partial<Form>) => setForm((f) => ({ ...f, ...some }));
   // seat — отдельное место: заказ без имени на одну работу. Компьютера ещё нет — папок спросить не у кого, код приходит из репозитория
-  const { machine, cwd, seat, size, repo, name, prompt, tags, chosen, effort, mode, term, fast, thinking, style, number, project: picked } = form;
+  const { machine, cwd, seat, size, repo, name, prompt, tags, chosen, effort, mode, term, fast, thinking, style, number, project: picked, under } = form;
   const hire = useCall(hireGet, {}, { quiet: !seat }), [typing, setTyping] = useState(false);
   // репозитории флота спрашивают, когда место выбрано: за ними служба ходит в GitHub
   const app = useCall(githubApp, seat ? {} : null, { quiet: true }), known = app.data?.repos ?? [];
@@ -113,6 +114,8 @@ export function NewForm() {
   const noModels = !!providers.data && !providers.data.keys.length;
   const people = useCall(peopleList, {}), told = picked !== undefined || !!people.data || !!people.error;
   const project = picked !== undefined ? picked : projectFor((people.data?.projects ?? []).map((p) => p.id), mates, machine, seat ? "" : cwd);
+  // стоять можно под любой сессией того же проекта
+  const tops = Object.values(sessions).filter((s) => (s.spec.project ?? null) === (project || null)), top = tops.some((s) => s.callsign === under) ? under : null;
   const newest = dirs.data?.recent?.[0];
   useEffect(() => { if (!cwd && newest) setForm((f) => ({ ...f, cwd: newest })); }, [newest, cwd]);
   const here = places.filter((p) => p.machine === machine).map((p) => p.cwd);
@@ -159,6 +162,7 @@ export function NewForm() {
       to: "@" + at,
       spec: { name: finalName, cwd: folder, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
       ...(said ? { prompt: said } : {}), ...(missing || driver ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ /* спящий имён не знает */ ...(awake && (number || !name) ? { number: true } : {}),
+      ...(top ? { place: { under: top } } : {}),
     }, undefined, (e) => { silent = unsaid(e); });
     // открыть отказали словом — место заказано зря: сессии на нём не было, и убрать его, кроме нас, некому, а час его оплачен.
     // Ответа не было — сессия могла и открыться: что с ней, покажет её страница, имя спящему компьютеру мы назвали сами
@@ -229,6 +233,7 @@ export function NewForm() {
         <Select label="Непрерывно" placeholder="выключено" clearable data={TERMS.map(([value, label]) => ({ value, label }))} value={term} onChange={(term) => set({ term })} />
         <Select label="Режим" data={MODES.filter(([m]) => modeOn(model?.key, m) === true).map(([value, label]) => ({ value, label }))} value={modeCarry(model?.key, mode)} onChange={(v) => v && set({ mode: v })} allowDeselect={false} />
         <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(project) => set({ project })} error={poor} />
+        <Select label="Под сессией" placeholder="в корне проекта" searchable clearable data={tops.map((s) => ({ value: s.callsign, label: nameOfRow(s) }))} value={top} onChange={(under) => set({ under })} />
         {own && <TextInput label="Стиль ответа" placeholder="обычный" value={style} onChange={(e) => set({ style: e.currentTarget.value })} />}
       </SimpleGrid>
       <Group gap="lg">
@@ -245,8 +250,8 @@ export function NewForm() {
   );
 }
 
-/** Адрес страницы «Новая сессия» с машиной или проектом, откуда пришли. */
-export const newPath = (preset?: { machine?: string; project?: string; name?: string } | null): string => {
+/** Адрес страницы «Новая сессия» с машиной, проектом или верхней сессией, откуда пришли. */
+export const newPath = (preset?: { machine?: string; project?: string; under?: string } | null): string => {
   const q = new URLSearchParams(Object.entries(preset ?? {}).filter(([, v]) => v)).toString();
   return "/new" + (q ? "?" + q : "");
 };

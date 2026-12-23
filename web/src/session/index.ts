@@ -6,5 +6,6 @@ export { diffLines } from "./diff.ts";
 export { type FeedEnv, FeedEnvProvider, Rows } from "./Feed.tsx";
 export { Markdown } from "./Md.tsx";
 export { termEnd, TERMS } from "./Persist.tsx";
+export { belowOf, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "./TreePlace.tsx";
 export { placed } from "./talk.ts";
 export { spoken } from "./voice.ts";

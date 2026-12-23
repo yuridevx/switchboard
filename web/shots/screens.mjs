@@ -20,16 +20,57 @@ const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name
 /** Процесс сессии умирает с вопросом человеку. */
 const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
 
+/** Строка сессии «Склада» в списке. */
+const row = (p, name) => p.locator(`[aria-label="Работа"] [data-call="stock-${name}@server"]`).first();
+/** «Склад» в обеих раскладках: на широком список стоит рядом с разговором, на телефоне он — весь экран. */
+const both = (name, act) => [[name, "path:/?still&stock#/work/stock-critic@server", act, "wide"], [name, "path:/?still&stock#/work", act, "narrow"]];
+/** Сменить состояние всем сессиям «Склада» сразу: каждой — своё, на каждом шаге — следующее. Идёт в странице, кадром картины, как от машины. */
+const turn = (i) => {
+  const m = window.__mock, me = Object.values(m.state.sessions)[0].by.replace(/^[^~]*/, ""), T = Date.now(), ask = (to) => ({ id: `q${i}`, kind: "question", text: "Закрыть третьи ворота?", at: T, to, seen: [] });
+  const none = { ask: undefined, error: undefined, unread: undefined, wait: undefined, rest: undefined, background: undefined, compacting: undefined, doing: undefined, result: undefined, now: undefined };
+  const kinds = [{ state: "waiting", ask: ask(me) }, { state: "failed", error: "второй сбой" }, { state: "idle", unread: [me], result: "Готово: сверено 90 полок" }, { state: "busy", now: { text: "сверяю метки за ночь", at: T } }, { state: "idle", background: true, doing: "ждёт прогон" }, { state: "busy", compacting: true },
+    { state: "starting" }, { state: "waiting", ask: ask("~anya@example.com") }, { state: "busy", wait: T + 95 * 60_000 }, { state: "busy", wait: T + 3 * 86_400_000 }, { state: "idle", rest: { until: T + 190 * 60_000, text: "проверю прогон" } }, { state: "stopping" }, { state: "stopped" }, { state: "idle" }];
+  Object.keys(m.state.sessions).filter((c) => c.startsWith("stock-")).forEach((c, k) => m.setRow(c, { ...none, ...kinds[(i + k) % kinds.length], last: T - (1 + ((i + k) % 7)) * 60_000 }));
+};
+/** Где стоит и какой величины каждая строка, её имя-и-слова, знаки и правый край. */
+const measure = () => [...document.querySelectorAll('[aria-label="Работа"].pane [data-call]')].map((x) => {
+  // место — по середине высоты: пустая клетка ниже полной, а стоит там же
+  const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.width, r.top + r.height / 2].map((n) => Math.round(n)).join(" "); };
+  return { call: x.dataset.call, row: `${box(x)} ${x.offsetHeight}`, text: box(x.querySelector(".nm")), end: [...x.querySelector(".end").children].map(box), marks: [...x.querySelectorAll(".st, .ic svg")].map((e) => { const r = e.getBoundingClientRect(); return `${r.width}×${r.height}`; }) };
+});
+// чьё: слова владельца — «убрать дрыгание», «все статусы и иконки строго одного размера, чтоб не мигало». Меряется только настоящим браузером
+async function steady(p, quiet) {
+  await row(p, "lead").locator(".chev").click();
+  const spots = (all) => JSON.stringify(all.map(({ marks: _, ...x }) => x)), was = await p.evaluate(measure);
+  if (was.length < 10) throw new Error(`строк ${was.length}: мерить нечего`);
+  for (let i = 1; i <= 60; i++) {
+    await p.evaluate(turn, i);
+    await quiet();
+    const now = await p.evaluate(measure), sizes = [...new Set(now.flatMap((x) => x.marks))];
+    if (sizes.length !== 1) throw new Error(`смена ${i}: знаки разной величины — ${sizes.join(", ")}`);
+    if (spots(now) !== spots(was)) { const k = now.findIndex((x, j) => spots([x]) !== spots([was[j] ?? x])); throw new Error(`смена ${i}: сдвинулась ${now[k]?.call ?? "строка"} — было ${JSON.stringify(was[k])}, стало ${JSON.stringify(now[k])}`); }
+  }
+}
+
 /** имя, путь, действия после загрузки, только широкий (wide) или только узкий (narrow). Действие получает страницу и quiet — дождаться, пока
  *  экран затихнет (take.mjs): времени здесь не ждут; ответ «hover» — указатель остаётся, где стоит. Не вышло — ошибка: она встанет в замечания снимка. */
 export const SCREENS = [
   ["work", "/work"],
   ["work-session", "/work/site@laptop"],
-  ["work-board", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
-  ["work-view", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По машинам", { exact: true }).click(); }],
-  ["work-tree", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По проектам", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
-  ["work-search", "/work", async (p) => { await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }],
-  ["work-board-search", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }, "wide"],
+  ["work-view", "/work", async (p) => void (await p.getByLabel("Вид списка").first().click())],
+  ["work-tree", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
+  ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
+  // большой проект: дерево как есть; раскрытая ветка с выключенными клетками; карточка строки; меню; свёрнутый проект
+  ...both("work-stock"),
+  ...both("work-stock-open", async (p) => void (await row(p, "lead").locator(".chev").click())),
+  ...both("work-stock-less", async (p) => { await row(p, "lead").locator(".chev").click(); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
+  ["work-stock-peek", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await p.locator(".peek").waitFor(); return "hover"; }, "wide"],
+  ["work-stock-menu", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await row(p, "duty").locator(".handle").click(); await p.getByRole("menuitem").first().waitFor(); }, "wide"],
+  ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click())),
+  // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
+  ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
+  ...both("work-steady", steady),
+  ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-question", "/work/site-tests@laptop"],
   ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard").getByText("release/2.4", { exact: true }).first().click())],
   ["session-focus", "/work/site@laptop", async (p) => void (await p.getByRole("button", { name: "Фокус" }).click()), "wide"],
@@ -58,6 +99,7 @@ export const SCREENS = [
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
   ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
+  ["session-aside", "/work/docs@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("/btw а ссылки проверены?"); await box.press("Enter"); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
   // модель и усилие субагентов: в ленте и в блоке «идут»; раскрыт идущий субагент — его шаги под строкой
   ["session-agents", "/work/audit@server", async (p) => { await p.locator('.run-row[data-run="t-ag1"] .run-main').click(); await p.locator(".run-steps").first().waitFor(); }],
@@ -135,7 +177,7 @@ export const SCREENS = [
   ["more", "/work", click("Ещё"), "narrow"],
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
-  ["work-project-menu", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
+  ["work-project-menu", "/work", async (p) => { await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByLabel("Система машины").getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-again", "/machine/base2", click("Поставить заново")],

@@ -57,11 +57,11 @@ describe("форк сессии из ленты", () => {
     const mine = links.filter((b) => b.closest(".me, .pcard")).at(-1)!;
     await userEvent.setup({ delay: null }).click(mine);
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
-    // запрос называет источник и место, заголовок и «без родителя» — и ничего больше: остальное машина берёт у исходной
+    // запрос называет источник, до какого места, и заголовок — и ничего больше: остальное машина берёт у исходной и ставит копию рядом с ней
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC, upto: last.seq - 1 } });
-    expect(Object.keys(sent[0].spec).sort()).toEqual(["parent", "title"]);
-    expect(sent[0].spec.parent).toBeNull();
+    expect(Object.keys(sent[0].spec).sort()).toEqual(["title"]);
+    expect(sent[0].place).toBeUndefined();
     const made = decodeURIComponent(at().slice("/work/".length));
     expect(made).toMatch(/^arch-\d+@laptop$/);
     await waitFor(() => expect(box().value).toBe((last as Extract<TalkRecord, { kind: "in" }>).text));
@@ -141,7 +141,7 @@ describe("форк сессии из ленты", () => {
     fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
     fireEvent.click(await screen.findByText("Форк сессии"));
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
-    expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC }, spec: { parent: null } });
+    expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC } });
     expect(sent[0].source.upto).toBeUndefined();
   });
 

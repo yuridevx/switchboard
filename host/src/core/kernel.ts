@@ -917,22 +917,23 @@ export class Kernel {
     const pastTalk = o.opened && o.opened.way !== "history" ? o.opened.from : undefined;
     const pastUpto = o.opened?.at?.() ?? o.opened?.upto;
     if (pastTalk) s.past = { talk: pastTalk, ...(pastUpto !== undefined ? { upto: pastUpto } : {}) };
-    let parts: Parts;
+    let parts: Parts | undefined;
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
     try {
       // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
       // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
-      let parent: Promise<Spec | undefined> | undefined;
+      let opener: Promise<Spec | undefined> | undefined;
       for (const [key, owner] of this.own.specs) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
+        const from = await (opener ??= o.opener?.() ?? Promise.resolve(undefined));
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec, null);
-      parts = await this.parts(s);
-      if (parts.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
+      // остановленной части запуска не нужны: их соберёт её первый запуск
+      if (!o.stopped) parts = await this.parts(s);
+      if (parts?.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
       this.disk.dropSession(rec.serial);
       throw e;
@@ -950,6 +951,7 @@ export class Kernel {
       if (s.past && upto !== undefined) s.past = { ...s.past, upto };
       s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}) });
     }
+    if (o.stopped) return (await s.stop(), s);
     try {
       await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
