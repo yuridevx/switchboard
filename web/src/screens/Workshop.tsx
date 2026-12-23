@@ -18,7 +18,7 @@ import { ticketPath } from "../session/index.ts";
 import { Deeds } from "./WorkshopDeeds.tsx";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { foremost, Marks, standing, Stands } from "./WorkshopStands.tsx";
+import { foremost, Marks, Round, standing, Stands } from "./WorkshopStands.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
 type Tab = "" | "boards" | "panel" | "book" | "setup";
@@ -163,6 +163,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const kinds = new Map<string, number>();
   for (const t of work) if (pileOf(t) === "wait") kinds.set(waitKind(t), (kinds.get(waitKind(t)) ?? 0) + 1);
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
+  const waiting = (t: WsRow) => waitWord(t, titles, (w) => waitHuman(w, def));
   const says = (t: WsRow) => {
     const said = t.holder ? saying.get(t.holder) : undefined;
     return <span className="fnote" data-says>{t.holder ? <><span className="mono">{hands(t)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</> : "никто не взял"}</span>;
@@ -171,9 +172,9 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
     const t = byId.get(n.ticket!), pile = t ? pileOf(t) : undefined;
     return (
       <Link key={n.name} className="wwall" to={ticketPath(n.ticket!)} data-wall={n.name}>
-        {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span>{t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}</span>}
-        {bare && t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}
-        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `${waitWord(t, titles, (w) => waitHuman(w, def))} · ${ago(t.since)}` : pile === "work" ? `в работе · ${ago(t.since)}` : `можно брать · никто не взял ${ago(t.since)}`}</span>}
+        {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span><Round t={t} /></span>}
+        {bare && <Round t={t} />}
+        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `${waiting(t)} · ${ago(t.since)}` : pile === "work" ? `в работе · ${ago(t.since)}` : `можно брать · никто не взял ${ago(t.since)}`}</span>}
         {t?.holder && says(t)}
       </Link>
     );
@@ -187,8 +188,8 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
           {mine.length > 3 && <Link className="linkish fnote" to={path(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
         </section>
       )}
-      <Deeds byId={byId} waits={(t) => waitWord(t, titles, (w) => waitHuman(w, def))} />
-      <Stands rows={stands} says={(t) => <>{out(t)}{says(t)}</>} />
+      <Deeds byId={byId} waits={waiting} />
+      <Stands rows={stands} says={(t) => <>{out(t)}{pileOf(t) === "wait" && <span className="fnote" data-waits>{waiting(t)}</span>}{says(t)}</>} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>

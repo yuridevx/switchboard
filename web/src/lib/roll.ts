@@ -7,8 +7,6 @@ export type Keeper = OutputOf<typeof keeperState>;
 type Catalog = OutputOf<typeof buildsList>;
 export type RollState = { lamp: "idle" | "busy" | "failed" | "off"; word: string; done: boolean };
 
-/** Сборка, назначенная машине: своя, если закреплена, иначе — флота. */
-export const dueOf = (c: Pick<Catalog, "pins" | "stable"> | undefined, machine: string): number | null => c?.pins[machine] ?? c?.stable ?? null;
 export const filesOf = (c: Pick<Catalog, "builds"> | undefined, build: number): BuildFile[] | undefined => c?.builds.find((x) => x.build === build)?.parts;
 
 /** Часть ставится, останавливается или ещё не сказала «готов». */

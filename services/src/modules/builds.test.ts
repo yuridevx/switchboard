@@ -49,6 +49,21 @@ describe("выпуски", () => {
     expect(events).toMatchObject([{ what: "builds.deploy", who: "pult~yuri@example.com", text: "сборка 412", trace: r.trace }]);
   });
 
+  // чьё: слово code-chief 23 дек. — «„на связи, но сборка старая“ видно в картине флота словами: сегодня это нашёл человек глазами»; факт — rog-wsl, выкладка 134
+  it("картина флота: на связи и не на назначенной сборке — словами; закреплённая, та, чей файл Host прежний, и та, что без связи, — без слов", async () => {
+    const s = stand();
+    await put(s, { build: 412, files: FILES });
+    await put(s, { build: 413, files: parts({ print: "h2", build: 413, c: "8" }, { print: "k1", build: 412, c: "2" }) });
+    // в сборке 414 код Host прежний: его файл — от 413
+    await put(s, { build: 414, files: parts({ print: "h2", build: 413, c: "8" }, { print: "k2", build: 414, c: "a" }) });
+    await s.ask("builds.deploy", { build: 414 });
+    await s.ask("builds.deploy", { build: 412, machine: "server" });
+    const m = (name: string, build: number, more = {}) => ({ name, owner: "~yuri@example.com", online: true, since: 1, build, ...more });
+    s.state.fleetAnswer = (f) => ({ type: "reply", id: f.id!, ok: true, result: { machines: [m("laptop", 412), m("server", 412), m("anya-pc", 413), m("oleg-mac", 412, { online: false })], sessions: [], people: [] } });
+    const late = async () => ((await s.ask("fleet.list")).result as { machines: { name: string; late?: string }[] }).machines.map((x) => [x.name, x.late]);
+    expect(await late()).toEqual([["laptop", "на связи, но стоит сборка 412, назначена 414"], ["server", undefined], ["anya-pc", undefined], ["oleg-mac", undefined]]);
+  });
+
   it("план машины: её закрепление важнее сборки флота; снятие закрепления возвращает сборку флота; файл Keeper — по ОС", async () => {
     const s = stand();
     const plan = async (os: string, key = "klaptop") => (await s.ask("builds.plan", { os, parts: true }, key)).result as PlanView | null;

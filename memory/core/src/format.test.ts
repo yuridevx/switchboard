@@ -274,3 +274,16 @@ test("память целиком говорит, как назвать запи
   expect(writer).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»: слова человека для этого не нужно");
   expect(reader).not.toContain("впиши сразу под её заголовком");
 });
+
+// чьё: тикет pmx6r0757-w878 (23 дек.) — «кто заменил и что было», одна заметка на запись
+test("строки читателя заменили другие: строка на запись — при прежней строке индекса и мимо тегов; длинный текст обрезан, у убранных «стало» нет", () => {
+  const files = [
+    { path: "site/memory/a.md", was: ["порт 1", "  порт 2"], now: ["порт 9"], by: ["b@m", "c@m"] },
+    { path: "site/memory/b.md", was: ["о".repeat(300)], now: [], by: ["b@m"] },
+  ];
+  expect(memoryChanged({ was: FOLDER, now: FOLDER, tags: ["ops"], replaced: { at: "0123456789abcdef", files } }).split("\n").slice(2, -2)).toEqual([
+    "- Твои строки заменены (файл site/memory/a.md, b@m, c@m): было «порт 1 / порт 2», стало «порт 9». Прежний текст целиком: git show 01234567:site/memory/a.md",
+    `- Твои строки убраны (файл site/memory/b.md, b@m): было «${"о".repeat(200)}…». Прежний текст целиком: git show 01234567:site/memory/b.md`,
+  ]);
+  expect(memoryChanged({ was: FOLDER, now: FOLDER, replaced: { at: "0123456789abcdef", files: [] } })).toBe("");
+});

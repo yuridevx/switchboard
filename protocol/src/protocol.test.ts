@@ -172,33 +172,55 @@ describe("инструменты: одна таблица для страниц�
     expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
   // чьё: закреплено в дизайне скилов 22 дек. — «лента называет взятый скил» у любой модели; файл скила открывают чтением или командой
-  it("чтение файла скила — строка «Скил» с именем: инструментом чтения и командой, которая только его и читает", () => {
-    const dir = "/home/me/memory/fleet/skills/owner-word", win = "C:\\Users\\me\\memory\\fleet\\skills\\owner-word";
-    const read = (path: string) => toolLook({ name: "Read", kind: "read", input: { path } });
-    const command = (text: string) => toolLook({ name: "exec_command", kind: "command", input: { command: text } });
-    const skill = { word: "Скил", icon: "sparkles", body: "output", open: false, sum: "owner-word" };
-    // тот же вид, что у инструмента Skill
-    expect(toolLook({ name: "Skill", input: { skill: "owner-word" } })).toEqual(skill);
-    for (const path of [`${dir}/SKILL.md`, `${win}\\SKILL.md`]) expect(read(path)).toEqual(skill);
-    for (const text of [
-      `cat ${dir}/SKILL.md`, `type ${win}\\SKILL.md`, `Get-Content -Raw "${win}\\SKILL.md"`, `gc -LiteralPath '${win}\\SKILL.md' -Encoding UTF8`,
-      // в обёртке оболочки — так команду записывает Codex
-      `/bin/bash -lc 'cat ${dir}/SKILL.md'`, `"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command 'Get-Content -Raw ${win}\\SKILL.md'`,
-      `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Get-Content -LiteralPath \\"${win}\\SKILL.md\\""`,
-    ]) expect([text, command(text)]).toEqual([text, skill]);
-    expect(toolLine({ name: "exec_command", kind: "command", input: { command: `cat ${dir}/SKILL.md` } })).toBe("Скил owner-word");
-    // соседний файл скила — чтение; команда, где файл скила лишь упомянут среди другого, — команда
-    expect(read(`${dir}/references/words.md`).word).toBe("Чтение");
-    for (const text of [`cat ${dir}/references/words.md`, `cat ${dir}/SKILL.md notes.md`, `cat notes.md ${dir}/SKILL.md`, `cat ${dir}/SKILL.md; ls`, `cat ${dir}/SKILL.md | head`, `rm ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", `/bin/bash -lc 'cd ${dir} && cat SKILL.md'`, `gc a.md,${dir}/SKILL.md`])
-      expect([text, command(text).word]).toEqual([text, "Команда"]);
+  describe("взятый скил", () => {
+    const dir = "/home/me/memory/fleet/skills/owner-word", win = "C:\\Users\\me\\memory\\fleet\\skills\\owner-word", other = "/home/me/memory/fleet/skills/job-lead";
+    const look = (text: string) => toolLook({ name: "exec_command", kind: "command", input: { command: text } });
+    const named = (text: string) => { const l = look(text); return [text, l.word === "Скил" ? l.sum : l.word]; };
+    it("чтение файла скила — строка «Скил» с именем, того же вида, что у инструмента Skill; раскрытая команда видна целиком", () => {
+      const skill = { word: "Скил", icon: "sparkles", body: "output", open: false, sum: "owner-word" };
+      expect(toolLook({ name: "Skill", input: { skill: "owner-word" } })).toEqual(skill);
+      const read = (path: string) => toolLook({ name: "Read", kind: "read", input: { path } });
+      for (const path of [`${dir}/SKILL.md`, `${win}\\SKILL.md`]) expect(read(path)).toEqual(skill);
+      // соседний файл скила — чтение
+      expect(read(`${dir}/references/words.md`).word).toBe("Чтение");
+      expect(look(`cat ${dir}/SKILL.md`)).toEqual({ ...skill, body: "command" });
+      expect(toolLine({ name: "exec_command", kind: "command", input: { command: `cat ${dir}/SKILL.md` } })).toBe("Скил owner-word");
+    });
+    // чьё: факт — вызовы живого флота за трое суток до 23 дек. 2026: одной командой из одного файла скил открывали двое из 148 у GPT; образцы — те же
+    // приёмы, имена и пути вымышлены
+    it("скил назван, как бы его ни прочли: рядом с другими командами, несколько сразу, частью, через переменную и папку", () => {
+      for (const text of [
+        `cat ${dir}/SKILL.md`, `type ${win}\\SKILL.md`, `Get-Content -Raw "${win}\\SKILL.md"`, `gc -LiteralPath '${win}\\SKILL.md' -Encoding UTF8`,
+        // в обёртке оболочки — так команду записывает Codex; кавычки он склеивает
+        `/bin/bash -lc 'cat ${dir}/SKILL.md'`, `"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command 'Get-Content -Raw ${win}\\SKILL.md'`,
+        `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "Get-Content -LiteralPath \\"${win}\\SKILL.md\\""`,
+        `/bin/bash -lc 'export M=/home/me/memory; pwd; sed -n '"'24,47p' \\""'$M/fleet/skills/owner-word/SKILL.md"; ls "$M" |grep -E '"'note|word'"`,
+        `/bin/bash -lc 'cd "$M" && { date -u; cat "$M"/fleet/skills/owner-word/SKILL.md | head -42; tail -3 run.log\n}'`,
+        `cat ${dir}/SKILL.md notes.md`, `cat notes.md ${dir}/SKILL.md`, `cat ${dir}/SKILL.md; ls`, `git status --short; cat ${dir}/SKILL.md`, `cat ${dir}/SKILL.md 2>/dev/null | head -40 | cut -c1-300`,
+        `head -40 ${dir}/SKILL.md`, `tail -n +30 ${dir}/SKILL.md`, `sed -n 1,60p ${dir}/SKILL.md 2>&1`, `if test -d x; then cat ${dir}/SKILL.md; fi`,
+        `cd ${dir} && cat SKILL.md`, "cd /home/me/memory/fleet/skills; cat owner-word/SKILL.md", `gc a.md,${dir}/SKILL.md`,
+        `python3 - <<'E'\nprint("cat")\nE\ncat ${dir}/SKILL.md`,
+      ]) expect(named(text)).toEqual([text, "owner-word"]);
+      for (const text of [`cat ${dir}/SKILL.md ${other}/SKILL.md`, `cat ${dir}/SKILL.md; ls; sed -n 1,9p ${other}/SKILL.md; tail -2 ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", "cat $M/{fleet/skills/owner-word,site/skills/job-lead}/SKILL.md"])
+        expect(named(text)).toEqual([text, "owner-word, job-lead"]);
+    });
+    it("файл скила ищут, пишут, считают, ведут в git или лишь называют — это команда", () => {
+      for (const text of [
+        `cat ${dir}/references/words.md`, `rg -n "слово" ${dir}/SKILL.md | head -9`, `grep -c x ${dir}/SKILL.md`, `ls -la ${dir}/SKILL.md`, `find /home -name SKILL.md | head`, `wc -l ${dir}/SKILL.md`,
+        `cat ${dir}/SKILL.md | grep слово`, `cat ${dir}/SKILL.md | wc -c`, `cat ${dir}/SKILL.md | tee copy.md`, `cat ${dir}/SKILL.md > copy.md`, `cat words.md >> ${dir}/SKILL.md`,
+        `cat > ${dir}/SKILL.md <<'E'\nимя\nE`, `sed -i 's/a/b/' ${dir}/SKILL.md`, `sed -ni 1,9p ${dir}/SKILL.md`, `rm ${dir}/SKILL.md`, `git add ${dir}/SKILL.md`, `git show HEAD:fleet/skills/owner-word/SKILL.md`,
+        `echo "cat ${dir}/SKILL.md"`, `echo 'готово; cat ${dir}/SKILL.md'`, `cat > notes.md <<'E'\ncat ${dir}/SKILL.md\nE`, 'for s in owner-word job-lead; do cat "fleet/skills/$s/SKILL.md"; done',
+      ]) expect(named(text)).toEqual([text, "Команда"]);
+    });
   });
   // чьё: факт — приёмка 22 дек.: образцы, чьё время растёт как квадрат длины, на команде в 60 тысяч знаков стоили 2–4 секунды; карточку зовут на каждую строку ленты
-  it("длинная команда со словом SKILL.md разбирается сразу и остаётся командой", () => {
+  it("длинная команда со словом SKILL.md разбирается сразу", () => {
     const big = (piece: string) => piece.repeat(Math.ceil(400_000 / piece.length)), file = "/home/me/skills/owner-word/SKILL.md";
-    for (const text of [
-      `/bin/bash -lc "cat > notes.md <<'EOF'\n${big(`cat ${file}\nsh -c 'echo' -x \\"y\\" `)}\nEOF"`,
-      `${big("sh -c '")}${file}`, `cat ${big("-n ")}${file} notes.md`, `cat ${big("-n 5 ")}${file}; ls`, `cat ${big('"a" ')}${file}`, `bash ${big("-l ")}cat ${file}`, big("cat skills/") + "SKILL.md",
-    ]) expect(toolLook({ name: "exec_command", kind: "command", input: { command: text } }).word).toBe("Команда");
+    for (const [text, word] of [
+      [`/bin/bash -lc "cat > notes.md <<'EOF'\n${big(`cat ${file}\nsh -c 'echo' -x \\"y\\" `)}\nEOF"`, "Команда"],
+      [`${big("sh -c '")}${file}`, "Команда"], [`bash ${big("-l ")}cat ${file}`, "Команда"], [big("cat skills/") + "SKILL.md", "Команда"], [`cat <<E ${big("<<E ")}${file}`, "Скил"],
+      [`cat ${big("-n ")}${file} notes.md`, "Скил"], [`cat ${big("-n 5 ")}${file}; ls`, "Скил"], [`cat ${big('"a" ')}${file}`, "Скил"], [`${big("ls; ")}cat ${file}`, "Скил"], [`cat ${big("{a,b}")}/${file}`, "Скил"],
+    ]) expect([text!.slice(0, 40), toolLook({ name: "exec_command", kind: "command", input: { command: text } }).word]).toEqual([text!.slice(0, 40), word]);
   });
   // чьё: факт — красный выкладки 10 дек. (шов «страница в браузере»): страница подписалась на ленту по открытию сокета зрителя, ответ модели
   // в ленту не пришёл. Договор провода: соединение принято только после hello.ok — до него вход кадров соединению не шлёт

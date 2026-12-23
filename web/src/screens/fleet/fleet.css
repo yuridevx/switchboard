@@ -123,7 +123,10 @@
 .cal-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* место уступает имя: оно сокращается многоточием, срок рядом не режется никогда */
 .cal-who b { flex: 0 1 auto; font-weight: 600; }
-.cal-kind { flex: none; font-style: normal; color: var(--muted); }
+/* слово вида берёт только место, лишнее у имени и срока, и стоит целиком или никак: не поместилось — уходит на вторую строку, а видна одна.
+   Вид называет и значок */
+.cal-kind { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; white-space: nowrap; font-style: normal; color: var(--muted); }
+.cal-kind::before { content: ""; height: 1lh; }
 .cal-who .rs-kindicon { flex: none; display: inline-flex; }
 /* подписи полос — против своих лент */
 .cal-words { display: flex; flex-direction: column; gap: 5px; padding: 4px 0; font-size: 11px; line-height: 16px; color: var(--muted); text-align: right; white-space: nowrap; }
@@ -156,6 +159,8 @@
 /* причина закрытой полосы, у которой нет идущего окна */
 .gl-why { position: absolute; padding-left: 4px; font-size: 10.5px; font-style: normal; line-height: 16px; white-space: nowrap; color: var(--mantine-color-text); }
 .gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
+/* причина закрытого окна читается целиком: линия «сейчас» идёт под ним, как под живым */
+.gl-win.closed { z-index: 4; } .gl-win.closed em { background: none; }
 /* подпись, которая не помещается в блок целиком, не рисуется: число есть по нажатию */
 .gl-win { container-type: inline-size; }
 @container (max-width: 34px) { .gl-win em { display: none; } }

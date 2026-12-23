@@ -351,6 +351,8 @@ describe("открытие из точки архива", () => {
       "session.history": (f: any) => ({ talk: f.talk, records: said.map((r, i) => ({ ...r, talk: "t-old", seq: 5 + i, at: 1, session: "docs@server" })), cut: false }),
     });
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: true });
+    // отметки «с человеком» у приехавшей нет — и строки о ней тоже
+    expect(st.journal().filter((l) => l.msg === "update")).toEqual([]);
     await st.request("message", { to: "docs@laptop", text: "Назови слово" }, PULT);
     await until(() => JSON.stringify(st!.proc("docs@laptop")?.inputs ?? []).includes("Назови слово"), "сообщение дошло");
     const heard = JSON.stringify(st.proc("docs@laptop").inputs);
@@ -403,8 +405,9 @@ describe("открытие из точки архива", () => {
     expect(s.rec.sessionId).toBe("sid-x");
     // сессия та же: постоянный номер прежний — взятые ею тикеты остаются за ней
     expect(s.rec.serial).toBe(MOVED);
-    // и отметка «с человеком», и срок непрерывного режима — её же
+    // и отметка «с человеком», и срок непрерывного режима — её же; отметка названа в журнале под новым позывным (чьё: pmx6r0757-w909)
     expect(s.rec.spec).toMatchObject(HIS);
+    expect(st.journal().filter((l) => l.msg === "update")).toMatchObject([{ callsign: "docs@laptop", keys: ["human"] }]);
     // разговор флота прежний: первая запись этой машины — отметка открытия памятью на следующем месте, дальше — следующие места
     expect(s.rec.talk).toBe("t-old");
     expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude" }]);

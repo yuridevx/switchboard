@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ladderRungs, type Bill, type KeyRow, type Ladder, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
+import { records } from "../records.ts";
 import { parse } from "./strategy/bill.ts";
 import { addMonth, billPaid, BURN, subMonth, WEEK, weeks } from "./strategy/strategy.ts";
 
@@ -190,6 +191,18 @@ describe("план подписок: платёж и кенсел", () => {
     await ok(s.ask("keys.remove", { name: TO }));
     await ok(s.ask("keys.set", { name: TO, protocol: "claude", value: "sk-ant-oat01-new" }));
     expect(await on("2027-01-01", "2027-02-01", TO)).toEqual([]);
+  });
+
+  // чьё: сверка закреплённого 23 дек. (pmx6r0757-w906) — записи за 5, 6 и 8 дек. стояли у ресурса, а платежами в прошлой неделе не были
+  it("7е′ · действующая запись, положенная до появления истории записей: платёж своей недели — один раз, и платёж часом того же дня его не удваивает", async () => {
+    const s = await paidFleet(), week = { from: Date.UTC(2027, 0, 4), to: Date.UTC(2027, 0, 11) };
+    now(Date.UTC(2027, 0, 9));
+    await ok(s.ask("strategy.set", { account: A, since: Date.UTC(2027, 0, 8, 10), tier: "5x" }));
+    await ok(s.ask("strategy.set", { account: A, start: "2027-01-08", end: "2027-02-08", tier: "5x", amount: 100, currency: "USD" }));
+    await records(s.env, s.fleet, "keys", []).run("DELETE FROM subs");
+    const p = await plan(s, A, week);
+    expect([p.bills?.map((b) => [b.start, b.tier, b.amount]), p.pays]).toEqual([[["2027-01-08", "5x", 100]], undefined]);
+    expect((await plan(s, A, { from: week.to, to: week.to + WEEK })).bills).toBeUndefined();
   });
 
   // чьё: закреплённое «План — неделя, листается»: «Прошлые недели показывают окна и платежи без заливки»; суммы у часа платежа человек не называл
