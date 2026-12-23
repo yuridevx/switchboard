@@ -190,7 +190,7 @@ export function mockWire(): Transport {
       const callsign = name + f.to;
       // в разговоре копии — только отметка, откуда она: прошлое остаётся у источника
       if (from) (history(from.callsign), write(callsign, { kind: "mark", what: "open", harness: "claude", way: "own", from: "t-" + from.callsign, upto: f.source.upto ?? talk(from.callsign).records.length }));
-      show({ callsign, state: "idle", by: MY, since: Date.now(), last: Date.now(), spec: { cwd: "~", ...(from?.spec ?? {}), ...f.spec, parent: undefined, name } as SessionRow["spec"] });
+      show({ callsign, state: "idle", by: MY, since: Date.now(), last: Date.now(), spec: { cwd: "~", ...(from?.spec ?? {}), ...f.spec, name } as SessionRow["spec"] });
       if (f.prompt) (say(callsign, { kind: "in", id: newId("m"), from: MY, text: f.prompt }), void turn(callsign, f.prompt));
       return { callsign };
     },

@@ -33,9 +33,11 @@ await check(async (t) => {
   // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: ход после переноса принят и кончен, записи и отметка на месте
   await t.step("перенос на другую машину: тот же разговор флота продолжается с места, ход после переноса принят и кончен, прежняя машина её убрала", async () => {
     const word = "moved-" + t.tag;
-    const mover = await t.session({ name: "mv", prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
-    // постоянный номер: на него записано, что за сессией числится, — взятые тикеты
-    const serial = (await mover.row())!.serial;
+    const top = await t.session({ name: "mv-top" });
+    const mover = await t.session({ name: "mv", place: { under: top.callsign }, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
+    // постоянный номер: на него записано, что за сессией числится, — взятые тикеты и те, кто под ней стоит
+    const { serial, spec: { under, at } } = (await mover.row())!;
+    if (!under || under !== (await top.row())!.serial) throw new Failed(`сессия открыта не под ${top.callsign}: under ${under}`);
     const last = (await mover.records()).at(-1)!;
     // перенос идёт через архив: сессию он знает с первой точки — её машина снимает при открытии
     await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).points.length > 0);
@@ -44,8 +46,9 @@ await check(async (t) => {
     if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));
     const moved = t.own(r.callsign, cwd);
     await moved.idle();
-    const now = (await moved.row())!.serial;
-    if (!serial || now !== serial) throw new Failed(`постоянный номер после переноса: был ${serial}, стал ${now}`);
+    const now = (await moved.row())!;
+    if (!serial || now.serial !== serial) throw new Failed(`постоянный номер после переноса: был ${serial}, стал ${now.serial}`);
+    if (now.spec.under !== under || now.spec.at !== at) throw new Failed(`место после переноса: было ${under} · ${at}, стало ${now.spec.under} · ${now.spec.at}`);
     const asked = await moved.send(turn(say("слово: {прошлый итог}")));
     // записи новой машины — хвост её файла разговора после места, на котором прежняя остановилась: истории флота для этого не нужно
     const tail = await t.wait("ответ перенесённой сессии", async () => {

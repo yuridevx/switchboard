@@ -1,9 +1,9 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  changedWhat,
-  contract, fail, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
+  type Branch, changedWhat,
+  contract, fail, type fleetList, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, type OutputOf, overOf, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, treeOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
@@ -21,12 +21,12 @@ const machineRow = (m: MachineRec): MachineRow => ({
   ...(m.kind ? { kind: m.kind } : {}), ...(m.away ? { foreign: true as const } : {}),
 });
 
-/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
-function brief(s: SessionRow): SessionBrief {
-  const { cwd, key, model, parent, project, human } = s.spec ?? ({} as SessionRow["spec"]);
+/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, под кем стоит, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
+function brief(s: SessionRow, under?: string): SessionBrief {
+  const { cwd, key, model, project, human } = s.spec ?? ({} as SessionRow["spec"]);
   const title = s.title ?? s.spec?.title;
   return {
-    callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(parent ? { parent } : {}), ...(project ? { project } : {}),
+    callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(under ? { under } : {}), ...(project ? { project } : {}),
     ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.next ? { next: s.next } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
@@ -195,29 +195,23 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** Картина одним ответом: машины и сессии, до которых достаёт спросивший, и люди на связи. */
-  private fleetList(who: Who, { machine, project, state, q, fold, full }: { machine?: string; project?: string; state?: string; q?: string; fold?: boolean; full?: boolean }): { machines: MachineRow[]; sessions: Array<SessionRow | SessionBrief>; spaces?: SpaceRow[]; people: Array<{ person: string; name?: string; devices: string[] }> } {
+  private fleetList(who: Who, { machine, project, state, q, under, fold, full }: InputOf<typeof fleetList>): OutputOf<typeof fleetList> {
     const reach = this.reach(who.person);
     if (machine && !reach.has(machine)) throw new Refusal("forbidden", "до машины " + machine + " вы не достаёте");
     const seen = (m: string) => (machine ? m === machine : reach.has(m));
     const machines = this.machines().filter((m) => seen(m.name));
-    const rows = this.rowsOn(seen).filter((s) => (!project || s.spec?.project === project) && (!state || s.state === state) && (!q || found(s, q)));
-    // картина неймспейсами: правило одно со страницей; считается по отобранному, в каждом проекте отдельно
-    const spaces: SpaceRow[] = [], loose: SessionRow[] = [];
-    if (fold) {
-      const by = new Map<string, SessionRow[]>();
-      for (const s of rows) by.set(s.spec?.project ?? "", [...(by.get(s.spec?.project ?? "") ?? []), s]);
-      for (const [pr, list] of by) {
-        const r = spacesOf(list, (s) => s.callsign);
-        for (const sp of r.spaces) {
-          const all = spaceItems(sp);
-          spaces.push({ space: sp.prefix, ...(pr ? { project: pr } : {}), sessions: all.length, busy: all.filter((s) => s.state === "busy").length, waiting: all.filter((s) => s.state === "waiting").length });
-        }
-        loose.push(...r.rest);
-      }
-    }
-    const shown = fold ? loose : rows;
+    // дерево — по всем строкам, до которых спросивший достаёт: отбор места не меняет, правило одно со страницей
+    const all = this.rowsOn((m) => reach.has(m)).filter((s) => !project || s.spec?.project === project), over = overOf(all), tree = treeOf(all);
+    const find = (list: Branch<SessionRow>[]): Branch<SessionRow> | undefined => { for (const b of list) { const got = b.s.callsign === under ? b : find(b.kids); if (got) return got; } return undefined; };
+    const top = under ? find(tree) : undefined;
+    if (under && !top) throw new Refusal("not_found", `${under}: такой сессии ${project ? `в проекте ${project}` : "во флоте"} нет`);
+    const branches = top ? top.kids : tree, fits = (s: SessionRow) => seen(machineOf(s.callsign)!) && (!state || s.state === state) && (!q || found(s, q));
+    // свёрнутый список найденного не прячет: верхняя остаётся, когда отбору подошла она или кто-то под ней, и счёт — подошедших
+    const below = new Map(branches.map((b) => [b.s, b.all.filter(fits)]));
+    const rows = fold ? branches.map((b) => b.s).filter((s) => fits(s) || below.get(s)!.length) : branches.flatMap((b) => [b.s, ...b.all]).filter(fits);
+    const count = (list: SessionRow[]) => ({ sessions: list.length, busy: list.filter((s) => s.state === "busy").length, waiting: list.filter((s) => s.state === "waiting").length });
     // картину читает модель: по умолчанию — короткая строка, чтобы найти сессию и написать ей; документ, вопрос целиком и начало ответа — по full
-    const sessions = full ? shown : shown.map(brief);
+    const sessions = rows.map((s) => ({ ...(full ? s : brief(s, over(s)?.callsign)), ...(fold && below.get(s)!.length ? { below: count(below.get(s)!) } : {}) }));
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),
@@ -230,7 +224,7 @@ export class FleetObject extends DurableObject<Env> {
       (live.get(c.person) ?? live.set(c.person, new Set()).get(c.person)!).add(c.addr);
     }
     const people = [...live].map(([person, devices]) => ({ person, ...(names.get(person) ? { name: names.get(person)! } : {}), devices: [...devices].sort() })).sort((a, b) => a.person.localeCompare(b.person));
-    return { machines, sessions, ...(fold ? { spaces } : {}), people };
+    return { machines, sessions, people };
   }
 
   /** Строки сессий машин, которые отобрал seen. */

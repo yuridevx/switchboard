@@ -160,15 +160,15 @@ describe("ядро: открытие и документ", () => {
 
 describe("прежняя пара", () => {
   // чьё: слово владельца 22 дек. — «сесси пары удали»; записи с ключом wing остались на машинах от прежней сборки
-  it("записи бывшей пары открываются обычными сессиями: ведомый — дочь со своим разговором, остановка и удаление ведущей его не трогают; копия ведущей открывается без ключа wing", async () => {
+  it("записи бывшей пары открываются обычными сессиями: ведомый — в корне, со своим разговором, остановка и удаление ведущей его не трогают; копия ведущей открывается без ключа wing", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-cwd-")));
     st = await stand({ home, modules: [chat()], sessions: [
       { callsign: "lead@laptop", spec: { name: "lead", cwd, wing: "lead-wing@laptop" } as never, cwd, talk: "t-lead", seq: 4 },
-      { callsign: "lead-wing@laptop", spec: { name: "lead-wing", cwd, parent: "lead@laptop" }, cwd, talk: "t-wing", seq: 7 },
+      { callsign: "lead-wing@laptop", spec: { name: "lead-wing", cwd, parent: "lead@laptop" } as never, cwd, talk: "t-wing", seq: 7 },
     ] });
     const lead = st.kernel.sessions.get("lead@laptop")!, wing = st.kernel.sessions.get("lead-wing@laptop")!;
     await until(() => lead.state === "idle" && wing.state === "idle", "обе подняты");
-    expect([wing.rec.talk, wing.rec.spec.parent]).toEqual(["t-wing", "lead@laptop"]);
+    expect([wing.rec.talk, wing.rec.spec.under]).toEqual(["t-wing", undefined]);
     // ключ прежней сборки в записи цел: его читает она же после отката
     expect(lead.rec.spec).toMatchObject({ wing: "lead-wing@laptop" });
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "lead@laptop" } }, PULT)).toMatchObject({ ok: true });
