@@ -603,9 +603,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // только такую — другую молча пропускает и копирует разговор целиком)
         else if (o.start === "fork") sid = String((await conn.call("session/fork", { sessionId: o.fork, cwd: o.cwd, mcpServers, _meta: { ...meta._meta, ...(o.upto ? { jetbrains: { air: { fork: { messageId: o.upto } } } } : {}) } })).sessionId);
         // откат: разговор продолжается веткой от сообщения, которым кончается память, — отдельного отката у agy нет. Ветка — новый номер
-        // разговора; обрезать при следующем запуске больше нечего (moved)
-        else if (o.start !== "attach" && o.upto) {
-          sid = String((await conn.call("session/fork", { sessionId: sid, cwd: o.cwd, mcpServers, _meta: { ...meta._meta, jetbrains: { air: { fork: { messageId: o.upto } } } } })).sessionId);
+        // разговора; обрезать при следующем запуске больше нечего (moved). Папка новая — та же ветка, целиком: список рабочих папок лежит в базе
+        // разговора, и продолженный держит обе, с правилами и скилами прежней (проба 23 дек. 2026, agy 1.6.1)
+        else if (o.start !== "attach" && (o.upto || (o.ran && o.ran !== o.cwd))) {
+          sid = String((await conn.call("session/fork", { sessionId: sid, cwd: o.cwd, mcpServers, _meta: { ...meta._meta, ...(o.upto ? { jetbrains: { air: { fork: { messageId: o.upto } } } } : {}) } })).sessionId);
           conn.emit({ moved: true });
         } else if (o.start !== "attach") await conn.call("session/resume", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
         // разговор открыт позже предела ожидания серверов: первый ход может не знать их инструментов — причина видна в журнале

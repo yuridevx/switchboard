@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { cutOf, goes } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -59,7 +59,7 @@ type Renewal = "spawn" | "resume";
 /** Правка записи перед новым процессом; ответ — как его поднимать, когда это решает сама правка. */
 type Patch = () => Renewal | void;
 /** Поля записи, которые правка перед новым процессом меняет, а несостоявшаяся — возвращает разом. */
-const MEMO = ["spec", "cwd", "sessionId", "old", "view", "open", "fork", "upto", "replaced"] as const;
+const MEMO = ["spec", "cwd", "sessionId", "ran", "old", "view", "open", "fork", "upto", "replaced"] as const;
 export type Memo = Pick<CoreRecord, (typeof MEMO)[number]>;
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
@@ -84,6 +84,10 @@ type Ev = (
 ) & { no?: (e: Refusal) => void; yes?: () => void };
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "stuck" | "late";
+/** Правка называет модель. */
+const named = (patch: SpecEdit = {}): boolean => patch.key !== undefined || patch.model !== undefined;
+/** Отложенная смена словами: на что меняем. */
+export const moveWords = ({ key, model, cwd }: SpecEdit = {}): string => [key ? `перевод на ${key}` : model ? `смена модели на ${model}` : "", cwd ? `переход в папку ${cwd}` : ""].filter(Boolean).join(" и ");
 /** Причина перезапуска «после хода»: его попросили. */
 const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
 /** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host, версия движка и сама просьба о перезапуске. */
@@ -174,7 +178,7 @@ export class Session {
     return this.run?.wire;
   }
   /** сколько раз сессию поднимали: по счёту запрос узнаёт, что подъём начат ради него */
-  private launches = 0;
+  launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
   private rising: { over: boolean; done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
   private readonly events: Events<Ev>;
@@ -334,14 +338,14 @@ export class Session {
     const { serial, callsign, spec, by, openerSerial, since, last, error } = this.rec;
     const title = this.title;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины. Смена, которая ждёт, — своим полем
-    const { after, waits } = this.rec, to = after?.op === "move" ? { ...spec, ...after.patch } : undefined;
+    const { after, waits } = this.rec, to = after?.op === "move" ? after.patch : undefined;
     const later = [...(waits ?? []), ...(after?.op === "restart" || after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
       serial, callsign, state: this.state, spec, by, ...(openerSerial ? { openerSerial } : {}), since, ...(last ? { last } : {}), ...(this.rec.fresh ? { fresh: true as const } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
-      ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
+      ...(later.length ? { later } : {}), ...(to && (to.cwd || named(to)) ? { next: { key: to.key ?? spec.key ?? CLAUDE, model: to.model ?? spec.model ?? "", ...(to.cwd ? { cwd: to.cwd } : {}) } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       // остановлена: кем и почему
@@ -458,11 +462,12 @@ export class Session {
       if (ev.sync) this.sync();
     },
 
-    /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, новый выбор модели — прежний. Сессия уже свободна — срабатывает сразу. */
+    /** Операция «после хода» — одно поле записи: старшая вытесняет младшую, новый выбор модели — прежний; папка и модель, названные порознь, ждут вместе. Сессия уже свободна — срабатывает сразу. */
     defer: (ev: Extract<Ev, { t: "defer" }>) => {
       const was = this.rec.after;
       // новый выбор вместо ждущего: о чём прежнюю модель уже просили, второй раз не просят
-      const op = ev.op.op === "move" && was?.prior ? { prior: was.prior, ...ev.op } : ev.op;
+      const { patch: given } = ev.op, held = was?.op === "move" ? was.patch : undefined;
+      const op = ev.op.op !== "move" ? ev.op : { ...(was?.prior ? { prior: was.prior } : {}), ...ev.op, patch: named(given) ? { ...(held?.cwd ? { cwd: held.cwd } : {}), ...given } : { ...held, ...given } };
       // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
       if (op.op === "restart" && !was && this.run && !steady(this.run)) {
         // причина запуска прежняя: процесса ещё не было, он поднимается по той же просьбе
@@ -525,7 +530,7 @@ export class Session {
       const kept = this.boundary.kept(since), memory = since === undefined ? [] : this.boundary.parts(since);
       try {
         run.wire = this.engine.start({
-          id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
+          id: rec.sessionId, cwd: rec.cwd, ...(rec.ran ? { ran: rec.ran } : {}), start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(run.joined ? { busy: true } : {}),
           ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), filed: (r) => this.filed(r), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
@@ -577,6 +582,8 @@ export class Session {
       run.phase = "ready";
       this.falls = [];
       this.undo = null;
+      // подключение к живому папки не называет: у разговора, начатого прежней сборкой, она — папка сессии
+      rec.ran = run.kind === "attach" ? (rec.ran ?? rec.cwd) : rec.cwd;
       // разговор продолжил новый харнес: отметка — когда он встал, раньше первого взятого им сообщения
       const { open } = rec;
       if (open) {
@@ -693,7 +700,7 @@ export class Session {
       if (ev.what === "after") {
         const a = rec.after;
         if (!a) return;
-        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
+        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? `отменено: ${moveWords(a.patch)}` : "удаление после хода отменено"}` });
         this.unafter();
         this.save();
         this.pause("move", false);
@@ -907,8 +914,8 @@ export class Session {
    *  Строку журнала человек видит в ленте: первыми — слова о том, чего не вышло и на чём сессия осталась, причина машины — за ними. */
   private undone(why: string): boolean {
     if (!this.undo) return false;
-    const { spec: next } = this.rec, { spec: back } = this.undo, name = (x: Spec) => (x.model ? modelName(x.model) : (x.key ?? "модели по умолчанию"));
-    const what = next.key !== back.key || next.model !== back.model ? `Смена модели на ${name(next)} не вышла, сессия осталась на ${name(back)}` : "Новый процесс не поднялся, сессия продолжает на прежней памяти";
+    const { spec: next, cwd } = this.rec, { spec: back, cwd: home } = this.undo, name = (x: Spec) => (x.model ? modelName(x.model) : (x.key ?? "модели по умолчанию"));
+    const what = next.key !== back.key || next.model !== back.model ? `Смена модели на ${name(next)} не вышла, сессия осталась на ${name(back)}` : cwd !== home ? `Переход в папку ${next.cwd} не вышел, сессия осталась в ${back.cwd}` : "Новый процесс не поднялся, сессия продолжает на прежней памяти";
     Object.assign(this.rec, this.undo);
     this.undo = null;
     this.falls = [];
@@ -952,7 +959,7 @@ export class Session {
     // идёт откат: прерванный им ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — операция сработает
     if (this.holds.has("rewind")) return;
     // с этого места ввод — новой модели: и сообщения, и приказы
-    if (a.op === "move" && this.moves(a.patch)) this.pause("move", true);
+    if (a.op === "move" && (this.moves(a.patch) || a.patch?.cwd)) this.pause("move", true);
     this.unafter();
     this.events.disarm("brief");
     this.save();
@@ -1161,10 +1168,10 @@ export class Session {
   }
 
   call(name: string, args: unknown[]): Promise<unknown> {
-    const { sessionId: id, cwd: dir } = this.rec;
+    const { sessionId: id } = this.rec;
     const { wire } = this;
     // вопросы о разговоре процесса не требуют
-    return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? able(() => wire.call(name, args)) : Promise.reject(new Error("процесс сессии не запущен")));
+    return this.engine.ask(name, id, args, this.rec.upto) ?? (wire ? able(() => wire.call(name, args)) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
   /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
@@ -1260,9 +1267,9 @@ export class Session {
   private turnTo(id: string): void {
     const { rec } = this;
     const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
-    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq }];
+    rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq, ...(rec.ran ? { ran: rec.ran } : {}) }];
     rec.sessionId = id;
-    rec.fork = rec.upto = rec.replaced = undefined;
+    rec.fork = rec.upto = rec.replaced = rec.ran = undefined;
   }
 
   /** Память сессии у харнеса, который вёл её раньше: последний его разговор с известным местом. */
@@ -1271,12 +1278,19 @@ export class Session {
     return last?.seq ? last : undefined;
   }
 
+  /** Сессия переходит в папку cwd: харнес и разговор те же. */
+  goTo(spec: Spec, cwd: string): void {
+    const { rec } = this;
+    // разговор остановленной сессии, начатый прежней сборкой, шёл в прежней папке
+    Object.assign(rec, { spec, cwd, ran: rec.ran ?? rec.cwd });
+  }
+
   /** Разговор продолжает харнес документа spec: прежняя память встаёт в old со своим местом, его собственная — если он уже вёл эту сессию —
    *  возвращается оттуда. Годна ли она и что ей дать, решает запуск. */
   handOver(spec: Spec, cwd: string, by: string): Renewal {
     const { rec } = this, was = this.harness, own = this.former(this.k.engine(spec).harness);
     this.turnTo(own?.id ?? randomUUID());
-    Object.assign(rec, { spec, cwd, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
+    Object.assign(rec, { spec, cwd, ran: own?.ran, view: { after: own?.seq ?? 0 }, open: { was, by } } satisfies Partial<CoreRecord>);
     return own ? "resume" : "spawn";
   }
 
@@ -1420,15 +1434,17 @@ export class Session {
     return !!patch.key && patch.key !== this.rec.spec.key && this.k.engine({ key: patch.key }).harness !== this.harness;
   }
 
-  /** Выбрали модель, которая встаёт на ходу, — ждавшая смена снята; просьба о перезапуске при ней остаётся. Суть, которую прежняя модель уже
-   *  пишет, она допишет обычным ходом. */
-  unmove(): void {
+  /** Выбрали модель, которая встаёт на ходу, или нынешнюю папку — эта половина ждавшей смены снята; вторая и просьба о перезапуске при ней остаются.
+   *  Суть, которую прежняя модель уже пишет, она допишет обычным ходом. */
+  unmove(what: "model" | "cwd"): void {
     const { after } = this.rec;
-    if (after?.op !== "move") return;
-    this.edit(() => (this.rec.after = after.restart && { op: "restart", at: after.at, ...after.restart }));
-    this.events.disarm("brief");
+    if (after?.op !== "move" || !(what === "cwd" ? after.patch?.cwd : named(after.patch))) return;
+    const { cwd, ...model } = after.patch!, left = what === "cwd" ? (named(model) ? model : undefined) : cwd ? { cwd } : undefined;
+    const { prior, ...op } = after;
+    this.edit(() => (this.rec.after = left ? { ...op, ...(prior && what === "cwd" ? { prior } : {}), patch: left } : after.restart && { op: "restart", at: after.at, ...after.restart }));
+    if (what === "model") this.events.disarm("brief");
     if (!this.rec.after) this.events.disarm("after");
-    this.pause("move", false);
+    if (this.rec.after?.prior !== "gist") this.pause("move", false);
   }
 
   /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
