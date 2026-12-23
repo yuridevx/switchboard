@@ -5,13 +5,14 @@
 // Слева — структура проекта, как файлы: места (система → группа) и документы на своих местах;
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы.
-import { docsSite, type KindDef, peopleList, siteGet, workDictionary } from "@sb/protocol";
+import { docsSite, isUp, type KindDef, peopleList, siteGet, workDictionary } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { Failed, useCall, useSame, useWide } from "../common.tsx";
 import { useSplit } from "../lib/Split.tsx";
 import { useLocal } from "../lib/local.ts";
+import { rootOf } from "../lib/roots.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -49,13 +50,15 @@ export function Docs() {
   const book = useBook(mem);
   const { rows, refs } = book, has = rows.length > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
-  // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт документов. Ей идут сообщения и комментарии
+  // рабочая сессия: какую выбрал человек; не выбрал — та, что ведёт сайт документов, а не работает она — корневая проекта: она всегда живая.
+  // Ей идут сообщения и комментарии
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from) setPicked(from); }, [from, setPicked]);
-  const chat = picked && sessions[picked] ? picked : site.data?.by;
+  const lead = site.data?.by ? sessions[site.data.by] : undefined, asked = !!site.data || !!site.error;
+  const chat = picked && sessions[picked] ? picked : lead && isUp(lead.state) ? lead.callsign : asked ? rootOf(Object.values(sessions), people.data?.projects.find((x) => x.id === pick))?.callsign : undefined;
   const journal = useLog(mem, { place: "" });
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
