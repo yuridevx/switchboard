@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, bySerial, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
+import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, serials, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -65,8 +65,16 @@ export function waitsYou(p: Picture): boolean {
 
 /** Открыл сессию сам этот человек — с любого своего устройства. */
 export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
+/** Номер → строка: одна карта на картину. Новый кадр — новый объект sessions; «Мои» спрашивают открывшую о каждой строке, и карта на вопрос
+ *  стоила бы на 280 сессиях десятки миллисекунд кадра. */
+const numbers = new WeakMap<Picture["sessions"], Map<string, SessionRow>>();
+function numbered(sessions: Picture["sessions"]): Map<string, SessionRow> {
+  let by = numbers.get(sessions);
+  if (!by) numbers.set(sessions, (by = serials(Object.values(sessions))));
+  return by;
+}
 /** Строка сессии, которая открыла эту. Она могла переехать: её находят по номеру, а у открытых до него — по адресу. */
-export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? bySerial(Object.values(p.sessions), s.openerSerial) : p.sessions[s.by]);
+export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? numbered(p.sessions).get(s.openerSerial) : p.sessions[s.by]);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
 export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
