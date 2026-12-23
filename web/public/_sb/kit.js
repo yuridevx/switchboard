@@ -169,7 +169,10 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
   const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); draw(); };
-  const closePop = () => { pop.remove(); delete pop.dataset.part; tipOf = null; light(null); if (ONLY) height(); };
+  /** Человек пишет комментарий: пузырь с полем открыт. Пульт узнаёт об этом ({sb: "write", on}) и держит эту версию страницы: новая стёрла бы набранное. */
+  const writing = () => pop.isConnected && !!pop.querySelector("textarea");
+  /** saving — слова ещё пишутся в базу: рамка нужна живой, и что писать кончили, скажет тот, кто их пишет. */
+  const closePop = (saving = false) => { const was = writing(); pop.remove(); delete pop.dataset.part; tipOf = null; light(null); if (ONLY) height(); if (was && !saving) tell({ sb: "write", on: false }); };
   /** Место элемента на странице: метка — у его правого верхнего угла. */
   const spot = (e) => { const r = e.getBoundingClientRect(); return { x: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
   /** Пузырь встаёт у элемента и целиком остаётся в окне: под элементом; не помещается — над ним; не помещается и там — у нижнего
@@ -225,14 +228,16 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const text = el("textarea"); text.setAttribute("aria-label", "Комментарий");
     const keep = async () => {
       const t = text.value.trim();
-      closePop();
+      closePop(true);
       if (t) await note(b, e, quote, t);
+      if (!writing()) tell({ sb: "write", on: false });
     };
     text.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); void keep(); } });
     // под пальцем клавиши Enter может не быть: отправляет кнопка
     const go = el("button", "sb-yes sb-send", "Отправить"); go.type = "button"; go.onclick = () => void keep();
     pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text, ...(navigator.maxTouchPoints > 0 ? [go] : []));
     place(e); text.focus();
+    tell({ sb: "write", on: true });
   };
   /** Место выноски: точка, названная страницей (data-part-pin), иначе левый верхний угол элемента. */
   const stSeen = (e, at) => {
@@ -275,6 +280,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (id) openSt(id);
   };
   const open = (n) => {
+    closePop();
     const kids = [...(n.quote ? [el("div", "sb-dim", "«" + n.quote + "»")] : []), el("p", "", n.text)];
     if (n.reply) kids.push(el("p", "sb-dim", "↳ " + n.reply));
     if (n.ticket) kids.push(el("div", "sb-dim", n.ticket));

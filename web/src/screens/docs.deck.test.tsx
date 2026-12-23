@@ -5,8 +5,8 @@
 // проекта вглубь; карточка называется именем документа.
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
-import { message, projectBook, projectSay, type MemoryPart } from "@sb/protocol";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { message, projectBook, projectSay, type MemoryPart, type OutputOf } from "@sb/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,7 @@ vi.hoisted(() => {
 
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
+import { reads } from "../reads.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Shell } from "../shell/Shell.tsx";
 import { Docs } from "./Docs.tsx";
@@ -185,6 +186,29 @@ describe("эталоны «Разбор карточками» — слово о
     expect(tile("charter")!.classList.contains("work")).toBe(false);
     expect(JSON.parse(localStorage.getItem("sb2.ui.docs.sent.bot")!)["bug-place"]).toBe(rev);
   });
+});
+
+it("пока человек пишет комментарий, новая версия документа карточку не перезагружает и на другую не уводит; кончил — встаёт новая", async () => {
+  // чьё: тикет pmx6r0757-w805
+  docs("/docs/bot/page/wait");
+  const id = await waitFor(() => { expect(shown()).toBeTruthy(); return shown()!; });
+  const c = await card(id), doc = id.split(":")[0], real = apiModule.api.call.bind(apiModule.api);
+  await c.post({ sb: "write", on: true });
+  // новая версия документа — и новый порядок: до него в колоде встали другие
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => {
+    const r: unknown = await real(def, input);
+    if ((def as unknown) !== projectBook) return r;
+    const all = r as OutputOf<typeof projectBook>;
+    return { ...all, docs: all.docs.map((d) => (d.id === doc ? { ...d, hash: "новый" } : d)) };
+  }) as never);
+  void reads.invalidateQueries();
+  await waitFor(() => expect(reads.getQueriesData<OutputOf<typeof projectBook>>({ queryKey: [projectBook.name] }).some(([, x]) => x?.docs.some((d) => d.hash === "новый"))).toBe(true));
+  await act(async () => {});
+  expect(one('iframe[name="sb-card"]')).toBe(c.frame);
+  expect(shown()).toBe(id);
+  await c.post({ sb: "write", on: false });
+  await waitFor(() => expect(one('iframe[name="sb-card"]')).not.toBe(c.frame));
+  expect(shown()).toBe(id);
 });
 
 describe("эталоны «Разбор карточками» — жест вбок", () => {

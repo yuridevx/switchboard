@@ -3,6 +3,7 @@ import { Menu } from "@mantine/core";
 import { type EntityState, fixed, type MemoryDoc, under } from "@sb/protocol";
 import { IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconMap2, IconRobot, IconSearch, IconSelector, IconX } from "@tabler/icons-react";
 import { useEffect } from "react";
+import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { useFound } from "./book.ts";
 import { asPattern, Glyph, Marks, ORDER, OVERVIEW, parentOf, pathUp, useDocs, useRank } from "./shared.tsx";
@@ -13,7 +14,7 @@ import { asPattern, Glyph, Marks, ORDER, OVERVIEW, parentOf, pathUp, useDocs, us
 function Tree({ at, sel, name, find, pick }: { at: string; /** выбранная строка: место или документ */ sel: string; name: string; find: string; /** смена проекта — у имени корня */ pick?: React.ReactNode }) {
   const t = useDocs(), rank = useRank();
   const [opened, setOpened] = useLocal<string[]>(`docs.open.${t.project}`, []);
-  const found = useFound(t, find ? asPattern(find) : "");
+  const { found, error, refetch } = useFound(t, find ? asPattern(find) : "");
   // место на пути к открытому раскрывается само
   useEffect(() => {
     const add = pathUp(at).filter((p) => !opened.includes(p));
@@ -38,7 +39,7 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
     const hits = [...(found ?? [])].sort((a, b) => rank(a) - rank(b));
     return (
       <nav className="ttree scroll" aria-label="Найдено" {...(found ? { "data-found": hits.length } : {})}>
-        {hits.length ? hits.slice(0, 80).map((p) => docRow(p, 0, true)) : found && <span className="tnone tnofound">Ничего не найдено</span>}
+        {error ? <Failed error={error} retry={refetch} /> : hits.length ? hits.slice(0, 80).map((p) => docRow(p, 0, true)) : found && <span className="tnone tnofound">Ничего не найдено</span>}
       </nav>
     );
   }
