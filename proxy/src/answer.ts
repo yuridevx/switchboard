@@ -1,5 +1,5 @@
 // Ответ провайдера на вызов аккаунтом: окна лимитов — службе ключей, вид отказа — в вердикт. Лимит или негодный вход — тот же вызов уходит
-// на следующий аккаунт; короткая пауза и разовый 404 Google — один повтор на том же; остальное отдаётся программе модели как есть.
+// на следующий аккаунт; короткая пауза, разовый 404 Google и вход, который служба уже сменила, — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
 import { CHATGPT, clock, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
@@ -8,7 +8,7 @@ import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
 import { AUTH_DOWN } from "./upstream.ts";
 
-/** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
+/** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать ms и повторить на том же — его нынешним значением. */
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
 /** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
 export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
@@ -44,7 +44,9 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
       // выбывший аккаунт отказал пробе тем же: происшествие уже названо — строка тише
       o.log[out ? "warn" : "error"]("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
       await o.ladder.report(name, told(c.kind, fresh, r.status), { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
-      return { act: "next" };
+      // служба ответила той же лестницей, где у аккаунта уже другой вход: вызов идёт им
+      const now = o.ladder.current()?.accounts.find((a) => a.name === name);
+      return now?.ok && now.tail !== c.tail && !r.waited ? { act: "wait", ms: 0 } : { act: "next" };
     }
     if (r.status === 429 && c.kind === GEMINI) {
       // Antigravity окно в отказе не называет: окна аккаунта спрашиваются запросом квоты. Его ответ и ответ службы вызов ждёт, как у Claude:

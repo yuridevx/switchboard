@@ -1,8 +1,9 @@
 // Вход аккаунта ChatGPT и Antigravity: обмен refresh-токена у сервера входа, запись нового и отметка «вход умер».
-import { CHATGPT, claimsOf, GEMINI, KIND_WORD, Refusal } from "@sb/protocol";
+import { CHATGPT, claimsOf, errFields, GEMINI, keyTail, KIND_WORD, Refusal } from "@sb/protocol";
+import { type Ctx } from "../../env.ts";
 import { type Db } from "../../records.ts";
-import { type Ask, out, type Out } from "./out.ts";
-import { db, egress, hasLogin, keyOf, type Login, loginOf, NAME, type Stored, tailOf, told } from "./store.ts";
+import { type Ask, inTime, out, type Out } from "./out.ts";
+import { db, egress, hasLogin, isOff, keyOf, type Login, loginOf, marksOf, NAME, type Stored, tailOf, told } from "./store.ts";
 
 /** Аккаунт ChatGPT: сервер входа OpenAI и его клиент Codex; бэкенд подписки. Каталог моделей — файл каталога Codex в открытом репо OpenAI:
  *  бэкенд подписки запросам из Worker'а закрыт (замер 18 нояб.: 403), репо отвечает без токена. */
@@ -90,6 +91,22 @@ export async function renewed(ctx: Out, s: Stored): Promise<Login> {
       await told(ctx);
     }
     throw e;
+  }
+}
+/** Обмен для спросившего: дольше его предела не ждём, а сам обмен доживает. */
+export const inLogin = (ctx: Ctx, name: string, work: Promise<Login>): Promise<Login> => inTime(ctx, work, (s) => new Refusal("upstream", `${name}: сервер входа не ответил за ${s} с`));
+/** Провайдер не принял токен доступа. Вход умер, только если отказал и сервер входа: долгий токен служит дольше токена доступа (прод, 17–20 дек. 2026:
+ *  ChatGPT отверг токен доступа дважды, оба раза обмен прошёл с первого раза). true — у аккаунта новый вход, которого провайдер не отвергал. */
+export async function cured(ctx: Ctx, s: Stored): Promise<boolean> {
+  if (!hasLogin(s.provider) || isOff(s)) return false;
+  try {
+    const tail = keyTail((await inLogin(ctx, s.name, renewed(ctx, s))).access);
+    if ((await marksOf(db(ctx.env, ctx.fleet))).some((m) => m.name === s.name && m.tail === tail)) return false;
+    ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он в выборе` });
+    return true;
+  } catch (e) {
+    ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
+    return false;
   }
 }
 /** До какого часа служит токен доступа, мс: у ChatGPT срок — в самом токене, у Google его назвал ответ обмена. */

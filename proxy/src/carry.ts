@@ -175,10 +175,10 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
       /** тело с именем модели маршрута: имя у вызова одно — модель пары; считается раз и уходит на каждом проходе — повтор и следующий аккаунт */
       let renamed: { anth: Json; bytes: Buffer } | undefined;
-      /** Аккаунт этому вызову отказал: тот же вызов уходит следующим. Пока следующего нет, итог называет аккаунт, который отказал. */
-      const next = async (): Promise<void> => {
-        tried.add(route!.account!);
-        waited = false;
+      /** Тот же вызов уходит снова: следующим аккаунтом — этот отказал — либо, same, на том же. Пока маршрута нет, итог называет аккаунт, который отказал. */
+      const next = async (same = false): Promise<void> => {
+        if (!same) tried.add(route!.account!);
+        waited = same;
         o.seats.done(route!.fly!);
         route = { ...route!, fly: undefined };
         route = await routeOf(who, tried, door.texts, asked);
@@ -257,13 +257,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           await pass(up, res, refused, d.status?.(up.status), ear);
           return ear.ended();
         }
-        if (verdict.act === "wait") {
-          // короткая пауза провайдера: тот же вызов на том же аккаунте
-          waited = true;
-          await sleep(verdict.ms, signal);
-          continue;
-        }
-        await next();
+        if (verdict.act === "wait" && verdict.ms) await sleep(verdict.ms, signal);
+        await next(verdict.act === "wait");
       }
     } catch (e) {
       if (e instanceof Refusal) return refuse(e.word, e.why);

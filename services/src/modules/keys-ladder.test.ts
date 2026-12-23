@@ -382,6 +382,26 @@ describe("аккаунты флота для страницы — служба �
     expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "bbb2" });
   });
 
+  // чьё: факт прода 17–18 и 20 дек. 2026 — ChatGPT отказал токену доступа (401 «token has expired», «invalidated oauth token»), аккаунт стоял выбывшим
+  // 13,6 и 10,6 ч, а обмен по слову «обновить лимиты» оба раза прошёл с первого раза
+  it("провайдер не принял токен доступа ChatGPT: служба сразу меняет вход обменом — аккаунт в выборе с новым входом, события «выбыл» проекту нет; новый вход не принят в тот же час — вход умер, второго обмена нет", async () => {
+    clock();
+    const { s } = await appliedShop();
+    const G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    let n = 0;
+    s.state.net = () => (n++, Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.tok${n}`, refresh_token: `rt-${n}` }));
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    const dead = (tail: string) => limits(s, G, [], { dead: { tail, project: "site", why: "Your authentication token has expired." } });
+    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length, base = told();
+    expect(of(good(await dead("tok1")), G)).toMatchObject({ ok: true, tail: "tok2" });
+    expect([n, told() - base, await board(s)]).toEqual([2, 1, []]);
+    // опоздавший отказ прежней версии нового обмена не просит
+    expect(of(good(await dead("tok1")), G)).toMatchObject({ ok: true, tail: "tok2" });
+    expect(n).toBe(2);
+    expect(of(good(await dead("tok2")), G)).toMatchObject({ ok: false, tail: "tok2", why: "Your authentication token has expired." });
+    expect([n, (await board(s)).length]).toEqual([2, 1]);
+  });
+
   // чьё: факт прода 7 дек. 09:10 UTC — список аккаунтов: codex-weekly used 0 при заголовке провайдера 100 % и ответах 200 на кредитах; слово тикета:
   // «список аккаунтов показывает неделю 100 %, а аккаунт в лестнице остаётся открыт; отказ 429 по-прежнему закрывает»
   it("ChatGPT: неделя 100 % с пометкой over — число на экране настоящее, аккаунт в лестнице открыт; отказ 429 (без over) закрывает; ответ после отказа открывает снова; слово fresh запись over не снимает", async () => {
