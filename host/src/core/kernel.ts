@@ -470,9 +470,10 @@ export class Kernel {
     const foreign = new Map(seen.flatMap((r) => (r.off?.word === "foreign" ? [[r.id, r.off.why] as const] : [])));
     for (const r of seen) if (r.off) this.log.warn("holder_skipped", { serial: r.id, word: r.off.word, why: `${r.off.why} — к держателю не подключаюсь` });
     const recs = this.disk.records();
-    // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял
+    // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял. Есть запись убранной — база своя:
+    // Host упал между уборкой последней сессии и уходом её держателя
     const alive = seen.filter((r) => r.off?.word !== "stale");
-    if (!recs.length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
+    if (!recs.length && !this.disk.removedAll().length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
     // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     this.talk.sync();
