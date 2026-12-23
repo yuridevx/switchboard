@@ -1286,8 +1286,10 @@ export class Session {
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       if (w.rec) this.record(w.rec);
-      // вложение, взятое само, записью разговора не становится: след — строка журнала с местом последней записи разговора в этот миг
-      if (w.opts?.attach) this.k.log.info("attach", { callsign: this.callsign, name: w.opts.attach, message: id, seq: this.rec.seq ?? 0 });
+      // вложение записью разговора не становится: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
+      // сообщением его взял ход; взятое само называет себя. size — знаков; самого текста в журнале нет
+      const given = w.opts?.attach ? [{ name: w.opts.attach, text: String(w.content) }] : (w.carry ?? []);
+      for (const a of given) this.k.log.info("attach", { callsign: this.callsign, name: a.name, message: id, size: a.text.length, seq: this.rec.seq ?? 0 });
       // вид взят: память харнеса с этого сообщения полна
       if (this.rec.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.rec.view = { after: this.rec.view.after, msg: id };
       // к служебному ходу присоединилось чьё-то сообщение — ход уже его
