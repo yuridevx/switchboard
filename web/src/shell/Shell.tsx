@@ -38,7 +38,7 @@ function useGoKeys() {
   }, [go]);
 }
 
-/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». */
+/** Полоса «нет связи»: на какое время данные, когда следующая попытка, «Сейчас». Обрыв короче секунды говорит одна лампа. */
 export function offlineLine(o: { seen: number; retryAt?: number; now: number; connecting: boolean }): string {
   const data = o.seen ? `данные на ${hhmm(o.seen)}` : "данных ещё нет";
   const left = o.retryAt ? Math.max(0, Math.ceil((o.retryAt - o.now) / 1000)) : 0;
@@ -48,7 +48,7 @@ export function offlineLine(o: { seen: number; retryAt?: number; now: number; co
 function OfflineBar() {
   const { seen, retryAt } = useLink(), connecting = useFleet((f) => f.link === "connecting"), now = useNow();
   return (
-    <Bar text={offlineLine({ seen, retryAt, now, connecting })}>
+    <Bar over text={offlineLine({ seen, retryAt, now, connecting })}>
       <Button size="compact-xs" variant="default" onClick={openPage}>Сейчас</Button>
     </Bar>
   );
