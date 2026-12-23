@@ -175,7 +175,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jwhat { color: var(--muted); }
 .jrow[data-what="yes"] .jwhat { color: var(--st-idle); font-weight: 600; }
 .jrow[data-what="drop"] .jwhat { color: var(--st-failed); font-weight: 600; }
-.jrow[data-what="offer"] .jwhat { color: var(--st-waiting); font-weight: 600; }
+.jrow[data-what="offer"] .jwhat { color: var(--st-waiting-text); font-weight: 600; }
 .jbody b { font-weight: 600; }
 .jbody q { flex-basis: 100%; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .jmore { color: var(--muted); font-size: 13.5px; padding: 8px 2px; }
