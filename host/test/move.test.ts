@@ -401,6 +401,24 @@ describe("перевод разговора между харнесами", () =
     expect(st!.agy(CS).of("session/new")).toHaveLength(1);
   });
 
+  // чьё: приёмка места 23 дек. (code-triage: «правка места не ждёт хода») — смена харнеса той же правкой ждёт, место нет
+  it("ход идёт, одной правкой меняют харнес и место: место встало сразу и названо в now, харнес ждёт; сменился — место прежнее", async () => {
+    await fleet();
+    const top = await st!.open("top", CLAUDE), { s, proc } = await st!.open("site", CLAUDE);
+    st!.services.handlers["fleet.list"] = () => ({ machines: [], people: [], sessions: [] });
+    await told("Допиши");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI, place: { under: top.s.callsign } }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: ["place"] } });
+    expect([...(r.result as { later: string[] }).later].sort()).toEqual(["key", "model"]);
+    const { under, at } = s.rec.spec;
+    expect([under, s.rec.spec.key, proc.alive]).toEqual([top.s.rec.serial, CLAUDE.key, true]);
+    await st!.turn(CS, [answer("a1", [{ type: "text", text: "Дописал" }])]);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "перевод после хода");
+    expect(s.rec.spec).toMatchObject({ ...GEMINI, under, at });
+  });
+
   // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины» («ждёт конца хода и фоновых работ»); факт дев-флота 22 дек. — смена
   // у свободной сессии сняла фоновую команду, 4 из 4
   it("ход кончен, фоновая команда идёт: перевод ждёт её конца, процесс до тех пор тот же; кончилась — перевод случается сам", async () => {

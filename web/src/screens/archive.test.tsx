@@ -236,6 +236,7 @@ describe("архив: разговор и точки", () => {
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Удалить/, hidden: true }));
     fireEvent.change(await screen.findByLabelText(/Введите имя сессии/), { target: { value: "billing" } });
+    expect(screen.getByText(/будут удалены\. Вернуть нельзя\. Содержимое пока остаётся в хранилище\.$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Удалить из архива" }));
     await waitFor(() => expect(asked("points.delete")).toEqual([{ sid: expect.any(String), expect: points![0].point }]));
     await waitFor(() => expect(at()).toBe("/archive"));

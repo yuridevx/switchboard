@@ -1,22 +1,101 @@
-/* «Работа»: вторая строка сессии, счёт и карта проекта. */
-/* вторая строка сессии: дело целиком, пока влезает; место уступает позывной */
-.row .sub.deed { display: flex; }
-.row .sub.deed > :first-child { flex: 0 1 auto; }
-.row .sub.deed > :last-child:not(:first-child) { flex: 0 1000000 auto; white-space: pre; }
-/* «Работа»: счёт и карта проекта. Цвета — те же, что у ламп; свободная — бледно: её много, и звать она не должна */
-.psum { padding: 2px 12px 8px; display: grid; gap: 7px; }
-.pcount { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }
-.pcount span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.pcount b { color: var(--mantine-color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.psum [data-cell] { width: 9px; height: 9px; padding: 0; border: 0; border-radius: 2.5px; flex: none; background: var(--st-idle-weak); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-idle) 40%, transparent); }
-.psum [data-cell=ask] { background: var(--st-waiting); box-shadow: none; }
-.psum [data-cell=run] { background: var(--st-busy); box-shadow: none; }
-.psum [data-cell=rest] { background: linear-gradient(90deg, var(--st-busy) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
-.psum [data-cell=stuck] { background: var(--st-waiting-weak); box-shadow: inset 0 0 0 2px var(--st-waiting); }
-.psum [data-cell=new] { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
-.pmap { display: flex; flex-wrap: wrap; gap: 3px; }
-.pmap button:hover, .pmap button[aria-current] { outline: 1.5px solid var(--mantine-color-text); outline-offset: 1px; }
-.pask { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: inherit; text-decoration: none; padding: 6px 8px; border-radius: 7px; background: var(--st-waiting-weak); }
-.pask .lamp { box-shadow: none; width: 8px; height: 8px; margin-top: 0; }
-.pask .muted { white-space: nowrap; }
-.stuck { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--st-waiting-weak); color: var(--mantine-color-text); box-shadow: inset 0 0 0 1px var(--st-waiting); font-size: 11px; font-weight: 600; text-decoration: none; }
+/* «Работа»: дерево сессий. Одна сессия — одна строка одной высоты; у всех значков одна величина и своя клетка: сменился рисунок — место и размер те же */
+.pane.list > .dragbox, .peek { --rh: 30px; --step: 15px; --ic: 14px; }
+.pane.list > .dragbox { padding-bottom: 40px; }
+.st, .cl .ic svg, .cl .inf, .cl .chev svg, .cl .handle svg, .proj > .grp :is(.asks, .grp-acts) svg { flex: none; display: block; width: var(--ic); height: var(--ic); }
+.st { overflow: visible; }
+.ic { flex: none; width: var(--ic); height: var(--ic); display: grid; place-items: center; }
+.beyond { display: block; padding: 10px 18px; font-size: 13px; }
+/* «Вид списка»: полоса выключателей над списком */
+.viewbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+
+/* шапка проекта: стоит наверху, пока видны его строки */
+.proj + .proj { border-top: 1px solid var(--line); margin-top: 2px; }
+.proj > .grp { position: sticky; top: 0; z-index: 5; min-height: 32px; padding: 6px 8px 4px 5px; gap: 8px; font-size: 14px; background: var(--surface); }
+.grp-name { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--mantine-color-text); }
+.grp-name .n { margin-left: 5px; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.grp-acts { margin-left: auto; display: flex; gap: 2px; opacity: 0; }
+.grp:is(:hover, :focus-within) > .grp-acts { opacity: 1; }
+/* у свёрнутого — знаки тех, кто в нём: в тех же клетках, что у строк; действия встают на их место */
+.grp > .lit { margin-left: auto; padding-right: 43px; display: flex; gap: 5px; }
+.grp:has(> .lit) > .grp-acts { position: absolute; right: 8px; background: var(--surface); }
+
+/* строка */
+.rowwrap { position: relative; scroll-margin-top: 40px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.cl { position: relative; display: flex; align-items: center; gap: 6px; height: var(--rh); padding: 0 8px 0 calc(3px + var(--d) * var(--step)); font-size: 15px; line-height: 20px; cursor: pointer; }
+.cl.calm:not(.top) { color: color-mix(in srgb, var(--mantine-color-text) 74%, var(--surface)); }
+.cl.cold { color: var(--muted); }
+.cl:hover, .rowwrap:has(.handle[aria-expanded="true"]) > .cl { background: var(--surface-2); }
+.cl.sel { background: var(--st-busy-weak); color: var(--mantine-color-text); }
+.cl.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--st-busy); }
+.cl > .chev { position: relative; flex: none; width: 14px; height: var(--rh); display: grid; place-items: center; color: var(--muted); }
+button.chev:hover { color: var(--mantine-color-text); }
+.st.fold { color: var(--muted); }
+.f-wait { fill: var(--st-waiting); } .f-fail { fill: var(--st-failed); } .f-idle { fill: var(--st-idle); } .f-busy { fill: var(--st-busy); } .f-mute { fill: var(--st-stopped); } .f-on { fill: var(--surface); }
+.s-wait { stroke: var(--st-waiting); } .s-busy { stroke: var(--st-busy); } .s-mute { stroke: var(--st-stopped); } .s-calm { stroke: color-mix(in srgb, var(--st-stopped) 55%, var(--surface)); } .s-on { stroke: var(--surface); }
+/* имя — первым; слова состояния — на том месте, что от него осталось: не влезли — уходят целиком, а имя не сжимается */
+.cl > .nm { flex: 1 1 0; min-width: 0; height: 20px; display: flex; flex-wrap: wrap; column-gap: 8px; overflow: hidden; }
+.cl .who { display: flex; max-width: 100%; min-width: 0; }
+.cl .name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl .name b, .cl.top .name { font-weight: 600; }
+.cl .tag { flex: none; margin-left: 6px; color: var(--muted); font-size: 13px; }
+.cl .inf { margin-left: 5px; align-self: center; color: var(--muted); }
+.cl .said { flex: 1 1 56px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13.5px; }
+.cl > .end { flex: none; display: flex; align-items: center; gap: 5px; color: var(--muted); }
+.cl .modelmark { display: block; margin: 0; opacity: .7; }
+.cl .tm { flex: none; width: 38px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cl .tm.hot { color: var(--mantine-color-text); }
+/* тикет: у сессии в руках и вопрос человеку с доски — один знак; янтарный — ждёт вас или встал */
+.tk { display: block; color: var(--muted); }
+.tk.stands { color: var(--st-waiting); }
+/* под рукой справа одна кнопка: потянуть — перенести, нажать — меню. Она на месте клеток, и имя под ней не сдвигается */
+.rowacts { position: absolute; right: 4px; top: 3px; opacity: 0; }
+.handle { display: grid; place-items: center; width: 28px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--mantine-color-text); cursor: grab; }
+.handle:hover { border-color: var(--mantine-color-text); }
+.handle:active { cursor: grabbing; }
+.handle:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; }
+.handle[aria-expanded="true"] { background: var(--mantine-color-text); border-color: var(--mantine-color-text); color: var(--surface); }
+.rowwrap:is(:hover, :has(.handle:focus-visible), :has(.handle[aria-expanded="true"])) .rowacts { opacity: 1; }
+.rowwrap:is(:hover, :has(.handle:focus-visible), :has(.handle[aria-expanded="true"])):has(.rowacts) .end { visibility: hidden; }
+
+/* ветка — одна тонкая черта на уровень; у открытой сессии её путь темнее, под мышью — ветка верхней */
+.kids { position: relative; }
+.kids::before { content: ""; position: absolute; z-index: 1; left: calc(9.5px + var(--d) * var(--step)); top: 0; bottom: 6px; border-left: 1px solid var(--line); pointer-events: none; }
+.branch:has(.cl.sel) > .kids::before { border-color: var(--muted); }
+.branch:has(> .over:hover) > .kids::before { border-color: var(--st-busy); }
+
+/* перенос: положили на строку — она в рамке, между строк — линия на своём уровне; под рукой едет имя */
+.rowwrap.dragging { opacity: .4; }
+.rowwrap.target > .cl { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); border-radius: 6px; }
+.pane.list .dragline { left: calc(22px + var(--d) * var(--step)); }
+.pane.list .dragline::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--st-busy); background: var(--surface); box-sizing: border-box; }
+.dragghost { position: fixed; left: 0; top: 0; z-index: 400; max-width: 260px; padding: 6px 10px; border-radius: 8px; background: var(--mantine-color-text); color: var(--surface); font-size: 13px; font-weight: 500; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px rgb(0 0 0 / 18%); }
+.dragghost .n { margin-left: 6px; opacity: .7; font-weight: 400; }
+
+/* карточка строки — рядом со списком, над разговором */
+.peek { position: fixed; z-index: 300; width: 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / 14%); font-size: 12.5px; line-height: 17px; display: grid; gap: 6px; }
+.pk-path { color: var(--muted); font-size: 11.5px; }
+.pk-name { font-size: 14px; line-height: 19px; font-weight: 600; }
+.pk-st { display: flex; align-items: center; gap: 6px; }
+.pk-says { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.pk-tk { display: flex; gap: 5px; align-items: center; }
+.pk-tk.stands { color: var(--st-waiting); }
+.pk-foot { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11.5px; }
+
+@media (max-width: 860px) {
+  .pane.list > .dragbox { --rh: 40px; --step: 16px; --ic: 15px; }
+  .proj > .grp { min-height: 36px; }
+  /* наведения у пальца нет: действия проекта видны всегда и стоят рядом со знаками */
+  .grp > .grp-acts { opacity: 1; }
+  .grp > .lit { padding-right: 0; }
+  .grp:has(> .lit) > .grp-acts { position: static; margin-left: 0; }
+  .cl { font-size: 16px; line-height: 21px; gap: 7px; }
+  .cl > .nm { height: 21px; }
+  .cl > .chev { width: 20px; margin-left: -3px; }
+  /* пальцу нужно место: нажатие ловит поле шире рисунка */
+  button.chev::after, .tk::after { content: ""; position: absolute; inset: 0 -11px 0 -3px; }
+  .tk { position: relative; }
+  .tk::after { inset: -12px -3px; }
+  .cl .said { font-size: 14px; }
+  .cl .tm { width: 40px; font-size: 13.5px; }
+  .kids::before { left: calc(10px + var(--d) * var(--step)); }
+}

@@ -1,7 +1,7 @@
 // Архив, вторая итерация: ветки линии точек, перенос только хозяином, место точки в разговоре флота, реестр без разговора.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256hex } from "@sb/protocol";
-import { blockKey } from "./archive/archive.ts";
+import { blockKey, erasing } from "./archive/archive.ts";
 import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
@@ -202,6 +202,8 @@ describe("архив: место точки в разговоре флота", (
 
 // чьё: замер 22 дек. — у памяти сессии сотни блоков, а от точки к точке меняется пара; строка на блок каждой точки дала бы миллионы записей в сутки
 describe("архив: блоки линии — отрезками", () => {
+  beforeEach(() => void (erasing.on = true));
+  afterEach(() => void (erasing.on = false));
   it("неизменный блок пишется один раз на всю линию; вернувшийся — новым отрезком; точка убрана — уходят только блоки, которых нет ни в одной другой", async () => {
     const s = await stand();
     const text = (n: string) => `блок ${n}\n`, hash = (n: string) => sha256hex(text(n));

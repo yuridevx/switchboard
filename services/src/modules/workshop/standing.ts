@@ -1,7 +1,7 @@
 // На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
 // который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
-import { CALL_MS, forHuman, HUMAN, kindOf, linkOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
-import { bySerial, idOf, ours, ownOf, type Place, ROW, type Row, type Stored, tookLine, waiting, type Waits } from "./base.ts";
+import { bySerial, CALL_MS, forHuman, HUMAN, kindOf, linkOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
+import { idOf, ours, ownOf, type Place, ROW, type Row, type Stored, tookLine, waiting, type Waits } from "./base.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
