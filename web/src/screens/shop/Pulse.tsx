@@ -5,7 +5,7 @@ import { ST_WORD, STATES, type St, StateMark, stIn } from "../../lib/state.tsx";
 import { count, lasts, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
-import { type Cause, type Item, LIVE, type Shop } from "./model.ts";
+import { type Cause, downWord, type Item, LIVE, type Shop } from "./model.ts";
 import { Sum, sumOf, useNear } from "./Road.tsx";
 import { DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
 
@@ -137,7 +137,8 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 /** Что держит работу — предложением: сколько стоит и за чем. */
 function sayHold(c: Cause): string {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
-  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: `${stand}: проект на паузе`, off: `${stand}: машина ${c.machine} без связи`, stopped: `${stand}: сессии остановлены`, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${wait} тикет`, hour: `${wait} своего часа` }[c.hold];
+  const down = `${stand}: ${downWord(c)}`;
+  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${wait} тикет`, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {
@@ -157,7 +158,7 @@ const whenOf = (c: Cause, now: number) => (c.at !== undefined ? dueWord(c.at, no
 export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; hands: Hand[]; def: WorkshopDef; paused?: WsPause }) {
   const [c, ...more] = s.causes.slice(0, 3), whose = useFleet((f) => { const by = c?.machine ? f.machines[c.machine]?.owner : undefined; return !by || by === f.you?.person ? "ваша" : nameOf(by); });
   const to = (y: Cause) => (y.x ? ticketPath(y.x.t.id) : y.hold === "you" ? `${home}/boards?b=human` : y.hold === "off" ? `/machine/${y.machine}` : `${home}/boards?p=${y.hot && !y.list[0].down ? "stuck" : "wait"}`);
-  const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : y.hold === "off" ? `машина ${y.machine} без связи` : HOLD_LINE[y.hold]);
+  const line = (y: Cause) => (y.x ? `ждут «${nameParts(y.x.t.title)[0]}»` : HOLD_LINE[y.hold] ?? downWord(y));
   return (
     <section className="ps" aria-label="Стоит">
       {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{!c.x && <small>{whenOf(c, s.now)}</small>}</h2>}
@@ -168,4 +169,4 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
     </section>
   );
 }
-const HOLD_LINE: Record<Cause["hold"], string> = { you: "за вашим ответом", pause: "проект на паузе", off: "", stopped: "сессии остановлены", free: "никто не берёт", silent: "взяли и молчат", ticket: "", hour: "" };
+const HOLD_LINE: Partial<Record<Cause["hold"], string>> = { you: "за вашим ответом", free: "никто не берёт", silent: "взяли и молчат" };

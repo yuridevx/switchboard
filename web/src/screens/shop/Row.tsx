@@ -15,8 +15,8 @@ export function Who({ holder }: { holder?: string }) {
 }
 export function TicketRow({ x, s }: { x: Item; s: Shop }) {
   const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = [
+    !closed && !!t.behind && `за ним ${t.behind}`, !closed && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
     closed ? fate === "cut" && OUTCOME[t.outcome ?? "dropped"] : fate === "work" && !t.round ? "" : fate === "you" ? t.term && `без ответа — ${t.term.or}` : s.why(x),
-    !closed && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`), !closed && !!t.behind && `за ним ${t.behind}`,
   ].filter(Boolean).join(" · ");
   return (
     <Link to={ticketPath(t.id)} className={`tr ${fate}`} data-ticket={t.id}>

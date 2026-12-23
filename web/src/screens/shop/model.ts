@@ -12,6 +12,7 @@ export type Fate = "done" | "cut" | "work" | "wait" | "held" | "free" | "stuck" 
 export const FATE_WORD: Record<Fate, string> = { done: "сделано", cut: "снято", work: "в работе", wait: "ждёт", held: "за вашим ответом", free: "никто не взял", stuck: "стоит", you: "ждёт вас" };
 /** Не двинется, хоть и ждёт ничего: проект на паузе; у всех, кто держит тикет или взял бы его, машина без связи или они остановлены. */
 export type Down = { hold: "pause" | "off" | "stopped"; machine?: string; since?: number };
+export const downWord = (d: Pick<Cause, "hold" | "machine">) => (d.hold === "pause" ? "проект на паузе" : d.hold === "off" ? `машина ${d.machine} без связи` : "сессии остановлены");
 export type Item = { t: WsRow; fate: Fate; down?: Down; /** раньше не кончится; закрыт — когда закрыт */ at?: number; /** стоит с этого часа */ since?: number; /** тикет, на котором всё держится */ root?: Item };
 export type Line = { id: string; title: string; deed?: Item; board?: WsBoard; done: Item[]; open: Item[] };
 /** Что держит работу: ваш ответ; пауза, машина или остановленные сессии; никто не берёт; взяли и молчат; один тикет, которого ждут другие; свой час. */

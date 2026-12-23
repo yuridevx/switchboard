@@ -10,7 +10,7 @@ import { byDay, hhmm, lasts, resetWord } from "../../lib/time.ts";
 import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../shell/Page.tsx";
 import { Act } from "./Act.tsx";
-import { FATE_WORD, type Item, type Shop } from "./model.ts";
+import { downWord, FATE_WORD, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { useShop } from "./useShop.ts";
@@ -54,7 +54,7 @@ export function WorkshopTicket() {
       <Peek s={s}>
         <div className="shop tp">
           <div className="tp-state">
-            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${lasts(t.moved, s.now)} назад` : me.since !== undefined ? ` ${lasts(me.since, s.now)}: ${whyStands(t, titlesOf(boards), def.checks, human)}` : ""}</span>
+            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{me.down && `: ${downWord(me.down)}`}{closed ? ` ${lasts(t.moved, s.now)} назад` : me.since !== undefined ? ` ${lasts(me.since, s.now)}: ${whyStands(t, titlesOf(boards), def.checks, human)}` : ""}</span>
             {!closed && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
