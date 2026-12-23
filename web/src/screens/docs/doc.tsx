@@ -8,6 +8,7 @@ import { useLog, useText } from "./book.ts";
 import { Deck } from "./deck.tsx";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
+import { UseLine, UsePage } from "./use.tsx";
 import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs, useStill } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
@@ -48,7 +49,7 @@ export function OverviewPage({ v, bind, side }: { v: Overview; bind: (tell: ((m:
         <span className="grow" />
         {side}
       </PageHead>
-      {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
+      {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : v.spec.view === "use" ? <UsePage /> : <LogPage row={v} />}
     </>
   );
 }
@@ -142,6 +143,7 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
         <button type="button" className="twhole" aria-pressed={locked} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
         <Views value={view} pick={setView} />
       </PageHead>
+      {row.kind === "feature" && <UseLine id={row.id} />}
       {!url ? <div className="hole" hidden={view !== "page"} />
         : <iframe ref={frame} key={`${url} ${version}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
       {view === "agent" && (text.error ? <Failed error={text.error} retry={() => void text.refetch()} /> : <AgentText id={row.id} md={text.data} />)}

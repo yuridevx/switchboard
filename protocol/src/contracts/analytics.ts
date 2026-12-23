@@ -1,5 +1,5 @@
 // Аналитика (analytics): цены моделей, запросы к ClickHouse, история журналов.
-import { Done, Empty, request, z } from "../define.ts";
+import { Done, Empty, Person, request, z } from "../define.ts";
 
 /* ===== Цены моделей (analytics) ===== */
 
@@ -47,4 +47,24 @@ export const logQuery = request("log.query", {
   tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true,
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
+});
+
+/* ===== Чем пользуются люди (analytics) — действия на странице, сложенные по фичам проекта ===== */
+
+/** Один человек и одна фича за период: n — раз, days — в скольких днях, phone — из них с телефона, last — последний раз. */
+export const UseBy = z.object({ person: Person, n: z.number(), days: z.number(), phone: z.number(), last: z.number() });
+/** Фича и люди. stuck — сколько раз человек споткнулся; из них refused — отказ, slow — ждал дольше 3 с, again — то же действие ещё раз за
+ *  30 с, left — открыл и ничего не сделал; stuckAt — последний раз. page — имя записи фичи: так её зовёт таблица действий. */
+export const UseSign = z.enum(["stuck", "none", "ok"]);
+export const UseRow = z.object({
+  /** stuck — споткнулся каждый пятый раз или чаще; none — за период никто; ok — пользуются */ sign: UseSign,
+  /** за сколько последних дней есть записи о фиче: не больше спрошенного */ of: z.number(),
+  page: z.string(), people: z.array(UseBy),
+  stuck: z.number(), refused: z.number(), slow: z.number(), again: z.number(), left: z.number(), stuckAt: z.number().optional(),
+});
+export type UseRow = z.infer<typeof UseRow>;
+export const useGet = request("use.get", {
+  owner: "analytics", target: "service", tool: "Чем пользуются люди: фичи проекта — кто, сколько раз и в скольких днях, с телефона ли, и где споткнулись: отказ, долгое ожидание, повтор, открыл и бросил. Админу — все люди, остальным — только свои действия.", example: { project: "q7k2", days: 30 }, reads: true,
+  input: z.object({ project: z.string(), days: z.number().int().min(1).max(90).optional() }),
+  output: z.object({ rows: z.array(UseRow) }),
 });

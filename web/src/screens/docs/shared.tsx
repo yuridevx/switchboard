@@ -34,7 +34,7 @@ export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, pa
  *  Своего содержания у обзора нет, в реестре документов его нет, закрепить в нём нечего: ни замка, ни версий, ни вида для
  *  агента. В структуре обзор стоит рядом с документами своего места и есть в каждом проекте. */
 export type ListSpec = { view: "list"; kind?: string; thumbs?: boolean };
-export type Overview = MemoryDoc & { spec: ListSpec | { view: "map" } | { view: "log" } | { view: "session" } };
+export type Overview = MemoryDoc & { spec: ListSpec | { view: "map" } | { view: "log" } | { view: "session" } | { view: "use" } };
 export const OVERVIEW = "~overview";
 export function overviewsOf(rows: MemoryDoc[], kinds: KindDef[], places: PlaceDef[]): Overview[] {
   const one = (id: string, place: string, title: string, about: string, spec: Overview["spec"]): Overview => ({ id, place, kind: OVERVIEW, title, about, state: "ok", spec });
@@ -42,6 +42,7 @@ export function overviewsOf(rows: MemoryDoc[], kinds: KindDef[], places: PlaceDe
     one("wait", "", "Ждёт слова", "Всё, что ждёт вашего слова, по местам", { view: "list" }),
     one("log", "", "Журнал", "Кто, когда и каким словом закрепил, снял или перерисовал", { view: "log" }),
     one("map", "", "Карта проекта", "Места проекта на два уровня с погружением", { view: "map" }),
+    ...(rows.some((r) => r.kind === "feature") ? [one("use", "", "Чем пользуются люди", "Кто какой фичей пользуется и где спотыкается", { view: "use" })] : []),
     one("session", "", "Сессия", "Что получит сессия с выбранными тегами: сообщение памяти — текстом, как его получит модель", { view: "session" }),
     // у места первого уровня — документы вида «сотнями», которые ждут слова: их проходят подряд
     ...kinds.filter((k) => k.many).flatMap((k) => places.filter((g) => !g.path.includes("/") && rows.some((r) => r.kind === k.name && r.state === "ask" && under(g.path, r.place)))

@@ -375,3 +375,36 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
+
+/* чем пользуются люди: строка в записи фичи и обзор */
+.tuse { display: flex; flex-wrap: wrap; gap: 4px 18px; flex: none; padding: 7px 16px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.tuse b { color: var(--mantine-color-text); font-weight: 600; }
+.tuse svg { vertical-align: -2px; margin-left: 8px; }
+.tuse .bad, .ustuck.bad { color: var(--st-failed); }
+.tuses { padding: 14px 20px 40px; }
+.tuses section { max-width: 980px; margin-bottom: 26px; }
+.tuses h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.tuses h3 span { color: var(--muted); font-weight: 400; }
+.uhead, .urow { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(var(--people), minmax(92px, 0.7fr)) minmax(150px, 1.3fr); gap: 14px; align-items: center; width: 100%; text-align: left; }
+.uhead { font-size: 12.5px; color: var(--muted); padding: 0 8px 4px; }
+.uhead span { overflow: hidden; text-overflow: ellipsis; }
+.urow { padding: 7px 8px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 13.5px; cursor: pointer; }
+.urow:hover { background: var(--surface-2); }
+.urow b { font-weight: 500; }
+.ucell { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.ucell.no { color: var(--muted); opacity: .5; }
+.ucell > i { flex: none; width: 40px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.ucell > i > i { display: block; height: 100%; background: var(--st-idle); }
+.ucell svg { color: var(--muted); }
+.ustuck { font-size: 12.5px; color: var(--muted); }
+.tnobody { display: flex; flex-wrap: wrap; gap: 6px; }
+.tnobody button { border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; padding: 4px 11px; cursor: pointer; }
+.tnobody button:hover { background: var(--surface-2); }
+@media (max-width: 900px) {
+  .tuses { padding: 12px 14px 90px; }
+  .uhead { display: none; }
+  .urow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 2px; }
+  .urow b, .ustuck { flex: 1 0 100%; }
+  .ustuck:empty, .ucell.no { display: none; }
+  .ucell::before { content: attr(data-who); color: var(--muted); font-size: 12.5px; }
+}
