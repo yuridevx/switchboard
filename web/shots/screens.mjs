@@ -175,8 +175,17 @@ export const SCREENS = [
   ["session-fork-new", "/work/docs@laptop", async (p) => { const fork = p.getByRole("button", { name: "Форк отсюда" }); await p.locator(".me").filter({ has: fork }).last().getByRole("button", { name: "Форк отсюда" }).click(); await p.waitForURL(/#\/work\/docs-\d+(@|%40)laptop/); await p.locator(".feed .reply").first().waitFor(); }],
   // перезапуск попросили посреди хода: у кнопки знак ожидания, сессия работает дальше
   ["session-restart", "/work/site@laptop", async (p) => { const b = p.getByRole("button", { name: "Перезапустить сессию" }).first(); await b.click(); await b.locator(".after-turn").waitFor(); }],
-  // папку сменили: у поля знак «с новым процессом», сессия свободна
-  ["session-waits", "/work/docs@laptop", async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); const dir = p.getByRole("textbox", { name: /^Папка/ }); await dir.fill("~/projects/docs-next"); await dir.press("Enter"); await p.getByText("с новым процессом", { exact: true }).first().waitFor(); }],
+  // папку сменили посреди хода: полоса над вводом называет, куда сессия перейдёт
+  ["session-waits", "/work/site@laptop", async (p) => {
+    await p.getByRole("button", { name: "Инспектор" }).first().click();
+    const dir = p.getByRole("textbox", { name: /^Папка/ });
+    await dir.fill("~/projects/site-next");
+    await dir.press("Enter");
+    // инспектор на телефоне — страницей поверх разговора
+    if (p.viewportSize().width === 390) await p.locator(".steppage").getByLabel("Назад").click();
+    const next = p.getByRole("group", { name: "Ждёт перехода в папку" });
+    for (const word of ["~/projects/site-next", "сейчас", "отменить"]) await next.getByText(word, { exact: true }).waitFor();
+  }],
   ["machine-offline", "/machine/base2"],
   ["machine-online", "/machine/server"],
   ["fleet-releases-confirm", "/fleet/releases", async (p) => { await p.getByText("Сборки", { exact: true }).click(); await p.getByText("Откатить флот сюда").first().click(); }],
