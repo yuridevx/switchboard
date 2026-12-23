@@ -1,7 +1,7 @@
 // «Мастерская»: проект одной картиной. Слева — сделано, посередине — сейчас, справа — впереди; та же сетка у дел, досок и сессий.
 import { bookHistory, peopleList, type Project, workshopPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
-import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
+import { IconChevronDown, IconPlayerPause, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
@@ -55,7 +55,7 @@ function usePlace(at: string) {
 
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
   const { s, def, boards, onBoards, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), numbers = onBook.data?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, paused = applied?.paused, word = s && verdict(s, hands, paused);
-  const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""}`), pause = () => void act(workshopPause, { project, on: !paused });
+  const [q] = useSearchParams(), place = usePlace(`${tab} ${q.get("b") ?? ""} ${q.has("new")}`), pause = () => void act(workshopPause, { project, on: !paused });
   return (
     <div className="scroll" {...place}>
       <Peek s={s}>
@@ -67,6 +67,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
             </Menu>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
+            <Link to={`${shopPath(project, "boards")}?new`} className="sh-new"><IconPlus size={16} stroke={2} />Задача</Link>
             {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
           </header>
           {onBoards.error ? <Failed error={onBoards.error} retry={() => void onBoards.refetch()} /> : !(s && def && boards) ? <div className="sh-wait" />

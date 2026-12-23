@@ -3,6 +3,7 @@
 import { boardDo, boardGet, type BookNumber, HUMAN, type OutputOf, type WorkshopDef, type WsBoard } from "@sb/protocol";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconPlus, IconSearch } from "@tabler/icons-react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { useCall } from "../../common.tsx";
@@ -42,9 +43,12 @@ function Post({ text, boards, project }: { text: string; boards: WsBoard[]; proj
 
 type Given = { s: Shop; boards: NonNullable<OutputOf<typeof boardGet>["boards"]>; def: WorkshopDef; hands: Hand[]; numbers: BookNumber[]; points: Points; home: string; project: string };
 export function Boards({ s, boards, def, hands, numbers, points, home, project }: Given) {
-  const [q, setQ] = useSearchParams(), pick = q.get("p") ?? "", board = q.get("b") ?? "", text = q.get("q") ?? "", [find] = useDebouncedValue(text.trim(), 250);
-  // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку
-  const put = (key: "p" | "q", v: string) => setQ((x) => { x.delete(key === "p" ? "q" : "p"); v ? x.set(key, v) : x.delete(key); return x; }, { replace: true });
+  const [q, setQ] = useSearchParams(), pick = q.get("p") ?? "", board = q.get("b") ?? "", [text, type] = useState(q.get("q") ?? ""), [find] = useDebouncedValue(text.trim(), 250);
+  // отбор и поиск — одно из двух и оба в адресе: «Назад» из тикета возвращает к тому же списку. Набранное живёт в поле, в адрес уходит, когда рука
+  // остановилась: адрес меняется не сразу, и поле, привязанное к нему, теряло буквы
+  // Enter: нашлось — открыть первое, не нашлось — на кнопку первой доски: завести — вторым нажатием
+  const put = (p: string) => (type(""), setQ((x) => { x.delete("q"); p ? x.set("p", p) : x.delete("p"); return x; }, { replace: true })), say = useEffectEvent((v: string) => { if (v !== (q.get("q") ?? "")) setQ((x) => { if (v) x.delete("p"); v ? x.set("q", v) : x.delete("q"); return x; }, { replace: true }); });
+  useEffect(() => say(find), [find]);
   // чаще всего спрашивают об одном деле, и оно могло давно кончиться: ищет служба, по всем тикетам
   const got = useCall(boardGet, find ? { project, find } : null, { keep: true }).data?.boards, mine = [...s.items.values()].filter((x) => !board || x.t.board === board), chosen = PICKS.find(([p]) => p === pick);
   const list: Item[] = find ? (got ?? []).flatMap((b) => b.tickets).filter((t) => !board || t.board === board).map((t) => s.items.get(t.id) ?? { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }) : mine.filter((x) => (chosen ? chosen[3](x, s.now) : x.t.state !== "closed"));
@@ -61,10 +65,10 @@ export function Boards({ s, boards, def, hands, numbers, points, home, project }
         </>
       )}
       <div className="bd-bar">
-        <label className="bd-find"><IconSearch size={16} stroke={2} /><input value={text} onChange={(e) => put("q", e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") (document.querySelector<HTMLElement>(".bd section .tr") ?? document.querySelector<HTMLElement>(".bd-post button"))?.focus(); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
+        <label className="bd-find"><IconSearch size={16} stroke={2} /><input key={String(q.has("new"))} autoFocus={q.has("new")} value={text} onChange={(e) => type(e.currentTarget.value)} onKeyDown={(e) => { if (e.key !== "Enter" || !find || find !== text.trim() || !got) return; e.preventDefault(); const hit = document.querySelector<HTMLElement>(".bd section .tr"); hit ? hit.click() : document.querySelector<HTMLElement>(".bd-post button")?.focus(); }} placeholder="Найти или завести" aria-label="Найти или завести" /></label>
         <div className="bd-picks" role="radiogroup" aria-label="Что с тикетом">
-          <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("p", "")}>Все<b>{mine.filter((x) => x.t.state !== "closed").length}</b></button>
-          {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put("p", p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
+          <button type="button" role="radio" aria-checked={!chosen} onClick={() => put("")}>Все<b>{mine.filter((x) => x.t.state !== "closed").length}</b></button>
+          {PICKS.map(([p, w, fate, fits]) => { const n = mine.filter((x) => fits(x, s.now)).length; return n > 0 && <button key={p} type="button" role="radio" aria-checked={pick === p} onClick={() => put(p)}><i className={`tmk ${fate}`} />{w}<b>{n}</b></button>; })}
         </div>
       </div>
       {groups.map(({ b, list: l }) => {
