@@ -74,7 +74,8 @@ await check(async (t) => {
     if (!scripted && (await ticketOf(id)).state === "closed") throw new Strayed(`${id}: поручение закрыто раньше`);
   });
   /** Ответы инструментов на просьбы steps в записях хода. Отказ — красный; вызова с такими полями нет — модель просьбы не исполнила. */
-  const answers = (records, ...steps) => steps.map(({ tool, fields }) => {
+  const answers = (records, ...steps) => steps.map((step) => {
+    const { tool, fields } = step.as ?? step;
     let got;
     try { got = answerOf(records, tool.replace(/^mcp_+fleet_+/, ""), (i) => gist(i) === gist(fields)); } catch (e) { throw new Strayed(`${e.message} (с полями просьбы)`); }
     if (got.refused) throw new Failed(`${tool}: ${got.text.slice(0, 300)}`);

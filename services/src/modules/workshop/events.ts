@@ -74,17 +74,17 @@ export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: stri
   return rows.map((r) => ({ id: idOf(project, r.n), ...(r.holder ? { holder: holderName(r.holder, sessions) } : {}), links: JSON.parse(r.links) as string[] }));
 }
 
-const PR_WORD = { merged: "слит", closed: "закрыт без слияния", changes: "ревью просит правок" };
+const PR_WORD = { merged: "слит", closed: "закрыт без слияния", reopened: "открыт снова", changes: "ревью просит правок" };
 
 /** Событие запроса на слияние от приложения GitHub флота: строка-факт в открытые тикеты мастерских флота со ссылкой на этот запрос и
- *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт. */
+ *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт; «открыт снова» исход снимает, и делать держателю нечего — его не будят. */
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
     // определение прежней формы у одного проекта событие остальным не срывает
     const def = (await quietly(env, w, fleet, p.id, "событие запроса на слияние не дошло до мастерской"))?.def;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
-    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true });
+    await linked(shopOf(placeOf(env, w, fleet, p.id, trace), def), { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome === "reopened" ? null : e.outcome }), ...(e.outcome === "reopened" ? {} : { source: "pr", pr: true }) });
   }
 }
 

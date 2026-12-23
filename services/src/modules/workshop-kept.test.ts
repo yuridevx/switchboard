@@ -3,7 +3,7 @@
 // поведения держится.
 import { describe, expect, it } from "vitest";
 import { fail, ok, type Reply, type WsBoard } from "@sb/protocol";
-import { act, apply, as, DEF, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
+import { act, apply, as, DEF, github, hook, MIN, NUMBERED, post, sent, shop, ticket, wakes } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { carried, outside } from "../../test/workshop.ts";
 
@@ -16,7 +16,9 @@ const answers = (s: Stand, type: string, reply: (id: string) => Reply | Promise<
   return () => void (s.state.answer = was);
 };
 const offline = (id: string) => fail(id, "offline", "машина laptop не на связи");
-const close = (s: Stand, id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+/** Чего ждёт тикет — как это видно на доске. */
+const waits = async (s: Stand, id: string) => ((await s.ask("board.get", { project: "site", board: "problems" })).result as { boards: WsBoard[] }).boards[0]!.tickets.find((t) => t.id === id)?.waits ?? [];
+const close = (s: Stand, id: string, who = "coder@laptop") => act(s, who, { do: "close", ticket: id, outcome: "done" });
 const take = async (s: Stand, who: string, title: string, links: string[] = []) => {
   const id = await post(s, "move-owner@laptop", title, { links });
   expect(await act(s, who, { do: "take", ticket: id })).toMatchObject({ ok: true });
@@ -175,6 +177,44 @@ describe("мастерская: сосед ответил отказом", () =>
     expect(await close(s, id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringMatching(/team\/site#12 \(.+\)/) });
     s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true }) : net(url, init));
     expect(await close(s, id)).toMatchObject({ ok: true, result: { state: "closed" } });
+  });
+
+  // чьё: находка 23 дек. — исход лежал у каждого тикета отдельно, и второй с той же ссылкой ждал уже слитый запрос
+  it("исход запроса — один на все тикеты с этой ссылкой: узнал о нём один — не ждёт ни один", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const net = s.state.net, a = await take(s, "coder@laptop", "Свести ветку", ["team/site#12"]), b = await take(s, "coder-2@laptop", "Проверить на дев-флоте", ["team/site#12"]);
+    expect([await waits(s, a), await waits(s, b)]).toEqual([["team/site#12"], ["team/site#12"]]);
+    // события о слиянии не было: исход узнала у GitHub та, что закрывала
+    s.state.net = (url, init) => (new URL(url).pathname.endsWith("/pulls/12") ? Response.json({ merged: true }) : net(url, init));
+    expect(await close(s, a)).toMatchObject({ ok: true });
+    expect(await waits(s, b)).toEqual([]);
+    expect(await close(s, b, "coder-2@laptop")).toMatchObject({ ok: true });
+    expect((await ticket(s, b)).fact).toBe("запрос team/site#12 слит");
+  });
+
+  // чьё: приёмка code-trim — исход теперь живёт у всех тикетов разом, поэтому «открыт снова» снимает его у всех
+  it("запрос закрыли без слияния и открыли снова: держит опять, и держателя этим не будят; событие потеряно — исход снимает ответ GitHub на новую ссылку", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const a = await take(s, "coder@laptop", "Свести ветку", ["team/site#12"]), b = await take(s, "coder-2@laptop", "Проверить на дев-флоте", ["team/site#12"]), both = async () => [await waits(s, a), await waits(s, b)];
+    await github(s, 12, false);
+    expect(await both()).toEqual([[], []]);
+    wakes(s);
+    expect(await github(s, 12, false, "reopened")).toBe(200);
+    expect(await both()).toEqual([["team/site#12"], ["team/site#12"]]);
+    expect(wakes(s)).toEqual([]);
+    expect((await ticket(s, a)).lines.at(-1)).toMatchObject({ sys: true, text: "запрос team/site#12 открыт снова (octocat)" });
+    expect(await close(s, a)).toMatchObject({ ok: false, error: "no_fact" });
+    await github(s, 12, false);
+    expect(await both()).toEqual([[], []]);
+    // открыли снова, а событие не дошло: GitHub говорит «открыт» тому, кто дал ссылку третьему тикету
+    await post(s, "coder@laptop", "Описать в памяти", { links: ["team/site#12"] });
+    expect(await both()).toEqual([["team/site#12"], ["team/site#12"]]);
+    // слит, а GitHub в первые секунды отвечает по-старому: слитый остаётся слитым у всех, и у нового тикета тоже
+    await github(s, 12, true);
+    const late = await post(s, "coder@laptop", "Сказать владельцу", { links: ["team/site#12"] });
+    expect([...(await both()), await waits(s, late)]).toEqual([[], [], []]);
   });
 
   it("доска, где хозяин — человек: событие на адрес с ключом ложится тикетом, машинам ничего не уходит", async () => {

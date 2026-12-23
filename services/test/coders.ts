@@ -82,8 +82,8 @@ export const wakes = (s: Stand) => woken(s, (l) => !STOOD.test(l));
 export const nudges = (s: Stand) => woken(s, (l) => STOOD.test(l));
 export const busy = (s: Stand, callsign: string, state: SessionRow["state"] = "busy") => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, state } : r)));
 /** Событие приложения GitHub флоту: запрос team/site#number закрыт — слит или нет. */
-export async function github(s: Stand, number: number, merged: boolean): Promise<number> {
-  const raw = JSON.stringify({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
+export async function github(s: Stand, number: number, merged: boolean, action = "closed"): Promise<number> {
+  const raw = JSON.stringify({ action, repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
   return (await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-hub-signature-256": await signed(raw) }, body: raw })).status;
 }
 export const hook = (s: Stand, url: string, body: object) => s.http(new URL(url).pathname, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

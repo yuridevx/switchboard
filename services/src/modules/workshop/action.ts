@@ -1,14 +1,14 @@
 // Действие с тикетом — board.do: завести, дописать, взять, отдать, поручить, перенести, слить, закрыть. Вызов разбирается один раз (Call): кто, чьё
 // слово, какой срок; каждое действие отвечает, что меняется у тикета (Turn), и ничего не пишет; пишет и говорит кому следует act — одинаково для всех.
 import { LINE_MAX, SERVICE } from "@memory/core";
-import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, prOf, Refusal, type SessionRow, termMs, utcWord, wordsIn, WS_GIST_LINES, WS_TITLE_MAX, type WsDo, type WsTerm } from "@sb/protocol";
+import { boardDo, forHuman, HUMAN, type InputOf, kindOf, newId, type Note, type OutputOf, Refusal, type SessionRow, termMs, utcWord, wordsIn, WS_GIST_LINES, WS_TITLE_MAX, type WsDo, type WsTerm } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { cited } from "../analytics/contract.ts";
 import { applied, asking, boardIn, checksOf, cut, type Edit, errandOp, full, history, holderName, hot, idOf, type Line, LINE, lineOp, onTime, OUTCOME, ownOf, parse, placeIn, roleIn, ROW, type Row, said, type Shop, shopOf, shopOfTicket, type Stored, termOp, watched } from "./base.ts";
 import { type Actor, closes, type Errand, give, giveBack, type Hand, type Handing, pass, unfit } from "./errands.ts";
 import { accepts, crew, deliver, errandsOf, handed, handOf, wasOf } from "./hands.ts";
-import { factOf, proof, ring, ringless, vetted } from "./links.ts";
+import { proof, ring, ringless, vetted } from "./links.ts";
 import { rowOf } from "./read.ts";
 import { asked, change, closing, COLS, type Fresh, fresh, keyed, spread } from "./ticket.ts";
 import { handsIn, toHolder } from "./wake.ts";
@@ -146,10 +146,11 @@ async function post(c: Call): Promise<Answer> {
   if (given && (i.key !== undefined || term)) throw bad("поручению (to) ни ключ (key), ни срок (in, or) не нужны: срок назовёт тот, у кого оно");
   if (given) need(i.ready?.trim() || undefined, "поручению нужно условие готовности: ready — по нему ты его и примешь");
   const board = boardIn(sh, need(i.board ?? (given ? def.roles[me.role ?? ""]?.boards[0] ?? def.events ?? Object.keys(def.boards)[0] : undefined), "новому тикету нужна доска: board"));
-  const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i), facts = await vetted(ctx, sh, null, i.links ?? []);
+  const title = need(i.title, "новому тикету нужен заголовок: title"), notes = noted(i);
+  await vetted(ctx, sh, null, i.links ?? []);
   const f: Fresh = { board, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr }, state = given ? "taken" as const : "free" as const;
   if (i.key !== undefined) {
-    const p = await keyed(sh, i.key, f, now, facts), { t } = p;
+    const p = await keyed(sh, i.key, f, now), { t } = p;
     ctx.after(spread(sh, p, me.addr, i.line ?? title));
     return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
   }
@@ -161,7 +162,7 @@ async function post(c: Call): Promise<Answer> {
   ];
   const [made] = await d.batch([
     [`INSERT INTO tickets (${COLS}, holder) VALUES (?, ?, ?, ?, ?, ?, '${state}', ?, ?, ?, ?, ?, ?) RETURNING n`, ...row, taking?.serial ?? null],
-    ...lines.map((l) => lineOp(l, me.addr, now, it)), ...(term ? [termOp(term, it)] : []), ...(given ? [errandOp(given.errand, it)] : []), ...facts.map((x) => factOf(x, now, it)),
+    ...lines.map((l) => lineOp(l, me.addr, now, it)), ...(term ? [termOp(term, it)] : []), ...(given ? [errandOp(given.errand, it)] : []),
   ]);
   const n = (made![0] as { n: number }).n, id = idOf(project, n), like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
   await watched(sh);
@@ -169,7 +170,7 @@ async function post(c: Call): Promise<Answer> {
   if (given) {
     const why = await deliver(sh, { n, title, gist: i.gist ?? "", ready: i.ready ?? "", machine: i.machine ?? "" }, given, { from: me.addr, line: i.line });
     // не дошло — тикета не было: держать его некому, а поручившая зовёт другую
-    if (why) await d.batch(["tickets", "lines", "errands", "facts"].map((x): Op => [`DELETE FROM ${x} WHERE n = ?`, n]));
+    if (why) await d.batch(["tickets", "lines", "errands"].map((x): Op => [`DELETE FROM ${x} WHERE n = ?`, n]));
     missed(taking.callsign, why);
   }
   ctx.after(said(sh));
@@ -223,21 +224,18 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
     reason(i, "слить");
     // ссылки, данные самим слиянием, ложатся в основной тикет — та же проверка, что при записи; ссылка дубля на основной в него не идёт
     const had = linksOf(target), carried = linksOf(was).filter((l) => l !== into);
-    const facts = await vetted(ctx, sh, target.n, (i.links ?? []).filter((l) => !had.includes(l) && !carried.includes(l)), was.n);
+    await vetted(ctx, sh, target.n, (i.links ?? []).filter((l) => !had.includes(l) && !carried.includes(l)), was.n);
     // ссылки дубля переезжают в основной тикет: кольца они замкнуть не должны; сам дубль закрывается — через него путь не идёт
     await ringless(sh, target.n, carried.filter((l) => !had.includes(l)), was.n);
     return {
       set: { state: "closed", holder: null, outcome: "dup" }, lines: [did(i, `слил с ${into}`)], data: { into }, closed: `слит с ${into} — ${i.line}`,
       guard: [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev], fellow: target.state === "taken" && target.holder !== me.holder ? target.holder : null,
-      // строки переезжают в тикет, с которым слили; часть для машин, ссылки — и тикета, и данные самим действием — и факты ссылок дописываются туда же
+      // строки переезжают в тикет, с которым слили; часть для машин и ссылки — и тикета, и данные самим действием — дописываются туда же
       also: ([done, ...mark]) => [
         [`UPDATE lines SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
         [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine, i.machine].filter(Boolean).join("\n"),
           JSON.stringify([...new Set([...had, ...carried, ...(i.links ?? [])])]), now, newId("w"), target.n, ...mark],
         lineOp({ text: `слит ${id} «${was.title}» — ${i.line}`, sys: LINE.service }, me.addr, now, [`n = ? AND ${done}`, target.n, ...mark]),
-        // факты ссылок дубля — исход запроса — переезжают со ссылками: иначе тикет ждал бы уже слитый запрос. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
-        [`INSERT OR IGNORE INTO facts (n, link, word, at) SELECT ?, link, word, at FROM facts WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
-        ...facts.map((x): Op => factOf(x, now, [`n = ? AND ${done}`, target.n, ...mark])),
         // ключи дубля переходят к основному тикету: следующее событие ключа — строка «повтор» в нём, а не новый тикет
         [`UPDATE keys SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
         [`INSERT INTO keys (key, n) SELECT key, ? FROM tickets WHERE n = ? AND key IS NOT NULL AND ${done} ON CONFLICT (key) DO NOTHING`, target.n, was.n, ...mark],
@@ -262,25 +260,18 @@ const ACTIONS: Record<Exclude<WsDo, "post">, (c: Case) => Turn | Promise<Turn>> 
 };
 
 /** Часть для машин и ссылки — любому действию, кроме слияния: там они ложатся в основной тикет. Снятая ссылка больше не держит и не служит
- *  основанием — её факт уходит с ней, — поэтому у чужого взятого тикета её снимает тот, кому можно его править. */
+ *  основанием, поэтому у чужого взятого тикета её снимает тот, кому можно его править. */
 async function carried(c: Case): Promise<Turn> {
-  const { i, ctx, sh, now, was } = c, had = linksOf(was), gone = (i.unlink ?? []).filter((l) => had.includes(l));
+  const { i, ctx, sh, was } = c, had = linksOf(was), gone = (i.unlink ?? []).filter((l) => had.includes(l));
   if (gone.length) ours(c);
-  const facts = await vetted(ctx, sh, was.n, (i.links ?? []).filter((l) => !had.includes(l)));
+  await vetted(ctx, sh, was.n, (i.links ?? []).filter((l) => !had.includes(l)));
   return {
     set: {
       ...(i.machine ? { machine: [was.machine, i.machine].filter(Boolean).join("\n") } : {}),
       ...(i.links || gone.length ? { links: JSON.stringify([...new Set([...had, ...(i.links ?? [])])].filter((l) => !gone.includes(l))) } : {}),
     },
     ...(gone.length ? { lines: [{ text: `снял ссылки: ${gone.join(", ")}`, sys: LINE.service }] } : {}),
-    // только если правка прошла: при отказе «изменился» ссылка остаётся — и её факт с ней
-    also: ([done, ...mark]) => [
-      ...facts.map((x) => factOf(x, now, [`n = ? AND ${done}`, was.n, ...mark])),
-      ...(gone.length ? [
-        [`DELETE FROM facts WHERE n = ? AND link IN (SELECT value FROM json_each(?)) AND ${done}`, was.n, JSON.stringify(gone.map((l) => prOf(l) ?? l)), ...mark],
-        [`DELETE FROM answers WHERE n = ? AND name IN (SELECT value FROM json_each(?)) AND ${done}`, was.n, JSON.stringify(checksOf(gone)), ...mark],
-      ] as Op[] : []),
-    ],
+    also: ([done, ...mark]) => (gone.length ? [[`DELETE FROM answers WHERE n = ? AND name IN (SELECT value FROM json_each(?)) AND ${done}`, was.n, JSON.stringify(checksOf(gone)), ...mark]] : []),
   };
 }
 /** Вопрос человеку никого не держал; взяли его или унесли с доски — держит, и его ссылка, замыкающая кольцо, уходит. */
