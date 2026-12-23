@@ -226,6 +226,30 @@ describe("план v2: точки сами", () => {
     expect(begun).toHaveLength(3);
   });
 
+  // чьё: приёмка очереди, 23 дек. — ушедшая сессия стояла в очереди первой, и снимки без просьбы вставали у всей машины
+  it("сессию убрали, пока применялась правка её документа, — снимки остальных идут", async () => {
+    let applying = false, go = () => {};
+    const slow = { name: "slow", applied: () => new Promise<void>((r) => ((applying = true), (go = r))) };
+    st = await stand({ modules: [slow, points()] });
+    accept();
+    const { s } = await st.open("near");
+    await st.open("site");
+    await until(() => st!.services.of("points.put").length === 2, "точки при открытии");
+    const edit = st.request("session.update", { to: CS, patch: { title: "Сайт" } });
+    await until(() => applying, "правка применяется");
+    expect((await st.request("session.remove", { to: CS })).ok).toBe(true);
+    await until(() => !st!.clock.pending().includes(SAVE_MS), "прежние сроки сняты");
+    go();
+    await edit;
+    await st.clock.due(SAVE_MS);
+    writeFileSync(fileOf(s), line(1));
+    await st.turn(s.callsign);
+    const n = st.services.of("points.put").length;
+    await st.clock.due(SAVE_MS);
+    await until(() => st!.services.of("points.put").length > n, "снимок соседней сессии");
+    expect((st.services.of("points.put").at(-1) as any).callsign).toBe("near@laptop");
+  });
+
   // чьё: слово владельца 22 дек. — «хранить нужно только сессию, без файлов»; эталон 2 «Машин и мест»
   it("снимок не читает и не пишет в папке сессии: папки нет вовсе — точка снята, папка не появилась", async () => {
     st = await stand({ modules: [points()] });
