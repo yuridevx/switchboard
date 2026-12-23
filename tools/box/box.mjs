@@ -11,6 +11,7 @@
 // Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
 // Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки,
 // SB2_SCRIPTS — имя машины для скриптов.
+// Временное за коробкой не остаётся; KEEP=1 — оставить и назвать путь.
 // Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается;
 // после красной остаётся для разбора — до следующего запуска коробки этой рабочей копии: он убирает папки вышедших прогонов.
 import { spawn, spawnSync } from "node:child_process";
@@ -19,6 +20,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { obsMetrics, openPort } from "@sb/protocol";
+import tmpRoot from "../../protocol/testing/tmp-root.ts";
 import { buildPage } from "../build/page.mjs";
 import * as docs from "./docs.mjs";
 import * as github from "./github.mjs";
@@ -49,6 +51,9 @@ const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
 const state = path.join(root, "dist", "box", String(process.pid));
+// временные папки частей, сессий и проверок — в одной, она уходит с коробкой: части коробка снимает, и убрать за собой они не успевают. Не в
+// папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
+const untmp = await tmpRoot();
 // папки прежних прогонов этой рабочей копии, чей процесс вышел, убираются: красный прогон оставляет гигабайты (tools/box/sweep.mjs)
 const swept = sweep(path.dirname(state));
 fs.mkdirSync(state, { recursive: true });
@@ -269,6 +274,7 @@ try {
   console.error(`коробка не поднялась: ${e.message}\n${tails()}`);
 }
 await teardown();
+await untmp();
 // на Windows снятые процессы отпускают свои файлы не сразу: неубранная папка исход команды не меняет
 if (code === 0) try { fs.rmSync(state, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch (e) { console.error(`папка коробки осталась: ${state} (${e.code})`); }
 else if (command.length) console.error(`\nхвосты журналов частей (целиком — ${state}):\n${tails()}`);
