@@ -571,7 +571,7 @@ await check(async (t) => {
     const whole = await remembered(act.callsign);
     const last = (await incoming(act)).at(-1);
     // копия до записи перед последним входящим: оно и ответ на него в копию не идут
-    const r = await t.call("session.open", { to: "@" + machine, spec: { name: "eng-copy" + tag, parent: null }, source: { session: act.callsign, upto: last.seq - 1 } });
+    const r = await t.call("session.open", { to: "@" + machine, spec: { name: "eng-copy" + tag }, source: { session: act.callsign, upto: last.seq - 1 } });
     const no = unable(r);
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);

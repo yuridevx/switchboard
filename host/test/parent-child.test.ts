@@ -61,10 +61,10 @@ describe("родитель и дочь", () => {
   // чьё: слово пользователя 23 нояб. — сессия держится под родителем, пока его с неё не сняли
   it("дочь, открытая сессией, стоит под ней в картине флота — и после подмены Host", async () => {
     await family();
-    const parent = () => st!.kernel.sessions.get(KID)!.hello().spec.parent;
-    expect(parent()).toBe(BOSS);
+    const under = () => st!.kernel.sessions.get(KID)!.hello().spec.under, boss = st!.kernel.sessions.get(BOSS)!.rec.serial;
+    expect(under()).toBe(boss);
     await swap();
-    expect(parent()).toBe(BOSS);
+    expect(under()).toBe(boss);
   });
 
   // чьё: решение дизайна — о конце запуска, которого сессия не дождалась, Keeper машины говорит ей запросом notice

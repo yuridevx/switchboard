@@ -113,7 +113,7 @@ await check(async (t) => {
     await page.mouse.up();
     const w1 = await near("список шире на 90 после жеста мышью", width, w0 + 90, 12);
     await page.reload();
-    await t.wait("строки списка после перезагрузки", () => page.locator(".pane.list .row").first().isVisible());
+    await t.wait("своя строка списка после перезагрузки", () => page.locator(`.pane.list [data-call="${cs}"]`).isVisible());
     const w2 = await near("после перезагрузки ширина списка прежняя", width, w1, 2);
     await edge.dblclick();
     await near("двойное нажатие вернуло ширину списка", width, w0, 2);

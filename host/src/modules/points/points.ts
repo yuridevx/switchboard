@@ -336,7 +336,7 @@ export function make(): Module {
   /** Прошлое разговора из архива: откат на месте, копия или перенос. Файлы папки не трогаются.
    *  Перенос — та же сессия: прежняя машина снимает свежую точку и останавливает её, здесь она садится на свои строки; поднялась — там её
    *  убирают, не поднялась — запускают снова. Прежняя машина не на связи — отказ: её сессии ждут её или нового компьютера под её именем. */
-  async function source({ source: src, spec, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
+  async function source({ source: src, spec, placed, mkdir, number, title, opener }: OpenAsk, ctx: Ctx) {
     if (src.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
     const named = src.talk ? { talk: src.talk } : { session: src.session! };
     // сессию убрали: её последняя точка ещё пишется либо архив её не принял. Открывать надо её, а не предыдущую: та легла бы поверх последних слов
@@ -356,7 +356,7 @@ export function make(): Module {
       // сессию там убрали: поднимается копия её последней точки
       if (moved) return moved;
     }
-    return bringUp(got, { spec, same: !!src.move && machineOf(origin) === host.machine, mkdir, number, title, parent }, ctx);
+    return bringUp(got, { spec, same: !!src.move && machineOf(origin) === host.machine, placed, mkdir, number, title, opener }, ctx);
   }
 
   /** Прежняя машина снимает свежую точку и отпускает сессию, здесь она садится и поднимается. Не вышло на любом шаге — отсюда её убирают, а
@@ -369,8 +369,8 @@ export function make(): Module {
       freed = true;
       // номер разговора харнеса мог смениться с последней точки архива: свежая ищется по тому же имени
       const got = await host.call(pointsGet, { ...named, point }).catch((e: unknown) => { throw new Refusal("no_memory", `архив не отдал свежую точку ${origin}: ${(e as Refusal).why ?? (e as Error).message}`); });
-      // родитель остаётся на прежнем месте
-      const land = await landing(got, { parent: undefined, ...spec }, true);
+      // место в дереве — под той же верхней: оно по постоянному номеру, а не по позывному
+      const land = await landing(got, spec, true);
       [s] = await host.seat([land]).catch((e: unknown) => {
         // точка — снимок прошлого: проекта во флоте может уже не быть. Сессия поднимается без него, остальные отказы идут как есть
         if (!(e instanceof Refusal) || e.word !== "no_project" || spec.project) throw e;
@@ -398,7 +398,7 @@ export function make(): Module {
   const other = (got: Got, given: Partial<Spec>) => given.key !== undefined && host.harness(given.key) !== host.harness(got.session.spec?.key);
 
   /** Откат на месте, копия точки или прежняя сессия этой машины, которую уже убрали (same). */
-  async function bringUp(got: Got, { spec: given, same, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "mkdir" | "number" | "title" | "parent"> & { same: boolean }, ctx: Ctx) {
+  async function bringUp(got: Got, { spec: given, same, placed, mkdir, number, title, opener }: Omit<OpenAsk, "source"> & { same: boolean }, ctx: Ctx) {
     const sid = got.session.sid;
     const there = host.sessions().find((s) => s.info.sessionId === sid)
       // точка прежнего разговора этой сессии — до очистки или прошлого отката: он больше ничей, и сессия возвращается к нему
@@ -409,8 +409,9 @@ export function make(): Module {
     // move поднимает убранную сессию ею самой: пока она стоит, вторая с её документом была бы двойником
     if (beside && same) throw new Refusal("bad_input", `${there.callsign} уже на этой машине: move поднимает убранную, а рядом со стоящей встаёт копия — source без move`);
     if (beside && !got.point.talk) throw new Refusal("no_history", `${there.callsign} стоит на этой машине, и память точки легла бы поверх её памяти, а места в разговоре флота у точки нет: копию откройте на другой машине`);
-    // родителя ставит ядро, когда просит сессия: просивший его не называл
-    const extra = here ? Object.entries(given).filter(([k, v]) => k !== "name" && k !== "parent" && v !== undefined).map(([k]) => k) : [];
+    if (here && placed) throw new Refusal("bad_input", "откат ведёт ту же сессию и места её не меняет — session.update с place после отката");
+    // место ставит ядро: просивший его не называл
+    const extra = here ? Object.entries(given).filter(([k, v]) => !["name", "under", "at"].includes(k) && v !== undefined).map(([k]) => k) : [];
     if (extra.length) throw new Refusal("bad_input", `откат ведёт ту же сессию: ${extra.join(", ")} при нём не меняют — session.update после отката`);
     if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     // не берёт её копия и тогда, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
@@ -431,14 +432,14 @@ export function make(): Module {
       ctx.log.info("raise", { callsign: here.callsign, sid, point: got.point.point, why: "откат на месте" });
       return { callsign: here.callsign };
     }
-    // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт; родитель остаётся на прежнем месте.
-    const { parent: _parent, ...whole } = got.session.spec ?? ({} as Partial<Spec>), kept = same ? whole : shared(whole);
+    // документ — тот, с каким сессия сохранялась: теги, модель, режим, аккаунт, у той же сессии — и место.
+    const whole: Partial<Spec> = got.session.spec ?? {}, kept = same ? whole : shared(whole);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()) };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть
     const open = (doc: Spec) => host.open(doc, {
-      by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
+      by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
         : { memory: { id: memory!, copy: !same, laid: true as const }, opened: { way: "memory" as const, ...place } }),

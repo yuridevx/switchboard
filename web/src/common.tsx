@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -40,11 +40,12 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   // отменить уже нельзя, а действие ещё идёт: пометка стоит до его конца — второй раз его не нажмут
   const timer = setTimeout(() => (notifications.hide(id), void Promise.resolve(o.run()).finally(done)), o.ms ?? UNDO_MS);
   usePending.getState().put(o.key, o.label);
-  notifications.show({
-    id, autoClose: false, withCloseButton: false,
-    message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
-  });
+  notifications.show({ id, autoClose: false, withCloseButton: false, message: <Undo label={o.label} onUndo={() => (clearTimeout(timer), done())} /> });
 }
+/** Уведомление с отменой: что сделано и кнопка. */
+export const Undo = ({ label, onUndo }: { label: string; onUndo: () => void }) => (
+  <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={onUndo}>Отменить</Button></Group>
+);
 
 /** Что с сессией прямо сейчас, словом: сжатие, оставшийся без ответа вопрос, фраза phaseWord, иначе состояние. Одно на шапку, строку режима, карточку в ленте и поиск. */
 export const wordOf = (s: SessionRow): string => (s.compacting ? "сжимает контекст" : unanswered(s) ? STATE_WORD.waiting : phaseWord(s) ?? STATE_WORD[s.state]);
@@ -53,31 +54,31 @@ export function Lamp({ state, offline }: { /** у строки сессии — 
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : state === "rest" ? "отдыхает" : STATE_WORD[state]} />;
 }
 
-/** Кто дал сессии задачу: пометка в её строке. */
-export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${sessionName(s.spec.parent)}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
-export const ownerWord = (s: SessionRow, me: string): string => {
+export const ownerOf = (s: SessionRow, me: string): string | undefined => {
   const owner = personOf(s.by);
-  return owner && owner !== me ? ` · ${shortPerson(owner)}` : "";
+  return owner && owner !== me ? shortPerson(owner) : undefined;
 };
 
 /** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
 export const rowMark = (s: SessionRow, me: string): "ask" | "new" | null => (asks(s, me) ? "ask" : s.unread?.includes(me) ? "new" : null);
 
-/** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
-export type RowParts = { call: boolean; doing: boolean; when: boolean };
-export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, when, parts = ROW_PARTS }: { /** как давно — словом; не дано — считает сама */ when?: string; /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
-  const me = useFleet((f) => f.you?.person ?? "");
-  const offline = useOut(s.callsign);
-  const mark = rowMark(s, me);
+/** Строка сессии на экране машины: лампа, заголовок, модель и время; под ними — чем занята, позывной и чья. */
+export function SessionLine({ s, onPick }: { s: SessionRow; onPick: () => void }) {
+  const me = useFleet((f) => f.you?.person ?? ""), offline = useOut(s.callsign), mark = rowMark(s, me), owner = ownerOf(s, me);
+  const said = offline ? "нет связи" : s.doing ?? (s.state === "failed" ? s.error ?? "сбой" : "");
   return (
-    <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
+    <div className={`row${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="t trunc">{s.title ?? s.spec.name}</div>
-      <span className="when">{lamps}<ModelIcon model={s.spec.model} />{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : mark === "new" ? <span className="newdot" role="img" aria-label="есть новое" /> : null}{parts.when ? <span className="ago">{when ?? ago(s.last ?? s.since)}</span> : null}</span>
-      {deed && parts.doing && !offline ? <div className="sub deed"><span className="trunc">{deed}</span>{(parts.call || sub) && <span className="trunc"> · {parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && ownerWord(s, me)}{sub}</span>}</div>
-        : (parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && (depth ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
+      <span className="when"><ModelIcon model={s.spec.model} /><span className="ago">{ago(s.last ?? s.since)}</span></span>
+      <div className="sub">
+        {said && <span className="trunc said">{said}</span>}
+        <span className="trunc who">{said && " · "}<span className="mono">{s.callsign}</span>{owner && ` · ${owner}`}</span>
+        {s.archiveError && !offline ? <span className="trunc who"> · точка не сохранилась</span> : null}
+        {/* знак приходит и уходит с занятостью: он стоит в конце второй строки, и имя от него не сдвигается */}
+        {mark && <span className="marks">{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : <span className="newdot" role="img" aria-label="есть новое" />}</span>}
+      </div>
     </div>
   );
 }
@@ -124,7 +125,7 @@ export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду знач
 export const NONE: never[] = [];
 /** Прежний список, пока в нём те же значения: собранное на показе само по себе изменением не считается. */
 export const useSame = <T,>(list: T[]): T[] => useShallow((x: T[]) => x)(list);
-/** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
+/** Свои настройки человека: порядок проектов, фильтры, закреплённые модели. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();
   const q = useCall(prefsGet, {});

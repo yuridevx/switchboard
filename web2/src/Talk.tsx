@@ -94,7 +94,7 @@ function Passport({ s }: { s: SessionRow }) {
         }} />
         {!s.next && <EffortSelect value={s.spec} onChange={(p) => void patch(p)} />}
       </div>
-      <p className="meta">{[to, s.spec.cwd, s.account?.split("/").at(-1), f.sessions[s.spec.parent ?? ""] && `дочь ${s.spec.parent}`].filter(Boolean).join(" · ")}</p>
+      <p className="meta">{[to, s.spec.cwd, s.account?.split("/").at(-1), f.sessions[s.by] && `открыла ${s.by}`].filter(Boolean).join(" · ")}</p>
       {s.next && <p className="meta">Модель сменится после {WAITS[s.state] ?? "фоновой работы"}</p>}
       {s.later && <p className="meta">{laterWords(s.later)}</p>}
       <div className="acts">
@@ -110,7 +110,7 @@ function Passport({ s }: { s: SessionRow }) {
 
 /** Форк — одно нажатие: имя исходной с номером, остальное как у неё. text — слово, с которого человек хочет пойти иначе. */
 async function fork(s: SessionRow, upto?: number, text?: string): Promise<void> {
-  const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { name: nameOf(s.callsign), parent: null }, number: true, source: { session: s.callsign, ...(upto === undefined ? {} : { upto }) } });
+  const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { name: nameOf(s.callsign) }, number: true, source: { session: s.callsign, ...(upto === undefined ? {} : { upto }) } });
   if (r?.failed) toast(r.failed, true);
   if (!r?.callsign) return;
   if (text) setDraft(r.callsign, text);
