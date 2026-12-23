@@ -36,7 +36,9 @@ import * as cloud from "./cloud.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const command = process.argv.slice(2);
-const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KEY = "box";
+// имя флота у каждой коробки своё: по нему продукт узнаёт свои контейнеры на машине с Podman и свои строки в базе истории, а коробок на компьютере
+// бывает несколько. Командам коробка — box: настоящее имя подставляют настройки (SB2_FLEET, tools/dev.mjs)
+const FLEET = "box" + process.pid, DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KEY = "box";
 // чего в коробке нет: проверки и шаги, которым это нужно, на ней не идут (tools/fleet/harness.mjs, lacks)
 // история флота — настоящий ClickHouse: коробка его не запускает, а получает адрес в SB2_BOX_CH (http://пользователь:пароль@хост:порт);
 // на раннере это служба работы, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
@@ -189,7 +191,7 @@ async function up() {
   // папка настроек — той же формы, что ~/.switchboard-dev: её читают проверки и инструменты флота, первым — шаг «машины»
   const dev = path.join(state, "dev");
   fs.mkdirSync(dev, { recursive: true });
-  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${base}\n`);
+  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${base}\nSB2_FLEET=${FLEET}\n`);
   fs.writeFileSync(path.join(dev, `v2-${FLEET}-${DEVICE}.pass`), admin + "\n");
   // Telegram: двойник играет бота и человека (tools/box/telegram.mjs); бот флота ставит вебхук на адрес коробки
   telegramApi = await telegram.serve(pTelegram, (line) => fs.appendFileSync(path.join(state, "telegram.log"), line + "\n"));

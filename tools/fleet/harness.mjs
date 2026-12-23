@@ -24,7 +24,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
-import { fleetEnv, local, pass } from "../dev.mjs";
+import { fleetEnv, fleetName, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
@@ -850,7 +850,7 @@ export function kit(o) {
 /** Вход проверки: node tools/fleet/live-x.mjs <флот> <устройство> <машина> [вторая машина].
  *  Название, дорожку, метку и файл журнала шагов называет список (live.mjs): SB2_CHECK, SB2_LANE, SB2_TAG, SB2_STEPS. */
 export async function check(body, more = {}) {
-  const [fleet = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2);
+  const [named = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2), fleet = fleetName(named);
   const key = pass(fleet, device);
   const file = path.basename(process.argv[1] ?? "check").replace(/^live-|\.(mjs|ts)$/g, "");
   const steps = process.env.SB2_STEPS;
