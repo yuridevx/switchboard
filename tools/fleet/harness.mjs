@@ -86,9 +86,9 @@ export const HARNESS = {
     write: (path, content) => tool("write_file", { Path: path, Content: content, Overwrite: true }),
     read: (path) => tool("read_file", { Path: path }),
     search: (query) => tool("search_web", { query }),
-    // не отмеченный «под рукой» agy зовёт одним своим инструментом; as — под каким именем вызов стоит в записи разговора
+    // не отмеченный «под рукой» agy зовёт одним своим инструментом; as — каким вызов стоит в записи разговора
     fleet: (name, fields) => atHand(name) ? tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" })
-      : { ...tool("call_mcp_tool", { ServerName: "fleet", ToolName: name, Arguments: fields }), as: `mcp_fleet_${name}` },
+      : { ...tool("call_mcp_tool", { ServerName: "fleet", ToolName: name, Arguments: fields }), as: { tool: `mcp_fleet_${name}`, fields } },
     asks: (path, content) => HARNESS.agy.write(path, content),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
@@ -585,7 +585,7 @@ export function kit(o) {
        *  (кончает ход, зовёт другое, задаёт вопрос человеку), её не касается. Ход останавливает сама обвязка — остановкой сессии,
        *  она годна и свободной, и занятой, и ждущей ответа; затем сессия поднята и свободна, как после обычного хода. */
       async refusal(step) {
-        const uuid = await send(script(step, say("отказано"))), name = step.as ?? step.tool;
+        const uuid = await send(script(step, say("отказано"))), name = (step.as ?? step).tool;
         const res = await wait(`запись результата ${name} у ${cs}`, async () => {
           seen = `строка сессии — ${(await row())?.state ?? "нет"}`;
           const all = await records();
