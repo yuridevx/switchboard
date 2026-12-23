@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -140,7 +140,7 @@ export function taken(project: string, sessions: SessionRow[], callsign: string)
   const s = sessions.find((x) => x.callsign === callsign);
   return !s || ours(project, s) ? undefined : `позывной занят сессией ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: смените имя роли`;
 }
-export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME);
+export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME, changedWhat("workshop", p.project));
 export const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу; передача поручения. */

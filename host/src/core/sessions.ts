@@ -336,7 +336,7 @@ export function coreModule(k: Kernel): CoreModule {
       // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
       s.pause("rewind", true);
       try {
-        if (!(await s.halt())) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
+        if (!(await s.halt({ why: "rewind", by: ctx.from }))) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
         if (changed) {
           // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
           const r = await back(false);
@@ -356,14 +356,14 @@ export function coreModule(k: Kernel): CoreModule {
       if (spec.ram !== undefined) countsRam();
       const bySession = kindOf(ctx.from) === "session";
       let row: Promise<SessionRow | undefined> | undefined;
-      const mother = () => (row ??= rowOf(ctx.from)), opener = async () => (await mother())?.spec, ask = bySession ? { opener } : {};
+      const mother = () => (row ??= rowOf(ctx.from)), ask = bySession ? { opener: mother } : {};
       if (stopped && (prompt !== undefined || source)) throw new Refusal("bad_input", "stopped — сессия без процесса: задачу (prompt) ей не взять, а прошлого (source) у неё нет");
       // место: названное; у дочери, и у копии тоже, — под открывшей, последней; форк человека — рядом с исходной; у переезжающей — прежнее
       const forked = !bySession && source && !source.move ? source.session : undefined;
       /** Проект, в котором ищут место: названный; у копии и переноса — исходной сессии, у новой — открывшей. */
       const field = async (): Promise<string | undefined> => {
         if (spec.project !== undefined) return spec.project;
-        if (!source) return bySession ? (await opener())?.project : undefined;
+        if (!source) return bySession ? (await mother())?.spec.project : undefined;
         const own = [...k.sessions.values()].find((x) => x.callsign === source.session || (!!source.talk && x.rec.talk === source.talk)), from = own?.row() ?? (source.session ? await rowOf(source.session) : undefined);
         if (!from) throw new Refusal("bad_input", "исходной сессии во флоте нет, и проекта, в котором искать место, она не называет: назовите его — spec.project");
         return from.spec.project;
@@ -392,7 +392,7 @@ export function coreModule(k: Kernel): CoreModule {
       // проект задача идёт тем же путём, что любое сообщение
       const give = async (text: string): Promise<string | undefined> => {
         const { project, under } = s.rec.spec, by = bySession ? await mother() : undefined;
-        if (by && ownKid({ by: s.rec.by, under }, by) && project && by.spec.project === project) {
+        if (by && ownKid({ ...s.rec, under }, by) && project && by.spec.project === project) {
           await k.known(s);
           return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
         }
@@ -427,8 +427,8 @@ export function coreModule(k: Kernel): CoreModule {
       return k.doze(!!force);
     },
 
-    async "session.stop"({ to }: { to: string }) {
-      await session(to).stop();
+    async "session.stop"({ to }: { to: string }, ctx) {
+      await session(to).stop({ why: "stop", by: ctx.from });
       return {};
     },
 
@@ -464,7 +464,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»
       if (method === "restart") return void quiet(s.restart(ctx.from)), {};
-      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
+      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args], ctx.from));
     },
   };
 

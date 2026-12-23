@@ -11,7 +11,7 @@ import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
 import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
-import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, serialOf, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
 
 const CS = "site@laptop", PULT = "pult~yuri@example.com", NOTICE = "Ты перенесена на новую машину";
@@ -177,7 +177,7 @@ describe("новый компьютер под прежним именем", () 
     await c.dead(was);
     const now = await c.computer();
     await until(() => heard(now).includes(NOTICE), "уведомление");
-    expect(now.talk().filter((r) => r.kind === "end")).toMatchObject([{ session: CS, stop: "interrupted" }]);
+    expect(now.talk().filter((r) => r.kind === "end")).toMatchObject([{ session: CS, stop: "interrupted", halt: { why: "died", by: "@laptop", text: "прежнего компьютера больше нет" } }]);
     await until(() => now.kernel.sessions.get("calm@laptop")?.state === "idle", "вторая готова");
     await now.settle("calm@laptop");
     expect(heard(now, "calm@laptop")).not.toContain(NOTICE);
@@ -312,8 +312,10 @@ describe("перенос занятой сессии", () => {
 
   // чьё: договор «Машины и места» — «запись сессии с очередью ввода»; находка чтением кода 23 дек.: остановка перед снимком очередь стирала
   it("очередь приехала целиком, по порядку и по разу; прежняя машина сессию убрала", async () => {
-    const { was, now, ids, move } = await busy(), { calls } = was.sdk.last(CS)!;
+    const { was, now, s, ids, move } = await busy(), { calls } = was.sdk.last(CS)!, mother = serialOf("мать");
+    s.rec.openerSerial = mother;
     expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
+    expect(now.kernel.sessions.get(MOVED_CS)!.row()).toMatchObject({ serial: s.rec.serial, openerSerial: mother });
     // отданное процессу заранее отозвано до прерывания: иначе он начал бы с него новый ход, и тот оборвался бы
     const order = calls.map((x) => x.name), back = order.indexOf("cancelAsyncMessage");
     expect(back).toBeGreaterThanOrEqual(0);

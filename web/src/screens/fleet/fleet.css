@@ -23,7 +23,9 @@
 /* строка ресурса */
 .rs-res { display: grid; grid-template-columns: 26px 138px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rs-res:last-child { border-bottom: 0; }
-.rs-kindicon { justify-content: center; }
+.rs-kindicon { flex: none; justify-content: center; }
+/* имя со значком провайдера внутри текста: значок не отрывается от имени */
+.rs-who { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; white-space: nowrap; }
 .rs-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
 .rs-tier { display: inline-flex; align-items: center; flex: none; min-height: 15px; padding: 0 4px; border-radius: 4px; background: var(--surface-2); font-size: 10.5px; font-style: normal; font-weight: 600; color: var(--muted); }
 .rs-bad { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--st-failed); }
@@ -68,8 +70,9 @@
 .mt.small { display: inline-block; width: 56px; height: 8px; flex: none; }
 .mt.small .mt-now { top: -2px; bottom: -2px; } .mt.small .mt-now::before { display: none; }
 .mt.none { opacity: .5; }
-.chan[data-ch="fable"] .chan-icon, .chan[data-ch="gemini"] .chan-icon, .rs-kindicon[data-ch="gemini"] { color: var(--st-busy); }
+.chan[data-ch="fable"] .chan-icon, .chan[data-ch="gemini"] .chan-icon, .rs-kindicon[data-kind="gemini"] { color: var(--st-busy); }
 .chan[data-ch="other"] .chan-icon, .chan[data-ch="3p"] .chan-icon, .chan[data-ch="codex"] .chan-icon, .rs-kindicon { color: var(--st-idle); }
+.rs-who .rs-kindicon { color: inherit; }
 /* рычаг канала: три режима в ряд, «все сюда», число сессий канала */
 .chan { display: grid; grid-template-columns: 16px auto 26px 62px; align-items: center; gap: 2px 4px; }
 .chan-icon { display: inline-flex; }
@@ -114,7 +117,7 @@
 .cal-nav > b { min-width: 132px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* календарь: столбец — день, строка — ресурс; в строке — его полосы одна под другой */
 .cal { display: flex; flex-direction: column; }
-/* колонка имени — по самому длинному сроку («продление было 18 дек.»), слову вида и подписям двух каналов: имени остаётся около тринадцати знаков */
+/* колонка имени — по самому длинному сроку («продление было 18 дек.») и подписям двух каналов: имени остаётся около тринадцати знаков */
 .cal-row { display: grid; grid-template-columns: 320px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
 /* шапка дней прилипает к верху прокрутки: при длинном списке ресурсов дни остаются на виду */
 .cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }
@@ -123,11 +126,6 @@
 .cal-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* место уступает имя: оно сокращается многоточием, срок рядом не режется никогда */
 .cal-who b { flex: 0 1 auto; font-weight: 600; }
-/* слово вида берёт только место, лишнее у имени и срока, и стоит целиком или никак: не поместилось — уходит на вторую строку, а видна одна.
-   Вид называет и значок */
-.cal-kind { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; white-space: nowrap; font-style: normal; color: var(--muted); }
-.cal-kind::before { content: ""; height: 1lh; }
-.cal-who .rs-kindicon { flex: none; display: inline-flex; }
 /* подписи полос — против своих лент */
 .cal-words { display: flex; flex-direction: column; gap: 5px; padding: 4px 0; font-size: 11px; line-height: 16px; color: var(--muted); text-align: right; white-space: nowrap; }
 .cal-lane { position: relative; display: block; }

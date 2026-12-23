@@ -188,9 +188,12 @@ describe("«Вид списка»: одна вещь — один выключа
   // раскрытые строки обычных сессий: у свёрнутых и у папок правый край свой
   const plain = () => rows().filter((x) => !x.querySelector('.chev[aria-expanded="false"]') && x.querySelector(".st:not(.fold)"));
   const seen = () => SEEN.map(([, sign]) => plain().some(sign)), cells = () => [...new Set(plain().map((x) => x.querySelector(".end")?.children.length ?? 0))];
-  const bar = () => document.querySelector<HTMLElement>(".viewbar"), knob = () => screen.getByRole("button", { name: "Вид списка" });
+  // кнопка — селектором: поиск по роли считает доступность всего экрана, полсекунды на вызов
+  const bar = () => document.querySelector<HTMLElement>(".viewbar"), knob = () => document.querySelector<HTMLElement>('button[aria-label="Вид списка"]')!;
   // чьё: слово владельца 23 дек. — «отключение тикета, времени или модели должно двигать рамки текста»
   it("каждый меняет ровно своё; клетка выключенного уходит у всех строк разом — место отдано словам; что выбрано, помнит устройство", async () => {
+    // экран рисуется заново на каждый выключатель, а сверяется один проект: с остальными на занятой машине тест выходил за свой предел
+    useFleet.setState({ sessions: Object.fromEntries(Object.entries(useFleet.getState().sessions).filter(([, s]) => s.spec.project === "stock")) });
     work();
     await ready();
     fireEvent.click(knob());

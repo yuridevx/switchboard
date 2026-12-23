@@ -15,7 +15,7 @@ import type { Ladders } from "./ladder.ts";
 import { countTokens, messages, sendJson } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
-import { bytesOf, HOP, refusalText, send } from "./upstream.ts";
+import { bytesOf, HOP, refusalText, send, silence, SILENT_MS } from "./upstream.ts";
 
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
@@ -98,12 +98,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     }
   }
 
-  /** Ответ провайдера — программе модели как есть: заголовки, байты и статус — если диалект харнеса не назвал другой. read — тело отказа, уже прочитанное ради причины. */
-  async function pass(up: Awaited<ReturnType<typeof send>>, res: ServerResponse, read: Buffer | null, status = up.status): Promise<void> {
+  /** Ответ провайдера — программе модели как есть: заголовки, байты и статус — если диалект харнеса не назвал другой. read — тело отказа, уже прочитанное ради причины; ear — кто слушает, как идёт ответ. */
+  async function pass(up: Awaited<ReturnType<typeof send>>, res: ServerResponse, read: Buffer | null, status = up.status, ear?: { heard(bytes: number): void; broke(why: string): void }): Promise<void> {
     res.writeHead(status, Object.fromEntries(Object.entries(up.headers).filter(([k]) => !HOP.has(k))) as Record<string, string | string[]>);
     if (read) return void res.end(read);
     await new Promise<void>((done) => {
-      up.body.on("error", () => res.destroy());
+      up.body.on("error", (e) => (ear?.broke(say(e)), res.destroy()));
+      if (ear) up.body.on("data", (c: Buffer) => ear.heard(c.length));
       res.on("close", done);
       up.body.pipe(res);
     });
@@ -119,6 +120,22 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     /** Итог вызова — Host: один на вызов, с аккаунтом или ключом, которым вызов ушёл в последний раз. */
     const called = (status: number, why?: string) =>
       void o.send(proxyCalled, { ...(s ? { serial: s.serial } : { run: who.id }), ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), status, ms: o.now() - t0, ...(model ? { model } : {}), ...(why ? { why } : {}) });
+    /** Слушает ответ с этой минуты. ended — он кончился: молчал дольше порога — одна строка журнала: сколько, после скольких байт и кто кончил. */
+    const listen = () => {
+      const quiet = silence(o.now);
+      let cut: string | undefined;
+      return {
+        heard: quiet.heard,
+        /** слова обрыва; программа модели отключилась раньше — это её обрыв, а не провайдера */
+        broke: (why: string): void => void (signal.aborted || (cut = why)),
+        ended(): void {
+          const { ms, after } = quiet.most();
+          if (ms <= SILENT_MS) return;
+          const end = route?.fly?.stop.signal.aborted ? "вызов оборван при переводе сессии" : cut ? `оборвал провайдер: ${cut}` : res.writableEnded ? "ответ дошёл до конца" : "вызов снят: программа модели отключилась";
+          o.log.info("call.silent", { ...whose, ...(route?.account ? { account: route.account } : route?.name ? { key: route.name } : {}), ...(model ? { model } : {}), path, ms, bytes: after, why: `ответ молчал ${Math.round(ms / 1000)} с ${after ? `после ${after} байт` : "с самого начала"}; ${end}` });
+        },
+      };
+    };
     /** Отказ самого посредника — в форме ошибки провайдера этого харнеса: статус по слову выбирает диалект. */
     const refuse = (word: string, why?: string) => {
       const e = d.refuse(word, why ? `${word}: ${why}` : word);
@@ -200,7 +217,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (route.protocol === "openai") {
           const label = route.name!;
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
-          const refused = await messages(res, call, { key: route.key!, base: versioned(route.to), author: `${label}/${route.model}`, label, ...(route.window ? { window: route.window } : {}) }, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock);
+          const ear = listen(), refused = await messages(res, call, { key: route.key!, base: versioned(route.to), author: `${label}/${route.model}`, label, ...(route.window ? { window: route.window } : {}) }, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock, ear.heard);
+          if (refused) ear.broke(refused);
+          ear.ended();
           o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: label });
           return called(res.statusCode, refused);
         }
@@ -219,11 +238,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
         const refused = up.status >= 400 ? await bytesOf(up) : null;
-        const why = refused ? refusalText(up.headers, refused) : undefined;
+        const why = refused ? refusalText(up.headers, refused) : undefined, mends = !!why && !!d.mends?.(up.status, why);
         let verdict: Verdict = { act: "pass" };
-        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why } : {}), line: line(up.status, ms, why) });
+        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why, mends } : {}), line: line(up.status, ms, why) });
         else {
-          o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
+          o.log[up.status < 400 || mends ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
           // провайдер не принял ключ: значение забыто — следующий вызов спросит службу
           if (up.status === 401 && route.name) o.keys.refused(route.name, keyTail(route.key!));
         }
@@ -232,8 +251,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (verdict.act === "pass") {
           // принятый вызов разговора продлевает тёплую сессию; итог уходит Host с заголовками ответа — раньше записи ответа в разговоре
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);
-          called(up.status, why);
-          return await pass(up, res, refused, d.status?.(up.status));
+          // без слов отказа Host о нём человеку не скажет
+          called(up.status, mends ? undefined : why);
+          const ear = listen();
+          await pass(up, res, refused, d.status?.(up.status), ear);
+          return ear.ended();
         }
         if (verdict.act === "wait") {
           // короткая пауза провайдера: тот же вызов на том же аккаунте

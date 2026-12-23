@@ -78,12 +78,12 @@ describe("protocol", () => {
     expect(serviceOf(".fleet")).toBe("fleet");
     for (const a of ["site@laptop", "@laptop", "~a@b.c", "pult~a@b.c", ".keeper@laptop", "prefs", 5]) expect(serviceOf(a)).toBeNull();
   });
-  it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
+  it("кадр changed: хозяин — платформа; what — только объявленный вид, у вида названо, кому он идёт", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: память проекта, ключи, правила переписывания
-    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // шлют службы: память проекта, ключи, правила переписывания, мастерская проекта
+    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" }, "workshop/bot": { kind: "workshop", name: "bot" } };
+    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite"), changedWhat("workshop", "bot")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
@@ -91,6 +91,9 @@ describe("protocol", () => {
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
     for (const bad of ["names", "repos", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
+    // машинам — то, что перечитывает Host; присутствие и мастерская — вести открытым страницам
+    const sentTo = (to: string) => Object.entries(CHANGED).flatMap(([k, v]) => (v.to === to ? [k] : []));
+    expect([sentTo("host"), sentTo("page")]).toEqual([["keys", "rewrite", "limits", "memory", "book"], ["presence", "workshop"]]);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
     for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);
@@ -250,6 +253,17 @@ describe("инструменты: одна таблица для страниц�
     made[1]!.on.open!({});
     made[1]!.on.close!({ reason: "forbidden" });
     expect(refused).toEqual(["connecting", "stopped forbidden"]);
+  });
+  // чьё: просьба code-chief, 23 дек. 2026 (pmx6r0757-w1004) — двадцать обрывов связи Host за час стояли в журнале без причины
+  it("обрыв называет причину: слово закрывшей стороны, без слова — код", () => {
+    const made: Array<{ on: Record<string, (e: any) => void> }> = [], why: Array<string | undefined> = [];
+    class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    for (const e of [{ reason: "going away", code: 1001 }, { reason: "", code: 1006 }]) {
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, w) => void (st === "closed" && why.push(w)), WebSocket: WS });
+      made.at(-1)!.on.close!(e);
+      link.close();
+    }
+    expect(why).toEqual(["going away", "закрыто с той стороны, код 1006"]);
   });
   it("соединение закрыто словом access — переподключение сразу и без «нет связи»; обычный обрыв — closed", () => {
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
@@ -458,7 +472,7 @@ describe("инструменты: одна таблица для страниц�
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       made[0]!.on.close!({});
-      expect(states).toEqual(["connecting", "open", "closed"]);
+      expect(states).toEqual(["connecting", "open", "closed:закрыто с той стороны, код не назван"]);
       expect(made.length).toBe(1);
       expect(pauses[0]).toBeGreaterThan(0);
       vi.advanceTimersByTime(pauses[0]! + 1);

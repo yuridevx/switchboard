@@ -3,9 +3,9 @@ import { modelName, type SessionRow } from "@sb/protocol";
 import { IconFolder, IconTicket } from "@tabler/icons-react";
 import { memo } from "react";
 import { usePeek } from "../lib/peek.ts";
+import type { ticketLines } from "../lib/tickets.ts";
 import { ago, resetWord } from "../lib/time.ts";
 import { isFolder, nameOfRow } from "../lib/work.ts";
-import { type Hands } from "../lib/worklist.ts";
 import { type St, ST_WORD, StateMark } from "../lib/state.tsx";
 import { saysOf } from "./WorkRow.tsx";
 
@@ -15,8 +15,8 @@ const REST_MS = 450, CARD_H = 220;
 export const useRowPeek = (on: boolean) => usePeek({ on, sel: "[data-call]", rest: REST_MS, at: (row, e) => ({ c: row.dataset.call ?? "", x: e.currentTarget.getBoundingClientRect().right + 8, y: row.getBoundingClientRect().top }) });
 
 /** Полное имя, состояние словами, фраза «сейчас» с возрастом, путь, тикеты, модель и позывной; owner — чья, если не моя. */
-export const Peek = memo(function Peek({ s, st, above, hands, owner, at }: { s: SessionRow; st: St; above: SessionRow[]; hands?: Hands; owner?: string; at: { x: number; y: number } }) {
-  const says = saysOf(s, st), until = st === "limit" ? s.wait : st === "rest" ? s.rest?.until : undefined, tickets = [...(hands?.stuck ?? []).map((t) => ({ t, stands: true })), ...(hands?.holds ?? []).map((t) => ({ t, stands: false }))];
+export const Peek = memo(function Peek({ s, st, above, tickets = [], owner, at }: { s: SessionRow; st: St; above: SessionRow[]; tickets?: ReturnType<typeof ticketLines>; owner?: string; at: { x: number; y: number } }) {
+  const says = saysOf(s, st), until = st === "limit" ? s.wait : st === "rest" ? s.rest?.until : undefined;
   return (
     <div className="peek" style={{ left: at.x, top: Math.max(8, Math.min(at.y, window.innerHeight - CARD_H)) }}>
       {above.length > 0 && <div className="pk-path">{above.map(nameOfRow).join(" › ")}</div>}
@@ -26,7 +26,7 @@ export const Peek = memo(function Peek({ s, st, above, hands, owner, at }: { s: 
       {s.now && <div className="pk-says">{s.now.text}<span className="muted"> · {ago(s.now.at)}</span></div>}
       {s.archiveError && <div className="pk-says">точка не сохранилась</div>}
       {/* открывают тикет из строки или из её меню: мышь ушла со списка — карточки уже нет */}
-      {tickets.map(({ t, stands }) => <div key={t.id} className={`pk-tk${stands ? " stands" : ""}`}><IconTicket stroke={1.9} className="st" />{t.title}</div>)}
+      {tickets.map((t) => <div key={t.id} className={`pk-tk${t.stuck ? " stands" : ""}`}><IconTicket stroke={1.9} className="st" />{t.text}</div>)}
       <div className="pk-foot"><span>{[s.spec.model && modelName(s.spec.model), owner].filter(Boolean).join(" · ")}</span><span className="mono">{s.callsign}</span></div>
     </div>
   );

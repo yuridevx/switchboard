@@ -1,7 +1,7 @@
 // Сессия: документ, строка картины, жизненный цикл (ядро Host) и разговор (модуль chat).
 import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteName, z } from "../define.ts";
 import { personOf } from "../frame.ts";
-import { FeedEvent, Live, Voice } from "./talk.ts";
+import { FeedEvent, Halt, Live, Voice } from "./talk.ts";
 import { Note } from "./note.ts";
 import { Serial } from "../wire.ts";
 import type { Api } from "../client.ts";
@@ -140,8 +140,10 @@ export const SessionRow = z.object({
   serial: Serial.optional(),
   state: SessionState,
   spec: Spec,
-  /** кто открыл: человек или сессия */
+  /** кто открыл: человек или сессия — адрес на миг открытия */
   by: z.string(),
+  /** постоянный номер открывшей сессии: переехала она или переименована — своих узнаёт по нему. Открыл человек — поля нет */
+  openerSerial: Serial.optional(),
   /** когда открыта и когда кончился последний ход, мс */
   since: z.number(),
   last: z.number().optional(),
@@ -160,6 +162,8 @@ export const SessionRow = z.object({
   result: z.string().optional(),
   /** причина failed словами */
   error: z.string().optional(),
+  /** остановлена: кем и почему */
+  halt: Halt.optional(),
   /** аккаунт Claude, к которому сессия привязана сейчас: выбирает машина; у сессии провайдера его нет */
   account: z.string().optional(),
   /** кэш разговора у модели, которая ответила последней: until — до какого времени он тёплый, мс (нет — провайдер срока не называет и на ключе он не задан);

@@ -32,7 +32,8 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {
     if (!failed(m)) return [];
-    if (aborted(m)) return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
+    // прерванный ход — не беда: кто его прервал, знает ядро, и строку о нём пишет оно (turn_stop)
+    if (aborted(m)) return [];
     const why = [TURN_LIMITS[m.subtype], said(m)].filter(Boolean).join(" — ");
     return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${why || "причина не названа"}` }];
   },

@@ -4,11 +4,11 @@
 // Два вида экрана. «По пулам»: сверху проекты — каждому даны все ресурсы или пулы поимённо; ниже пулы с общим остатком и своими ресурсами
 // (ресурс стоит в любом числе пулов); внизу ресурсы вне пулов — их берут только проекты с отметкой «Все». «Все ресурсы» — списком по видам.
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
-import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KIND_WORD, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
+import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KIND_WORD, KINDS, MODE_WORD, MODES, resourceLabel, type AccountKind, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
-import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
+import { IconArrowMerge, IconBoxMultiple, IconBrandClaude, IconBrandGoogleGemini, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, closedWord, isCap, isOff, labelOf, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
+import { barRows, closedWord, isCap, isOff, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
 import { useLocal } from "../../lib/local.ts";
 import { hhmm, leftWord, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -19,11 +19,11 @@ const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles si
 const modeWord = (m: ChannelMode) => MODE_WORD[m][0].toUpperCase() + MODE_WORD[m].slice(1);
 /** Значок строки истории о ресурсе: режим канала, «все сюда» или запись подписки. */
 export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
-/** Значок вида ресурса у его имени — на «Ресурсах» и на «Плане»: почта бывает общей у двух видов, различает их он. */
-export function KindIcon({ c }: { c: Column }) {
-  const ch = barRows(c).at(-1)!.channel;
-  return <span className="chan-icon rs-kindicon" data-ch={ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[ch]}</span>;
-}
+const KIND_ICON: Record<AccountKind, React.ReactNode> = { claude: <IconBrandClaude size={14} />, chatgpt: <IconBrandOpenai size={14} />, gemini: <IconBrandGoogleGemini size={14} /> };
+/** Значок провайдера у имени ресурса: почта бывает общей у двух видов, различает их он. */
+export const KindIcon = ({ c }: { c: Pick<Column, "kind"> }) => <span className="chan-icon rs-kindicon" data-kind={c.kind} role="img" aria-label={KIND_WORD[c.kind]} title={KIND_WORD[c.kind]}>{KIND_ICON[c.kind]}</span>;
+/** Имя ресурса там, где значка рядом нет: у почты, общей двум видам, — со значком. Одной строкой текста (подпись, уведомление) — labelOf. */
+export const Who = ({ c }: { c: Pick<Column, "name" | "kind" | "twin"> }) => (c.twin ? <span className="rs-who"><KindIcon c={c} />{resourceLabel(c.name)}</span> : <>{resourceLabel(c.name)}</>);
 /** Ресурс словами для подписей кнопок: вид и почта до @ — почта бывает общей у двух видов. */
 const whoOf = (c: Pick<Column, "kind" | "name">) => `${KIND_WORD[c.kind]} ${resourceLabel(c.name)}`;
 
@@ -126,7 +126,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
         <KindIcon c={c} />
-        <b className="rs-name" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}><span className="trunc">{labelOf(c)}</span>{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
+        <b className="rs-name" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}><span className="trunc">{resourceLabel(c.name)}</span>{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>
           : <span className="rs-bad" title={c.why}><IconKeyOff size={15} aria-hidden />{closedWord(c)}</span>}
@@ -200,7 +200,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
                     <Menu withinPortal position="bottom-end">
                       <Menu.Target><ActionIcon variant="default" size="sm" aria-label={`Добавить ресурс в пул ${x.name}`}><IconPlus size={15} /></ActionIcon></Menu.Target>
                       <Menu.Dropdown>
-                        {kinds.filter((k) => rest.some((c) => c.kind === k)).map((k) => <div key={k}><Menu.Label>{KIND_WORD[k]}</Menu.Label>{rest.filter((c) => c.kind === k).map((c) => <Menu.Item key={c.name} onClick={() => onPool({ name: x.name, accounts: [...x.accounts, c.name] })}>{resourceLabel(c.name)}</Menu.Item>)}</div>)}
+                        {kinds.filter((k) => rest.some((c) => c.kind === k)).map((k) => <div key={k}><Menu.Label>{KIND_WORD[k]}</Menu.Label>{rest.filter((c) => c.kind === k).map((c) => <Menu.Item key={c.name} onClick={() => onPool({ name: x.name, accounts: [...x.accounts, c.name] })}><Who c={c} /></Menu.Item>)}</div>)}
                       </Menu.Dropdown>
                     </Menu>
                   )}
