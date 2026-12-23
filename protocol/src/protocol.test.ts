@@ -247,6 +247,17 @@ describe("инструменты: одна таблица для страниц�
     made[1]!.on.close!({ reason: "forbidden" });
     expect(refused).toEqual(["connecting", "stopped forbidden"]);
   });
+  // чьё: просьба code-chief, 23 дек. 2026 (pmx6r0757-w1004) — двадцать обрывов связи Host за час стояли в журнале без причины
+  it("обрыв называет причину: слово закрывшей стороны, без слова — код", () => {
+    const made: Array<{ on: Record<string, (e: any) => void> }> = [], why: Array<string | undefined> = [];
+    class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    for (const e of [{ reason: "going away", code: 1001 }, { reason: "", code: 1006 }]) {
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, w) => void (st === "closed" && why.push(w)), WebSocket: WS });
+      made.at(-1)!.on.close!(e);
+      link.close();
+    }
+    expect(why).toEqual(["going away", "закрыто с той стороны, код 1006"]);
+  });
   it("соединение закрыто словом access — переподключение сразу и без «нет связи»; обычный обрыв — closed", () => {
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
@@ -454,7 +465,7 @@ describe("инструменты: одна таблица для страниц�
       made[0]!.on.open!({});
       made[0]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       made[0]!.on.close!({});
-      expect(states).toEqual(["connecting", "open", "closed"]);
+      expect(states).toEqual(["connecting", "open", "closed:закрыто с той стороны, код не назван"]);
       expect(made.length).toBe(1);
       expect(pauses[0]).toBeGreaterThan(0);
       vi.advanceTimersByTime(pauses[0]! + 1);
