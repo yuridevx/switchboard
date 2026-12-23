@@ -79,9 +79,12 @@ describe("процесс умер посреди хода", () => {
     await st.settle(CS);
     await st.holders.reboot();
     const again = keep(await crashed(st, { modules: [chat()] }));
-    await until(() => again.holders.procs.has(CS) && again.proc(CS).inputs.length === 1, "весть после перезагрузки");
-    await busy(again, again.proc(CS));
+    await until(() => again.kernel.sessions.get(CS)!.state === "failed", "второй обрыв подряд — стоит");
     expect(ends(again)).toHaveLength(2);
+    expect(await again.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await tell(again, "ещё раз");
+    await until(() => again.proc(CS).inputs.length === 1, "сообщение у процесса");
+    await busy(again, again.proc(CS));
     // остановка, на которую процесс не ответил концом хода
     const stopping = again.request("session.stop", { to: CS }, PULT);
     again.proc(CS).exit(0);
@@ -124,11 +127,46 @@ describe("процесс умер посреди хода", () => {
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
-  // чьё: замечание приёмки w837 — «сбой подряд» считается при живом Host: неудачный подъём после загрузки имеет вторую попытку
-  it("компьютер погиб посреди хода вести, первый подъём не вышел: второй состоялся и весть сказана снова", async () => {
-    const st = await working(), next = await killed(st);
+  const REBOOT = async (st: Stand) => {
+    if (st.holders.procs.has(CS)) await st.settle(CS);
+    await st.holders.reboot();
+    return keep(await crashed(st, { modules: [chat()] }));
+  };
+  // чьё: слово code-chief 23 дек. (pmx6r0757-w931) — «один оборванный ход продолжается сам один раз», и перезагрузка счёта не сбрасывает
+  it.each(["процесс умер", "компьютер погиб"])("%s, сессия продолжила, и посреди продолжения погиб компьютер: стоит с причиной, процесса нет и после следующей загрузки; запустил человек — работает", async (first) => {
+    let st = await working();
+    if (first === "процесс умер") await killed(st);
+    else st = await REBOOT(st);
+    await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть у нового процесса");
+    await busy(st, st.proc(CS));
+    const spawns = st.holders.spawns.length, s = () => st.kernel.sessions.get(CS)!;
+    for (let i = 0; i < 2; i++) {
+      st = await REBOOT(st);
+      await until(() => s().state !== "starting", "загрузка кончена");
+      expect([s().state, st.holders.spawns.length - spawns]).toEqual(["failed", 0]);
+      expect(s().row().error).toMatch(/второй раз подряд/);
+    }
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await tell(st, "разберёмся");
+    await until(() => st.proc(CS).inputs.length === 1, "сообщение у процесса");
+    expect(texts(st.proc(CS))).toEqual(["разберёмся"]);
+  });
+
+  it("продолжение кончилось само, и компьютер погиб посреди следующего хода: счёт с начала — сессия продолжает", async () => {
+    let st = await working();
+    const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await st.turn(CS, [], "готово");
+    await tell(st, "ещё задача");
+    await until(() => next.inputs.length === 2, "задача у процесса");
     await busy(st, next);
+    st = await REBOOT(st);
+    await until(() => st.holders.procs.get(CS)?.inputs.length === 1, "весть после загрузки");
+    expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
+  });
+
+  it("компьютер погиб посреди хода, и первый подъём не вышел: второй состоялся, весть сказана", async () => {
+    const st = await working();
     await st.settle(CS);
     await st.holders.reboot();
     const spawns = st.holders.spawns.length;
@@ -139,7 +177,7 @@ describe("процесс умер посреди хода", () => {
     const again = keep(await starting), s = again.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle" || s.state === "failed", "подъём кончен");
     expect([s.state, again.holders.spawns.length - spawns]).toEqual(["idle", 2]);
-    await until(() => again.proc(CS).inputs.length === 1, "весть сказана снова");
+    await until(() => again.proc(CS).inputs.length === 1, "весть сказана");
     expect(texts(again.proc(CS))[0]).toContain("завершился посреди хода");
   });
 
