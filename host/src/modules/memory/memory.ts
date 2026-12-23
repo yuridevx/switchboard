@@ -593,8 +593,9 @@ export function make(o: { /** адрес репозитория для git; те
       open = open.filter((x) => x.past.length > read && [...x.parts].some(([k, { sig }]) => x.past.slice(1, read).every((c) => same(x, c, k, sig))));
     }
     const docs: MemoryDoc[] = [], parts: MemoryPart[] = [], refs: (Ref & { shared?: boolean })[] = [];
+    const drawn = new Set(folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "page" ? [inRoot(f.root, e.path)] : []))));
     for (const x of records) {
-      const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0];
+      const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0], page = x.full.replace(/\.md$/, ".html"), draw = drawn.has(page) ? past.get(page)?.[0] : undefined;
       const state = (s: Section) => (s.state === "ask" ? "ask" : s.broken.length ? "bad" : s.held ? "ok" : "none");
       const mine = [...x.parts].map(([k, { s, sig }]): MemoryPart => {
         // коммит секции — самый старый из идущих подряд от нынешнего, где она та же
@@ -611,7 +612,7 @@ export function make(o: { /** адрес репозитория для git; те
       docs.push({
         id: x.at.name, place: x.at.place, kind: head?.type ?? "", title: head?.name || x.at.name, about: head?.description ?? null, tags: head?.tags ?? [],
         state: mine.some((m) => m.state === "ask") ? "ask" : mine.some((m) => m.state === "bad") ? "bad" : "ok",
-        page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...mark,
+        page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...(draw ? { drawn: draw.at } : {}), ...mark,
       });
       for (const to of new Set([...x.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: x.at.name, to, ...mark });
     }
