@@ -182,7 +182,9 @@ export function Work() {
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
-  const groups = useMemo(() => groupsOf(rows, projectOrder, names), [rows, projectOrder, names]);
+  // имена, корневые и порядок проектов приходят после картины. Список встаёт один раз — когда прочитано и то и другое: раньше он стоял бы под номерами вместо имён и переставлялся на глазах
+  const settled = !people.isPending && !prefs.pending;
+  const groups = useMemo(() => (settled ? groupsOf(rows, projectOrder, names) : NONE), [settled, rows, projectOrder, names]);
   // корневая — сам заголовок проекта: в дереве её строки нет. Найденное стоит под своими проектами, мимо свёрнутого и без отступов: верхней среди
   // найденных может и не быть, а найденная корневая — такая же строка
   const roots = useRoots(), seats = useMemo(() => seated(all, roots), [all, roots]);
@@ -215,12 +217,6 @@ export function Work() {
   // открытая сессия видна в списке: прокрутка к её строке
   const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
   useEffect(() => showHeld(), [held, callsign]);
-  // порядок проектов и их имена приходят после картины, кто первый — неизвестно: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
-  const settled = prefs.ready && !!people.data;
-  useEffect(() => {
-    box.current?.scrollTo?.({ top: 0 });
-    showHeld();
-  }, [settled]);
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
@@ -305,7 +301,7 @@ export function Work() {
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
         <div className="scroll dragbox" ref={box} {...watch}>
-          {!rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
+          {settled && !rows.length && !beyond && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
           {lift.line !== null && <div className="dragline whole" style={{ top: lift.line }} />}
           {blocks.map((b) => (
@@ -314,7 +310,7 @@ export function Work() {
               {!lift.lifted && b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
-          {beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
+          {settled && beyond > 0 && <button type="button" className="linkbtn beyond" onClick={() => setPast(true)}>Ещё {beyond} вне фильтра «{filter.name}»</button>}
         </div>
       </section>
       {card && carded && !taken && !lift.lifted && <Peek s={carded} st={stOf(carded)} above={aboveOf(seats, carded)} crown={blocks.find((b) => b.root === carded)?.name} tickets={ticketLines(hands.get(card.c) ?? { stuck: [], holds: [] }, titles, stOf(carded))} owner={ownerOf(carded, me)} at={card} />}
