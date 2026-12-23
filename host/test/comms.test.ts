@@ -1,4 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: ход дочери, проект сессии, разрешения сессии, открытой сессией.
+import { fail, ok, type Frame, type Reply } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
@@ -143,6 +144,35 @@ describe("дочь открывают сразу с поручением", () =>
     await until(() => got(st!, KID).length === 1, "задача у сессии");
     expect(got(st!, KID)[0]).toBe(from === PULT ? "Проверь трафик\nи логи" : `<fleet from="${BOSS}" kind="message">\nПроверь трафик\nи логи\n</fleet>`);
     expect(st!.services.of("board.do")).toEqual([]);
+  });
+
+  // чьё: факт — дев-флот, 23 дек. 2026, 00:18 UTC: четыре раза «такой сессии нет», службы спросили картину раньше, чем строка дочери легла
+  it("строка дочери ещё не легла в картину: поручение ждёт её, а не время; легла — тикет у дочери", async () => {
+    await opened();
+    let lay = (_: Reply) => {};
+    const asked = new Promise<Frame>((seen) => (st!.link.answers["session.state"] = (f) => (seen(f), new Promise<Reply>((r) => (lay = r)))));
+    const answer = open({}), line = await asked;
+    expect([line.callsign, (line.row as { spec: { project?: string } }).spec.project]).toEqual([KID, "site"]);
+    await st!.settle(KID);
+    expect(st!.services.of("board.do")).toEqual([]);
+    lay(ok(line.id!));
+    expect(await answer).toMatchObject({ ok: true, result: { callsign: KID, ticket: "site-w7" } });
+    expect(st!.services.of("board.do")).toHaveLength(1);
+  });
+
+  // устав: «у всех операций должен быть лимит», «ошибки — словами»; повторов нет
+  it.each([
+    ["платформа молчит — отказ по пределу", undefined, /задача не доставлена: .*строка сессии kid@laptop во флот не легла: .*нет ответа за 10 с/],
+    ["объект флота не ответил — его слова", "объект флота перезапущен", /задача не доставлена: .*объект флота перезапущен/],
+  ])("%s: дочь открыта, ответ называет причину, поручение не заводится", async (_what, why, words) => {
+    await opened();
+    let asked = 0;
+    st!.link.answers["session.state"] = (f) => (asked++, why ? fail(f.id!, "module_failed", why) : undefined);
+    const answer = open({});
+    await until(() => asked === 1, "строка ушла");
+    if (!why) await st!.clock.due(10_000);
+    expect(await answer).toMatchObject({ ok: true, result: { callsign: KID, failed: expect.stringMatching(words) } });
+    expect([asked, st!.services.of("board.do")]).toEqual([1, []]);
   });
 
   it("службы поручение не приняли — дочь открыта, ответ называет причину", async () => {

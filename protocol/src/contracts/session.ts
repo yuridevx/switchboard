@@ -415,7 +415,8 @@ export const answer = request("answer", {
 /** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
 export const sessionEvents = frame<{ callsign: string; seq: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
 
-/** Изменение строки сессии: Host → объект машины → картина флота. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */
+/** Изменение строки сессии: Host → объект машины → картина флота. С id платформа отвечает обычным ответом (reply), когда строка легла в картину:
+ *  так Host зовёт следом службу, которая эту сессию там ищет. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */
 export const sessionState = frame("session.state", {
   owner: "host",
   payload: z.object({ callsign: Callsign, row: SessionRow.nullable() }),

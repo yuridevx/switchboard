@@ -175,6 +175,9 @@ export class Kernel {
   private cleaning = false;
   /** разговоры убранных сессий, чью память ещё читает модуль */
   private wanted = new Set<string>();
+  /** сколько сессий открывается на памяти с диска; идущее удаление памяти. Разом они не идут: копия Codex стоит на файлах исходного разговора */
+  private laying = 0;
+  private wiping: Promise<unknown> | undefined;
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -777,13 +780,25 @@ export class Kernel {
     const target = machineOf(String(f.to ?? ""));
     let r: Reply;
     if (def.target !== "keeper" && target === this.machine) r = await this.begun(f);
-    else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
-    else {
-      r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
-      this.pending.delete(f.id!);
-    }
+    else r = await this.over(f, CALL_MS);
     if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
     return r.result as O;
+  }
+
+  /** Кадр с id соединением и ответ на него: нет соединения — offline, вышел предел — timeout. */
+  private async over(f: Frame, ms: number): Promise<Reply> {
+    const id = f.id!;
+    if (!this.send(f)) return fail(id, "offline", "нет соединения с флотом");
+    const r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(id, res)), ms, () => fail(id, "timeout", `${f.type}: нет ответа за ${ms / 1000} с`));
+    this.pending.delete(id);
+    return r;
+  }
+
+  /** Строка сессии легла в картину флота. Строка идёт соединением, запрос службе — своей дорогой, и под нагрузкой он строку обгонял: служба
+   *  отвечала «такой сессии нет» (дев-флот, 23 дек. 2026, четыре раза за полминуты). Зовут перед запросом, который ищет сессию в картине. */
+  async known(s: Session): Promise<void> {
+    const r = await this.over({ type: "session.state", id: newId("r"), callsign: s.callsign, row: s.hello() }, READ_MS);
+    if (!r.ok) throw new Refusal(r.error ?? "module_failed", `строка сессии ${s.callsign} во флот не легла: ${r.why ?? r.error}`);
   }
 
   // ───────────────────────── сессии ─────────────────────────
@@ -870,7 +885,23 @@ export class Kernel {
     return { records: [...(source?.records ?? []), ...shown], stale: false };
   }
 
-  async open(given: Spec, o: OpenOpts): Promise<Session> {
+  open(given: Spec, o: OpenOpts): Promise<Session> {
+    return o.memory ? this.laid(() => this.opened(given, o)) : this.opened(given, o);
+  }
+
+  /** Открытие на памяти с диска — от её файлов до записи сессии, которая их называет: удаление памяти убранных сессий в это время не
+   *  начинается, начатое — дожидается. */
+  async laid<T>(work: () => Promise<T>): Promise<T> {
+    this.laying++;
+    try {
+      if (this.wiping) await within(this.wiping, READ_MS, `память убранной сессии ещё удаляется с диска — ${READ_MS / 1000} с ожидания вышли, откройте снова`, this.clock);
+      return await work();
+    } finally {
+      this.laying--;
+    }
+  }
+
+  private async opened(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
     // канал с посредником подключается (холодный старт машины: Host на связи с флотом раньше посредника; обрыв и подмена посредника):
     // открытие ждёт канал по его сигналу, с пределом, а не отказывает. Ждёт до проверок имени: между ними и записью сессии ожиданий нет
@@ -1065,14 +1096,12 @@ export class Kernel {
       const at = records.at(-1)?.seq ?? 0;
       if (at < g.seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${g.seq}`);
     }
-    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return undefined;
-    // пока память уходит, разговор занят: открыть его нельзя
-    this.opening.add(g.id);
-    try {
-      return await this.engine({ key: g.key }).memory.drop(g.id);
-    } finally {
-      this.opening.delete(g.id);
-    }
+    // открывается сессия на памяти с диска: удаление — следующим проходом
+    if (this.laying) return void (this.owing = true);
+    if (this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return undefined;
+    const drop = this.engine({ key: g.key }).memory.drop(g.id);
+    this.wiping = drop.catch(() => {}).finally(() => (this.wiping = undefined));
+    return await drop;
   }
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
@@ -1118,7 +1147,7 @@ export class Kernel {
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), clean: () => quiet(this.clean()) },
+      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), laid: (work) => this.laid(work), clean: () => quiet(this.clean()) },
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };
