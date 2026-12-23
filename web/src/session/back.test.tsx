@@ -25,7 +25,7 @@ const TALK: TalkRecord[] = Array.from({ length: TURNS }, (_, i) => [
   { kind: "end", stop: "done", ms: 1000 },
 ]).flat().map((r, i) => ({ ...r, talk: "t", session: SRC, seq: i + 1, at: 1000 + i })) as unknown as TalkRecord[];
 
-let asked: number[], hold: ((go: () => void) => void) | null, /** последние строки ещё не нарисованы: ниже окна почти пусто */ bare: boolean, /** строка дорисовалась — стала выше на 177 */ grown: Element | null | undefined;
+let asked: number[], hold: ((go: () => void) => void) | null, /** последние строки ещё не нарисованы: ниже окна почти пусто */ bare: boolean, /** строка дорисовалась — стала выше на 177 */ grown: Element | string | null | undefined;
 beforeEach(async () => {
   await fleetUp();
   [asked, hold, bare, grown] = [[], null, false, null];
@@ -40,14 +40,15 @@ beforeEach(async () => {
     return { talk: "t", records, cut: records.length < all.length };
   }) as never);
   // раскладки у теста нет: окно ленты 300 с верхом на 100, строка ленты — 200
-  const tall = (box: Element) => box.querySelector(".feed-in")!.children.length * 200 + (grown && box.contains(grown) ? 177 : 0);
+  const isGrown = (el: Element) => (typeof grown === "string" ? el.matches(grown) || !!el.querySelector(grown) : el === grown);
+  const tall = (box: Element) => box.querySelector(".feed-in")!.children.length * 200 + ([...box.querySelector(".feed-in")!.children].some(isGrown) ? 177 : 0);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return !this.matches(".feed") ? 0 : bare ? Math.min(tall(this), this.scrollTop + 310) : tall(this); });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const row = this.closest(".feed-in > *"), box = this.closest<HTMLElement>(".feed");
     const above = row ? [...row.parentElement!.children].slice(0, [...row.parentElement!.children].indexOf(row)) : [];
-    const top = row && box ? 100 + above.length * 200 + (grown && above.includes(grown) ? 177 : 0) - box.scrollTop : box ? 100 : 0;
-    return { top, bottom: top + 200 + (row && row === grown ? 177 : 0) } as DOMRect;
+    const top = row && box ? 100 + above.length * 200 + (above.some(isGrown) ? 177 : 0) - box.scrollTop : box ? 100 : 0;
+    return { top, bottom: top + 200 + (row && isGrown(row) ? 177 : 0) } as DOMRect;
   });
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.unstubAllGlobals()));
@@ -189,16 +190,59 @@ describe("содержимое дорисовалось после возвра�
     expect(feed().scrollTop).toBeGreaterThanOrEqual(feed().scrollHeight - 300);
   });
 
+  /** Верхняя строка окна: она и стоит на месте, когда лента ничего своего не держит. */
+  const first = () => [...feed().querySelectorAll<HTMLElement>(".feed-in > *")].find((x) => x.getBoundingClientRect().bottom > 100)!;
+  const returned = async () => { await opened(); await leaveAt(10); await goBack(); await waitFor(() => expect(off(reply(10)!)).toBe(40)); };
+
   it("вернулись и прокрутили — прежнее место больше не держится", async () => {
-    await opened();
-    await leaveAt(10);
-    await goBack();
-    await waitFor(() => expect(off(reply(10)!)).toBe(40));
+    await returned();
     scrollTo(feed().scrollTop - 300);
-    const seen = [...feed().querySelectorAll(".feed-in > *")].find((x) => x.getBoundingClientRect().bottom > 100)!, was = off(seen as HTMLElement);
-    grown = seen;
+    const top = first(), was = off(top);
+    grown = top;
     resized();
-    expect(off(seen as HTMLElement)).toBe(was);
+    expect(off(top)).toBe(was);
     expect(off(reply(10)!)).toBe(340 + 177);
+  });
+
+  // чьё: приёмка code-front 23 дек. — раскрытый шаг остаётся под пальцем
+  it.each([["нажали", fireEvent.pointerDown], ["нажали клавишу", fireEvent.keyDown]])("вернулись и %s в строке выше — раскрылась она на своём месте", async (_, act) => {
+    await returned();
+    const above = first(), was = off(above);
+    expect(above).not.toBe(reply(10));
+    act(above);
+    grown = above;
+    resized();
+    expect(off(above)).toBe(was);
+    expect(off(reply(10)!)).toBe(40 + 177);
+  });
+
+  it("вернулись и сменили вид: прежней строки нет — лента растёт, окно стоит", async () => {
+    await returned();
+    const held = reply(10)!;
+    fireEvent.click(focusButton());
+    await waitFor(() => expect(held.isConnected).toBe(false));
+    const top = first(), was = off(top);
+    grown = reply(TURNS - 1);
+    expect(grown).not.toBe(top);
+    resized();
+    expect(off(top)).toBe(was);
+  });
+
+  it("лента встала на вопрос, на него ответили — карточки нет, ответ растёт, окно стоит", async () => {
+    const say = (ask?: object | null) => act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...useFleet.getState().sessions[SRC], state: ask ? "waiting" : "busy", ask } as never }] }));
+    grown = "[data-ask]";
+    say(useFleet.getState().sessions["site-tests@laptop"].ask);
+    await opened();
+    const card = () => feed().querySelector<HTMLElement>("[data-ask][data-open]");
+    await waitFor(() => expect(off(card()!)).toBe(12));
+    const top = first(), was = off(top);
+    expect(top.contains(card())).toBe(false);
+    say();
+    await waitFor(() => expect(card()).toBeNull());
+    resized();
+    expect(off(top)).toBe(was);
+    grown = top;
+    resized();
+    expect(off(top)).toBe(was);
   });
 });

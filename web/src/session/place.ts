@@ -28,13 +28,14 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     const el = box.current!, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
     leftAt.set(place, { focus, end: stick.current, off: 0, ...(row ? { row: row.dataset.row, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top } : {}) });
   }, [place, focus]);
-  /** якорь — строка, на которую лента встала сама, а не верхняя в окне: пока человек не прокрутил, на своём месте держится именно она, что бы
-   *  ни дорисовалось вокруг */
-  const kept = useRef(false);
+  /** строка, на которую лента встала сама: пока человек ничего не сделал, на своём месте держится она, а не верхняя в окне, что бы ни дорисовалось
+   *  вокруг. Прокрутка, нажатие и клавиша в ленте её отпускают: раскрытое должно остаться под пальцем */
+  const kept = useRef<{ el: Element; off: number } | null>(null);
+  const loosen = () => void (kept.current = null);
   const toLast = () => {
     const el = box.current;
     back.current = undefined;
-    kept.current = false;
+    loosen();
     if (el) el.scrollTop = el.scrollHeight;
     pin(true);
   };
@@ -43,7 +44,7 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
   const rows = useRef<HTMLDivElement>(null);
   const wants = more && older === "idle" && !loading;
   /** куда лента встала сама: по этому месту её прокрутка отличается от прокрутки человека */
-  const put = useRef(-1);
+  const put = useRef(NaN);
   const settle = useRef((_scrolled?: boolean) => {});
   settle.current = (scrolled) => {
     const el = box.current;
@@ -51,10 +52,16 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     // прокрутку дала сама лента, встав у низа, а до её события содержимое успело вырасти (догрузились картинки, страница прошлого
     // копии): человек ленту не крутил — она остаётся у низа и встаёт на него снова
     const own = !!scrolled && Math.abs(el.scrollTop - put.current) < 1, was = el.scrollTop;
-    if (scrolled && !own) (back.current = undefined), (kept.current = false), (put.current = -1), pin(stuckAfter(el, stick.current));
+    if (scrolled && !own) (back.current = undefined), loosen(), (put.current = NaN), pin(stuckAfter(el, stick.current));
     if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
-    else if (anchor.current) { hold(el, anchor.current); if (el.scrollTop !== was) put.current = el.scrollTop; }
-    anchor.current = kept.current ? { ...anchor.current!, scroll: el.scrollTop, height: el.scrollHeight } : mark(el, rows.current!);
+    else {
+      // держать больше нечего — на вопрос ответили, вид сменили: дальше стоит верхняя строка окна
+      if (!kept.current?.el.isConnected) loosen();
+      const by = kept.current ? { ...kept.current, scroll: was, height: el.scrollHeight } : anchor.current;
+      if (by) hold(el, by);
+      if (el.scrollTop !== was) put.current = el.scrollTop;
+    }
+    anchor.current = mark(el, rows.current!);
     if (wants && wantsOlder(el, stick.current)) loadMore();
   };
   // talk.view меняется и со страницей прошлого копии: её записи стоят выше своего разговора
@@ -76,8 +83,8 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     // у низа ли лента, решается здесь: своя прокрутка этого не меняет. Ушёл не от конца — к концу и не встанет, пока строки ниже не нарисованы
     // и место лишь выглядит концом
     pin(end && atEnd(el));
-    kept.current = !stick.current;
-    anchor.current = { el: on, off, scroll: el.scrollTop, height: el.scrollHeight };
+    kept.current = stick.current ? null : { el: on, off };
+    anchor.current = mark(el, rows.current!);
   };
   useEffect(() => {
     const card = loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
@@ -92,5 +99,5 @@ export function usePlace(callsign: string, column: boolean, talk: Talk, ask?: st
     else if (row === undefined && more && older === "idle") loadMore(true);
     else back.current = undefined;
   }, [loading, older, view, more, loadMore]);
-  return { box, rows, stuck, focus, setFocus, scrolled: () => settle.current(true), toLast, leave };
+  return { box, rows, stuck, focus, setFocus, scrolled: () => settle.current(true), toLast, leave, loosen };
 }
