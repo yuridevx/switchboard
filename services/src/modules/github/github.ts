@@ -166,16 +166,21 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
 /** Первый из названных файлов, который есть на голове основной ветки репозитория, — соседнему модулю служб: его путь и байты как в git
  *  (страница, картинка). Читается в момент вопроса: голову ветки называет сам GitHub, отдельного запроса о ней нет. Ни одного нет — null;
  *  папка под таким путём — не файл. etag — отпечаток содержимого, который назвал GitHub (нет — пустая строка). Спросивший называет отпечаток,
- *  который у него уже есть: файл тот же — GitHub отвечает «не изменилось», в предел запросов это не идёт, и body — null. */
-export async function bytes(ctx: Net, repo: string, paths: string[], etag?: string): Promise<{ path: string; etag: string; body: Uint8Array | null } | null> {
+ *  который у него уже есть: файл тот же — GitHub отвечает «не изменилось», в предел запросов это не идёт, и body — null. Имена одного ряда
+ *  спрашиваются разом, берётся первое по порядку, что есть; ряд за рядом — по очереди. */
+export async function bytes(ctx: Net, repo: string, rows: string[][], etag?: string): Promise<{ path: string; etag: string; body: Uint8Array | null } | null> {
   const auth = `token ${await reader(ctx, repo, { contents: "read" })}`;
-  for (const path of paths) {
+  const one = async (path: string) => {
     const { r, got } = await send(ctx, "GET", `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`, { auth, accept: "application/vnd.github.raw+json", etag }, async (x) => new Uint8Array(await x.arrayBuffer()));
     if (r.status === 304) return { path, etag: etag!, body: null };
-    if (r.status === 404) continue;
+    if (r.status === 404) return null;
     if (!r.ok) throw new Refusal("github_failed", `GitHub ответил ${r.status}`);
     // на путь папки GitHub отвечает её списком (JSON), а не содержимым
-    if ((r.headers.get("content-type") ?? "").includes("raw")) return { path, etag: r.headers.get("etag") ?? "", body: got };
+    return (r.headers.get("content-type") ?? "").includes("raw") ? { path, etag: r.headers.get("etag") ?? "", body: got } : null;
+  };
+  for (const row of rows) {
+    const hit = (await Promise.all(row.map(one))).find((x) => x);
+    if (hit) return hit;
   }
   return null;
 }

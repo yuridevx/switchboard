@@ -252,17 +252,20 @@ export async function dropGitSite(env: Env, fleet: string, i: { name: string; pr
   return true;
 }
 
-/** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
- *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
+/** Файл сайта из git по пути запроса: байты и, если это текст записи проекта, её имя. Сайт записей: <место>/<имя>.md — файл записи
+ *  memory/<место>/<имя>.md, .html — страница рядом с ним, нарисованная сессией, а нет её — тот же файл записи; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
 async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
   const records = s.name === docsSite(s.project ?? "");
-  const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
-  if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
-  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
-  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+  const sub = `${records ? "memory" : `sites/${s.name}`}/${path}`, at = layout(sub);
+  if (records && at.kind !== "record" && at.kind !== "page") return null;
+  // страницу и текст записи спрашивают разом: у большинства записей страницы нет, и её отсутствие ответа не задерживает. Папка решает раньше
+  // вида: страница общей записи не встаёт под именем записи проекта
+  const names = at.kind === "page" ? [sub, sub.replace(/\.html$/, ".md")] : [sub];
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => names.map((n) => (f ? `${f}/${n}` : n))), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && got.path.endsWith(".md") ? { record: (at as { name: string }).name } : {}) };
 }
 
 /** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
