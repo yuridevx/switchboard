@@ -77,4 +77,5 @@ await check(async (t) => {
     if ((await cloud({ do: "count" })).create !== before) throw new Failed("предела нет, а компьютер создан");
     return r.why;
   });
-}, { budgetMs: Math.ceil(ROUNDS / LANES) * 2 * MACHINE_MS + 60_000 });
+  // один круг идёт в общем списке, у него свой предел: бюджет — обычный, иначе проверку снимают молча, без названного шага и без уборки
+}, ROUNDS > 1 ? { budgetMs: Math.ceil(ROUNDS / LANES) * 2 * MACHINE_MS + 60_000 } : {});
