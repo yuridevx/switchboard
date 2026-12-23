@@ -13,7 +13,7 @@ import { relay } from "../../machine.ts";
 import { machineFor, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { dropDocsSite, dropGitSite, gitSite } from "../sites/contract.ts";
+import { dropGitSites, gitSite } from "../sites/contract.ts";
 import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
@@ -70,10 +70,10 @@ on(QUEUE, async (env, fleet, input, w) => {
 
 export const memory: Module = {
   name: NAME,
-  // проект убран: свои записи о нём — срок очереди на слово и сайт его записей; текст проекта живёт в git и здесь не хранится
+  // проект убран: свои записи о нём — срок очереди на слово и сайты его папок в git; текст проекта живёт в git и здесь не хранится
   async gone(env, _w, fleet, project) {
     await drop(env, fleet, { id: `${QUEUE}/${project}` });
-    await dropDocsSite(env, fleet, project);
+    await dropGitSites(env, fleet, project);
   },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {
@@ -88,7 +88,7 @@ export const memory: Module = {
       for (const s of at ? i.sites : []) {
         try {
           if (s.gone) {
-            if (await dropGitSite(env, fleet, { name: s.name, project })) ctx.log.info("сайт из git снят: папки в ветке больше нет", { site: s.name, project, by: i.by });
+            if (await dropGitSites(env, fleet, project, s.name)) ctx.log.info("сайт из git снят: папки в ветке больше нет", { site: s.name, project, by: i.by });
             continue;
           }
           if (!SiteName.safeParse(s.name).success || s.name.startsWith(DOCS_SITE)) throw new Refusal("bad_input", `имя папки sites/${s.name} не годится в адрес: строчные латинские буквы, цифры и дефис, и не с «${DOCS_SITE}» — так зовётся сайт записей проекта`);
