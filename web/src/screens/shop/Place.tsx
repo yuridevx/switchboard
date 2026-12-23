@@ -29,7 +29,7 @@ export function Say({ project, about, addr }: { project: string; about: string; 
   const send = async () => { if (await act(message, { to: root, text: `[${about} · ${addr}]\n${text.trim()}` }, `Ушло: ${nameOf(root)}`)) set(""); };
   return (
     <form className="act pl-say" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send(); }}>
-      <span className="say"><input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={`Сказать о «${about}»`} aria-label={`Сказать о «${about}»`} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!text.trim()}><IconArrowUp size={16} stroke={2.2} /></button></span>
+      <span className="say"><input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={addr.startsWith("project/") ? "Сказать проекту" : `Сказать о «${about}»`} aria-label={`Сказать: ${about}`} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!text.trim()}><IconArrowUp size={16} stroke={2.2} /></button></span>
     </form>
   );
 }

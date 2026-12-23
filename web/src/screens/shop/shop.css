@@ -188,3 +188,5 @@
 @media (max-width: 860px) { .pulse.short .ps:nth-child(3) .only-short { display: none; } }
 
 .pl-say { margin-bottom: 14px; } .pl-say .say { max-width: none; flex: 1; }
+
+.aim-row { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; align-items: center; margin: -8px 0 -4px; } .aim-row .aim { margin: 0; } .aim-row .pl-say { margin: 0; } @media (max-width: 860px) { .aim-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }

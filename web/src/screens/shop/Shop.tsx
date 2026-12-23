@@ -16,7 +16,7 @@ import { Look } from "./Look.tsx";
 import { LIVE, shopOf } from "./model.ts";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
-import { News, PlacePage, RecordPage } from "./Place.tsx";
+import { News, PlacePage, RecordPage, Say } from "./Place.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed, useHands, verdict } from "./Pulse.tsx";
 import { Areas, Road } from "./Road.tsx";
@@ -85,7 +85,7 @@ function Screen({ project, tab, at, page, projects }: { project: string; tab: st
             : tab === "numbers" ? onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : onBook.data && <Numbers numbers={numbers} points={points} now={onBook.data.now} s={s} def={def} />
             : tab === "setup" ? <Setup a={applied} s={s} hands={hands} connections={onBook.data?.connections} now={onBook.data?.now} /> : (
             <>
-              {map && w.vision && <Aim w={w} home={home} />}
+              {map && <div className="aim-row">{w.vision && <Aim w={w} home={home} />}<Say project={project} about={name} addr={`project/${project}`} /></div>}
               {!w && <You list={s.you} now={s.now} home={home} />}
               {(map || !w) && <Look project={project} now={s.now} />}
               <div className={`pulse${map ? " short" : ""}`}><Crew hands={hands} s={s} home={home} /><Speed s={s} to={`${home}/boards?p=done`} deeds={numbers.some((x) => x.main)} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
