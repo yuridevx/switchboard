@@ -43,9 +43,10 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
   };
   /** Ход кончился или процесс вышел: ждать ответа человека некому. */
   const dropAsks = (): void => { for (const a of asking) a.abort(); asking.clear(); };
-  void hold.exited.then(() => { on.gone(); dropAsks(); over = true; wake(); nudge(); });
+  // связь оборвалась, а процесс жив (lost): его ход и работы идут дальше — их конец узнает следующее подключение, как после смены Host
+  void hold.exited.then((x) => { if (!x.lost) on.gone(); dropAsks(); over = true; wake(); nudge(); });
   /** ответ на запрос: обещанием — тому, кто ждёт вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска */
-  const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
+  const waits = new Map<string, { done(v: any): void; fail(e: Error): void; now?: true }>();
   // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
   // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
   const mark = randomUUID().slice(0, 8);
@@ -92,9 +93,9 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
     // строку разобрал отвод: в stdout она не идёт
     return false;
   };
-  // процесса больше нет — ждать ответа некому
-  void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error(`процесс ${who} вышел`)); waits.clear(); });
-  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
+  // процесса больше нет — ждать ответа некому. Процесс жив, а связь потеряна — ответ на запрос хода придёт следующему подключению
+  void hold.exited.then((x) => { for (const w of waits.values()) if (!x.lost || !w.now) w.fail(new Error(x.lost ? `связь с процессом ${who} оборвалась` : `процесс ${who} вышел`)); waits.clear(); });
+  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void; now?: true }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
   return {
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
      *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
@@ -106,7 +107,7 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
         ask(method, params, { done: (v) => (limit.timer.clearTimeout(late), done(v)), fail: (e) => (limit.timer.clearTimeout(late), fail(e)) });
       }),
     /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт. Отдаёт номер запроса */
-    now: ask,
+    now: (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => ask(method, params, { ...w, now: true }, input),
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
     emit, settle, dropAsks,
     /** Ввод закрыт или процесс вышел: хода больше не начать. */

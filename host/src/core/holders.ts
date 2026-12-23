@@ -24,8 +24,9 @@ export type Group = { used(): number; limit(bytes: number): void };
  *  старше счёта. */
 export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[]; counts(): boolean; group(id: string, start: number): Group | undefined };
 /** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
- *  осталось в группе ОС после снятия; seq — номер выхода у держателя: ядро подтверждает его (ack), когда сохранило выход. */
-export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number; seq?: number };
+ *  осталось в группе ОС после снятия; seq — номер выхода у держателя: ядро подтверждает его (ack), когда сохранило выход. lost — выхода никто
+ *  не видел: связь с держателем кончилась раньше него, и процесс, возможно, жив — рядом с ним новый не поднимают. */
+export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number; seq?: number; lost?: true };
 /** Приветствие держателя глазами ядра: старт держателя, последний подтверждённый кусок вывода и последняя принятая строка ввода. */
 export type Hello = { start: number; acked: number; in: number };
 
@@ -85,7 +86,8 @@ export class Hold extends EventEmitter {
   private clock: Clock;
   /** курсор хозяина: последний обработанный кусок. До приветствия — тот, что дало ядро; дальше его двигает ack */
   private cursor: HoldCursor | undefined;
-  private lost = "";
+  /** ошибка соединения: её слова и слово системы */
+  private broke: NodeJS.ErrnoException | undefined;
   /** процесс взят, только чтобы его снять: вывод никому не нужен — приветствие курсором не судится, куски не разбираются, выход отдаётся */
   private reap: boolean;
 
@@ -125,7 +127,7 @@ export class Hold extends EventEmitter {
   /** Отказ словом: процесс у держателя больше не ведётся этим хозяином. kill — снять его: состояние неизвестно, сессия начнёт начисто. */
   private refuse(word: string, why: string, kill = false): void {
     if (kill) this.sock?.write(holdFrame(F.kill));
-    this.finish({ code: null, signal: null, stderr: `держатель: ${word} — ${why}`, word });
+    this.finish({ code: null, signal: null, stderr: `держатель: ${word} — ${why}`, word, lost: true });
     this.sock?.end();
   }
 
@@ -137,10 +139,11 @@ export class Hold extends EventEmitter {
     // до сокета доходит позже, чем вызвал подключение. Не ответил за срок — процесс снимается: без хозяина он не остаётся, сессия начнёт начисто
     let late: unknown;
     sock.on("connect", () => (late = this.clock.setTimeout(() => this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`, true), HOLD.greetMs)));
-    sock.on("error", (e) => (this.lost = e.message));
+    sock.on("error", (e) => (this.broke = e));
     sock.on("close", () => {
       this.clock.clearTimeout(late);
-      this.finish({ code: null, signal: null, stderr: `держатель пропал: ${this.lost || "соединение закрыто"}` });
+      // порт никто не слушает — держателя нет, а с ним и процесса: ОС снимает его вместе с держателем
+      this.finish({ code: null, signal: null, stderr: `держатель пропал: ${this.broke?.message || "соединение закрыто"}`, ...(this.broke?.code === "ECONNREFUSED" ? {} : { lost: true }) });
     });
     let take: ReturnType<typeof holdReader> | undefined;
     const frames = holdFrames((type, data) => {
