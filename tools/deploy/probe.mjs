@@ -20,9 +20,10 @@ const ASKED = new Set(["open", "asked", "died", "boot", "attach"]);
  *  ещё не писала: её не судим. Чистая функция. */
 export const droppedOf = (lines) => lines.filter((l) => l.msg === "launch" && l.why !== undefined && !ASKED.has(l.why)).map((l) => `${l.callsign ?? "?"} (${l.why})`);
 
-/** Скрипт команды пробы: ждёт файл-ворота в своей папке; дождался — слово «вид-done» в вывод и в файл вида. */
+/** Скрипт команды пробы: началась — файл «вид.on»; ждёт файл-ворота в своей папке; дождался — слово «вид-done» в вывод и в файл вида. */
 const WAIT = `import fs from "node:fs";
 const kind = process.argv[2], end = Date.now() + ${STUCK_MS};
+fs.writeFileSync(kind + ".on", "");
 (function wait() {
   if (fs.existsSync("go.txt")) { fs.writeFileSync(kind + ".txt", kind + "-done"); console.log(kind + "-done"); return; }
   if (Date.now() > end) { console.log(kind + "-late"); return; }
@@ -80,13 +81,14 @@ export async function probeStart(fleet, device, from = Date.now() - 60_000) {
     await call("session.open", { to: "@" + machine, spec: { name, cwd, ...MODEL, parent: null, project: PROJECT, title: "code · проба выкладки: ход и фон" }, prompt: PROMPT });
     probes.push({ machine, name, callsign });
   }
-  // ход дошёл до своей команды: обе работы идут — фоновая названа строкой сессии, ход занят
+  // ход дошёл до своей команды: обе работы начались — это говорят их файлы на машине — и ход занят. Историю разговора здесь не спрашивают:
+  // службы уже новые, а Host ещё прежний, и смена договора журнала держит его записи на машине до подмены (23 дек. 2026, log.write)
   for (const p of probes) {
     for (const end = Date.now() + TURN_MS; ; await sleep(2000)) {
-      const records = await read(call, p.callsign).catch(() => []);
+      const on = await onMachine(call, p.machine, `const d=${dirOf(p.name)};process.stdout.write(String(["bg","fg"].every((k)=>fs.existsSync(path.join(d,k+".on")))))`);
       const s = await row(call, p.callsign);
-      if (s?.state === "busy" && records.some((r) => r.kind === "tool" && /background|фон/i.test(String(r.text ?? "")))) break;
-      if (s?.state === "idle") throw new Error(`проба ${p.callsign}: ход кончился до подмены — команда не держит: ${String(records.findLast((r) => r.kind === "end")?.text ?? "").slice(0, 200)}`);
+      if (s?.state === "busy" && on === "true") break;
+      if (s?.state === "idle") throw new Error(`проба ${p.callsign}: ход кончился до подмены — команда не держит: ${(s.result ?? "").slice(0, 200)}`);
       if (Date.now() > end) throw new Error(`проба ${p.callsign}: ход не дошёл до команды за ${TURN_MS / 60_000} мин (сессия ${s?.state ?? "пропала"})`);
     }
   }
