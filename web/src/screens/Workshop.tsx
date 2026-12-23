@@ -381,7 +381,8 @@ export function WorkshopTicket() {
           {known && <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>}
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-          <Marks t={t} why={whyStands(t, titlesOf(near.data?.boards ?? []), def?.checks, forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t))} />
+          {/* чего ждёт и кто хозяин доски, знают доски и определение: пока их нет — только «стоит с», а не догадка */}
+          <Marks t={t} why={def && (near.data || !t.waits?.length) ? whyStands(t, titlesOf(near.data?.boards ?? []), def.checks, forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) : undefined} />
           {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
