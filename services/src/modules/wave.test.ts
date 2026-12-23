@@ -824,28 +824,33 @@ async function save(s: Stand, p: Put, as = "klaptop") {
 const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
 const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
 
-// чьё: решение по кандидату 23 дек. 2026 (pmx6r0757-w809) — архив блоков не стирает: стирание встречалось с записью точки на тот же блок
-describe("архив: блоки остаются", () => {
-  it("удалённая точка и удалённая сессия своих блоков не уносят", async () => {
+describe("архив: уборка блоков", () => {
+  it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {
     const s = stand();
     const shared = { type: "user", uuid: "u0", message: { role: "user", content: "общее начало разговора ".repeat(12) } };
     const a = await save(s, { sid: "s1", point: "p1", lines: [shared] });
     const b = await save(s, { sid: "s1", point: "p2", lines: [shared, { type: "assistant", uuid: "a1", message: { content: "продолжение ".repeat(30) } }] });
-    expect(b.hashes.filter((h) => !a.hashes.includes(h)).length).toBeGreaterThan(0);
+    const common = a.hashes.filter((h) => b.hashes.includes(h)), onlyB = b.hashes.filter((h) => !a.hashes.includes(h)), onlyA = a.hashes.filter((h) => !b.hashes.includes(h));
+    expect(common.length).toBeGreaterThan(0);
+    expect(onlyB.length).toBeGreaterThan(0);
     expect((await s.ask("points.delete", { sid: "s1", point: "p2" })).ok).toBe(true);
+    for (const h of onlyB) expect(await has(s, "laptop", h)).toBe(false);
+    for (const h of [...common, ...onlyA]) expect(await has(s, "laptop", h)).toBe(true);
     expect((await list(s, { sid: "s1" })).points!.map((p) => p.point)).toEqual(["p1"]);
+    // удаление сессии уносит остальное
     expect((await s.ask("points.delete", { sid: "s1" })).ok).toBe(true);
+    for (const h of a.hashes) expect(await has(s, "laptop", h)).toBe(false);
     expect((await list(s)).sessions).toHaveLength(0);
-    for (const h of [...a.hashes, ...b.hashes]) expect(await has(s, "laptop", h)).toBe(true);
   });
 
-  it("у каждой машины свои блоки: такая же сессия другой машины загружает свой", async () => {
+  it("у каждой машины свои блоки: удаление сессии одной машины не трогает такую же сессию другой", async () => {
     const s = stand();
     const lines = [{ type: "user", uuid: "u0", message: { role: "user", content: "одинаковый разговор" } }];
     const a = await save(s, { sid: "s1", point: "p1", lines }, "klaptop");
-    expect([await has(s, "laptop", a.hashes[0]!), await has(s, "oleg-mac", a.hashes[0]!)]).toEqual([true, false]);
     const b = await save(s, { sid: "s2", point: "p1", lines }, "kolegm");
     expect(a.hashes).toEqual(b.hashes);
+    await s.ask("points.delete", { sid: "s1" });
+    expect(await has(s, "laptop", a.hashes[0]!)).toBe(false);
     expect(await has(s, "oleg-mac", b.hashes[0]!)).toBe(true);
   });
 });
@@ -862,7 +867,7 @@ describe("архив: срок точек", () => {
     expect(until.get("e")).toBeNull();
   });
 
-  it("новая точка прореживает линию сессии: точка с вышедшим сроком убрана, блоки всех точек на месте, срок виден в списке", async () => {
+  it("новая точка прореживает линию сессии: точка с вышедшим сроком и её блоки убраны, остальные целы, срок виден в списке", async () => {
     const s = stand();
     vi.useFakeTimers({ toFake: ["Date"] });
     const t0 = 20_000 * DAY;
@@ -878,7 +883,7 @@ describe("архив: срок точек", () => {
     expect(pts.map((p) => p.point)).toEqual(["p3", "p2"]);
     expect(pts.find((p) => p.point === "p3")!.until).toBeUndefined();
     expect(pts.find((p) => p.point === "p2")!.until).toBeGreaterThan(t0 + 5 * DAY);
-    expect(await has(s, "laptop", p1.hashes[0]!)).toBe(true);
+    expect(await has(s, "laptop", p1.hashes[0]!)).toBe(false);
     expect(await has(s, "laptop", p2.hashes[0]!)).toBe(true);
     expect(await has(s, "laptop", p3.hashes[0]!)).toBe(true);
     expect((await list(s)).sessions[0]!.points).toBe(2);
