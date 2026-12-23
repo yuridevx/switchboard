@@ -299,6 +299,10 @@ describe("живые куски", () => {
     expect(at(still(say("Прогони", T), call))).toBe("stopped");
     const cut: Ev = { kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: T };
     expect(feed(call, cut).rows.at(-1)).toMatchObject({ k: "sys", text: `прервано · ${hhmm(T)}` });
+    // кто и почему прервал — словами: сосед, человек, сама машина
+    const by = (halt: object) => (feed(call, { ...cut, halt } as never).rows.at(-1) as { text?: string }).text;
+    expect([by({ why: "message", by: "boss@desk" }), by({ why: "asked", by: "pult~yuri@example.com" }), by({ why: "died", by: "@laptop", text: "код null" })]).toEqual([
+      `прервано · ${hhmm(T)} · срочное сообщение · boss@desk`, `прервано · ${hhmm(T)} · просьба прервать · yuri`, `прервано · ${hhmm(T)} · процесс умер: код null`]);
     expect(at(feed(say("Прогони", T), call, cut, say("Дальше", T), reply([use("c2", "Bash", "command", {})], T)))).toBe("stopped");
     expect(at(feed(say("Прогони", T), call, cut, say("Дальше", T), reply([use("c2", "Bash", "command", {})], T)), "c2")).toBe("running");
     // ушедшее в фон ход переживает; о нём говорит живой кусок, а он приходит и после записей

@@ -3,13 +3,18 @@
 import { holdSent } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 import type { Hello } from "./holders.ts";
-import { CURSOR, KEEP, type Cursor, type Disk, type Kept } from "./store.ts";
+import { CURSOR, KEEP, PART, type Cursor, type Disk, type Kept } from "./store.ts";
 
 export class Boundary {
   private readonly cursor: Store<Cursor>;
   private readonly keep: Store<Kept>;
 
+  private readonly disk: Disk;
+  private readonly serial: string;
+
   constructor(disk: Disk, serial: string) {
+    this.disk = disk;
+    this.serial = serial;
     this.cursor = disk.section<Cursor>(CURSOR, serial);
     this.keep = disk.section<Kept>(KEEP, serial);
   }
@@ -23,6 +28,21 @@ export class Boundary {
   kept(start: number | undefined): Kept | undefined {
     const kept = this.keep.get();
     return kept && kept.start === start ? kept : undefined;
+  }
+
+  /** Её части — тому же держателю. */
+  parts(start: number | undefined): Array<[string, unknown]> {
+    return Object.entries(this.disk.sections(this.serial)).flatMap(([owner, v]) => (owner.startsWith(PART) && (v as Kept).start === start ? [[owner.slice(PART.length), (v as Kept).keep] as [string, unknown]] : []));
+  }
+
+  /** Поднимается новый процесс: память о прежнем не нужна никому. */
+  fresh(): void {
+    this.disk.dropKept(this.serial);
+  }
+
+  /** Часть памяти движка; null — её больше нет. */
+  part(start: number, name: string, keep: unknown): void {
+    this.disk.section<Kept>(PART + name, this.serial).set(keep === null ? undefined : { start, keep });
   }
 
   /** Память движка на границе; null — хранить больше нечего. */

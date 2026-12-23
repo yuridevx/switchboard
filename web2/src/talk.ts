@@ -1,5 +1,5 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, GIST, gistOf, harnessOf, type InRecord, inTurn, isRecord, KIND_WORD, KINDS, machineOf, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, GIST, gistOf, type Halt, harnessOf, type InRecord, inTurn, isRecord, KIND_WORD, KINDS, machineOf, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { answerWords } from "./ask.ts";
@@ -13,7 +13,7 @@ export type Step = { id: string; kind: Extract<OutPart, { t: "call" }>["kind"] |
 export type Sent = { title?: string } & ({ file: FileNote } | { url: string });
 export type Item =
   | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string }
-  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; why?: string }
+  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; halt?: Halt; why?: string }
   | { t: "said"; key: string; q: string; a: string }
   | { t: "mark"; key: string; text: string; bad?: boolean; /** текст, который раскрывают */ more?: string };
 type Turn = Extract<Item, { t: "turn" }>;
@@ -136,7 +136,7 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
       // очистка и откат к первому слову кончаются записью конца без хода — показывать нечего
       if (!turn && !r.text && r.stop === "done") continue;
       const t = begin(`r${r.seq}`, r.at);
-      Object.assign(t, { ms: r.ms ?? r.at - t.from, stop: r.stop, why: r.why, seq: r.seq, text: t.text || (r.text ?? "") });
+      Object.assign(t, { ms: r.ms ?? r.at - t.from, stop: r.stop, why: r.why, halt: r.halt, seq: r.seq, text: t.text || (r.text ?? "") });
       t.steps.forEach((s) => (s.open = false));
       turn = undefined;
     } else if (r.what === "answer") {
