@@ -1,8 +1,8 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, personOf, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
+import { applyFrame, emptyPicture, type Frame, type HireOrder, linkTo, type LinkState, type MachineLink, type MachineRow, personOf, type Picture, type SessionRow, serials, type You } from "@sb/protocol";
 import { create } from "zustand";
 
-export { applyFrame, emptyPicture };
+export { applyFrame, emptyPicture, linkTo as linkOf };
 export type { Picture, You };
 
 type Store = Picture & { link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
@@ -23,10 +23,7 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
-/** Что со связью машины сессии: потеряна — до сессии не достать; заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
-export type Link = "off" | "asleep" | undefined;
-export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
-export const useLink = (c: string): Link => useFleet((f) => linkOf(f.machines, c));
+export const useLink = (c: string): MachineLink => useFleet((f) => linkTo(f.machines, c));
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
