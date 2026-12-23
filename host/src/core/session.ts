@@ -42,7 +42,9 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
  *  ввода: второй раз ему они не отдаются. */
-type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string };
+type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+/** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
+const UNFIT_MAX = 2;
 /** Кто держит ввод: каждый отпускает только своё. */
 type Holder = "rewind" | "move" | "away";
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
@@ -76,7 +78,8 @@ type Ev = (
   | { t: "ready"; run: Run }
   | { t: "unready"; run: Run; why: string }
   | { t: "state"; run: Run; state: SessionState }
-  | { t: "ended"; run: Run }
+  /** fatal — после этого хода сессию вести нельзя: причина */
+  | { t: "ended"; run: Run; fatal?: string }
   | { t: "exit"; run: Run; x: Exit }
   /** фаза запуска не кончилась за свой предел */
   | { t: "stuck"; run: Run; phase: Phase }
@@ -623,7 +626,7 @@ export class Session {
       if (run.phase === "ready") this.setState(ev.state);
     },
 
-    ended: () => {
+    ended: ({ fatal }: Extract<Ev, { t: "ended" }>) => {
       const run = this.run!;
       this.turns++;
       this.resulted = true;
@@ -636,6 +639,7 @@ export class Session {
       }
       // ход прерван перед снятием: дальше — закрытие ввода
       if (run.phase === "turn") return this.down(run, "close");
+      if (fatal && run.phase === "ready") return (run.fatal = fatal), this.down(run, "close");
       // итог хода процесс шлёт раньше состояния «свободна», а конец хода записывается по состоянию: строка сессии, непрочитанное, зов человека.
       // Операция «после хода» ждёт его; не назвал за ступень и нового хода не начал — срабатывает как есть
       if (this.rec.after && isBusy(this.state)) this.events.arm("calm", STEP_MS, { t: "late", what: "calm" });
@@ -662,7 +666,7 @@ export class Session {
       // харнес сам отказал запуску (why): живого процесса не было, снимать было нечего — это «вышел сам». Отказал в подключении — снят живой
       if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop" && (!run.why || run.kind === "attach"), works);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
-      if (this.want === "run") return this.raise(this.launched!);
+      if (this.want === "run") return run.fatal ? this.fail(run.fatal) : this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
       // «остановлена» и не убрана, её память и строки на месте, чинит агент. После обычного выхода это потомки, ушедшие из группы процессов
       // программы (рабочий процесс сервера инструментов в своём сеансе ОС): держатель их только считает, и сбоем это не является
@@ -1265,7 +1269,7 @@ export class Session {
     const seq = unseen(rec) ? rec.view!.after : (rec.seq ?? 0);
     rec.old = [...(rec.old ?? []).filter((o) => o.id !== id), { id: rec.sessionId, key: rec.spec.key, seq }];
     rec.sessionId = id;
-    rec.fork = rec.upto = rec.replaced = undefined;
+    rec.fork = rec.upto = rec.replaced = rec.unfit = undefined;
   }
 
   /** Память сессии у харнеса, который вёл её раньше: последний его разговор с известным местом. */
@@ -1352,6 +1356,8 @@ export class Session {
       this.rec.turn = { since: (this.rec.seq ?? 0) + 1 };
       this.save();
     }
+    if (step.unfit && this.rec.turn) (this.rec.turn.unfit = step.unfit), this.save();
+    const fatal = this.outgrown(step);
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
@@ -1361,8 +1367,20 @@ export class Session {
       this.events.post({ t: "late", what: "told" });
     }
     // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
-    if (step.ended) this.events.post({ t: "ended", run });
+    if (step.ended) this.events.post({ t: "ended", run, ...(fatal ? { fatal } : {}) });
     if (step.state) this.events.post({ t: "state", run, state: step.state });
+  }
+
+  /** Конец хода в разговоре, который не помещается в окно: ход, сорванный этим, считается; ход без сбоя счёт снимает. Дошли до предела — слова
+   *  причины: дальше решает человек. Счёт остаётся и после них: поднятая без перемен сессия встанет на первом же таком ходе. */
+  private outgrown(step: Step): string | undefined {
+    const { rec } = this, end = step.records.find((r) => r.kind === "end"), why = rec.turn?.unfit;
+    if (!end || !rec.turn) return;
+    if (!why && end.stop === "done") rec.unfit = undefined;
+    if (!why || end.stop !== "error") return;
+    rec.unfit = (rec.unfit ?? 0) + 1;
+    this.save();
+    if (rec.unfit >= UNFIT_MAX) return `разговор больше окна модели, и сжать его не вышло ни в одном из последних ходов (${why}): нужна модель с окном больше, очистка или откат разговора`;
   }
 
   // ───────────────────────── запросы: желаемое в запись, исход — своим переходом ─────────────────────────
