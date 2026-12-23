@@ -1,10 +1,16 @@
 // Проект запроса: кто пришёл и в какой проект. Проекты живут в записях объекта флота — службы читают их в момент вопроса.
 // Правило одно для всех модулей служб: мастерской, документов, памяти.
-import { CALL_MS, kindOf, type Project, Refusal, within } from "@sb/protocol";
+import { bySerial, CALL_MS, kindOf, type Project, Refusal, within } from "@sb/protocol";
 import type { Ctx, Outside } from "./env.ts";
 
 /** Проекты флота — из записей объекта флота, в момент вопроса. */
 export const projects = (w: Pick<Outside, "platform">, fleet: string): Promise<Project[]> => within(w.platform.projects(fleet), CALL_MS, "объект флота не назвал проекты");
+
+/** Позывной корневой сессии проекта сейчас: номер — в записи проекта, позывной — в строке сессии. Корневой нет — undefined. */
+export async function rootOf(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string | undefined> {
+  const root = (await projects(w, fleet)).find((p) => p.id === project)?.root;
+  return root && bySerial(await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии"), root)?.callsign;
+}
 
 /** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
 export async function member(ctx: Ctx, project: string): Promise<Project> {
