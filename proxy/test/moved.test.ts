@@ -318,6 +318,30 @@ describe("квота Antigravity", () => {
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
   });
 
+  // чьё: то же правило устава; находка чтением 23 дек.: второй отказ того же аккаунта ответа о квоте не ждал и место сессии не менял
+  it("два отказа 429 одного аккаунта разом: запрос квоты один, его ждут оба вызова, обе сессии переведены на соседа", async () => {
+    const G2 = "g2@fleet.test";
+    const full = rung(G, { pressure: 2 }, { kind: "gemini" }), next = rung(G2, {}, { kind: "gemini" });
+    const { s, host } = await model([next, full], [agy, { ...agy, serial: S2, callsign: "gem2@laptop", seat: { account: G, at: T0 } }]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [next, rung(G, { pressure: 2, until: resets }, { kind: "gemini" })], routes: ALL });
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    const calls = [S1, S2].map((serial) => ask(s, entry, { body }, `/agy/${serial}/v1internal:streamGenerateContent?alt=sse`));
+    const [one, two] = [await sent(s, 0), await sent(s, 1)];
+    expect([by(one), by(two)]).toEqual([G, G]);
+    for (const q of [one, two]) q.res.writeHead(429, { "content-type": "application/json" }).end('{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}');
+    // третьим к провайдеру приходит запрос квоты; оба отказа записаны раньше, чем он отвечен
+    const q = await sent(s, 2);
+    expect(q.req.url).toBe(QUOTA);
+    await until(() => lines(s, "call").length === 2, "оба отказа в журнале");
+    q.res.writeHead(200, { "content-type": "application/json" }).end(quotaOf(1));
+    expect([by(await reply(s, 3)), by(await reply(s, 4))]).toEqual([G2, G2]);
+    expect((await Promise.all(calls)).map((r) => r.status)).toEqual([200, 200]);
+    expect(s.provider.seen.filter((x) => x.req.url === QUOTA)).toHaveLength(1);
+    const last = (serial: string) => frames(host, "proxy.seat").filter((f) => f.serial === serial).at(-1);
+    await until(() => last(S1)?.account === G2 && last(S2)?.account === G2, "обе сессии переведены");
+  });
+
   // чьё: устав — «у всех операций должен быть лимит»: предел запроса квоты — на весь вызов вместе с телом, к пределу запрос снят
   it.each([
     ["заголовки не пришли", false],
