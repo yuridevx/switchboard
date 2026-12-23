@@ -122,6 +122,8 @@ export function make(): Module {
       scales = scales.then(() => nextTurn()).then(() => void (due.get(callsign) === mine && (mine.size = weight(s))));
       line = line.then(() => scales).then(() => {
         const [next] = [...due].filter(([, d]) => d.size !== undefined).sort(([, a], [, b]) => a.size! - b.size!)[0] ?? [], now = next && host.session(next);
+        // перемена могла прийти уже после ухода сессии: снимать нечего, и другим она не мешает
+        if (next && !now) calm(next);
         return now ? auto(now) : undefined;
       });
     };
