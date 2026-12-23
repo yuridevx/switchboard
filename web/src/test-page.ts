@@ -8,7 +8,7 @@ import { emptyPicture, useFleet } from "./store/fleet.ts";
 
 /** Открыть соединение и дождаться первого снимка картины: waitFor двигает часы теста, пока он не придёт. */
 export async function pageUp(): Promise<void> {
-  useFleet.setState(emptyPicture);
+  useFleet.setState({ ...emptyPicture, putting: {} });
   openPage();
   await waitFor(() => expect(useFleet.getState().you).not.toBeNull());
 }

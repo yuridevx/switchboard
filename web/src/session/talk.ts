@@ -3,7 +3,7 @@
 import type { FileRef } from "../lib/files.ts";
 import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
@@ -356,8 +356,11 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
 /** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */
 export function useMarkRead(callsign: string) {
   const unread = useFleet((f) => !!f.you && !!f.sessions[callsign]?.unread?.includes(f.you.person));
-  useEffect(() => {
-    if (unread) void act(sessionRead, { to: callsign });
+  // до показа кадра: «не прочитано» мелькало бы в списке, в шапке и на лампе раздела с концом каждого хода
+  useLayoutEffect(() => {
+    if (!unread) return;
+    useFleet.getState().read(callsign);
+    void act(sessionRead, { to: callsign });
   }, [callsign, unread]);
 }
 

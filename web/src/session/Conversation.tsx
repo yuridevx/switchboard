@@ -252,8 +252,7 @@ const SELF = new Set<St>(["ask", "other", "failed", "limit", "rest", "pack", "of
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   // путь верхних: шапка рисуется заново, когда сменилась одна из них, а не на каждый кадр картины
-  // открытый разговор прочитан: «не прочитано» мелькало бы в шапке с концом каждого хода
-  const st = useFleet((f) => stIn(f, { ...s, unread: undefined })), offline = st === "off", link = useLink(s.callsign), roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
+  const st = useFleet((f) => stIn(f, s)), offline = st === "off", link = useLink(s.callsign), roots = useRoots(), above = useFleet(useShallow((f) => aboveOf(seated(Object.values(f.sessions), roots), s))), crown = useCrown(s);
   // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
   const own = SELF.has(st) ? undefined : s.now, word = offline ? `нет связи · было: ${wordOf(s, stateOf(s, ""))}` : wordOf(s, st), words = !own ? word : st === "busy" || st === "back" ? own.text : `${word} · ${own.text}`;
   return (
