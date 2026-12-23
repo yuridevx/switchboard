@@ -398,6 +398,12 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const shown = kernel as unknown as { show(l: LogLine): void };
   const show = shown.show.bind(kernel);
   shown.show = (l) => (show(l), signal());
+  // и правка раздела хранилища: по ней ждут, что модуль дошёл до места, о котором журналу сказать нечего
+  const section = kernel.disk.section.bind(kernel.disk) as (owner: string, serial?: string) => { update(fn: (cur: unknown) => unknown): unknown };
+  (kernel.disk as { section: unknown }).section = (owner: string, serial?: string) => {
+    const store = section(owner, serial);
+    return { ...store, update: (fn: (cur: unknown) => unknown) => { const r = store.update(fn); signal(); return r; } };
+  };
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;
   // момент «сразу после записи разговора» — для обрыва посреди обработки единицы вывода
   const append = kernel.talk.append.bind(kernel.talk);

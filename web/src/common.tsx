@@ -8,7 +8,6 @@ import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from 
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
-import { openStep } from "./shell/Page.tsx";
 import { shortPerson } from "./lib/names.tsx";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
@@ -20,10 +19,7 @@ export const personWord = (p: string) => p.replace(/^~/, "");
 export const PART: Record<string, string> = { web: "страница", services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
-/** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
-export function confirmDanger(o: { title: string; body?: ReactNode; confirm: string; onConfirm: () => unknown }) {
-  openStep(o);
-}
+export { confirmDanger } from "./shell/Page.tsx";
 
 /** Отложенное действие: уведомление с тем, что сделано, и отменой; по истечении срока действие уходит. */
 type Pending = { items: Record<string, string>; put(key: string, label: string | null): void };
@@ -50,9 +46,12 @@ export const ownerOf = (s: SessionRow, me: string): string | undefined => {
 
 /** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
 export const QUIET = { meta: { quiet: true } } as const;
-/** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
+/** Чтение запросом договора: ключ кэша и запрос — одной парой. Имя запроса — первым в ключе: по нему чтение устаревает (reads.ts). */
+export const readOf = <D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null) => ({ queryKey: [def.name, input] as unknown[], queryFn: (): Promise<OutputOf<D>> => api.call(def, input as InputOf<D>), retry: false });
+/** Чтение с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
 export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean; /** ответ верен, пока верно это: сменилось или экран закрыт — прежний не показывается, спрашивается снова */ while?: unknown } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input, ...("while" in opts ? [opts.while] : [])], queryFn: () => api.call(def, input as InputOf<D>), ...("while" in opts ? { gcTime: 0, staleTime: 0 } : {}), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
+  const read = readOf(def, input);
+  return useQuery({ ...read, ...("while" in opts ? { queryKey: [...read.queryKey, opts.while], gcTime: 0, staleTime: 0 } : {}), enabled: input !== null, refetchInterval: opts.refetch, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
@@ -95,7 +94,7 @@ export function useMyPrefs() {
   const qc = useQueryClient();
   const q = useCall(prefsGet, {});
   const save = async (name: string, value: unknown) => {
-    qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...old?.values, [name]: value } }));
+    qc.setQueryData([prefsGet.name, {}], (old: any) => ({ values: { ...old?.values, [name]: value } }));
     // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
     if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
