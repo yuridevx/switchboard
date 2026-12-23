@@ -278,7 +278,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={sessionName(s.callsign)} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
+          <DeleteTyped name={sessionName(s.callsign)} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя. Содержимое пока остаётся в хранилище.`}
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (
