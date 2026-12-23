@@ -271,7 +271,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
 }
 
 /** Карточки состояния: почему сессия стоит или чего ждёт. */
-function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
+function StateCards({ s, onWhy }: { s: SessionRow; /** журнал сессии в инспекторе; его здесь нет — нет и кнопки: причина стоит в карточке */ onWhy?: () => void }) {
   const start = usePress(() => act(sessionStart, { to: s.callsign }));
   return (
     <>
@@ -279,7 +279,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
         <div className="statecard bad">
           <Text fw={600} size="sm">Сессия не запустилась</Text>
           {s.error && <Text size="sm">{s.error}</Text>}
-          <Group gap="xs"><Button size="compact-xs" variant="default" {...start}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
+          <Group gap="xs"><Button size="compact-xs" variant="default" {...start}>Запустить</Button>{onWhy && <Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button>}</Group>
         </div>
       )}
       {s.state === "stopped" && s.halt && !isFolder(s) && <div className="statecard"><Text fw={600} size="sm">Сессия остановлена</Text><Text size="sm">{haltSays(s.halt)}</Text></div>}
@@ -325,7 +325,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   );
 }
 
-function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk: Talk; insp: boolean; onInsp?: () => void; onWhy(): void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
+function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk: Talk; insp: boolean; onInsp?: () => void; onWhy?: () => void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
   const machine = machineOfCall(s.callsign);
   const m = useFleet((f) => f.machines[machine]);
   const me = useFleet((f) => f.you?.person);
@@ -448,7 +448,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
 export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.ReactNode; title?: React.ReactNode; more?: React.ReactNode; wrap?: (text: string) => string };
 
 /** Один разговор: шапка и лента. */
-function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
+function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy?: () => void; slot?: Slot }) {
   const { power, at, driver } = usePower(s.callsign), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
@@ -495,7 +495,7 @@ function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void
 export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
   const s = useFleet((f) => f.sessions[callsign]);
   if (!s) return <NoSession callsign={callsign} />;
-  return <Column s={s} insp={false} onWhy={() => {}} slot={slot} />;
+  return <Column s={s} insp={false} slot={slot} />;
 }
 
 export function Conversation({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
