@@ -714,13 +714,13 @@ describe("ключ, проект и копия", () => {
     let answer = () => {};
     const asked = new Promise<void>((r) => (answer = r));
     st!.services.handlers["work.dictionary"] = async (f: any) => { await asked; return (dictionary as any)(f); };
+    const tokens = () => st!.services.of("github.token").length, was = tokens();
     const next = st!.request("session.open", { to: "@laptop", spec: { name: "next", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
-    // копия второй готова, право писать ещё не названо: в этот миг очередь занимает раздача первой
-    await until(() => readdirSync(join(st!.home, "memory", "copies")).length === 2 && st!.services.of("work.dictionary").length > 1, "копия второй сессии");
-    const tokens = st!.services.of("github.token").length;
+    // вход спрошен дважды — под ветку и под копию второй: её шаг в очереди идёт, право писать ещё не названо. За ним встаёт раздача первой
+    await until(() => tokens() === was + 2, "копия второй сессии создаётся");
     hold = true;
     changed();
-    await until(() => st!.services.of("github.token").length > tokens, "получение ветки висит");
+    await until(() => tokens() === was + 3, "получение ветки висит");
     answer();
     expect(await next).toMatchObject({ ok: true });
     await until(() => told("start").some((l) => l.callsign === NEXT), "память во вводе");
