@@ -29,10 +29,18 @@ await check(async (t: any) => {
   };
 
   let parent: any, child: any;
+  /** Родитель отдаёт дочери задачу с этой меткой. Ответ — сколько раз отдал, по записям его вызовов: столько её и должно прийти дочери. Не отдал —
+   *  красный сразу, его словами: ждать у дочери нечего. */
+  const hand = async (task: string, mark: string): Promise<number> => {
+    const got = await parent.turn(give(child.callsign, task));
+    const sent = callsOf(got.records).filter((c: { tool: string; input: unknown }) => c.tool.endsWith("message") && JSON.stringify(c.input).includes(mark)).length;
+    if (!sent) throw new Failed(`${parent.callsign} задачу дочери не передал · ${got.quote}`);
+    return sent;
+  };
   await t.step("родитель пишет дочери — сообщение приходит, и дочь доводит ход", async () => {
     parent = await t.session({ name: "cm-lead" });
     child = await t.session({ name: "cm-kid", cwd: parent.cwd, place: { under: parent.callsign } });
-    await parent.turn(give(child.callsign, script(say("принято"))));
+    await hand(script(say("принято")), "принято");
     const tasks = await more(child, parent.callsign, "message", 0);
     await child.after("принято");
     return `задач у дочери ${tasks.length}, ход доведён`;
@@ -98,9 +106,7 @@ await check(async (t: any) => {
     const tasks = (await incoming(child, parent.callsign, "message")).length;
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
-    const given = await parent.turn(give(child.callsign, script(TOOLS.command(g.command()), say("подмена пережита"))));
-    // сколько раз родитель отдал эту задачу — по записям его вызовов: столько её и должно прийти дочери
-    const sent = callsOf(given.records).filter((c: { tool: string; input: unknown }) => c.tool.endsWith("message") && JSON.stringify(c.input).includes(g.id)).length;
+    const sent = await hand(script(TOOLS.command(g.command()), say("подмена пережита")), g.id);
     await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records()).some((c: { input: unknown }) => JSON.stringify(c.input).includes(g.id)));
     const keeper = `.keeper@${t.machine}`;
     const pid = partIn(await t.must("keeper.state", { to: keeper }), "host")!.pid;
@@ -121,7 +127,7 @@ await check(async (t: any) => {
     // барьер: сообщение дочери тем же входом, что и задача; задача, пришедшая дважды, встала бы в очередь до него
     await child.turn(script(say("барьер")));
     const now = (await incoming(child, parent.callsign, "message")).length;
-    if (!sent || now !== tasks + sent) throw new Failed(`задач у дочери ${tasks} → ${now}, родитель отдал её ${sent} раз: каждая отданная приходит один раз`);
+    if (now !== tasks + sent) throw new Failed(`задач у дочери ${tasks} → ${now}, родитель отдал её ${sent} раз: каждая отданная приходит один раз`);
     // записи разговора дочери продолжились со следующего места: места подряд, ни одна запись с номером не встала дважды
     const all = (await child.records()) as Array<TalkRecord & { id?: string }>;
     if (all.some((r, i) => r.seq !== i + 1)) throw new Failed(`места записей дочери не подряд: ${all.map((r) => r.seq).join(" ")}`);
