@@ -32,12 +32,17 @@ export interface RequestDef<I = unknown, O = unknown> {
   open?: boolean;
   /** будит спящий заказанный компьютер: ложится в ожидание, ответ — queued, адресату уходит, когда компьютер на связи. Без пометки спящему — отказ asleep */
   wakes?: true;
-  /** подсказка отказа not_session, когда адресат — человек или устройство: чем писать человеку вместо этого запроса */
+  /** запрос хозяина, который исполнит этот, когда адресат — человек: вход служб ведёт к нему */
   toPerson?: string;
   /** описание для модели: запрос с ним — инструмент сервера MCP. Шаблон: что делает · когда брать · поля · что вернётся · отказы */
   tool?: string;
   /** пример вызова инструмента: проходит схему ввода без потерь — это проверяет тест договора; модель видит его строкой «Пример: {…}» */
   example?: unknown;
+  /** поля ввода, которых модель не видит: их ставит не она. Среди них to — запрос только о себе: адрес сервер инструментов берёт из пропуска, а Host
+   *  отвечает лишь самой сессии, другим — not_self */
+  hidden?: string[];
+  /** имена инструментов, вместо которых теперь этот, и слова замены: ими отвечает сервер инструментов сессии, которая помнит прежнее имя */
+  replaces?: Record<string, string>;
   /** поля ввода — секреты (токен, пароль): в запись разговора о вызове инструмента их значения не идут — там стоит отметка, что значение было */
   secret?: string[];
   /** запрос только читает: сервер MCP ставит инструменту пометку «только чтение». Пишет хозяин запроса, из имени не выводится */
@@ -97,7 +102,7 @@ export const SECRET_MARK = "•••";
 /** Вход вызова инструмента флота для записи разговора: значения полей-секретов запроса заменены отметкой. tool — имя инструмента у сервера
  *  флота (имя запроса с «_» вместо точки). Инструмент не флота или без секретов — вход как есть. */
 export function unsecret(tool: string | undefined, input: Record<string, unknown>): Record<string, unknown> {
-  const def = [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && d.name.replaceAll(".", "_") === tool);
+  const def = [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && toolName(d.name) === tool);
   const named = def?.secret!.filter((k) => input[k] !== undefined && input[k] !== null) ?? [];
   return named.length ? { ...input, ...Object.fromEntries(named.map((k) => [k, SECRET_MARK])) } : input;
 }
@@ -114,9 +119,12 @@ export const contract = {
 
 /** Предел Claude Code на описание инструмента: длиннее — обрезает молча. */
 export const TOOL_TEXT_MAX = 4096;
-/** Описание инструмента для модели: текст хозяина и пример вызова из договора. */
+/** Имя инструмента у сервера флота — имя запроса с «_» вместо точки; и обратно: чей это инструмент. */
+export const toolName = (request: string) => request.replaceAll(".", "_");
+export const toolDef = (tool?: string): RequestDef | undefined => contract.tools().find((d) => toolName(d.name) === tool);
+/** Описание инструмента для модели: текст хозяина и пример вызова из договора — без полей, которых модель не видит. */
 export const toolText = (d: RequestDef): string => (d.example === undefined ? d.tool! : `${d.tool}
-Пример: ${JSON.stringify(d.example)}`);
+Пример: ${JSON.stringify(Object.fromEntries(Object.entries(d.example as object).filter(([k]) => !d.hidden?.includes(k))))}`);
 
 /** Ответ инструмента, который модель получает текстом хода, — не длиннее, знаков: длиннее Claude Code кладёт в файл (рабочий флот, 8 дней до 23 дек. 2026:
  *  813 таких ответов, самый короткий — 50 262 знака). Строки списка сверх предела сервер инструментов не отдаёт. */
@@ -128,6 +136,8 @@ export const ANSWER_BUDGET = "x-sb-answer-budget";
 /** Заголовок запроса к серверу инструментов флота: сколько байт объявлений инструментов (имя, описание, схема входа) примет харнес клиента.
  *  Харнес с таким пределом инструменты сверх него модели молча не объявляет — сервер укладывает в предел все, укорачивая длинные описания. */
 export const TOOLS_BUDGET = "x-sb-tools-budget";
+/** Заголовок того же запроса: инструменты, которых харнес сессии не умеет, через запятую — модели они не объявляются. Называет их Host по записи движка. */
+export const TOOLS_LACK = "x-sb-tools-lack";
 
 export type InputOf<D> = D extends RequestDef<infer I, any> ? I : never;
 export type OutputOf<D> = D extends RequestDef<any, infer O> ? O : never;

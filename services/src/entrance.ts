@@ -70,7 +70,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   /** действие человека: имя и с чего он работал — остаются в строке запроса */
   let use: Pick<Frame, "hand"> & { use?: string } = {};
   try {
-    const def = contract.request(f.type);
+    let def = contract.request(f.type);
     // запрос посреднику идёт местным каналом машины: входом служб его на машину не доставить
     if (!def || def.target === "proxy") throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
     if (def.open) {
@@ -88,10 +88,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     const { type: _t, id: _i, trace: _r, hand, ...fields } = f;
     // метке верят только у устройства: запросы машин и сессий — не действия человека
     if ((hand === "pc" || hand === "phone") && who && kindOf(who.addr) === "device") use = { hand, use: actionOf(def.name, fields) };
-    // запрос сессии на адрес человека или устройства: подсказка из определения запроса вместо «ввод не по схеме»
-    if (def.toPerson && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
-      throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: ${def.toPerson}`);
-    const parsed = def.input.safeParse(fields);
+    let parsed = def.input.safeParse(fields);
+    // адресат — человек: запрос исполняет хозяин людей
+    if (parsed.success && def.toPerson && kindOf(fields.to) === "person") parsed = (def = contract.request(def.toPerson)!).input.safeParse(parsed.data);
     if (!parsed.success) throw new Refusal("bad_input", parsed.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
