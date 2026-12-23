@@ -660,8 +660,8 @@ await check(async (t) => {
     let all = [];
     const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("завершился посреди хода")));
     // команда хода ждёт ворот: проверит модель, прошла ли она, или запустит снова, решает она — ход кончается и так, и так
-    const { end } = await hold.release();
-    all = await l.records();
+    await hold.release();
+    const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
     if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
     if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);
     const born = (await launches(l, was)).length;
