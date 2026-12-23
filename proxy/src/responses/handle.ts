@@ -89,6 +89,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   }
   const { body, ctx } = made;
   if (ctx.droppedTools.length) gap(`инструменты без пары у ${creds.label}: ${ctx.droppedTools.join(", ")}`);
+  if (ctx.unknown.length) gap(`вставки, которых перевод не знает, у ${creds.label}: ${[...new Set(ctx.unknown)].join(", ")} — модель их не увидела`);
   const headers = { authorization: `Bearer ${creds.key}`, accept: "text/event-stream", "content-type": "application/json" };
   const ac = new AbortController();
   const abort = () => ac.abort();
