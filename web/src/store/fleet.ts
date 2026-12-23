@@ -36,6 +36,10 @@ export const lampOf = (s: SessionRow): SessionState | "rest" => { const p = phas
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
 /** Почему заказанный компьютер в прошлый раз не встал. У работающего why — почему он не уснул. */
 export const notUp = (o?: Pick<HireOrder, "state" | "why">): string | undefined => (o?.state === "asleep" ? o.why : undefined);
+/** Служба машины (Keeper) на связи: её спрашивают и просят, и когда Host упал. Прежняя служба о себе не говорит — тогда по связи машины. */
+export const keeperOn = (m: Pick<MachineRow, "online" | "keeper">): boolean => m.keeper ?? m.online;
+/** Host упал или не поднят, а служба машины жива: поднять его можно отсюда. Машина для скриптов Host не держит. */
+export const hostDown = (m: Pick<MachineRow, "online" | "keeper" | "kind">): boolean => !m.online && keeperOn(m) && holdsSessions(m);
 /** Машина держит сессии; машина для скриптов — нет: на ней один Keeper. */
 export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
 /** Где сейчас можно открыть или поднять сессию. */

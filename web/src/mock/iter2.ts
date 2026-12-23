@@ -13,7 +13,7 @@ export function iter2Handlers(c: MockCtx, base: H): H {
   return {
     "part.restart": (f) => {
       const m = keeperMachine(f);
-      if (!machines[m]?.online) throw new Refusal("offline", `машина ${m} не на связи`);
+      if (!(machines[m]?.keeper ?? machines[m]?.online)) throw new Refusal("offline", `машина ${m} не на связи`);
       restarting.set(m, now() + 6000);
       c.ledger.unshift({ id: "e" + now().toString(36), at: now(), what: "host.restarted", who: c.MY_ADDR, machine: m, text: `Host на ${m} перезапущен` });
       return {};
@@ -21,7 +21,7 @@ export function iter2Handlers(c: MockCtx, base: H): H {
     "keeper.state": (f) => {
       const m = keeperMachine(f);
       const row = c.need(machines[m], "такой машины нет");
-      if (!row.online) throw new Refusal("offline", `машина ${m} не на связи`);
+      if (!(row.keeper ?? row.online)) throw new Refusal("offline", `машина ${m} не на связи`);
       // машина для скриптов: Host нет — Keeper называет его без процесса, себя — частью с отпечатком кода из плана
       if (row.kind === "scripts") return { build: 412, os: row.os, host: { build: 0, state: "stopped" }, plan: 0, parts: [{ name: "keeper", state: "ready", build: 412, print: "k412", since: row.since }, { name: "host", state: "none", build: 0, since: row.since }] };
       const until = restarting.get(m) ?? 0;
