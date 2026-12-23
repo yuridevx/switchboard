@@ -129,7 +129,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
   if (!done && !left) return off ? <section className="ps" aria-label="Числа"><h2>{off}</h2></section> : null;
   return (
     <section className="ps" aria-label="Дела">
-      <h2><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")}</h2>
+      <h2><Link to={`${home}/deeds`}><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")} <span className="only-short">осталось {count(left, "часть", "части", "частей")}</span></Link></h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && <span className="again-n"> · {again} на новом круге</span>}</p>
       <First s={s} />

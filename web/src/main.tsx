@@ -61,6 +61,8 @@ const router = createHashRouter([
       { path: "work/:callsign?", element: <Work /> },
       { path: "workshop/:project?/:tab?", element: late(<Workshop />) },
       { path: "workshop/:project/t/:id", element: late(<WorkshopTicket />) },
+      { path: "workshop/:project/at/*", element: late(<Workshop />) },
+      { path: "workshop/:project/page/:page", element: late(<Workshop />) },
       { path: "docs/:project?", element: late(<Docs />) },
       { path: "docs/:project/at/*", element: late(<Docs />) },
       { path: "docs/:project/page/:page", element: late(<Docs />) },
