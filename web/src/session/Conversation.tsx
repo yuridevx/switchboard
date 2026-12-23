@@ -520,10 +520,12 @@ function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBac
 /** Строки сессии нет: компьютер, где её открывают, не встал или ещё поднимается, — либо такой сессии нет вовсе. */
 function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
   const got = useCall(hireGet, {}, { quiet: true }), o = got.data?.orders.find((x) => x.name === machineOfCall(callsign)), why = notUp(o), go = useNavigate(), { state } = useLocation(), typed = !!(state as { form?: unknown } | null)?.form;
+  // сессию убрали, пока ей писали: набранное не пропадает — его видно, и оно едет в новую
+  const left = typed ? "" : draft.get(callsign).trim();
   // место брали под эту сессию: не открылась — держать его некому, кроме нас, и в списке оно лежало бы красным. Чужие сессии на нём целы;
   // связи нет — картина прежняя, и что на нём никого, страница не знает
   const spare = useFleet((f) => !!o && !o.opens && f.link === "open" && isPlace({ name: o.name, kind: "hired" }) && !Object.values(f.sessions).some((s) => machineOfCall(s.callsign) === o.name));
-  const back = async () => { if (spare) await act(hireRelease, { name: o!.name }); go("/new", { replace: true, state }); };
+  const back = async () => { if (spare) await act(hireRelease, { name: o!.name }); go("/new", { replace: true, state: left ? { form: { prompt: left } } : state }); };
   const again = <Button variant="default" size="xs" onClick={() => void back()}>{typed ? "Вернуться к форме" : "Новая сессия"}</Button>;
   return (
     <div className="conv">
@@ -540,7 +542,7 @@ function NoSession({ callsign, onBack }: { callsign: string; onBack?: () => void
             {again}
           </Stack>
         </div>
-      ) : (got.data || got.error) && /* пока заказы читаются, сказать нечего: она может ещё открываться */ <div className="hole"><Stack align="center" gap="xs"><span>Такой сессии нет: <span className="mono">{callsign}</span></span>{typed && again}</Stack></div>}
+      ) : (got.data || got.error) && /* пока заказы читаются, сказать нечего: она может ещё открываться */ <div className="hole"><Stack align="center" gap="xs"><span>Такой сессии нет: <span className="mono">{callsign}</span></span>{left && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{left}</Text>}{(typed || left) && again}</Stack></div>}
     </div>
   );
 }

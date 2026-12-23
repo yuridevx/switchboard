@@ -214,6 +214,18 @@ describe("новая сессия на отдельном месте", () => {
     expect(screen.getByRole("button", { name: "Вернуться к форме" })).toBeTruthy();
   });
 
+  // чьё: слово code-front 23 дек. — компьютер убрали под открытым разговором
+  it("компьютер убран из флота, а его разговор открыт — «такой сессии нет», набранное видно и едет в новую сессию", async () => {
+    at("/work/price-import@p-7k2p");
+    fireEvent.change(await screen.findByLabelText("Сообщение сессии"), { target: { value: "Сверь\nс прошлым" } });
+    void apiModule.api.call(hireRelease, { name: "p-7k2p" });
+    expect(await screen.findByText(/Такой сессии нет/)).toBeTruthy();
+    expect(screen.queryByLabelText("Сообщение сессии")).toBeNull();
+    expect(screen.getByText(/Сверь\s+с прошлым/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Новая сессия" }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение")).value).toBe("Сверь\nс прошлым");
+  });
+
   it("просьба уже ждёт — причина прошлого раза не показана", async () => {
     const real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: never) => { const r: any = await real(def, input); return (def as unknown) === hireGet ? { ...r, orders: r.orders.map((o: any) => (o.name === "night" ? { ...o, why: "предел флота — $50 в месяц", waits: 1, opens: ["job@night"] } : o)) } : r; }) as never);

@@ -58,7 +58,8 @@ export const repoOf = (v: string): string => v.trim().replace(/^(?:https?:\/\/)?
 
 /** На заказанном компьютере доступ к коду есть только у git по https. */
 const codeLine = (repo: string) => `Код: https://github.com/${repo} — клонируй в эту папку.`;
-/** Набранное в форме: едет с адресом разговора — компьютер не встал или сессия не открылась, и форма открывается с ним же. */
+/** Набранное в форме: едет с адресом разговора — компьютер не встал или сессия не открылась, и форма открывается с ним же. С экрана убранной
+ *  сессии приходит одно набранное ей. */
 type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; project: string | null };
 
 /** Ответа не было: просьба могла и исполниться — это не отказ. */
@@ -70,7 +71,7 @@ export function NewForm() {
   const [at] = useSearchParams();
   const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined };
   // вернулись с сессии, которая не открылась, — в форме всё, что было набрано
-  const was = (useLocation().state as { form?: Form } | null)?.form;
+  const was = (useLocation().state as { form?: Partial<Form> } | null)?.form;
   const machineRows = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
   const me = useFleet((f) => f.you?.person), admin = useFleet((f) => !!f.you?.admin);
