@@ -308,6 +308,8 @@ async function act(c: Case, what: Exclude<WsDo, "post">): Promise<Answer> {
   const passed = await change(sh, was, {
     kind: reply?.kind ?? to?.kind ?? what, by: me.addr, source: "ticket", set, lines, data: { ...turn.data, ...reply?.data }, term, ...(to ? { errand: to.errand } : {}),
     also: (done) => [turn, rest].flatMap((x) => x.also?.(done) ?? []), guard: turn.guard, closed: reply?.closed ?? turn.closed, mine,
+    // только слова соседа ждут такта: слово человека, срок и снятая ссылка меняют дело сейчас
+    tick: what === "add" && !me.human && !spoke && !term && !rest.lines,
   });
   if (!passed) {
     // тикет сменился между чтением и записью: второму из двух «взять» — отказ с именем держателя

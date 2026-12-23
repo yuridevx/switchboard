@@ -75,13 +75,13 @@ export const closing = (outcome: Exclude<WsOutcome, "dup">, why: string, fact?: 
   kind: "close", set: { state: "closed" as const, holder: null, outcome, ...(fact ? { fact } : {}) }, lines: [{ text: `закрыл: ${OUTCOME[outcome]} — ${why}`, sys: LINE.service }], text: why, ...(way ? { data: { way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${why}`,
 });
 
-/** Правка тикета и её последствия — одна на службу, проверку, книгу и board_do. Прежнего держателя будит чужая правка (mine — своя): его
+/** Правка тикета и её последствия — одна на службу, проверку, книгу и board_do. Прежнего держателя будит чужая правка (mine — своя; tick — слова соседа, ждут такта): его
  *  тикет изменился строкой или закрыт (closed — слова об этом), иначе он узнал бы о закрытии отказом на своём следующем действии. Тикетам,
  *  которые на закрытый ссылались, — строка с исходом; вопрос человеку закрыт — исход слышит и сессия, которая его положила. Ответ — прошла ли: тикет сменился с чтения — не пишется ничего. */
-export async function change(sh: Shop, t: Stored, c: Edit & { source: string; closed?: string; mine?: boolean }): Promise<boolean> {
+export async function change(sh: Shop, t: Stored, c: Edit & { source: string; closed?: string; mine?: boolean; tick?: boolean }): Promise<boolean> {
   if (!(await edit(sh, t, c))) return false;
   const id = idOf(sh.project, t.n), same = c.set?.holder === undefined && !!c.lines?.length;
-  if (!c.mine && (same || c.closed)) await sh.after(toHolder(sh, t.holder, c.source, c.closed ? { text: `— твой ${id} «${t.title}» ${c.closed}` } : {}));
+  if (!c.mine && (same || c.closed)) await sh.after(toHolder(sh, t.holder, c.source, c.closed ? { text: `— твой ${id} «${t.title}» ${c.closed}` } : { tick: c.tick }));
   if (c.closed) await sh.after(linked(sh, { links: [id], text: `тикет ${id} «${cut(t.title, 60)}» ${cut(c.closed)}`, source: c.source, by: c.by, ...(sh.def.boards[t.board]?.owner === HUMAN && t.state === "free" ? { asker: t.by } : {}) }));
   return true;
 }

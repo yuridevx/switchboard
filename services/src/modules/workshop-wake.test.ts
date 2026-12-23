@@ -7,7 +7,7 @@ import { fail, type Frame, ok, type SessionRow, type WsBoard } from "@sb/protoco
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { alike, FILE, movedAt, outside, storedDef, storedKnock } from "../../test/workshop.ts";
+import { alike, FILE, movedAt, outside, serviceLine, storedDef, storedKnock } from "../../test/workshop.ts";
 
 describe("мастерская: работники ролей", () => {
   it("применение открывает работников роли по её документу; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
@@ -198,19 +198,24 @@ describe("мастерская: будильники роли", () => {
     await act(s, "coder@laptop", { do: "take", ticket: mine });
     wakes(s);
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
-    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+    await post(s, "move-owner@laptop", "Дверь заперта");
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    const told = wakes(s);
+    expect(told.find((x) => x.to === "coder@laptop")!.lines).toEqual([expect.stringContaining("повторилось у ворот")]);
+    expect(told.find((x) => x.to === "coder-2@laptop")!.lines).toEqual([expect.stringContaining("Дверь заперта")]);
     // оба работника с человеком: заняты все — событие без тикета ждёт, как ждёт конца хода: машине ничего не ушло
     withHuman("coder-2@laptop", HUMAN);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть ещё работа" })).ok).toBe(true);
-    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
     // человек сказал «дальше сама», отметка снята: событие приходит сводкой ближайшей побудки роли — одно, одному работнику
     withHuman("coder-2@laptop", undefined);
-    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 4 * 30 * MIN + 1);
     const after = wakes(s);
     expect(after.map((x) => x.to)).toEqual(["coder-2@laptop"]);
     expect(after[0]!.lines.join("\n")).toContain("есть ещё работа");
-    await fire(s.env, s.fleet, outside(s), Date.now() + 4 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 5 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
   });
 
@@ -786,7 +791,7 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: находка 11 дек. (ретро фермы) — слово владельца во взятом тикете пролежало 5,5 часа: держатель узнавал о строке только с чужим событием
-  it("чужая строка во взятый тикет будит держателя; своя строка держателя его не будит", async () => {
+  it("слово человека во взятый тикет будит держателя сразу; своя строка держателя его не будит", async () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол");
@@ -796,6 +801,54 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
     expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, line: "сводить не надо: ветку сняли" })).ok).toBe(true);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringMatching(new RegExp(`твой ${id} «Свести ветку в ствол»: .* — сводить не надо: ветку сняли`))] }]);
+  });
+
+  // чьё: замер 22–23 дек. — из 280 ходов, начатых строкой соседа, 190 сессия кончила, ничего не сделав
+  it("слова соседа во взятом тикете хода не начинают: две строки приходят одним ближайшим тактом, следующий тих; срок от человека будит сразу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    for (const line of ["посмотри и журнал", "журнал лежит в архиве"]) expect((await act(s, "move-owner@laptop", { do: "add", ticket: id, line })).ok).toBe(true);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("посмотри и журнал"), expect.stringContaining("журнал лежит в архиве")] }]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    // срок человека меняет дело сейчас — такта он не ждёт
+    expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, in: "2h", or: "сводим как есть" })).ok).toBe(true);
+    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+  });
+  // чьё: просьба хозяина уборки 23 дек. — «правка не добавляет пустых побудок»
+  it("такт тих, если в тикете держателя новы только строка службы, его собственная или слова, написанные до того, как он взял тикет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "move-owner@laptop", "Свести ветку в ствол");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "ветка свежая" });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await act(s, "coder@laptop", { do: "add", ticket: id, line: "свожу" });
+    await serviceLine(s, id, "проверки запроса прошли");
+    // тикет двигался недавно: проход о стоящих о нём не говорит
+    await movedAt(s, id, Date.now() + 40 * MIN);
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s).filter((x) => x.to === "coder@laptop")).toEqual([]);
+  });
+  it("такта у роли нет или держатель вне ролей — слова соседа будят его сразу: ждать им нечего", async () => {
+    const { s, repo } = await shop();
+    const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, { wake?: { every?: string } }> };
+    delete def.roles.coder!.wake!.every;
+    repo.files[FILE] = JSON.stringify(def);
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: id, line: "посмотри и журнал" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("посмотри и журнал")] }]);
   });
 
   // чьё: закреплённое «Роль будят будильники и её условия» — «десять срабатываний — одна побудка»; находка 11 дек.: повтор по ключу будил каждый раз
