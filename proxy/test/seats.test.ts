@@ -177,6 +177,14 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat")).toHaveLength(2);
   });
 
+  // чьё: секция 🔒 «Правило выбора» — тёплая остаётся на своём аккаунте; факт прода 9–23 дек.: в первые 10 минут после перезапусков посредника
+  // так пересели 211 тёплых сессий
+  it.each([["ответ 10 минут назад — остаётся на своём аккаунте", 10, A], ["ответ больше часа назад — кэш остыл, выбор заново", 61, B]] as const)("посредник перезапущен, сессию посадили три часа назад: %s", async (_what, minutes, to) => {
+    const seat = { account: A, at: T0 - 3 * HOUR, touched: T0 - minutes * 60_000 };
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat })]);
+    expect(await call(s, secret)).toBe(to);
+  });
+
   it("место из снимка берётся только для незнакомой сессии: свежий перевод посредника оно не затирает", async () => {
     const held = session(S2, "shop@laptop", { seat: { account: A, at: T0 } });
     const { s, host, seats, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop"), held]);

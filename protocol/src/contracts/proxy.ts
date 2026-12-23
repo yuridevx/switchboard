@@ -65,11 +65,11 @@ export type SecretId = z.infer<typeof SecretId>;
 export const ProxyPair = z.object({ key: z.string().min(1), model: z.string().min(1), protocol: Protocol, window: z.number().positive().optional() });
 export type ProxyPair = z.infer<typeof ProxyPair>;
 /** Живая сессия в снимке. callsign — под ним посредник везёт её вызовы инструментов флота: позывной называет Host, а не сама сессия.
- *  seat — место, которое помнит Host: аккаунт и час привязки. Посредник берёт его только для сессии, о которой сам
+ *  seat — место, которое помнит Host: аккаунт, час привязки и touched — час последнего ответа модели, если он позже: по нему сессия тёплая. Посредник берёт его только для сессии, о которой сам
  *  ничего не знает: после своего перезапуска или когда разговор приехал копией либо переносом. Текущим местом владеет посредник. */
 export const ProxySession = z.object({
   serial: Serial, callsign: Callsign, project: z.string().optional(), harness: z.string().min(1), pair: ProxyPair,
-  seat: z.object({ account: z.string(), at: z.number() }).optional(),
+  seat: z.object({ account: z.string(), at: z.number(), touched: z.number().optional() }).optional(),
   /** сессия ждёт сброса: годных аккаунтов не было до этого часа, мс (0 — час не назван). Посредник, который о сессии не знает, ставит её
    *  ждать так же: без этого он счёл бы её посаженной на прежний аккаунт и ожидание кончилось бы раньше сброса */
   wait: z.number().nonnegative().optional(),

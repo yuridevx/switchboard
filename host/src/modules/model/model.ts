@@ -390,10 +390,10 @@ export function make(): Module {
       };
     },
     proxied(s) {
-      const st = seatOf(s).get(), pair = known(s);
+      const st = seatOf(s).get(), pair = known(s), told = cacheOfSession(s)?.at ?? 0;
       if (!st || !pair) return undefined;
       // ожидание сброса — вместе с местом: посредник после своего перезапуска о нём не знает
-      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: st.seat } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
+      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: { ...st.seat, ...(told > st.seat.at ? { touched: told } : {}) } } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
     },
     row(s) {
       const st = seatOf(s).get();
