@@ -8,7 +8,7 @@ export const RULES = [
   "Адреса: сессия site@laptop · машина @laptop · человек ~a@b.c.",
   "",
   "Главное",
-  '- Написать сессии — message {to, text}. Прервать её ход — priority: "now".',
+  '- Написать сессии — message {to, text}. Ждать её шага нельзя — priority: "now": рвёт идущие вызовы.',
   '- Дать задачу новой сессии — session_open {to: "@машина", spec: {name, cwd, key, model}, prompt}.',
   "  Она твоя дочь: задача уходит ей поручением, ответ session_open называет ticket. Ответ вернётся с ним видом result.",
   '- Поручить другой сессии проекта или роли — board_do {do: "post", to, title, gist, ready}: ready — по чему ты примешь.',
