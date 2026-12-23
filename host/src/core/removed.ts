@@ -10,8 +10,8 @@ import type { CoreRecord, Old, RemovedRow } from "./store.ts";
 const KEPT_MS = 10 * 60_000;
 
 export class Removed {
-  /** есть что пробовать: сессию убрали или Host только встал; cleaning — проход идёт; stay — почему память осталась: журнал говорит о причине
-   *  один раз */
+  /** есть что пробовать: сессию убрали или Host только встал; cleaning — проход идёт; stay — почему память осталась, давний отказ первым:
+   *  журнал говорит о причине один раз */
   private owing = true;
   private cleaning = false;
   private stay = new Map<string, string>();
@@ -81,14 +81,19 @@ export class Removed {
   }
 
   /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (архив не подтвердил, нужно
-   *  живой копии, история не полна, удаление не вышло), пробует следующий. */
+   *  живой копии, история не полна, удаление не вышло), пробует следующий. Отказанные идут за свежими, давние первыми, и до первого нового
+   *  отказа: сколько бы их ни скопилось, проход перечитывает один. */
   async clean(): Promise<void> {
     if (!this.owing || this.cleaning) return;
     this.owing = false;
     this.cleaning = true;
-    const list = this.k.disk.removedAll().flatMap((r) => r.talks.map((t) => ({ serial: r.session.serial, id: t.id })));
+    const turn = new Map([...this.stay.keys()].map((id, i) => [id, i + 1]));
+    const list = this.k.disk.removedAll().flatMap((r) => r.talks.map((t) => ({ serial: r.session.serial, id: t.id }))).sort((a, b) => (turn.get(a.id) ?? 0) - (turn.get(b.id) ?? 0));
+    let refused = false;
     for (const { serial, id } of list) {
       if (this.k.shutting) break;
+      const was = this.stay.get(id);
+      if (was !== undefined && refused) continue;
       const r = this.k.disk.removed(serial).get(), talk = r?.talks.find((t) => t.id === id), callsign = r?.session.callsign;
       // ушёл раньше своей очереди — вместе с разговором, который на нём стоял, — либо его снова ведёт живая сессия
       if (!r || !talk) continue;
@@ -99,11 +104,14 @@ export class Removed {
         const freed = under.map((u) => ({ id: u, serial: this.holding(u)?.session.serial }));
         this.without(serial, id, freed.filter((f) => !f.serial).map((f) => ({ id: f.id, key: talk.key })));
         list.push(...freed.map((f) => ({ id: f.id, serial: f.serial ?? serial })));
-        this.stay.delete(id);
+        // с ним ушла и причина, по которой отказывали освободившимся
+        for (const x of [id, ...under]) this.stay.delete(x);
         this.k.log.info("memory_drop", { callsign, why: `память разговора ${id} убрана с диска` });
       } catch (e) {
         const why = say(e);
-        if (this.stay.get(id) !== why) this.k.log.warn("memory_drop", { callsign, word: "memory_kept", why: `память разговора ${id} осталась на диске: ${why}` });
+        if (was !== undefined) refused = true;
+        if (was !== why) this.k.log.warn("memory_drop", { callsign, word: "memory_kept", why: `память разговора ${id} осталась на диске: ${why}` });
+        this.stay.delete(id);
         this.stay.set(id, why);
       }
     }

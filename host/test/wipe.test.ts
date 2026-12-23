@@ -465,6 +465,42 @@ describe.each(ALL.flatMap((h) => (["очистка", "откат", "смена �
   });
 });
 
+// чьё: условие code-chief, 23 дек. 2026 (pmx6r0757-w835); факт — дев-флот: за 10 минут убрано 60 сессий, а стёрто 0 — проход перечитывал старые отказы
+it("память, которой отказано, не стоит впереди свежей: проход стирает свежую, а из отказанных перечитывает одну — ту, что ждёт дольше; причина ушла — уходят все", async () => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS.claude, stuck: string[] = [], over = () => until(() => !(st.kernel.removed as any).cleaning, "проход кончен");
+  for (const name of ["one", "two", "three"]) {
+    const { s } = await st.open(name, M.doc), id = s.rec.sessionId, file = M.talk(st, id, name);
+    expect((await st.request("points.save", { to: s.callsign }, PULT)).ok).toBe(true);
+    M.add(file, "конец");
+    f.answer = "отказывает";
+    await remove(f, st, s.callsign);
+    await stayed(st, id);
+    await over();
+    f.answer = "принимает";
+    stuck.push(id);
+  }
+  // чьи файлы проход читает: точка живой сессии субагентов не берёт
+  const memory = st.kernel.engine(M.doc).memory, files = memory.files.bind(memory), read: string[] = [];
+  memory.files = (id, kids) => (kids && read.push(id), files(id, kids));
+  // первую не пробовали дольше всех; вторую перечитал проход, на котором отказали третьей
+  for (const [n, next] of [stuck[0], stuck[2]].entries()) {
+    const { s } = await st.open(`fresh${n}`, M.doc), id = s.rec.sessionId;
+    M.talk(st, id, "свежий");
+    expect((await st.request("points.save", { to: s.callsign }, PULT)).ok).toBe(true);
+    const put = st.services.handlers["points.put"]!;
+    st.services.handlers["points.put"] = (x: any) => { if (stuck.includes(x.sid)) throw { word: "store_failed", message: "хранилище ответило 503" }; return put(x); };
+    read.length = 0;
+    await remove(f, st, s.callsign);
+    await gone(st, id);
+    await over();
+    expect(read).toEqual([id, next]);
+    st.services.handlers["points.put"] = put;
+  }
+  const { s } = await st.open("last", M.doc);
+  await remove(f, st, s.callsign);
+  for (const id of stuck) await gone(st, id);
+});
+
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)
 it("codex: на разговоре убранной сессии стоит чужой более поздний — он ждёт, а с уходом того уходит тем же проходом, и всё, на чём стояли оба, — тоже", async () => {
   const f = new Fleet(), st = await f.up(), M = HARNESS.codex, root = "019b0000-3333-7222-8333-444444444444";
