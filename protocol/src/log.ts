@@ -30,6 +30,11 @@ export type LogLine = {
 /** Вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное. Отказанный запрос остаётся отказом и на уровне error. */
 export const lineKind = (l: LogLine): "stop" | "refuse" | "note" => (l.msg === "request" ? (l.ok === false ? "refuse" : "note") : l.stop === true || l.level === "error" ? "stop" : "note");
 
+/** Слова отказа, за которыми стоит сбой: молчит сосед, база, провайдер или не записалось. Остальные — отказ на просьбу: занято, нет такого, нельзя. */
+const FAULTS = new Set(["timeout", "offline", "no_proxy", "records_failed", "store_failed", "not_saved", "memory_broken", "analytics_unavailable", "catalog_failed", "upstream", "github_failed", "provider", "sdk_error", "open_failed", "old_workshop"]);
+/** Уровень строки о запросе — одно правило на все части: ответ и отказ на просьбу — info, сбой — warn, ошибка в модуле — error. */
+export const replyLevel = (r: { ok: boolean; error?: string }): Level => (r.ok || !r.error ? "info" : r.error === "module_failed" ? "error" : FAULTS.has(r.error) ? "warn" : "info");
+
 export type Sink = (line: LogLine) => void;
 
 export interface Logger {

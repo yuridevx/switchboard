@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, replyLevel, sessionHistory, socketLink, stopwatch, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
@@ -710,10 +710,7 @@ export class Kernel {
     const to = typeof f.to === "string" ? f.to : undefined;
     const done = (r: Reply, module?: string): Reply => {
       const ms = lap();
-      const line = { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module };
-      if (r.ok) this.log.info("request", line);
-      else if (r.error === "module_failed") this.log.error("request", line);
-      else this.log.warn("request", line);
+      this.log[replyLevel(r)]("request", { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module });
       return { ...r, ...(f.trace ? { trace: f.trace } : {}), spans: [{ part: "host", ms }] };
     };
     if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));

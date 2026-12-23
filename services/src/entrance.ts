@@ -1,6 +1,6 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
+  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, replyLevel, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
@@ -148,10 +148,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         .catch((e) => log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) })),
     );
   }
-  const done = reply.ok;
   // работа после ответа добавляет свою (запрос к провайдеру дожил после отказа — строка истории о нём): ждём, пока список растёт
   const drained = async () => { for (let n = 0; n < later.length; ) await Promise.all(later.slice(n, (n = later.length))); };
-  exec.waitUntil(drained().then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
+  exec.waitUntil(drained().then(() => log[replyLevel(reply)](line.ok ? "запрос" : "отказ", { ...line, ...spent })));
   return reply;
 }
 
