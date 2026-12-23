@@ -126,4 +126,22 @@ describe("десятки субагентов читают картинки", ()
     expect(whole.filter((r) => r.kind === "out").map((r) => r.under ?? "")).toEqual(["toolu_agent_2", "", "toolu_agent_1", "toolu_agent_2", "toolu_agent_0", "", "toolu_agent_1"]);
     for (let at = 1; at < frames.length; at++) expect(await run(at), `место ${at}`).toEqual(whole);
   }, 60_000);
+
+  // чьё: совет о выкладке 23 дек. 2026 — новую сборку откатили на 135 посреди хода и поставили снова: части от первого раза затирали свежий ответ
+  it("новая сборка, 135 и снова новая на одном процессе: ответ, взятый при 135, цел, старая часть его потока не возвращается", async () => {
+    const { st, proc } = await busy(), { serial } = st.kernel.sessions.get(CS)!.rec, { disk } = st.kernel;
+    const said = (agent: number, words: string) => ({ ...call(agent, 9), message: { ...call(agent, 9).message, content: [{ type: "text", text: words }] } });
+    for (const agent of [1, 0]) proc.send(said(agent, `первый от ${agent}`));
+    await proc.settle();
+    // 135 частей не знает: взяла следующий ответ субагента 1 и записала свою строку, части остались лежать
+    const { start, keep: part } = disk.section<{ start: number; keep: any }>("core.keep/toolu_agent_1", serial).get()!, { n: _n, ...own } = part;
+    const fresh = { ...own, id: "msg_1_10", rec: { ...own.rec, parts: [{ t: "text", text: "свежий от 1" }] } };
+    disk.section("core.keep", serial).set({ start, keep: { v: 1, t: { v: 1, held: [["toolu_agent_1", fresh]], kinds: [], compacted: null, refused: null }, denied: [] } });
+    const next = keep(await crashed(st, { modules: [chat()] }));
+    proc.send({ type: "result", subtype: "success", is_error: false, result: "всё", session_id: "s" });
+    await until(() => next.talk().some((r) => r.kind === "end"), "ход кончен");
+    expect(next.talk().flatMap((r) => (r.kind === "out" ? r.parts.map((p) => (p.t === "text" ? p.text : p.t)) : []))).toEqual(["первый от 0", "свежий от 1"]);
+    await proc.settle();
+    expect(Object.keys(next.kernel.disk.sections(serial)).filter((x) => x.startsWith("core.keep"))).toEqual([]);
+  });
 });
