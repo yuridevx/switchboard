@@ -4,8 +4,8 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isReady, isUp, machineOf, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { type Broken, type Ctx, goes, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { questions } from "./ask.ts";
@@ -43,13 +43,8 @@ export type ChatApi = {
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
   `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
-/** Весть самой сессии о том, что с ней случилось, пока её процесса не было, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и
- *  есть что продолжать (goes) — начинает ход сама. */
-export function wakes(s: SessionApi, name: string, words: string, goes: boolean): void {
-  const from = `@${machineOf(s.callsign)}`;
-  if (goes && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
-  else s.input(words, { attach: name, uuid: randomUUID() });
-}
+/** Что говорят сессии, которая встала на другом компьютере. */
+const MOVED = "Ты перенесена на новую машину, файлы с прежней не переезжали. Код возьми из git: неотправленного там нет. Фоновые команды остановлены.";
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -143,18 +138,20 @@ export function make(): Module {
     if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
   }
 
-  /** Новый процесс узнаёт, что оборвал прежний. Не дошедшее названо, а не
-   *  отдано второй раз: видела ли его модель, неизвестно, а повтор команды хуже потери. */
-  function revived(s: SessionApi, { why, turn, works, human, lost = [] }: NonNullable<SessionApi["info"]["broken"]>): void {
+  /** Новый процесс узнаёт, что оборвалось, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и сессия продолжает сама — вестью,
+   *  которая начинает ход. Не дошедшее названо, а не отдано второй раз: видела ли его модель, неизвестно, а повтор команды хуже потери. */
+  function revived(s: SessionApi, b: Broken): void {
+    const { why, turn, works, human, lost = [], moved } = b, from = `@${host.machine}`;
     const words = [
-      `Твой прежний процесс умер${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
-      ...(human === "stopped" ? ["Этот ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Ход ждал ответа человека, вопрос пропал вместе с процессом: сама ход не продолжай, а ответ ещё нужен — спроси снова."]
+      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
+      ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос пропал вместе с процессом: сама ход не продолжай, а ответ ещё нужен — спроси снова."]
         : turn ? ["Продолжи с места, где ход оборвался."] : []),
       ...(turn ? ["Последняя команда могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять."] : []),
-      ...(works ? [`Его фоновые работы (${works}) остановлены, итога не будет: ещё нужны — проверь, что они успели, и запусти снова.`] : []),
+      ...(works ? [`Фоновые работы прежнего процесса (${works}) остановлены, итога не будет: ещё нужны — проверь, что они успели, и запусти снова.`] : []),
       ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
     ].join("\n");
-    wakes(s, "revived", words, !human);
+    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+    else s.input(words, { attach: "revived", uuid: randomUUID() });
   }
 
   /** Сессия закончила — позвать человека, давшего задачу: звать ли на самом деле, решает служба. О сбое сессии зовёт она же, по картине флота. */

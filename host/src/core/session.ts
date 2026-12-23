@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { cutOf, goes } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -576,8 +577,8 @@ export class Session {
         this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...open });
       }
       this.judge(run);
-      // процесс умер у свободной сессии и ничего с собой не унёс: говорить не о чем
-      if (rec.broken && !rec.broken.turn && !rec.broken.works && !rec.broken.lost) rec.broken = undefined;
+      // свободная сессия, и процесс ничего с собой не унёс: говорить не о чем, разве что о переезде
+      if (rec.broken && !rec.broken.moved && !rec.broken.human && !goes(rec.broken)) rec.broken = undefined;
       this.rising?.ok();
       const next = run.seen ?? (run.joined ? rec.state! : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
@@ -586,8 +587,8 @@ export class Session {
         this.setState("busy");
       }
       this.setState(next);
-      // сказано; ход, который остался за человеком, не продолжается, и смерть процесса, пока его ждут, — не второй сбой подряд
-      if (rec.broken) this.edit(() => (rec.broken = rec.broken!.human ? undefined : { ...rec.broken!, told: true }));
+      // сказано; не продолжает — смерть процесса, пока сессия ждёт человека, не второй сбой подряд
+      if (rec.broken) this.edit(() => (rec.broken = goes(rec.broken!) ? { ...rec.broken!, told: true } : undefined));
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {
@@ -622,7 +623,9 @@ export class Session {
       this.turns++;
       this.resulted = true;
       if (this.rec.turn || this.rec.broken) {
-        this.rec.turn = this.rec.broken = undefined;
+        this.rec.turn = undefined;
+        // ход, прерванный отпусканием на другую машину, продолжат там
+        if (!this.moving) this.rec.broken = undefined;
         this.save();
       }
       // ход прерван перед снятием: дальше — закрытие ввода
@@ -878,9 +881,8 @@ export class Session {
   }
 
   /** Процесс умирает не по просьбе: что он оборвал, скажут новому. Умер, не дождавшись готовности, — остаётся сказанное о прежнем. */
-  private breaks(why: string, works: number): void {
-    const { turn, service, state } = this.rec;
-    this.rec.broken ??= { why, ...(turn && !service ? { turn: true as const, ...(turn.stopped ? { human: "stopped" as const } : state === "waiting" ? { human: "asked" as const } : {}) } : {}), ...(works ? { works } : {}) };
+  private breaks(why: string, works?: number): void {
+    this.rec.broken ??= cutOf(this.rec, why, works);
   }
 
   /** Поля записи, какие они сейчас: с ними правка отменяется. */
@@ -972,7 +974,7 @@ export class Session {
     if (state === "stopped" || state === "failed") this.gone = this.k.settle(this.callsign);
     // процесс ушёл без конца хода: хода больше нет. Подключение к пережившему процессу ход не обрывает
     if (state === "stopped" || state === "failed" || (state === "starting" && this.launched !== "attach")) this.rec.turn = undefined;
-    if (down && !waits) this.rec.broken = undefined;
+    if (down && !waits && !this.moving) this.rec.broken = undefined;
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     // новый ход: «ответила» и «итог был» — о нём. Ход, подхваченный у прежнего Host, не новый: что модель в нём уже ответила, хранит запись
@@ -1345,7 +1347,7 @@ export class Session {
     if (cause.why === "boot") {
       // сбоем подряд считается смерть при этом Host, а не загрузка: о прежней скажут снова
       if (this.rec.broken) this.rec.broken = { ...this.rec.broken, told: undefined };
-      this.breaks("процесс не пережил перезапуск компьютера или Host", this.tasks.length);
+      this.breaks("процесс не пережил перезапуск компьютера или Host");
     }
     this.events.post({ t: "start", kind, cause, ...(parts ? { parts } : {}) });
     return this.rising?.done ?? Promise.resolve();
@@ -1364,6 +1366,8 @@ export class Session {
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
   async stop(moving = false): Promise<void> {
     this.moving = moving;
+    // до прерывания: дальше ход уже кончен
+    if (moving) this.edit(() => (this.rec.broken = cutOf(this.rec, "тебя отпускали на другую машину, а перенос не вышел")));
     if (moving) await this.recall();
     this.events.post({ t: "stop" });
     if (!(await this.events.when(() => !this.rec.stopped || !this.run, MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
