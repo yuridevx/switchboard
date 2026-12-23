@@ -7,7 +7,6 @@ import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { confirmWipe } from "../../shell/Gate.tsx";
 import { nameIn } from "../../lib/names.tsx";
 import { useFleet } from "../../store/fleet.ts";
-import { ThisDevicePush } from "./Alerts.tsx";
 
 /** Куда GitHub вернёт человека после создания приложения: эта же страница, экран «GitHub». */
 export const githubReturn = (at: { origin: string; pathname: string } = location) => `${at.origin}${at.pathname}?open=settings/github`;
@@ -113,7 +112,7 @@ export function GitHub() {
   );
 }
 
-/** Это устройство: кто оно во флоте, его пропуск, уведомления, стирание данных. */
+/** Это устройство: кто оно во флоте, его пропуск, стирание данных. */
 export function Device() {
   const you = useFleet((f) => f.you);
   const pass = isMock ? { fleet: "home", kid: "k1a2b3" } : parsePass(keyStore.get());
@@ -127,7 +126,6 @@ export function Device() {
           <dt>Номер пропуска</dt><dd className="mono">{pass?.kid ?? "—"}</dd>
         </dl>
       </div>
-      <ThisDevicePush />
       <div className="card">
         <Text fw={600}>Данные на устройстве</Text>
         <Text size="sm">Пропуск, вид списков, свёрнутые проекты и подписка на уведомления.</Text>
