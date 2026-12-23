@@ -224,7 +224,7 @@ describe("ответ инструмента — только нужное мод
 
   it("список, который укорачивают, есть в ответе своего запроса", () => {
     const long = contract.tools().filter((d) => d.long);
-    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "fleet.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
     for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 

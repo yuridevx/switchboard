@@ -1085,7 +1085,6 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
-      keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
       files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,

@@ -559,7 +559,7 @@ describe("строка ресурса", () => {
 describe("рядом с ресурсами", () => {
   it("22 · эталон: сессия перешла на другой аккаунт — в истории строка с причиной и аккаунтами, прочитанная из log.query", async () => {
     // источник: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse»
-    const spy = stub("log.query", (input) => ({ lines: [{ at: Date.now() - 60_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", session: "docs@laptop", account: "ops@example.com", kind: "moved", text: "docs: work → ops · неделя work выбрана" }].filter((l) => l.msg.startsWith(input.msg ?? "")), more: false }));
+    const spy = stub("log.query", (input) => ({ lines: [{ t: Date.now() - 60_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", callsign: "docs@laptop", account: "ops@example.com", kind: "moved", why: "docs: work → ops · неделя work выбрана" }].filter((l) => l.msg.startsWith(input.msg ?? "")), more: false }));
     page(<Accounts part="history" />);
     const feed = await waitFor(() => { const el = document.querySelector('[data-card="moves"]'); expect(el).toBeTruthy(); return el as HTMLElement; });
     expect(within(feed).getByText("docs: work → ops · неделя work выбрана")).toBeTruthy();
@@ -571,8 +571,8 @@ describe("рядом с ресурсами", () => {
 
   it("22а · повтор одного события — одна строка с часом последнего и счётом: остальное он с экрана не вытесняет", async () => {
     // чьё: факт — дев-флот 23 дек.: 378 одинаковых отказов каталога из 400 строк за час
-    const at = Date.now(), dead = (n: number) => ({ at: at - n * 10_000, machine: "", part: "services", level: "info", msg: "account.out", account: "claude/dead@example.com", text: "claude/dead@example.com: каталог — напрямую, ответ 403" });
-    stub("log.query", () => ({ lines: [dead(1), dead(2), { at: at - 25_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", text: "docs: work → ops" }, dead(3)], cut: false }));
+    const at = Date.now(), dead = (n: number) => ({ t: at - n * 10_000, machine: "", part: "services", level: "info", msg: "account.out", account: "claude/dead@example.com", why: "claude/dead@example.com: каталог — напрямую, ответ 403" });
+    stub("log.query", () => ({ lines: [dead(1), dead(2), { t: at - 25_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", why: "docs: work → ops" }, dead(3)], cut: false }));
     page(<Accounts part="history" />);
     await waitFor(() => expect(document.querySelectorAll('[data-card="moves"] .move')).toHaveLength(2));
     expect([...document.querySelectorAll('[data-card="moves"] .move')].map((x) => x.textContent)).toEqual([expect.stringMatching(/ответ 4033 раза$/), expect.stringContaining("docs: work → opslaptop")]);
@@ -580,12 +580,12 @@ describe("рядом с ресурсами", () => {
 
   // чьё: решение code-front 23 дек. (w862) — имя ресурса одно на всех экранах; удачный обмен токена человеку не событие, отказ — событие
   it("22в · имена ресурсов — как на «Ресурсах», у удалённого тоже без ключа; удачного обмена токена нет, отказ есть", async () => {
-    const at = Date.now(), row = (n: number, x: object) => ({ at: at - n * 60_000, machine: "", part: "services", level: "info", ...x });
-    const swap = (n: number, status: number) => row(n, { msg: "account.out", account: G, kind: "exchange", text: `${G}: обмен токена — напрямую, ответ ${status}`, data: { via: "direct", status } });
+    const at = Date.now(), row = (n: number, x: object) => ({ t: at - n * 60_000, machine: "", part: "services", level: "info", ...x });
+    const swap = (n: number, status: number) => row(n, { msg: "account.out", account: G, kind: "exchange", why: `${G}: обмен токена — напрямую, ответ ${status}`, via: "direct", status });
     stub("log.query", () => ({ cut: false, lines: [
-      swap(1, 200), swap(2, 400), row(3, { msg: "account.moved", session: "docs@laptop", account: GPT, text: `docs@laptop: ${E("yuri")} → ${GPT} · сменилась модель` }),
-      row(4, { msg: "account.limits", account: GPT, text: "yuri: неделя GPT 58 %" }), row(5, { msg: "account.closed", account: "claude/gone@example.com", text: "claude/gone@example.com: неделя — закрыто" }),
-      row(6, { msg: "account.use", account: E("work"), kind: "first", text: `work · обычные: первым · ~${E("yuri")}` }),
+      swap(1, 200), swap(2, 400), row(3, { msg: "account.moved", callsign: "docs@laptop", account: GPT, why: `docs@laptop: ${E("yuri")} → ${GPT} · сменилась модель` }),
+      row(4, { msg: "account.limits", account: GPT, why: "yuri: неделя GPT 58 %" }), row(5, { msg: "account.closed", account: "claude/gone@example.com", why: "claude/gone@example.com: неделя — закрыто" }),
+      row(6, { msg: "account.use", account: E("work"), kind: "first", why: `work · обычные: первым · ~${E("yuri")}` }),
     ] }));
     page(<Accounts part="history" />);
     await waitFor(() => expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => x.textContent)).toEqual([
