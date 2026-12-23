@@ -28,11 +28,12 @@ export const SCREENS = [
   ["work-view", "/work", async (p) => void (await p.getByLabel("Вид списка").first().click())],
   ["work-tree", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
   // строка в одну: закреплённая и та, над которой указатель, — булавка ничего не накрывает
-  ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.getByText(x, { exact: true }).click(); await p.keyboard.press("Escape"); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
+  ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
   // большой проект: папки и знаки строк; свёрнут — точка непрочитанного и вопросы с доски; счёт и карта включены
   ["work-stock", "path:/?still&stock#/work/stock-own-dock@server"],
+  ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
   ["work-stock-shut", "path:/?still&stock#/work/site@laptop", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click()), "wide"],
-  ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.getByText(x, { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
+  ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }, "wide"],
   ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-question", "/work/site-tests@laptop"],
   ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard").getByText("release/2.4", { exact: true }).first().click())],
@@ -62,6 +63,7 @@ export const SCREENS = [
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
   ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
+  ["session-aside", "/work/docs@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("/btw а ссылки проверены?"); await box.press("Enter"); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
   // модель и усилие субагентов: в ленте и в блоке «идут»; раскрыт идущий субагент — его шаги под строкой
   ["session-agents", "/work/audit@server", async (p) => { await p.locator('.run-row[data-run="t-ag1"] .run-main').click(); await p.locator(".run-steps").first().waitFor(); }],

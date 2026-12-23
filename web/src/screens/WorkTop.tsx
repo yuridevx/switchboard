@@ -8,7 +8,7 @@ import { api } from "../api.ts";
 import { ROW_PARTS, useSame } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { resetWord } from "../lib/time.ts";
-import { askWord, phaseWord } from "../lib/work.ts";
+import { askWord, ownWord, phaseWord } from "../lib/work.ts";
 import { type Cell, cellOf, type Hands, handsOf } from "../lib/worklist.ts";
 import { spoken, ticketPath } from "../session/index.ts";
 import { phaseOf } from "../store/fleet.ts";
@@ -43,8 +43,8 @@ const waitWord = ({ waits, term }: WsRow) => {
 export function deedOf(s: SessionRow, me: string): { text?: string; at?: number } {
   if (s.ask) return { text: askWord(s.ask) };
   if (s.state === "failed" && !s.wait) return { text: s.error ?? "сбой" };
-  const phase = phaseOf(s), done = !phase && s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
-  return done ? { text: done } : s.now && phase !== "limit" && phase !== "rest" ? s.now : { text: phaseWord(s) };
+  const done = !phaseOf(s) && s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
+  return done ? { text: done } : ownWord(s) ?? { text: phaseWord(s) };
 }
 
 /** Тикеты в руках — знаком на строке: вставший — «стоп», остальные — тикетом. Один открывает его, несколько — доски проекта. */

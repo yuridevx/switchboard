@@ -137,7 +137,7 @@ describe("строка над вводом", () => {
     expect(head.textContent).toContain("идёт фоновая работа");
     expect(head.textContent).not.toContain("отдыха");
     expect(within(head).getByRole("img", { name: "работает" })).toBeTruthy();
-    expect([cellOf(row(RESTS), "~me@x.y"), deedOf(row(RESTS), "~me@x.y")]).toEqual(["run", "идёт фоновая работа"]);
+    expect([cellOf(row(RESTS), "~me@x.y"), deedOf(row(RESTS), "~me@x.y").text]).toEqual(["run", "идёт фоновая работа"]);
   });
   it("ждёт ответа человека — строка говорит о вопросе; фраза «сейчас» стоит со своим возрастом", async () => {
     open(WORKS);
@@ -188,7 +188,7 @@ it("в счёте и на карте отдыхающая — свой вид п
   const hands = (o: object) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...o }] }], { [RESTS]: s }).get(RESTS);
   expect([cellOf(s, me), cellOf(s, me, hands({ waits: ["x#1"] })), cellOf(s, me, hands({ stands: 1 }))]).toEqual(["rest", "rest", "stuck"]);
   expect(CELLS.indexOf("rest")).toBe(CELLS.indexOf("run") + 1);
-  expect(deedOf(s, me)).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
+  expect(deedOf(s, me).text).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
   // прерванная сама не продолжит — свободна
   expect(cellOf(row(CUT), me)).toBe("free");
 });
@@ -196,24 +196,39 @@ it("в счёте и на карте отдыхающая — свой вид п
 it("подпись сессии: вопрос, сбой, лимит и отдых, непрочитанный итог, её фраза «сейчас», чем занят ход — первое, что есть", () => {
   const me = "~me@x.y", hour = Date.now() + HOUR, all = { ...row(PLAIN), rest: undefined, now: { text: "жду весов", at: 1 }, result: "Готово", unread: [me], doing: undefined };
   const ask = { id: "q", kind: "question" as const, text: "Куда?", at: 1, to: me }, rest = { until: hour, text: "держится ли" };
-  expect(deedOf({ ...all, state: "waiting", ask }, me)).toBe("Куда?");
-  expect(deedOf({ ...all, state: "failed", error: "нет входа" }, me)).toBe("нет входа");
-  expect(deedOf({ ...all, wait: hour }, me)).toContain(till(hour));
-  expect(deedOf({ ...all, rest }, me)).toBe(`отдыхает до ${till(hour)} · держится ли`);
-  expect(deedOf(all, me)).toBe("Готово");
-  const read = { ...all, unread: [] };
-  expect([deedOf(read, me), deedOf({ ...read, state: "busy", doing: "правит src/a.ts" }, me)]).toEqual(["жду весов", "жду весов"]);
-  expect([deedOf({ ...read, now: undefined, state: "busy", doing: "правит src/a.ts" }, me), deedOf({ ...read, now: undefined }, me)]).toEqual(["правит src/a.ts", undefined]);
+  expect(deedOf({ ...all, state: "waiting", ask }, me)).toEqual({ text: "Куда?" });
+  expect(deedOf({ ...all, state: "failed", error: "нет входа" }, me)).toEqual({ text: "нет входа" });
+  expect(deedOf({ ...all, wait: hour }, me).text).toContain(till(hour));
+  expect(deedOf({ ...all, rest }, me)).toEqual({ text: `отдыхает до ${till(hour)} · держится ли` });
+  expect(deedOf(all, me)).toEqual({ text: "Готово" });
+  const read = { ...all, unread: [] }, busy = { state: "busy" as const, doing: "правит src/a.ts" };
+  // возраст — только у фразы, которую пишет сама сессия: она могла устареть
+  expect([deedOf(read, me), deedOf({ ...read, ...busy }, me)]).toEqual([read.now, read.now]);
+  expect([deedOf({ ...read, now: undefined, ...busy }, me), deedOf({ ...read, now: undefined }, me).text]).toEqual([{ text: busy.doing }, undefined]);
 });
-it("в шапке разговора фраза «сейчас» стоит под именем рядом с состоянием; ждёт ответа — шапка говорит о вопросе", async () => {
+it("шапка разговора: фраза «сейчас» с возрастом — в ходе вместо слов о нём, у стоящей — за словом состояния; вопрос, сбой, лимит, отдых, сжатие и нет связи говорят сами", async () => {
   open(PLAIN);
-  const head = () => document.querySelector<HTMLElement>(".conv-head .h-title")!;
-  await waitFor(() => expect(head()).toBeTruthy());
-  expect(head().textContent).not.toContain("жду весов");
-  set(PLAIN, { now: { text: "жду весов", at: Date.now() } });
-  expect(head().textContent).toContain("жду весов");
-  set(PLAIN, { state: "waiting", ask: { id: "q", kind: "question", text: "Куда?", at: 1, to: row(PLAIN).by } });
-  expect(head().textContent).not.toContain("жду весов");
+  const under = () => document.querySelector<HTMLElement>(".conv-head .undername")!, hour = Date.now() + HOUR;
+  await waitFor(() => expect(under()).toBeTruthy());
+  const calm = { state: "idle", doing: undefined, ask: undefined, error: undefined, wait: undefined, rest: undefined, compacting: undefined, background: undefined };
+  const says = (o: object) => (set(PLAIN, { ...calm, ...o }), under().textContent);
+  expect(says({ now: undefined })).toBe(`${PLAIN} · свободна`);
+  expect(says({ now: { text: "жду весов", at: Date.now() - 7 * 60_000 } })).toBe(`${PLAIN} · свободна · жду весов · 7 мин`);
+  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин`);
+  expect(says({ background: true })).toBe(`${PLAIN} · жду весов · 7 мин`);
+  expect(says({ state: "stopped" })).toBe(`${PLAIN} · остановлена · жду весов · 7 мин`);
+  const ask = { id: "q", kind: "question", text: "Куда?", at: 1, to: row(PLAIN).by };
+  for (const o of [{ state: "waiting", ask }, { state: "failed", error: "нет входа" }, { wait: hour }, { rest: { until: hour, text: "держится ли" } }, { state: "busy", compacting: true }]) {
+    expect(says(o)).not.toContain("весов");
+    expect(under().querySelector(".aged")).toBeNull();
+  }
+  expect(says({ wait: hour })).toContain(`ждёт сброса лимита до ${till(hour)}`);
+  // слова о родителе — последними: места мало — обрезаются первыми
+  set(PLAIN, { spec: { ...row(PLAIN).spec, parent: WORKS } });
+  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин · задача от ${WORKS}`);
+  expect([...under().children].map((x) => x.className)).toEqual(["trunc", "aged", "trunc who"]);
+  act(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, online: false } } })));
+  expect(under().textContent).toBe(`${PLAIN} · нет связи · было: правит src/a.ts · задача от ${WORKS}`);
 });
 it("счёт и карта: отдыхающие — своим числом и своей клеткой, среди работающих их нет", () => {
   page(<Sum project="site" rows={[RESTS, WORKS, CUT].map(row)} hands={new Map()} me="~me@x.y" count map onPick={() => {}} />);
