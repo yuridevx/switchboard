@@ -180,6 +180,8 @@ export interface Module {
   /** компьютер под именем машины новый: сессии, которые стоят под этим именем во флоте, модуль берёт из своего хранилища и сажает (host.seat).
    *  Не вышло — отказ, и Host не стартует. Хозяин один */
   claim?(rows: SessionRow[]): Promise<void>;
+  /** Архив подтвердил память разговора убранной сессии: все её файлы на диске — в точках. Не подтвердил — отказ с причиной: память остаётся. */
+  kept?(left: Left): Promise<void>;
   /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
    *  (host.open с memory). Хозяин один */
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string }>;
@@ -220,6 +222,13 @@ export type Landing = { rows: ReturnType<SessionApi["rows"]>; cwd: string; memor
  *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
 export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
+/** Разговор убранной сессии, чья память ещё на диске: files — память с субагентами; rows — строки сессии, их нет у списка прежней сборки;
+ *  update — правка раздела модуля в этих строках. */
+export type Left = {
+  id: string; callsign: string; serial?: string; root: string; files: MemoryFile[];
+  rows?: { session: Record<string, unknown>; section: Record<string, unknown>; input: unknown[] };
+  update(owner: string, value: unknown): void;
+};
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
 /** Host глазами модуля. */
@@ -259,7 +268,13 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed; };
+  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed;
+    /** положить память и открыть на ней сессию: пока идёт work, память убранных сессий с диска не удаляется */
+    laid<T>(work: () => Promise<T>): Promise<T>;
+    /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
+    settled(named: { talk?: string; session?: string }): Promise<void>;
+    /** слать истории нечего: память убранных сессий, которую подтвердил архив, — с диска */
+    clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */

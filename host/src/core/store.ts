@@ -105,6 +105,13 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 /** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
+/** Раздел ядра на машину: разговоры харнесов убранных сессий, чья память ещё на диске. serial — чья сессия, talk и seq — разговор флота и его
+ *  последняя запись. */
+export const GONE = "core.gone";
+export type Gone = { id: string; key?: string; callsign: string; serial?: string; talk?: string; seq?: number };
+/** Раздел ядра на машину и убранную сессию: её строки — из них дописывается последняя точка. Живёт, пока на диске память её разговоров. */
+export const LEFT = "core.left";
+export type LeftRows = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };

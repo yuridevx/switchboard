@@ -13,7 +13,7 @@ import { sha256, storePut } from "../files/contract.ts";
 import { randomUUID } from "node:crypto";
 import { isBusy, isUp, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
 import { envelope } from "../chat/contract.ts";
-import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
+import { type Ctx, type HostApi, type Landing, type Left, type MemoryFile, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
 
@@ -27,12 +27,18 @@ const zip = promisify(gzip);
 type PointFile = { path: string; blocks: string[]; size: number };
 /** Блоки точки: хэш → откуда взять содержимое. */
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
-/** Идущее сохранение сессии: чьё и какого разговора флота — убранную сессию по ним находит открытие из архива. */
-type Saving = { callsign: string; talk?: string; last: Promise<unknown> };
-/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
-type Mark = { point?: string; digest?: string; seq?: number; error?: string; origin?: string };
+/** Идущее сохранение сессии: чьё. */
+type Saving = { serial: string; last: Promise<unknown> };
+/** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; saved — файлы памяти, которые архив подтвердил: путь → отпечаток,
+ *  у всех разговоров, что сессия вела; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
+type Mark = { point?: string; digest?: string; seq?: number; error?: string; origin?: string; saved?: Record<string, string> };
 /** Ход, который шёл, когда сессию отпустили. */
 type Turn = ReturnType<SessionApi["rows"]>["session"]["turn"];
+/** Отпечаток файла точки: размер и блоки. */
+const stamp = (f: { size: number; blocks: string[] }) => sha256(Buffer.from(JSON.stringify([f.size, f.blocks])));
+const stamps = (files: PointFile[]) => Object.fromEntries(files.filter(isMemory).map((f) => [f.path, stamp(f)]));
+/** Что из записи убранной сессии нужно её последней точке. */
+type CoreRow = { sessionId: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number };
 type SaveOpts = { label?: string; stop?: boolean; interrupt?: boolean; move?: boolean };
 
 async function readAt(f: FileHandle, at: number, size: number): Promise<Buffer> {
@@ -100,11 +106,16 @@ export function make(): Module {
   const queue = new Map<string, Saving>();
   /** последние точки убранных сессий, ещё не дописанные: они читают память разговора с диска */
   const leaving = new Set<Saving>();
+  /** отметки убранных сессий: что подтвердил архив, пока их строк в базе уже нет */
+  const late = new Map<string, Mark>();
   /** Все начатые точки дописаны — и у сессий, которых уже нет. */
   const written = () => Promise.allSettled([...queue.values(), ...leaving].map((q) => q.last));
   const markOf = (s: SessionApi) => s.store<Mark>();
-  /** сессии уже нет — её строки базы убраны, и новых не заводится */
-  const setMark = (s: SessionApi, fn: (m: Mark | undefined) => Mark) => void (host.session(s.callsign)?.serial === s.serial && markOf(s).update(fn));
+  /** сессии уже нет — её строки базы убраны: отметка ждёт удаления памяти; had — какой она была */
+  const setMark = (s: SessionApi, had: Mark | undefined, fn: (m: Mark | undefined) => Mark) => {
+    if (host.session(s.callsign)?.serial === s.serial) markOf(s).update(fn);
+    else late.set(s.serial, fn(late.get(s.serial) ?? had));
+  };
 
   /** Сколько байт в памяти сессии. Не посчиталось — в конец очереди: причину назовёт сам снимок. */
   function weight(s: SessionApi): number {
@@ -140,6 +151,17 @@ export function make(): Module {
     ready.delete(callsign);
   };
 
+  type Shot = Pick<ReturnType<typeof shoot>, "files" | "rows" | "seq"> & { head: ReturnType<typeof headOf> };
+  /** Чья точка. */
+  const headOf = (x: { sid: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number }) => ({
+    sid: x.sid, callsign: x.callsign, serial: x.serial, spec: x.spec, cwd: tildePath(x.cwd, homedir()),
+    ...(x.spec.project ? { project: x.spec.project } : {}),
+    // место точки в разговоре флота: по нему её находят при открытии и по нему откат скрывает записи после неё
+    ...(x.talk ? { talk: x.talk, seq: x.seq } : {}),
+  });
+  /** Файлы памяти разговора с диска — в точку. */
+  const memoryIn = (root: string, files: MemoryFile[]) => files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size }));
+
   /** Сессия в этот миг: место в разговоре, строки базы, файлы памяти и сколько в них байт — одним шагом, чтобы они были об одном. */
   function shoot(s: SessionApi, cut?: Turn) {
     const { root, files } = host.memory.of(s);
@@ -147,22 +169,17 @@ export function make(): Module {
     const { section: { [NAME]: _own, ...section }, session: rec, ...rows } = s.rows();
     return {
       files: [
-        ...files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size })),
+        ...memoryIn(root, files),
         ...host.files(s).map((path) => ({ path: HOST_DIR + path, copy: undefined, file: join(host.dataDir, path), size: statSync(join(host.dataDir, path)).size })),
       ],
       rows: Buffer.from(JSON.stringify({ ...rows, session: { ...rec, ...(cut ? { turn: cut } : {}) }, section })),
-      head: {
-        sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: tildePath(s.info.cwd, homedir()),
-        ...(s.spec.project ? { project: s.spec.project } : {}),
-        // место точки в разговоре флота: по нему её находят при открытии и по нему откат скрывает записи после неё
-        ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq } : {}),
-      },
+      head: headOf({ sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: s.info.cwd, talk: s.info.talk, seq: s.info.seq }),
       seq: s.info.seq,
     };
   }
 
   /** Снимок — в архив: назвать блоки, загрузить недостающие по ссылкам, записать точку. С прошлой точки ничего не изменилось — новая не пишется. */
-  async function put(s: SessionApi, shot: ReturnType<typeof shoot>, tmp: string, label?: string): Promise<{ point: string; same?: boolean }> {
+  async function put(shot: Shot, was: Mark | undefined, tmp: string, keep: (fn: (m: Mark | undefined) => Mark) => void, label?: string): Promise<{ point: string; same?: boolean }> {
     const blocks: Blocks = new Map(), files: PointFile[] = [];
     for (const f of shot.files) {
       const file = f.copy ? join(tmp, basename(f.path)) : f.file;
@@ -173,7 +190,6 @@ export function make(): Module {
     blocks.set(rows, () => shot.rows);
     files.push({ path: SESSION_FILE, size: shot.rows.length, blocks: [rows] });
     const digest = sha256(Buffer.from(JSON.stringify(files)));
-    const was = markOf(s).get();
     if (was?.point && was.digest === digest && !label) return { point: was.point, same: true };
     const point = `p${Date.now().toString(36)}`;
     const frame = {
@@ -186,9 +202,9 @@ export function make(): Module {
     if (!first.done) {
       for (const [hash, url] of Object.entries(first.upload)) await storePut(url, await zip(await blocks.get(hash)!()));
       const second = await host.call(pointsPut, { ...frame, commit: true });
-      if (!second.done) throw new Refusal("store_failed", `${s.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
+      if (!second.done) throw new Refusal("store_failed", `${shot.head.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }
-    setMark(s, (m) => ({ ...m, point, digest, seq: shot.seq }));
+    keep((m) => ({ ...m, point, digest, seq: shot.seq, saved: { ...m?.saved, ...stamps(files) } }));
     return { point };
   }
 
@@ -200,12 +216,13 @@ export function make(): Module {
       calm(s.callsign);
       // сколько перемена ждала снимка и сколько он шёл
       const times = () => ({ ...(since === undefined ? {} : { waited: t0 - since }), ms: host.clock.now() - t0 });
+      const had = markOf(s).get();
       let error: string | undefined;
       const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
       try {
         const shot = shoot(s, cut);
         await before?.catch(() => {});
-        const r = await put(s, shot, tmp, label);
+        const r = await put(shot, markOf(s).get() ?? had, tmp, (fn) => setMark(s, had, fn), label);
         host.log.info("point", { callsign: s.callsign, point: r.point, ...times(), ...(r.same ? { why: "то же, что прошлая" } : {}) });
         return r;
       } catch (e) {
@@ -215,14 +232,14 @@ export function make(): Module {
       } finally {
         rmSync(tmp, { recursive: true, force: true });
         const was = markOf(s).get()?.error;
-        if (was !== error) setMark(s, (m) => ({ ...m, error }));
+        if (was !== error) setMark(s, had, (m) => ({ ...m, error }));
         if (host.session(s.callsign)) {
           if (error) changed(s);
           if (was !== error) s.sync();
         }
       }
     })();
-    queue.set(s.callsign, { callsign: s.callsign, talk: s.info.talk, last: turn });
+    queue.set(s.callsign, { serial: s.serial, last: turn });
     return turn;
   }
 
@@ -248,7 +265,45 @@ export function make(): Module {
     await save(s).catch(() => {});
   }
 
+  /** идущие подтверждения: у убранной сессии — по одному */
+  const asking = new Map<string, Promise<void>>();
+  /** Все файлы разговора убранной сессии — в архиве? Чего нет, дописывается последней точкой: из строк сессии и файлов на диске. Прошлые разговоры
+   *  сессии (до очистки) и исходный разговор копии так не дописать: точка без своей сессии встала бы поверх её последней. */
+  function kept(x: Left): Promise<void> {
+    const key = x.serial ?? x.id, next = (asking.get(key) ?? Promise.resolve()).catch(() => {}).then(() => confirm(x));
+    asking.set(key, next);
+    return next.finally(() => asking.get(key) === next && asking.delete(key));
+  }
+  async function confirm(x: Left): Promise<void> {
+    for (const q of leaving) if (q.serial === x.serial) await q.last.catch(() => {});
+    const { rows, serial } = x, mark = () => (serial ? late.get(serial) : undefined) ?? (rows?.section[NAME] as Mark | undefined);
+    const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
+    try {
+      const files = memoryIn(x.root, x.files), missing: string[] = [];
+      for (const f of files) {
+        const file = f.copy ? join(tmp, basename(f.path)) : f.file;
+        await f.copy?.(file);
+        if (mark()?.saved?.[f.path] !== stamp(await toBlocks(file, f.path, f.copy ? statSync(file).size : f.size, new Map()))) missing.push(f.path);
+      }
+      if (!missing.length) return;
+      const session = rows?.session as CoreRow | undefined;
+      if (session?.sessionId !== x.id) throw new Refusal("not_saved", `в архиве нет файлов разговора: ${missing.length} из ${files.length}, первый — ${missing[0]}`);
+      const { [NAME]: _own, ...section } = rows!.section;
+      const shot: Shot = { files, rows: Buffer.from(JSON.stringify({ session, section, input: rows!.input })), head: headOf({ ...session, sid: x.id }), seq: session.seq ?? 0 };
+      const { point } = await put(shot, mark(), tmp, (fn) => {
+        const m = fn(mark());
+        late.set(session.serial, m);
+        x.update(NAME, m);
+      });
+      host.log.info("point", { callsign: x.callsign, point, why: `последняя точка убранной сессии дописана: в архиве не было файлов — ${missing.length}` });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
   type Got = OutputOf<typeof pointsGet>;
+  /** Файлы точки глазами отметки: архив их и отдал. */
+  const known = (got: Got) => stamps(got.files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks.map((b) => b.hash) })));
   /** Рабочая папка сессии на этой машине: нет — создаётся пустой. */
   function folder(cwd: string | undefined): string {
     const dir = cwd ? clientPath(cwd, homedir()) : null;
@@ -281,7 +336,7 @@ export function make(): Module {
   /** Сессия встала на другом компьютере: точка её линии — прежняя; в разговоре — отметка; ей самой — одно уведомление: вложением к первому
    *  сообщению, а оборванный ход оно начинает само. */
   function landed(s: SessionApi, got: Got, rows: Rows, by: string): void {
-    setMark(s, () => ({ point: got.point.point }));
+    markOf(s).set({ point: got.point.point, saved: known(got) });
     s.mark({ what: "open", way: "memory", by });
     const from = `@${host.machine}`, broken = !!rows.session.turn && !s.info.queue;
     s.input(broken ? envelope(from, "news", MOVED) : MOVED, broken ? { uuid: randomUUID(), from, words: MOVED, tag: { kind: "news" } } : { attach: "moved", uuid: randomUUID() });
@@ -313,8 +368,8 @@ export function make(): Module {
   async function source({ source: src, spec, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
     if (src.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
     const named = src.talk ? { talk: src.talk } : { session: src.session! };
-    // сессию убрали, а её последняя точка ещё пишется: открывать надо её, а не предыдущую, и память этого разговора пока читает она
-    for (const q of leaving) if (src.talk ? q.talk === src.talk : q.callsign === src.session) await q.last.catch(() => {});
+    // сессию убрали: её последняя точка ещё пишется либо архив её не принял. Открывать надо её, а не предыдущую: та легла бы поверх последних слов
+    await host.memory.settled(named);
     // перенос решает хозяин сессии: архив сверяет человека, начавшего его
     const got = await host.call(pointsGet, { ...named, ...(src.point ? { point: src.point } : {}), ...(src.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
       // точек нет — памяти харнеса взять неоткуда; запасного способа нет
@@ -423,15 +478,17 @@ export function make(): Module {
       return open(rest);
     });
     // ветка линии: та же сессия продолжает свою точку, копия — чужую
-    markOf(s).update((m) => ({ ...m, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
+    markOf(s).update((m) => ({ ...m, saved: { ...m?.saved, ...known(got) }, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
     ctx.log.info("raise", { callsign: s.callsign, sid, point: got.point.point, why: same ? "убранная сессия этой машины" : "копия" });
     return { callsign: s.callsign };
   }
 
   return {
     name: NAME,
-    source,
-    claim,
+    // память из точки ложится на диск раньше, чем её назовёт запись сессии: всё это время память убранных сессий не удаляется
+    source: (ask, ctx) => host.memory.laid(() => source(ask, ctx)),
+    claim: (list) => host.memory.laid(() => claim(list)),
+    kept,
     row(s) {
       const error = markOf(s).get()?.error;
       return error ? { archiveError: error } : {};

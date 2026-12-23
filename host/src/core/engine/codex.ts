@@ -677,7 +677,7 @@ export function codexEngine(a: CodexOpts): Engine {
     has: async (id) => talks.has(id),
     // память разговора — в папке данных Codex: рабочая папка в раскладку не входит
     memory: {
-      files: (id) => ({ root: a.dir, files: talks.files(id) }),
+      files: (id, kids) => ({ root: a.dir, files: talks.files(id, kids) }),
       place: (id, _cwd, files) => ({ root: a.dir, ...talks.place(id, files) }),
       // своей командой Codex: с разговором уходят его субагенты и строки баз; пока на разговор ссылается копия, команда отказывает
       async drop(id) {

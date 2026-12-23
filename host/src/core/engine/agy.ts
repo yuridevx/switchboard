@@ -140,6 +140,12 @@ const HOOK_BYTES = 1_000_000;
 /** Знаков прошлого разговора. Рядом в том же ответе едет память проекта: 22 дек. 2026 у ведущей роли — 385 КБ, и она растёт. Плотный русский
  *  текст — около 1,9 байта на знак: 200 000 знаков — 370 КБ, памяти остаётся 630. */
 const VIEW_CHARS = 200_000;
+/** Субагент agy — отдельный разговор: родитель держит в этой папке по файлу с его номером. */
+const KIDS = ".system_generated/subagents";
+const kidsOf = (root: string, id: string): string[] => {
+  const dir = join(root, "brain", id, KIDS);
+  return existsSync(dir) ? readdirSync(dir).filter((n) => /^[0-9a-f-]{36}\.json$/.test(n)).map((n) => n.slice(0, 36)) : [];
+};
 /** Текст кусками не длиннее предела шага: рвётся по концу строки, а строка длиннее предела — по знаку. */
 function pieces(text: string, max: number): string[] {
   const out: string[] = [];
@@ -747,9 +753,10 @@ export function agyEngine(a: AgyOpts): Engine {
     has: async (id) => existsSync(join(conversations, `${id}.db`)),
     // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
     memory: {
-      files(id) {
+      files(id, kids) {
         const root = join(a.dir, "antigravity-cli"), base = `conversations/${id}.db`;
-        if (!existsSync(join(root, base))) return { root, files: [] };
+        const helpers = kids ? kidsOf(root, id).flatMap((k) => [{ path: `brain/${id}/${KIDS}/${k}.json` }, ...this.files(k, true).files]) : [];
+        if (!existsSync(join(root, base))) return { root, files: helpers };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
         // разговор — в базе; .system_generated — вывод каждого шага и задачи файлом (22 дек. 2026: до 14 тысяч файлов и 2,5 ГБ у сессии) и
         // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие. Обходить папку ради него нельзя: на холодном диске это секунда
@@ -766,18 +773,17 @@ export function agyEngine(a: AgyOpts): Engine {
           // одним шагом: снимок частями начинается заново на каждой чужой записи
           await backup(db, to, { rate: ALL_PAGES }).finally(() => db.close());
         };
-        return { root, files: [{ path: base, copy }, ...beside.sort().map((path) => ({ path }))] };
+        return { root, files: [{ path: base, copy }, ...beside.sort().map((path) => ({ path })), ...helpers] };
       },
       place(id, _cwd, files) {
         const root = join(a.dir, "antigravity-cli");
         // журнал прежней базы к положенной не относится: SQLite дописал бы его поверх
-        for (const tail of ["-wal", "-shm"]) rmSync(join(root, `conversations/${id}.db${tail}`), { force: true });
+        for (const path of files.keys()) if (path.endsWith(".db")) for (const tail of ["-wal", "-shm"]) rmSync(join(root, path + tail), { force: true });
         return { id, root, files };
       },
       async drop(id) {
         const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
-        // субагент agy — отдельный разговор: родитель держит по файлу с его номером
-        for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
+        for (const kid of kidsOf(root, id)) await this.drop(kid);
         for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
         await rm(join(root, "brain", id), { recursive: true, force: true });
         return [];
