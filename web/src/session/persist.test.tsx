@@ -53,9 +53,28 @@ describe("знак ∞", () => {
     expect(screen.getByRole("button", { name: "Непрерывно" }).textContent).toBe(`до ${till(persist)}`);
     // отдых поставила машина: причины у него нет — и разделителя перед ней тоже
     expect(bar()!.querySelector(".trunc")!.textContent).toBe(`отдыхает до ${till(row(PLAIN).rest!.until)}`);
-    await pick(/^Выключить · стоит до /);
+    await pick(/^Выключить$/);
     await waitFor(() => expect(bar()).toBeNull());
     expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
+  });
+  // чьё: слово владельца 23 дек. (w964) — «нельзя проапдейтить срок»
+  it("срок сменили — подпись и заголовок меню говорят новый; в узком ряду остаётся главное: сегодня — час, завтра — день и час, дальше — день", async () => {
+    open(PLAIN);
+    await screen.findByRole("button", { name: "Непрерывно" });
+    const mark = () => screen.getByRole("button", { name: "Непрерывно" });
+    const brief = () => { const x = mark().querySelector(".w")!.cloneNode(true) as Element; x.querySelectorAll(".more").forEach((m) => m.remove()); return x.textContent; };
+    await pick(/^неделя$/);
+    const date = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+    await waitFor(() => expect(brief()).toBe(date(row(PLAIN).spec.persist!)));
+    expect(mark().textContent).toBe(`до ${till(row(PLAIN).spec.persist!)}`);
+    await pick(/^сутки$/);
+    await waitFor(() => expect(brief()).toBe(till(row(PLAIN).spec.persist!)));
+    fireEvent.click(mark());
+    expect(await screen.findByText(`Непрерывно · до ${till(row(PLAIN).spec.persist!)}`)).toBeTruthy();
+    // вечер: «8 часов» и «сутки» кончаются завтра — их различает час; дальше завтра хватает дня
+    const evening = new Date(2026, 11, 23, 18, 16).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(evening);
+    expect([4, 8, 24, 72, 168].map((h) => (set(PLAIN, { spec: { ...row(PLAIN).spec, persist: evening + h * HOUR } }), brief()))).toEqual(["22:16", "чт 02:16", "чт 18:16", "сб", "30 дек."]);
   });
   it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));

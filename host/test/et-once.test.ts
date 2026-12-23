@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { CURSOR, KEEP, type Cursor, type Kept } from "../src/core/store.ts";
+import { CURSOR, PART, type Cursor, type Kept } from "../src/core/store.ts";
 import type { Held2 } from "../stand/held2.ts";
 import { callEnd, crashed, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
@@ -58,7 +58,7 @@ describe("эталон: кусок вывода — ровно один раз",
     proc.send({ type: "assistant", uuid: "a-1", session_id: "s", parent_tool_use_id: null, message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [{ type: "text", text: "ответ" }] } });
     await acked(proc, "кусок с ответом подтверждён: запись придержана в памяти движка");
     expect(st.talk().filter((r) => r.kind === "out")).toEqual([]);
-    expect(st.kernel.disk.section<Kept>(KEEP, serial(st)).get()).toMatchObject({ start: proc.wire.start });
+    expect(st.kernel.disk.section<Kept>(PART, serial(st)).get()).toMatchObject({ start: proc.wire.start });
     const next = keep(await crashed(st, { modules: [chat()] }));
     // конец вызова модели приходит уже новому Host: запись ответа он отдаёт из памяти, сохранённой прежним
     proc.send(callEnd({ output_tokens: 42 }));
@@ -66,17 +66,17 @@ describe("эталон: кусок вывода — ровно один раз",
     await acked(proc, "конец вызова подтверждён");
     expect(next.talk().filter((r) => r.kind === "out")).toMatchObject([{ parts: [{ t: "text", text: "ответ" }], usage: { in: 10, out: 42 } }]);
     // память отдана — строки при курсоре больше нет
-    expect(next.kernel.disk.section<Kept>(KEEP, serial(next)).get()).toBeUndefined();
+    expect(next.kernel.disk.section<Kept>(PART, serial(next)).get()).toBeUndefined();
   });
 
   // чьё: условие ведущей потока 5 — память движка пишется, только когда изменилась; её размер — придержанные записи, а не весь ход
-  it("длинный ход с субагентом: память движка пишется на сообщениях, которые её меняют, а не на каждом куске; в ней — последний ответ каждого потока", async () => {
+  it("длинный ход с субагентом: память движка пишется на сообщениях, которые её меняют, а не на каждом куске, и только у своего потока: придержанный ответ субагента второй раз не пишется", async () => {
     const { st, proc } = await opened();
     const s = st.kernel.sessions.get(CS)!;
-    const store = (s as unknown as { boundary: { keep: { set(v: Kept | undefined): void } } }).boundary.keep;
-    const sizes: number[] = [];
-    const set = store.set.bind(store);
-    store.set = (v) => (sizes.push(v ? JSON.stringify(v.keep).length : 0), set(v));
+    const { boundary } = s as unknown as { boundary: { part(start: number, name: string, v: unknown): void } };
+    const sizes: number[] = [], flows: string[] = [];
+    const part = boundary.part.bind(boundary);
+    boundary.part = (start, name, v) => (flows.push(name), sizes.push(v ? JSON.stringify(v).length : 0), part(start, name, v));
     const usage = { input_tokens: 10, output_tokens: 1 };
     const text = "слово ".repeat(500);
     const said = (uuid: string, id: string, parent: string | null) => ({ type: "assistant", uuid, session_id: "s", parent_tool_use_id: parent, message: { id, model: "claude-fable-5-2", usage, content: [{ type: "text", text }] } });
@@ -94,12 +94,12 @@ describe("эталон: кусок вывода — ровно один раз",
     // запись — на ответе (придержан) и на конце вызова (отдан): по две на круг и одна на ответ субагента
     expect(sizes).toHaveLength(1 + ROUNDS * 2);
     expect(sizes.length).toBeLessThan(units / 10);
-    // размер не растёт с ходом: один придержанный ответ субагента, на пике — ещё один основного разговора
+    // размер записи — один ответ: чужих потоков в ней нет
     const one = JSON.stringify(said("x", "y", null).message.content).length;
-    expect(Math.max(...sizes)).toBeLessThan(one * 2 + 1_000);
-    expect(sizes.at(-1)!).toBeLessThan(one + 500);
+    expect(Math.max(...sizes)).toBeLessThan(one + 1_000);
+    expect(flows.filter((x) => x === "toolu_agent")).toHaveLength(1);
     expect(st.talk().filter((r) => r.kind === "out")).toHaveLength(ROUNDS);
-    console.log(`память движка: кусков ${units}, записей памяти ${sizes.length}, размер — пик ${Math.max(...sizes)} байт, в конце ${sizes.at(-1)} байт (один ответ — ${one} байт)`);
+    console.log(`память движка: кусков ${units}, записей памяти ${sizes.length}, размер — пик ${Math.max(...sizes)} байт (один ответ — ${one} байт)`);
   });
 });
 
