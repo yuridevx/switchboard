@@ -218,6 +218,8 @@ const ABLE: Able = {
   },
 };
 
+/** Инструменты, которыми agy зовёт субагентов: после любого из них разговор по месту не режется (проба 23 дек. 2026, agy 1.6.1). */
+const HELPERS = new Set(["invoke_subagent", "swarm"]);
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
  *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели;
  *  helped — до места работал субагент. */
@@ -462,7 +464,7 @@ export function agyEngine(a: AgyOpts): Engine {
             } else if (u.sessionUpdate === "agent_message_chunk") {
               reread.user = false;
               if (!reread.found) reread.last = String(u.messageId);
-            } else if (u.sessionUpdate === "tool_call" && u.name === "invoke_subagent" && !reread.found) reread.helped = true;
+            } else if (u.sessionUpdate === "tool_call" && HELPERS.has(u.name) && !reread.found) reread.helped = true;
             return;
           }
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
