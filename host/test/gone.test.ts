@@ -123,13 +123,13 @@ describe("память разговора ушедшей сессии", () => {
       const ends = () => st.talk().filter((r) => r.kind === "end" && r.session === cs).length, was = ends();
       expect((await st.request("message", { to: cs, text }, PULT)).ok).toBe(true);
       if (h === "claude") return void (await st.settle(cs), await st.turn(cs));
-      const p = h === "codex" ? st.codex(cs)! : st.agy(cs)!;
+      const p = h === "codex" ? st.codex(cs) : st.agy(cs);
       await until(() => p.busy, "ход начат");
       p.say("ок");
       p.end();
       await until(() => ends() > was, "ход кончился");
     };
-    const at = (id: string) => (h === "agy" ? st.agy(CS)!.conversation(id) : join(memoryDir(st.dir), `${id}.jsonl`));
+    const at = (id: string) => (h === "agy" ? st.agy(CS).conversation(id) : join(memoryDir(st.dir), `${id}.jsonl`));
     await turn(CS, word);
     await turn("near@laptop", "сосед");
     // память Claude и Antigravity пишет сама программа: у поддельной она — файл со словом
@@ -150,8 +150,8 @@ describe("память разговора ушедшей сессии", () => {
     expect((await st.request("session.stop", { to: copy }, PULT)).ok).toBe(true);
     expect((await st.request("session.start", { to: copy }, PULT)).ok).toBe(true);
     await until(() => st.kernel.sessions.get(copy)?.state === "idle", "копия поднята новым процессом");
-    const past = h === "codex" ? JSON.stringify(st.codex(copy)!.mem(st.codex(copy)!.sid))
-      : readFileSync(h === "agy" ? st.agy(copy)!.conversation(st.agy(copy)!.sid) : at((st.sdk.last(copy)!.options as { resume: string }).resume), "utf8");
+    const past = h === "codex" ? JSON.stringify(st.codex(copy).mem(st.codex(copy).sid))
+      : readFileSync(h === "agy" ? st.agy(copy).conversation(st.agy(copy).sid) : at((st.sdk.last(copy)!.options as { resume: string }).resume), "utf8");
     expect(past).toContain(word);
   });
 
