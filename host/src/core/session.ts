@@ -299,8 +299,6 @@ export class Session {
         halt: (h) => self.halt(h),
         stop: (h) => quiet(self.stop(h)),
         start: (moving) => quiet(self.start(m.name, moving)),
-        // те же три таблицы, что стирает dropSession
-        rows: () => ({ session: self.rec, section: self.k.disk.sections(self.rec.serial), input: self.k.disk.inputs(self.rec.serial) }),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
         sync: () => self.sync(),
         retitle: (title) => {

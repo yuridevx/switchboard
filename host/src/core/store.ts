@@ -104,6 +104,9 @@ export type CoreRecord = {
   seq?: number;
 };
 
+/** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. */
+export const unseen = ({ view }: Pick<CoreRecord, "view">): boolean => !!view && view.msg === undefined;
+
 /** Просьбы, отложенные до конца хода, — каждая своим полем: убрать сессию; сменить модель, харнес или папку (patch — правка документа); перезапустить
  *  процесс — её исполняет любой новый процесс. at — от него считается предел ожидания; by — кто просил; prior — ход прежней модели, который
  *  правка уже попросила перед собой: сжатие разговора или его суть; второй раз не просит. */
@@ -135,10 +138,12 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Часть памяти движка — строкой с этим началом имени. */
 export const PART = `${KEEP}/`;
+/** Строки сессии целиком: запись, разделы, очередь ввода. */
+export type Rows = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
 /** Убранная сессия, чью последнюю точку архив ещё не принял, — строка своей таблицы: из неё точка и дописывается. later — после неё убрали другую
  *  сессию с тем же именем: по имени поднимают ту. talks — на одну сборку: прежняя читает его при каждом открытии, и без поля после отката на машине
  *  не открылась бы ни одна сессия. */
-export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: never[] };
+export type RemovedRow = Rows & { later?: true; talks: never[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };

@@ -83,8 +83,6 @@ export interface SessionApi {
   stop(h: Halt): Promise<void>;
   /** moving — она переехала с другой машины: не поднялась — это не уход */
   start(moving?: true): Promise<void>;
-  /** строки сессии в базе Host — из них она встаёт на другой машине: запись, разделы по хозяевам, принятый ввод по порядку */
-  rows(): { session: { view?: { msg?: string }; upto?: string }; section: Record<string, unknown>; input: unknown[] };
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -181,7 +179,7 @@ export interface Module {
     live?(s: SessionApi, l: Live): void;
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
     /** сессии больше нет: убрали её, уборку довёл старт Host или открытие отказано уже после вкладов в запуск; serial — её постоянный номер, own — что
-     *  лежало в разделе модуля. Память её разговора на диске держит не этот вызов, а kept */
+     *  лежало в разделе модуля. Память её разговора на диске держит не этот вызов, а put */
     removed?(callsign: string, serial: string, own: unknown): void;
     /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
     changed?(c: Changed): void;
@@ -194,8 +192,8 @@ export interface Module {
   /** компьютер под именем машины новый: сессии, которые стоят под этим именем во флоте, модуль берёт из своего хранилища и сажает (host.seat).
    *  Не вышло — отказ, и Host не стартует. Хозяин один */
   claim?(rows: SessionRow[]): Promise<void>;
-  /** Последняя точка убранной сессии — в архив. Не принял — отказ с причиной: строки сессии и её память ждут. */
-  kept?(left: Left): Promise<void>;
+  /** Последний снимок убранной сессии — в архив. Не принял — отказ с причиной: строки сессии и её память ждут. */
+  put?(image: Image): Promise<unknown>;
   /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
    *  (host.open с memory). Хозяин один */
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string }>;
@@ -230,15 +228,16 @@ export type OpenOpts = {
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
 export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; /** место названо просившим, а не поставлено ядром */ placed?: boolean; mkdir?: boolean; number?: boolean; title?: string; opener?: () => Promise<SessionRow | undefined> };
 
-/** Сессия, снятая на другом компьютере: её строки (SessionApi.rows) и то, что здесь у неё своё. memory — номер разговора харнеса, под которым
+/** Сессия, снятая на другом компьютере: её строки (Image.rows) и то, что здесь у неё своё. memory — номер разговора харнеса, под которым
  *  встала её память; at — место снимка в разговоре флота; spec — правки документа; moved — прежняя машина её отпустила, а не умерла. */
-export type Landing = { rows: ReturnType<SessionApi["rows"]>; cwd: string; memory: string; at?: number; spec?: Partial<Spec>; moved?: boolean };
+export type Landing = { rows: { session: { view?: { msg?: string }; upto?: string }; section: Record<string, unknown>; input: unknown[] }; cwd: string; memory: string; at?: number; spec?: Partial<Spec>; moved?: boolean };
 
-/** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое; copy — файл
- *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
-export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
-/** Убранная сессия, чью последнюю точку архив ещё не принял: files — её память с субагентами. */
-export type Left = { serial: string; root: string; files: MemoryFile[]; rows: ReturnType<SessionApi["rows"]> };
+/** Файл снимка: путь в снимке и длина в миг, когда сессию сняли. at — где его читать и сколько: сам файл либо его копия. */
+export type ImageFile = { path: string; size: number; at(): Promise<{ file: string; size: number }> };
+/** Снимок сессии — всё, из чего она встанет снова: чья она и где кончается в разговоре флота; её строки, как их прочтёт посадка; память харнеса; файлы
+ *  модулей, пути от dataDir. Живёт, пока идёт работа, которой отдан. removed — сессию убрали: строки у неё уже не те, что у живой, и сличать с
+ *  прошлым снимком стоит одну память. */
+export type Image = { who: { sid: string; callsign: string; serial: string; spec: Spec; cwd: string; talk?: string; seq?: number }; rows: Buffer; memory: ImageFile[]; files: ImageFile[]; removed?: true };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
@@ -261,8 +260,11 @@ export interface HostApi {
   /** Посадить сессии с другого компьютера, все или ни одной: номер, разговор флота, очередь и разделы у них прежние. Процессов не поднимает.
    *  История флота не ответила — отказ: без неё не узнать, каким номером продолжать разговор и что из очереди уже взято */
   seat(list: Landing[]): Promise<SessionApi[]>;
-  /** файлы сессии у всех модулей — пути от dataDir */
-  files(s: SessionApi): string[];
+  /** Снять сессию и отдать снимок работе; ответ — её. Память не читается — отказ memory_broken */
+  image<T>(s: SessionApi, work: (i: Image) => Promise<T>): Promise<T>;
+  /** Раздел модуля у сессии по её постоянному номеру — живой или убранной, пока живы её строки: сессию могут убрать посреди работы о ней. В снимок,
+   *  который модуль просит, его собственный раздел не входит */
+  note<T>(serial: string): Store<T>;
   /** Харнес, который ведёт сессию с этим провайдером — ключом документа. */
   harness(key?: string): string;
   /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение, посреднику машины — по каналу с ним.
@@ -276,14 +278,12 @@ export interface HostApi {
   cli(args: string[], o?: { env?: Record<string, string>; input?: string }): Promise<{ code: number | null; out: string }>;
   /** модуль этого Host по имени: договор между модулями — его publicApi */
   module<T = unknown>(name: string): T | undefined;
-  /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
+  /** память харнеса на диске машины — её раскладку знает движок: 
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
+  readonly memory: { place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
     /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */
     settled(named: { talk?: string; session?: string }): Promise<void>;
-    /** раздел модуля в строках убранной сессии: что он дописывает о ней вслед. Памяти её на диске нет — нет и строк, и писать некуда */
-    left<T>(serial: string): Store<T>;
     /** журнал и разговоры машины ушли в историю целиком: пора дописать точки убранных и снять с диска ничьи разговоры */
     clean(): void };
   /** записи разговоров машины: каких история флота ещё не приняла; по какую приняла (lost — кроме них: длиннее пачки, не примет никогда); уборка принятых раньше дня */
