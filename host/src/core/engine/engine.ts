@@ -143,8 +143,8 @@ export type StartOpts = Launching & {
   callsign: string;
   /** постоянный номер сессии: по нему посредник узнаёт её секрет и её вызовы */
   serial: string;
-  /** свой разговор харнеса и папка сессии */
-  id: string; cwd: string;
+  /** свой разговор харнеса и папка сессии; ran — папка, где этот разговор работал последним: харнес, чей разговор помнит её рядом с новой, продолжает его копией */
+  id: string; cwd: string; ran?: string;
   start: Launch;
   /** подключение (attach) застало ход: его конец придёт от процесса. Без него сессия после подключения свободна */
   busy?: boolean;
@@ -197,5 +197,5 @@ export interface Engine {
    *  номером, и разговоры его субагентов; памяти нет — ничего не делает. Ответ drop — чужие разговоры, на памяти которых стоял этот. */
   readonly memory: { files(id: string, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>): Placed; drop(id: string): Promise<string[]> };
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
-  ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
+  ask(name: string, id: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

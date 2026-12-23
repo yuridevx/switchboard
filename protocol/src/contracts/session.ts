@@ -210,7 +210,7 @@ export const awake = (s: Pick<SessionRow, "state" | "background" | "wait" | "spe
 /** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
 const LATER_WORD: Record<string, string> = {
   build: "новая сборка", sdk: "новая версия движка", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
-  cwd: "папка", project: "проект", tags: "теги", ram: "предел памяти",
+  project: "проект", tags: "теги", ram: "предел памяти",
 };
 /** Список одной строкой; просьба о перезапуске (restart) — не то, что встанет, а само ожидание: в него не входит. Ждать нечего — пусто. */
 export const laterWord = (later: string[] = []): string => later.filter((k) => k !== "restart").map((k) => LATER_WORD[k] ?? k).join(", ");

@@ -309,22 +309,21 @@ describe("очередь сессии: открытие", () => {
 
 describe("очередь сессии: «после хода» — в записи сессии", () => {
   // плитка «после хода»; hostcore-session-2; web-session-5 (часть Host)
-  it("правка cwd посреди хода, подмена Host, конец хода: процесс тот же, перезапуска нет; ключ ждёт нового процесса в записи и строке сессии у обоих Host", async () => {
-    const first = keep(await stand());
+  it("правка, которой нужен новый процесс, посреди хода, подмена Host, конец хода: процесс тот же, перезапуска нет; ключ ждёт нового процесса в записи и строке сессии у обоих Host", async () => {
+    const slow = (): Module => ({ name: "slow", spec: { tags: () => {} }, applied: async (_s, keys) => keys.filter((k) => k === "tags") });
+    const first = keep(await stand({ modules: [slow()] }));
     const { s } = await first.open("site");
-    const dir = join(first.dir, "other");
-    mkdirSync(dir);
     await busy(first);
-    expect((await first.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).result).toEqual({ now: [], later: ["cwd"] });
-    expect([s.rec.after, s.rec.waits, row(first).later]).toEqual([undefined, ["cwd"], ["cwd"]]);
-    const st = keep(await crashed(first));
+    expect((await first.request("session.update", { to: CS, patch: { tags: ["ui"] } }, PULT)).result).toEqual({ now: [], later: ["tags"] });
+    expect([s.rec.after, s.rec.waits, row(first).later]).toEqual([undefined, ["tags"], ["tags"]]);
+    const st = keep(await crashed(first, { modules: [slow()] }));
     const again = st.kernel.sessions.get(CS)!;
     await until(() => again.state === "busy", "подключение застало ход");
-    expect(st.link.of("machine.hello").at(-1)!.sessions).toMatchObject([{ callsign: CS, later: ["cwd"] }]);
+    expect(st.link.of("machine.hello").at(-1)!.sessions).toMatchObject([{ callsign: CS, later: ["tags"] }]);
     endTurn(st);
     await until(() => again.state === "idle", "ход кончился");
     await st.proc(CS).settle();
-    expect([st.holders.spawns.length, again.rec.waits, row(st).later]).toEqual([1, ["cwd"], ["cwd"]]);
+    expect([st.holders.spawns.length, again.rec.waits, row(st).later]).toEqual([1, ["tags"], ["tags"]]);
   });
 
   // плитка «после хода»: ход кончился, пока Host менялся
@@ -359,7 +358,7 @@ describe("очередь сессии: «после хода» — в запис
   });
 
   // hostcore-sessions-9
-  it("правка cwd, пока сессия подключается после подмены Host, и вторая подмена до готовности: ответ later [cwd], ключ ждёт нового процесса и после готовности процесс перезапущен в новой папке", async () => {
+  it("правка cwd, пока сессия подключается после подмены Host, и вторая подмена до готовности: ответ later [cwd], и после готовности процесс новый, в новой папке", async () => {
     const holders = new FakeHolders();
     const first = keep(await stand({ holders }));
     await first.open("site");
@@ -378,7 +377,7 @@ describe("очередь сессии: «после хода» — в запис
     holders.procs.get(CS)!.init();
     const again = st.kernel.sessions.get(CS)!;
     await until(() => again.state === "idle", "готова");
-    expect([holders.spawns.length, again.rec.waits]).toEqual([1, ["cwd"]]);
+    await until(() => holders.spawns.length === 2 && again.rec.cwd === dir && again.state === "idle", "перешла");
   });
 
   it("удаление после хода переживает подмену Host: ход кончился — сессии нет, процесс снят", async () => {
@@ -823,17 +822,19 @@ describe("очередь сессии: что ядро называет моду
 describe("строка запуска процесса несёт причину", () => {
   const whys = (st: Stand) => logged(st, "launch").map((l) => [l.start, l.why, ...(l.by ? [l.by] : [])]);
 
-  it("открыта, попросили запустить — с тем, кто просил; правка настроек нового процесса не даёт; отдельной строки о перезапуске нет", async () => {
+  it("открыта, попросили запустить — с тем, кто просил; правка настроек нового процесса не даёт, другая папка — даёт, с тем, кто просил; отдельной строки о перезапуске нет", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     expect((await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT)).ok).toBe(true);
     const s = st.kernel.sessions.get(CS)!;
     await until(() => s.state === "idle", "открыта");
     expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
     expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st.request("session.update", { to: CS, patch: { fast: true, title: "Шапка" } }, PULT)).ok).toBe(true);
+    expect(whys(st)).toEqual([["spawn", "open", PULT], ["resume", "asked", PULT]]);
     const dir = join(st.dir, "other");
     mkdirSync(dir);
     expect((await st.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).ok).toBe(true);
-    expect(whys(st)).toEqual([["spawn", "open", PULT], ["resume", "asked", PULT]]);
+    expect(whys(st)).toEqual([["spawn", "open", PULT], ["resume", "asked", PULT], ["resume", "asked", PULT]]);
     expect(logged(st, "restart")).toEqual([]);
   });
 
