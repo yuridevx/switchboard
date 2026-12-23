@@ -77,8 +77,9 @@ describe("сайты: адрес", () => {
   it("эталон 2 · то же имя: адрес тот же, запись заменяется целиком — пути, которого в ней больше нет, сайт не отдаёт", async () => {
     const s = await fleet();
     const { url } = (await put(s)).result!;
-    // выкладывает другая сессия флота — сайт тот же
-    expect((await put(s, { callsign: "loner@laptop", files: FILES.slice(0, 2) })).result).toEqual({ url, notes: [] });
+    // выкладывает другая сессия проекта — сайт тот же
+    s.state.sessions.push(session(CODER, "site"));
+    expect((await put(s, { callsign: CODER, files: FILES.slice(0, 2) })).result).toEqual({ url, notes: [] });
     const dropped = await page(s, url, "/js/app.js");
     expect(dropped.status).toBe(404);
     await dropped.text();
@@ -189,6 +190,34 @@ describe("сайты: хозяин", () => {
       expect(r.why).toContain(CS);
     }
     await intact(s, url);
+  });
+
+  // чьё: правило хозяина сайта — удалить и заменить все файлы одинаково необратимо; имена сайтов одни на флот
+  it("под именем чужого сайта не выложить: сессия другого проекта и сессия без проекта получают not_owner с именем хозяина, адреса в отказе нет", async () => {
+    const { s, url } = await owned();
+    for (const callsign of [ALIEN, "loner@laptop"]) {
+      // названный адрес отказа не меняет: иначе отказ о нём назвал бы секретный адрес чужого сайта
+      for (const more of [{}, { address: "mine" }]) {
+        const r = await put(s, { callsign, files: [], ...more });
+        expect([callsign, r.ok, r.error]).toEqual([callsign, false, "not_owner"]);
+        expect(r.why).toContain(`${CS} и сессии проекта site`);
+        expect(r.why).toContain("site_remove");
+        expect(r.why).not.toContain(new URL(url).hostname);
+      }
+    }
+    await intact(s, url);
+  });
+
+  it("автор и сессия его проекта выкладывают на то же имя; без проекта — только автор; имя свободно после удаления", async () => {
+    const { s, url } = await owned();
+    expect((await put(s)).result!.url).toBe(url);
+    expect((await put(s, { callsign: CODER })).result!.url).toBe(url);
+    s.state.sessions.push(session("stray@laptop"));
+    const own = (await put(s, { name: "own", callsign: "loner@laptop" })).result!.url;
+    expect(await put(s, { name: "own", callsign: "stray@laptop" })).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await put(s, { name: "own", callsign: "loner@laptop" })).result!.url).toBe(own);
+    expect((await remove(s, "kyura1", "own")).ok).toBe(true);
+    expect((await put(s, { name: "own", callsign: "stray@laptop" })).ok).toBe(true);
   });
 
   it("сайт удаляет сессия его проекта", async () => {
@@ -421,17 +450,32 @@ describe("сайты: замечания выкладки", () => {
     const s = await fleet();
     const url = (await put(s)).result!.url;
     await stored(s, B, "body{color:red}");
-    // прежняя запись сайта не читается — счёт замечаний взять неоткуда
-    await s.env.FILES.put(`sites/${new URL(url).hostname.slice(0, -TAIL.length)}.json`, "не запись");
+    // страница не читается — замечания взять неоткуда
+    const get = s.env.FILES.get.bind(s.env.FILES), broken = vi.spyOn(s.env.FILES, "get").mockImplementation(((key: string, ...more: []) => (key.endsWith(A) ? Promise.reject(new Error("хранилище молчит")) : get(key, ...more))));
     const said = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      expect((await put(s, { files: FILES.slice(1, 2) })).result).toEqual({ url, notes: [] });
+      expect((await put(s, { files: FILES.slice(0, 2) })).result).toEqual({ url, notes: [] });
       expect(said.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.msg === "замечания выкладки не посчитаны")).toMatchObject({ site: "inbox", why: expect.any(String) });
     } finally {
       said.mockRestore();
+      broken.mockRestore();
     }
-    expect((await page(s, url, "/index.html")).status).toBe(404);
+    expect((await page(s, url, "/js/app.js")).status).toBe(404);
     expect(await (await page(s, url, "/site.css")).text()).toBe("body{color:red}");
+  });
+
+  it("запись сайта не читается — хозяина не узнать: новая выкладка встаёт на её место, причина в журнале", async () => {
+    const s = await fleet();
+    const url = (await put(s)).result!.url;
+    await s.env.FILES.put(`sites/${new URL(url).hostname.slice(0, -TAIL.length)}.json`, "не запись");
+    const said = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await put(s)).result!.url).toBe(url);
+      expect(said.mock.calls.some(([l]) => String(l).includes("запись сайта не читается"))).toBe(true);
+    } finally {
+      said.mockRestore();
+    }
+    expect((await page(s, url, "/site.css")).status).toBe(200);
   });
 
   // чьё: совет по выкладке прода 8 дек. — повтор выкладки после обрыва ответа завышал число на 1
