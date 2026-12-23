@@ -422,9 +422,10 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   if (out.state === "refused") return { ...out, held };
   // копия встаёт на ветку. Остановка Host этого не снимает: остановленная на полпути копия сводила бы своё с самой собой
   const after = git(c, c.dir);
-  // пока шли судья и отправка, читатель мог писать дальше: его правка — в индекс
-  await stage(after, c.roots, await dirty(after, c.roots));
+  // пока шли судья и отправка, читатель мог писать дальше: его правка — в индекс, вплотную к переводу файлов
+  const later = async () => stage(after, c.roots, await dirty(after, c.roots));
   if (out.state === "torn") {
+    await later();
     // в файлы ложится сведённое с метками. Автор правит этот файл прямо сейчас — сведёт запись той правки
     if (!(await move(after, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
     await stand(after, out.base);
@@ -433,6 +434,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   }
   // правка в ветке: копия несёт её своим HEAD, чужое встаёт следом
   await stand(after, mine);
+  await later();
   await follow(c, after);
   return out;
 }
