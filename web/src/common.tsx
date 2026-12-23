@@ -1,5 +1,5 @@
 // Общее для экранов: слова, запросы с кэшем, граница ошибки.
-import { callSession, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { callSession, hireGet, MACHINE_PART_WORD, MODE_LABEL, personOf, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type Mode, type OutputOf, type RequestDef, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { act, api, sayError } from "./api.ts";
 import { shortPerson } from "./lib/names.tsx";
-import { useLink } from "./store/fleet.ts";
+import { type Power, powerOf, useFleet, useLink } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
 export const CTX_FULL = 85;
@@ -96,6 +96,11 @@ export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду знач
 export const NONE: never[] = [];
 /** Прежний список, пока в нём те же значения: собранное на показе само по себе изменением не считается. */
 export const useSame = <T,>(list: T[]): T[] => useShallow((x: T[]) => x)(list);
+/** Что с заказанным компьютером, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
+export function usePower(name: string, slept = true): { power?: Power; at: number; driver?: string } {
+  const away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true }), order = got.data?.orders.find((o) => o.name === name);
+  return { power: away ? powerOf(order, false, slept) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
+}
 /** Свои настройки человека: порядок проектов, фильтры, закреплённые модели. Запись видна сразу. Пишется правка прочитанного, а не само значение:
  *  служба кладёт его целиком, и список, собранный до ответа, стёр бы записанное. Ответа нет — он берётся, не пришёл — не пишется ничего. */
 export function useMyPrefs() {

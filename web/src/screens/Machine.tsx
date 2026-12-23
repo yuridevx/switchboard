@@ -6,15 +6,15 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ownerOf, personWord, useCall } from "../common.tsx";
+import { ownerOf, personWord, useCall, usePower } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
 import { byUrgency, stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
 import { nameOfRow } from "../lib/work.ts";
-import { hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
-import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
+import { awayWord, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
+import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord, POWER_LAMP } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
 import { Row, RowList, saysOf, timeOf } from "./WorkRow.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
@@ -28,8 +28,10 @@ export function Machine() {
   const m = useFleet((f) => f.machines[name]);
   const sessions = useFleet((f) => f.sessions), you = useFleet((f) => f.you), me = you?.person ?? "", admin = !!you?.admin;
   const [again, setAgain] = useState(false);
+  // заказанный без связи спит или встаёт — слова о нём те же, что в списке машин; пропал — как своя
+  const { power } = usePower(name), hired = m?.kind === "hired", rests = hired && !m.online && power?.state !== "gone";
   // служба машины живёт и без Host: пока она на связи, причину сбоя и части спрашивают у неё
-  const tended = !!m && keeperOn(m), down = !!m && hostDown(m), mine = m?.owner === me || admin;
+  const tended = !!m && keeperOn(m), down = !!m && !rests && hostDown(m), mine = m?.owner === me || admin;
   const keeper = useCall(keeperState, tended ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
   const catalog = useCall(buildsList, tended ? {} : null).data, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
@@ -44,15 +46,16 @@ export function Machine() {
       <div className="page">
         <Group gap="sm" mb="md" wrap="wrap">
           <ActionIcon variant="subtle" aria-label="К машинам" onClick={() => go("/fleet/machines")}><IconArrowLeft size={18} /></ActionIcon>
-          <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
+          <span className={`lamp ${m.online ? "idle" : power ? POWER_LAMP[power.state] : "off"}`} style={{ marginTop: 0 }} />
           <h1 style={{ fontSize: 20, margin: 0 }}>{m.name}</h1>
           {m.kind && <Badge variant="light" color="gray">{KIND_WORD[m.kind]}</Badge>}
-          <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `${down ? "Host не на связи" : "без связи"} с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
+          <Text c={m.online || (rests && !power?.why) ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `${rests ? awayWord(power) : down ? "Host не на связи" : "без связи"} с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
           <div style={{ flex: 1 }} />
           {m.online && !scripts && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
           {/* жива служба машины — компьютер не погиб: поднимают Host, а не ставят машину заново */}
           {down && mine && <Button size="xs" onClick={() => restartHost(m)}>Перезапустить Host</Button>}
-          {!m.online && !down && mine && <Button size="xs" onClick={() => setAgain(true)}>Поставить заново</Button>}
+          {/* заказанный ставит служба: заново он встаёт заказом, а не приглашением */}
+          {!m.online && !hired && !down && mine && <Button size="xs" onClick={() => setAgain(true)}>Поставить заново</Button>}
         </Group>
         <div className="cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", alignItems: "start" }}>
           <div className="card">
@@ -95,7 +98,7 @@ export function Machine() {
               <JournalLines lines={journal.data?.lines ?? []} />
             </div>
           )}
-          {!m.online && !scripts && <div className="card off"><Badge color="red" w="fit-content">нет связи</Badge><Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}
+          {!m.online && !scripts && <div className="card off">{!rests && <Badge color="red" w="fit-content">нет связи</Badge>}<Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}
         </div>
       </div>
       <Page opened={again} onClose={() => setAgain(false)} title={`Поставить ${m.name} заново`} name="again"><AddMachine again={m} onClose={() => setAgain(false)} /></Page>
