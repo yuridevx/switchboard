@@ -56,10 +56,9 @@ export const MachinePartState = z.enum(["none", "installing", "started", "ready"
 export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), print: z.string().optional(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
 export const KeeperState = z.object({
   build: z.int(),
+  /** Host прежними словами — то же, что его часть в parts: читает страница сборки 134 */
   host: z.object({ build: z.int(), state: z.enum(["running", "stopped", "failed", "updating"]), why: z.string().optional(), since: z.int().optional(), pid: z.int().optional() }),
   os: z.string(),
-  /** pid самого Keeper */
-  pid: z.int().optional(),
   parts: z.array(MachinePartStatus),
   /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
    *  её нет, пока он не исполнит план снова */

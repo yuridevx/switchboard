@@ -148,7 +148,6 @@
      "pid": 4101
     },
     "os": "linux",
-    "pid": 900,
     "parts": [
      {
       "name": "keeper",
