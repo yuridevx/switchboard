@@ -768,3 +768,23 @@ describe.each(ALL)("файлы не удаляются · %s", (h: H) => {
     expect(logged(st).find((l) => l.why.includes(id) && l.level === "info").why).toContain("файлы на диске оставлены");
   });
 });
+
+// чьё: приёмка code-trim 23 дек. 2026: по позывному архив отдаёт давнюю, когда у её новой тёзки своей точки нет
+describe.each(ALL)("убранная и её тёзка · %s", (h) => {
+  it("архив отказал обеим, новая ушла без единого ответа; архив ожил — подъём по имени последних слов давней не теряет", async () => {
+    const M = HARNESS[h], f = new Fleet(), st = await f.up(), { s } = await st.open("site", M.doc), old = s.rec.sessionId, file = M.talk(st, old, "давняя: начало");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    M.add(file, "давняя: последнее");
+    f.answer = "отказывает";
+    await remove(f, st);
+    await stayed(st, old);
+    f.bin = CODEX_BIN;
+    await st.open("site", M.doc);
+    await remove(f, st);
+    f.bin = CODEX_BIN;
+    f.answer = "принимает";
+    await st.request("session.open", { to: "@laptop", spec: { name: "back" }, source: { session: CS } }, PULT);
+    const kept = f.saved.filter((x) => x.sid === old).some((x) => pathOf(x).some((p: string) => p.includes(old) && f.text(x, p).includes("последнее")));
+    expect(words(file).includes("давняя: последнее") || kept).toBe(true);
+  });
+});

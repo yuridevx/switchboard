@@ -7,8 +7,9 @@ import { type Op, records } from "../../records.ts";
 
 const NAME = "archive";
 const SCHEMA = [
-  // dir — папка блоков записи, по имени её первой точки: у записи, удалённой и сохранённой заново, она другая. files — раскладка точки. gone — блоки, которых в точке уже нет:
-  // их стирает следующая запись, до того их ещё качает взявший прежние ссылки
+  // dir — папка блоков записи, по имени точки, с которой запись завели: у записи, удалённой и сохранённой заново, она другая. files — раскладка точки.
+  // gone — блоки папки не из этой точки: выпавшие — до следующей записи их ещё качает взявший прежние ссылки — и те, что просили загрузить, а точку не
+  // записали. Их стирает следующая запись. Точка '' — запись заведена, а её первая точка ещё грузится: читатели такой не видят
   `CREATE TABLE IF NOT EXISTS memory (sid TEXT PRIMARY KEY, point TEXT NOT NULL, at INTEGER NOT NULL, callsign TEXT NOT NULL, serial TEXT NOT NULL, cwd TEXT, project TEXT,
     talk TEXT, seq INTEGER, spec TEXT, bytes INTEGER NOT NULL, dir TEXT NOT NULL, files TEXT NOT NULL, gone TEXT NOT NULL) WITHOUT ROWID`,
   "CREATE INDEX IF NOT EXISTS memory_at ON memory (at)",
@@ -41,6 +42,8 @@ type Row = { sid: string; point: string; at: number; callsign: string; serial: s
 type Whole = Row & { files: string; gone: string };
 const ROW = "sid, point, at, callsign, serial, cwd, project, talk, seq, spec, bytes, dir";
 type Found = { machine: string; row: Row };
+/** Записи, у которых точка есть. */
+const SAVED = "point <> ''";
 const blocksOf = (files: string) => new Set((JSON.parse(files) as FileIn[]).flatMap((f) => f.blocks));
 
 /** Строка каталога: провайдер и модель — из документа сессии, с ними окно подъёма открывается уже заполненным. */
@@ -64,10 +67,10 @@ const NAMED = { sid: "сессии", talk: "разговора", serial: "сес
 type Name = Partial<Record<keyof typeof NAMED, string>>;
 /** Записи с этим именем на машинах, до которых человек достаёт, новые первыми. Молчит архив одной — отказ с её именем: какая держит ответ, больше узнать неоткуда. По разговору и номеру их бывает несколько: очистка и смена харнеса
  *  начинают новую память. */
-async function named(ctx: Ctx, i: Name): Promise<Found[]> {
+async function named(ctx: Ctx, i: Name, which = SAVED): Promise<Found[]> {
   const by = (Object.keys(NAMED) as (keyof typeof NAMED)[]).find((k) => i[k]);
   if (!by) throw new Refusal("bad_input", "запись архива называют sid, talk или session");
-  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ?`, i[by]!), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
+  const got = await Promise.all(ctx.who.machines.map(async (machine) => (await within(db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE ${by === "session" ? "callsign" : by} = ? AND ${which}`, i[by]!), READ_MS, `архив машины ${machine} не ответил за ${READ_MS / 1000} с`)).map((row) => ({ machine, row }))));
   return got.flat().sort((a, b) => b.row.at - a.row.at);
 }
 /** Последняя из них; нет ни одной — отказ с именем. */
@@ -98,18 +101,25 @@ export const archive: Module = {
       const dir = was?.dir ?? `memory/${ctx.fleet}/${machine}/${i.sid}/${i.point}`;
       const upload = await uploadLinks(ctx.env, hashes.filter((h) => !had.has(h)), (h) => blockKey(dir, h)), need = Object.keys(upload).length;
       if (need && i.commit) throw new Refusal("blocks_missing", `не загружено блоков: ${need}`);
-      if (need) return { upload, done: false };
-      // выпавшее на прошлом шаге уходит раньше записи: хранилище отказало — точки нет, машина пришлёт её снова, и лишнего не осталось. Вернувшийся в
-      // точку блок остаётся
-      if (was) await erase(ctx.env, (JSON.parse(was.gone) as string[]).filter((h) => !hashes.includes(h)).map((h) => blockKey(dir, h)));
+      const waste = was ? (JSON.parse(was.gone) as string[]) : [];
       const row: Whole = {
         sid: i.sid, point: i.point, at: Date.now(), callsign: i.callsign, serial: i.serial, cwd: i.cwd ?? null, project: i.project ?? null, talk: i.talk ?? null, seq: i.seq ?? null,
         spec: i.spec ? JSON.stringify(i.spec) : null, bytes: i.files.reduce((n, f) => n + f.size, 0), dir, files: JSON.stringify(i.files), gone: JSON.stringify([...had].filter((h) => !hashes.includes(h))),
       };
-      const put: Op = [`INSERT OR REPLACE INTO memory (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, ...Object.values(row)];
-      // пока шла запись, её удалили: блоки уйдут вместе с прежней папкой — следующая попытка начнёт с новой
-      const r = await d.batchUnless(["SELECT 1 AS other WHERE (SELECT point FROM memory WHERE sid = ?) IS NOT ?", i.sid, was?.point ?? null], [put]);
-      if ("stopped" in r) throw new Refusal("changed", `запись ${i.sid} сменилась, пока точка писалась: сохраните её снова`);
+      const write = async (next: Whole) => {
+        const put: Op = [`INSERT OR REPLACE INTO memory (${Object.keys(next).join(", ")}) VALUES (${Object.keys(next).map(() => "?").join(", ")})`, ...Object.values(next)];
+        // пока шла запись, её удалили: блоки уйдут вместе с прежней папкой — следующая попытка начнёт с новой
+        const r = await d.batchUnless(["SELECT 1 AS other WHERE (SELECT point FROM memory WHERE sid = ?) IS NOT ?", i.sid, was?.point ?? null], [put]);
+        if ("stopped" in r) throw new Refusal("changed", `запись ${i.sid} сменилась, пока точка писалась: сохраните её снова`);
+      };
+      if (need) {
+        // что просим загрузить, записано раньше ссылок: сорвалась точка — следующая найдёт её папку и сотрёт лишнее
+        await write({ ...(was ?? { ...row, point: "", bytes: 0, files: "[]" }), gone: JSON.stringify([...new Set([...waste, ...Object.keys(upload)])]) });
+        return { upload, done: false };
+      }
+      // лишнее уходит раньше записи: хранилище отказало — точки нет, машина пришлёт её снова. Блок, который в точке есть, остаётся
+      await erase(ctx.env, waste.filter((h) => !hashes.includes(h)).map((h) => blockKey(dir, h)));
+      await write(row);
       await changed(ctx, NAME);
       return { upload: {}, done: true };
     }),
@@ -123,14 +133,14 @@ export const archive: Module = {
         return { sessions: here.map((h) => shown(h, mark)), cut: false };
       }
       const limit = Math.min(i.limit ?? 50, 200), before = i.before ?? Number.MAX_SAFE_INTEGER;
-      const per = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND at >= ? ORDER BY at DESC LIMIT ?`, before, i.since ?? 0, limit + 1)).map((row) => ({ machine, row }))));
+      const per = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => (await db(ctx.env, ctx.fleet, machine).all<Row>(`SELECT ${ROW} FROM memory WHERE at < ? AND at >= ? AND ${SAVED} ORDER BY at DESC LIMIT ?`, before, i.since ?? 0, limit + 1)).map((row) => ({ machine, row }))));
       const all = per.flat().sort((a, b) => b.row.at - a.row.at);
       return { sessions: all.slice(0, limit).map((h) => shown(h, mark)), cut: all.length > limit };
     }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */
     handle(pointsStats, async (i, ctx) => {
-      const machines = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>("SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory"))! })));
+      const machines = await Promise.all(machinesOf(ctx, i.machine).map(async (machine) => ({ machine, ...(await db(ctx.env, ctx.fleet, machine).first<{ sessions: number; bytes: number }>(`SELECT count(*) AS sessions, coalesce(sum(bytes), 0) AS bytes FROM memory WHERE ${SAVED}`))! })));
       const sum = (k: "sessions" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
       return { sessions: sum("sessions"), bytes: sum("bytes"), machines: machines.filter((m) => m.sessions) };
     }),
@@ -157,7 +167,7 @@ export const archive: Module = {
     /** Удалить запись: сперва строку, потом её папку — сбой хранилища оставит лишние блоки, а не битую точку. */
     handle(pointsDelete, async (i, ctx) => {
       if (!i.sid === !i.serial || (i.serial && i.expect)) throw new Refusal("bad_input", "что удалить, называет одно из двух: sid — запись архива, с ней expect; serial — все записи сессии");
-      const hits = i.sid ? [await find(ctx, { sid: i.sid })] : await named(ctx, { serial: i.serial });
+      const hits = i.sid ? [await find(ctx, { sid: i.sid })] : await named(ctx, { serial: i.serial }, "1");
       const owners = await ctx.platform.owners(ctx.fleet);
       for (const { machine } of hits) if (!ctx.who.admin && ctx.who.person !== owners[machine]) throw new Refusal("not_owner", `хозяин сессии — ${owners[machine] ?? "владелец машины " + machine}`);
       for (const { machine, row: { sid } } of hits) {

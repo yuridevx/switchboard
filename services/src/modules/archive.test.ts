@@ -286,3 +286,30 @@ it("архив одной машины молчит: запись по номе�
   s.env.RECORDS = real;
   expect((await list(s)).sessions).toMatchObject([{ sid: "one", point: "p1" }]);
 });
+
+// чьё: приёмка code-trim 23 дек. 2026 — три сорванные первые точки оставляли шесть лишних блоков, и вся память грузилась заново
+describe("архив: точка загружена, но не записана", () => {
+  it("первая: читатели записи не видят; Host пробует снова под новым именем — загруженное второй раз не грузится, лишнего не остаётся", async () => {
+    const s = stand();
+    for (const p of ["p1", "p2", "p3"]) await lay(s, upload(await ask(s, "one", p, ["а", `хвост ${p}`])), ["а", `хвост ${p}`]);
+    expect([(await list(s)).sessions, (await list(s, { serial: A })).sessions, (await s.ask("points.stats", {}, "kyura1")).result]).toMatchObject([[], [], { sessions: 0, bytes: 0 }]);
+    expect(await s.ask("points.get", { sid: "one" }, "kyura1")).toMatchObject({ ok: false, error: "not_found" });
+    expect([await save(s, "one", "p4", ["а", "б"]), await stored(s)]).toEqual([1, ["а", "б"]]);
+  });
+
+  it("следующая: прежняя цела, а загруженное зря стирает ближайшая записанная", async () => {
+    const s = stand();
+    await save(s, "one", "p1", ["а", "х1"]);
+    await lay(s, upload(await ask(s, "one", "p2", ["а", "зря"])), ["зря"]);
+    expect(await read(s, await get(s, { sid: "one" }))).toEqual(["а", "х1"]);
+    await save(s, "one", "p3", ["а", "х1"]);
+    expect(await stored(s)).toEqual(["а", "х1"]);
+  });
+
+  it("сессию стёрли по её номеру, пока первая точка грузилась: загруженное ушло вместе с записью", async () => {
+    const s = stand();
+    await lay(s, upload(await ask(s, "one", "p1", ["а"])), ["а"]);
+    expect(await remove(s, { serial: A }, "kyura1")).toMatchObject({ ok: true });
+    expect(await stored(s)).toEqual([]);
+  });
+});
