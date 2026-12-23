@@ -12,6 +12,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
  *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
+ *  quiet — работа этого шага кончила, а хода с её итогом харнес не начнёт: ждать его нечего.
  *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
  *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
  *  включительно: ядро кладёт курсор той же операцией базы, что последствия шага, и подтверждает держателю; кусок без последствий движок
@@ -19,7 +20,7 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
  *  хранит её при курсоре, не разбирая (null — памяти больше нет), и отдаёт движку нового Host (StartOpts.kept). */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
-  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean;
+  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean; quiet?: boolean;
   seq?: number; upto?: number; keep?: unknown;
 };
 

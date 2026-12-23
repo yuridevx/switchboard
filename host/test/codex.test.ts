@@ -1201,6 +1201,25 @@ describe("движок Codex: действия над разговором", () 
     expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
   });
 
+  // чьё: факт — находка pmx6r0757-w798: от конца команды до смены модели 30 с простоя, хода о её конце Codex не начинает
+  it("просьба о перезапуске при фоновой команде Codex: новый процесс встаёт по её концу, а не через ступень ожидания", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), spawns = () => st!.holders.spawns.length, was = spawns();
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");
+    cx.say("сервер поднят");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончился, команда идёт");
+    expect(await st!.request("session.call", { to: CS, method: "restart" }, PULT)).toMatchObject({ ok: true });
+    expect([spawns(), !!s.rec.after]).toEqual([was, true]);
+    cx.ran("c1", "npm run dev", "готово");
+    // часы стенда стоят: ступень ожидания сама не настанет
+    await until(() => spawns() === was + 1, "новый процесс");
+    expect(s.rec.after).toBeUndefined();
+  });
+
   // чьё: договор живого куска — фоновую работу страница показывает строкой; порядок строк — проба 22 дек. 2026, 0.179.0-2: ввод посреди хода
   // отпускает команду, которая ещё не началась, модель её не ждёт — item/started приходит за turn/completed
   it("команда Codex началась за концом хода: она в фоне сразу, вызов и итог — по записи, следующий ход кончается своими словами", async () => {
