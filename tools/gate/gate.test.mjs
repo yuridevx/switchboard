@@ -213,3 +213,40 @@ test("проект памяти: импорт Switchboard по имени и п�
   ]);
   fs.rmSync(bad, { recursive: true, force: true });
 });
+
+// чьё: дизайн d-usage, условие «новое действие без фичи не проходит проверку кода»
+test("таблица «действие → фича»: запрос страницы и метка data-use без строки и строка без вызова — красные; null, тест и мок — зелёные", () => {
+  const base = tree({
+    "protocol/src/contracts/analytics.ts": 'export const USES = {\n  "a.do": "x", "a.do:part": "y", "a.read": null, "tap:focus": "z",\n  "a.gone": "x",\n} as const satisfies Record<string, unknown>;\n',
+    "protocol/src/contracts/a.ts": 'export const aDo = request("a.do", {});\nexport const aRead = request("a.read", {});\nexport const aNew = request("a.new", {});\nexport const aGone = request("a.gone", {});\n',
+    "web/src/screens/A.tsx": 'import { aDo, aRead, aNew as fresh } from "@sb/protocol";\nexport const A = () => <><b data-use="tap:focus" /><b data-use="tap:none" /><b data-use={fresh.name} /></>;\nvoid [aDo, aRead];\n',
+    "web/src/screens/a.test.tsx": 'import { aGone } from "@sb/protocol";\nvoid aGone;\n',
+    "web/src/mock/a.ts": 'import { aGone } from "@sb/protocol";\nvoid aGone;\n',
+  });
+  assert.deepEqual(check(base).filter((b) => b.includes("USES") || b.includes("лишняя")).map((b) => b.replace(/ \(.*$/, "")), [
+    "web/src/screens/A.tsx:1: запроса a.new нет в таблице «действие → фича»",
+    "web/src/screens/A.tsx:2: метки data-use tap:none нет в таблице «действие → фича»",
+    "web/src/screens/A.tsx:2: метки data-use не строкой нет в таблице «действие → фича»",
+    "protocol/src/contracts/analytics.ts:3: строка a.gone лишняя — страница этого запроса не зовёт",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: факт 23 дек. — дата в «Документах» держалась на .fwhen «Мастерской», а счётчик в разговоре красило .steps экранов: перепишут один экран — поедет другой
+test("чужой класс: css другого модуля красит его сам, хотя бы свой его и поминал, или своего нет вовсе — правило красное; свой, общий, сравнение и чужое внутри чужого же блока — нет", () => {
+  const base = tree({
+    "web/package.json": pkg("@sb/web"),
+    "web/src/styles.css": ".trunc { overflow: hidden; }\n",
+    "web/src/screens/workshop.css": "/* .note */ .fwhen { font-size: 12px; }\n.wrow .n, .wrow :is(.x, .tag, .y) { color: red; }\n.wrow.only { color: red; }\n",
+    "web/src/screens/docs/docs.css": ".drow .fwhen { margin: 0; }\n@media (max-width: 860px) { .drow .n, .drow .tag { margin: 0; } }\n",
+    "web/src/screens/docs/place.tsx": 'export const A = ({ s }: { s: string }) => <div className={`drow trunc${s === "only" ? " only" : ""}`}>\n  <span className="fwhen" /><b className="n tag note" />\n</div>;\n',
+    "web/src/screens/Workshop.tsx": 'export const B = () => <span className="wrow fwhen" />;\n',
+    "web/src/lib/new.css": ".q { color: red; }\n",
+  });
+  assert.deepEqual(check(base), [
+    "web/src/lib/new.css: чьи это стили, не сказано — впиши хозяина в STYLES",
+    "web/src/screens/docs/place.tsx:1: класс only — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
+    "web/src/screens/docs/place.tsx:2: класс fwhen — из чужих стилей web/src/screens/workshop.css: заведи свой или перенеси общее в web/src/styles.css",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

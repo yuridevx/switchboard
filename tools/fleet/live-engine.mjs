@@ -11,7 +11,7 @@
 // двойник модели видео не смотрит).
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
+import { CALL_REPLY, effortPick, effortsOf, fleetTool, PROC_FILES } from "@sb/protocol";
 import { PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
@@ -93,6 +93,20 @@ await check(async (t) => {
     // отправителя сервер берёт из заголовка позывного, а не из слов модели
     const got = await t.wait(`входящее от ${s.callsign} у ${peer.callsign}`, async () => (await peer.records()).find((r) => r.kind === "in" && r.from === s.callsign && said(r.text, tag)));
     return `${fleetTool(sent.call.tool)} · у адресата запись ${got.seq} от ${got.from}`;
+  });
+
+  // с этим сессия приходит на поручение: процесса ещё не было, а первый же шаг — инструменты флота. Разом — потому что процессы одного харнеса
+  // делят папку данных: agy, открывая разговоры вместе, терял инструменты, которых нет под рукой (23 дек. 2026, agy 1.6.1)
+  await partTurn("Ф4а первая задача: четыре сессии открыты разом, и первый же ход каждой пишет соседу и зовёт инструмент не под рукой", async () => {
+    const peer = await t.session({ name: "eng-cold" });
+    const word = "старт-" + tag, turn = script(H.fleet("fleet_list", { machine }), H.fleet("message", { to: peer.callsign, text: script(say(word)) }), say("отправлено"));
+    const cold = await Promise.all([1, 2, 3, 4].map((n) => t.session({ name: `eng-cold${n}`, prompt: turn })));
+    for (const c of cold) for (const tool of ["fleet_list", "message"]) {
+      const got = answerOf(c.first.records, tool);
+      if (got.refused) throw new Failed(`${c.callsign}, ${tool} первым ходом: ${short(got.text, 160)}`);
+    }
+    await t.wait(`сообщения четырёх у ${peer.callsign}`, async () => { const from = new Set((await peer.records()).filter((r) => r.kind === "in").map((r) => r.from)); return cold.every((c) => from.has(c.callsign)); });
+    return `${cold.length} сессии · у адресата сообщения от каждой`;
   });
 
   // что дошло до модели, называет только она сама: утверждение — за двойником, он читает настоящий запрос харнеса.
@@ -266,11 +280,12 @@ await check(async (t) => {
   /** Процесс сессии убит, как его убила бы ОС. */
   const kill = async (s) => {
     const { serial } = await s.row();
-    // записи процессов — в папке флота на машине; её называет SB_HOME, а нет — место по умолчанию
+    // записи процессов — в папке флота на машине; её называет SB_HOME, а нет — место по умолчанию. Читается одна, своя: чужие сессии уходят, пока
+    // папку перебирают, и файла уже нет
     const r = await t.must("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `
       import fs from "node:fs"; import os from "node:os"; import path from "node:path";
       const dir = path.join(process.env.SB_HOME ?? path.join(os.homedir(), ".switchboard2", ${JSON.stringify(t.fleet)}), "procs");
-      const r = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"))).find((x) => x.owner === "host" && x.id === ${JSON.stringify(serial)});
+      const r = JSON.parse(fs.readFileSync(path.join(dir, ${JSON.stringify(PROC_FILES.record.replace("{id}", serial))}), "utf8"));
       process.kill(r.pid, "SIGKILL"), console.log("убит", r.pid);` });
     if (r.code) throw new Failed(`процесс не убит: ${short(r.out, 200)}`);
     return r.out.trim();
@@ -430,19 +445,24 @@ await check(async (t) => {
   /* ===== действия над разговором: одно действие — один шаг, на любом харнесе ===== */
   // Действие исполнено — шаг сверяет его след в записях разговора и журнале машины. Харнес его не умеет — отказ not_supported со словами
   // причины: шаг зелёный и называет причину. Молчаливый отказ и отказ другим словом — красный.
+  // Репозитория проектов нет (SB2_WITHOUT=github; у прода — определения проекта docs): действия идут на проекте проверок, а возврат памяти
+  // проекта после очистки и сжатия не проверяется
+  const bare = t.lacks("github");
   let act;
   const memoryAgain = (why) => memoryLine(act, why);
   /** Отказ «харнес не умеет» со словами причины; иначе — ничего. */
   const unable = (r) => (!r.ok && r.error === "not_supported" && r.why ? String(r.why) : undefined);
 
   await partActs("действие «очистить»: разговор начат заново — отметка очистки в записях, память проекта целиком приходит снова и видна модели нового разговора", async () => {
-    act = await t.session({ name: "eng-acts", project: DOCS, tags: [DOCS_TAG] });
+    act = await t.session({ name: "eng-acts", ...(bare ? {} : { project: DOCS, tags: [DOCS_TAG] }) });
     await act.turn(script(say("начали-" + tag)));
     const r = await t.call("session.rewind", { to: act.callsign });
     const no = unable(r);
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`очистка: ${r.error} ${short(r.why ?? "")}`);
     await t.wait("отметка очистки в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "clear"));
+    // пустой разговор харнес не сжимает: следующему шагу нужен ход после очистки
+    if (bare) { await act.turn(script(say("заново-" + tag))); return `ушло ходов ${r.result.gone} · память проекта не проверена: репозитория проектов нет`; }
     const line = await memoryAgain("clear");
     // память нового разговора видна модели: строка индекса записи проекта — в её контексте
     const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
@@ -458,12 +478,12 @@ await check(async (t) => {
     const m = await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).find((x) => x.kind === "mark" && x.what === "compact"));
     // сводку Claude Code и agy в потоке не отдают: движок берёт её из памяти разговора — у отметки должен быть текст. У Codex она зашифрована
     if (process.env.SB2_HARNESS !== "codex" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
-    const line = await memoryAgain("compact");
-    return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
+    const line = bare ? undefined : await memoryAgain("compact");
+    return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · ${line ? `память заново: записей ${line.records}` : "память проекта не проверена: репозитория проектов нет"}`;
   });
 
   // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
-  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
+  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy" && !bare) await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
     const compacts = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact"), marks = async () => (await compacts()).length;
     const before = await marks();
     // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке

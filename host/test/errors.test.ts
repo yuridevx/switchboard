@@ -96,7 +96,11 @@ describe("беды Claude — одна таблица на машине", () => 
     const why = (name: string) => troubles(TROUBLE_SAMPLES.find((s) => s.name === name)!.event)[0]!.why;
     expect(why("ход остановлен")).toBe("ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted.");
     expect(why("лимит аккаунта")).toBe("лимит аккаунта (неделя): отказ до 2026-11-19 21:00 UTC");
-    expect(why("сервер инструментов не поднялся")).toBe("серверы инструментов не поднялись: ida");
+    expect(why("сервер флота не поднялся")).toBe("серверы инструментов не поднялись: fleet");
+    expect(why("чужой сервер инструментов не поднялся")).toBe("серверы инструментов не поднялись: ida");
+    expect(troubles({ type: "system", subtype: "init", mcp_servers: ["ida", "fleet", "win"].map((name) => ({ name, status: "failed" })) }).map((l) => [l.level, l.why])).toEqual([["error", "серверы инструментов не поднялись: fleet"], ["info", "серверы инструментов не поднялись: ida, win"]]);
+    // чьё: разбор журнала 23 дек. — виды SDK 0.3.348 и новее шли предупреждением о неназванном сообщении после каждой отправки в git
+    for (const kind of ["system:code_change_published", "system:permission_check_status"]) expect(named(kind), kind).toBe(true);
     expect(why("записи разговора потеряны")).toBe("записи потеряны — диск полон: не сохранено часть разговора");
     expect(why("важное уведомление Claude")).toBe("Stop hook error occurred · ctrl+o to see");
     // обычный ход и обычные сообщения — не беда
@@ -191,18 +195,18 @@ describe("беды Claude — одна таблица на машине", () => 
   });
 
   // чьё: слово пользователя 16 нояб. — «показ ошибок вместо скрытия»: сбой, о котором говорит Claude, человек видит в ленте с причиной
-  it("ход оборвался и сервер инструментов не поднялся: строки error в журнале и по живому куску trouble на каждую в ленте; init второго хода строки не повторяет", async () => {
+  it("ход оборвался и сервер флота не поднялся: строки error в журнале и по живому куску trouble на каждую в ленте; init второго хода строки не повторяет", async () => {
     st = await stand({ modules: [chat(), machine()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
-    const init = { type: "system", subtype: "init", model: "m", claude_code_version: "2.1.321", cwd: "/w", permissionMode: "bypassPermissions", mcp_servers: [{ name: "ida", status: "failed" }] };
+    const init = { type: "system", subtype: "init", model: "m", claude_code_version: "2.1.321", cwd: "/w", permissionMode: "bypassPermissions", mcp_servers: [{ name: "fleet", status: "failed" }, { name: "ida", status: "failed" }] };
     proc.send(init);
     proc.send({ type: "result", subtype: "success", is_error: true, result: "API Error: Request rejected (429) · Subscription quota exhausted." });
     proc.send(init);
     await proc.settle();
     st.clock.advance(WINDOW_MS);
     expect(logs().map((e) => [e.level, e.msg, e.why])).toEqual([
-      ["error", "sdk.init", "серверы инструментов не поднялись: ida"],
+      ["error", "sdk.init", "серверы инструментов не поднялись: fleet"],
       ["error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted."],
     ]);
   });

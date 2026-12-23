@@ -103,7 +103,7 @@ describe("экран машины", () => {
     page(<Machine />, "/machine/server", "/machine/:name");
     const line = await waitFor(() => document.querySelector<HTMLElement>('[data-call="migrate@server"]')!);
     expect(line.querySelector(".st")!.getAttribute("data-st")).toBe("stopped");
-    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate", "точка не сохранилась"]);
+    expect([line.querySelector(".tag")!.textContent, line.querySelector(".said")!.textContent]).toEqual(["migrate", "точка не сохранилась · просьба остановить · lead@laptop"]);
     expect(document.querySelector(".here .handle, .here .tk")).toBeNull();
   });
 });

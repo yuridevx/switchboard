@@ -8,7 +8,6 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MEMORY } from "@sb/protocol";
 import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
@@ -26,8 +25,6 @@ afterEach(async () => {
 
 const PULT = "pult~yuri@example.com";
 const YURI = "~yuri@example.com";
-/** Служба флота, которая сверила устройство человека: слово машина принимает только от неё. */
-const SERVICE = MEMORY;
 const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string) => `---\nname: Запись ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
@@ -53,7 +50,7 @@ async function machine(): Promise<Stand> {
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] });
+  h["people.list"] = () => ({ people: [{ person: YURI, name: "Юрий", admin: true, projects: ["site"], at: 1, machines: [] }], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
@@ -63,12 +60,12 @@ async function machine(): Promise<Stand> {
   return st;
 }
 /** Запрос машине о памяти проекта: ответ или отказ словом. */
-async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = SERVICE): Promise<T> {
-  const r = await st.request(type, { to: "@laptop", project: "site", ...fields }, from);
+async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}): Promise<T> {
+  const r = await st.request(type, { project: "site", ...fields }, PULT);
   if (!r.ok) throw Object.assign(new Error(r.why ?? "отказ"), { word: r.error });
   return r.result as T;
 }
-const say = (st: Stand, says: Record<string, unknown>[], from = SERVICE) => ask<{ commit: string }>(st, "memory.say", { by: YURI, name: "Юрий", says }, from);
+const say = (st: Stand, says: Record<string, unknown>[]) => ask<{ commit: string }>(st, "memory.say", { says });
 
 describe("машина читает память проекта из клона", () => {
   it("реестр называет записи папки проекта и общей папки флота, секции со знаком — с состояниями, ссылки записей", async () => {
@@ -283,21 +280,6 @@ describe("слово человека с устройства — коммит �
     expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.trim());
     expect(since(was).map((x) => x.words)).toEqual([`${YURI}: plan\n\nСлово человека: ${YURI}\n> целиком — да: запись plan`, expect.stringContaining("> целиком — снять: запись plan")]);
     await expect(say(st, [{ record: "plan", whole: true, section: "color", word: "yes" }])).rejects.toMatchObject({ word: "bad_input" });
-  });
-
-  // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота
-  it("чтение памяти от сессии и от устройства напрямую — отказ словом: машина отдаёт её только службе", async () => {
-    const st = await machine();
-    const asks: [string, Record<string, unknown>][] = [["memory.book", {}], ["memory.log", {}], ["memory.grep", { pattern: "порт" }], ["memory.text", {}]];
-    for (const from of ["a@laptop", PULT, ".docs"]) for (const [type, fields] of asks) await expect(ask(st, type, fields, from), `${type} от ${from}`).rejects.toMatchObject({ word: "forbidden" });
-    await Promise.all(asks.map(async ([type, fields]) => expect(await ask(st, type, fields), type).toBeTruthy()));
-  });
-
-  it("слово от сессии и от устройства напрямую — отказ словом: машина принимает его только от службы; в ветке ничего", async () => {
-    const st = await machine(), was = tip();
-    for (const from of ["a@laptop", PULT, ".docs"]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
-    expect(tip()).toBe(was);
-    expect(st.services.of("memory.pushed")).toHaveLength(0);
   });
 
   it("слово о секции, которой уже нет, и о записи, которой нет, — отказ словом; коммита нет, временной копии не осталось", async () => {

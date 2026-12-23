@@ -1,18 +1,16 @@
 // Память проекта у служб. Текст проекта живёт в git, читает и пишет его машина из своего клона; своих записей о тексте у службы нет.
-// Служба делает три дела. Сигнал машины о новом коммите ветки: машинам и страницам — кадр «изменилось», проекту — события из исхода
+// Служба делает два дела. Сигнал машины о новом коммите ветки: машинам и страницам — кадр «изменилось», проекту — события из исхода
 // проверки записи (запись положена, сайт тронут, закреплено, названо нарушенным), сайту из папки sites/<имя> — адрес, а убранному —
-// снятие адреса. Запросы экрана: реестр, журнал, поиск, «что получит сессия» и слово человека — участнику проекта, машине на связи;
-// какой — решает machineFor, правило одно. Очередь на слово: раз в сутки реестр спрашивается у машины, и очередь выше предела
-// уходит тому, кто её разберёт.
+// снятие адреса. Очередь на слово: раз в сутки реестр спрашивается у машины, и очередь выше предела уходит тому, кто её разберёт.
+// Запросы экрана идут машине мимо службы: участника сверяет и машину выбирает вход служб.
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
 import { FLEET, home, QUEUE_DAYS, queueMax } from "@memory/core";
 import {
-  CALL_MS, changedWhat, DOCS_SITE, kindOf, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryUnsent, memoryText, newId,
-  PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
+  changedWhat, DOCS_SITE, machineOf, memoryBook, type MemoryPart, memoryPushed, memoryUnsent, newId, PART_WORD, Refusal, SiteName,
 } from "@sb/protocol";
-import { type Bound, changed, type Env, handle, type Module, type Outside, outside } from "../../env.ts";
-import { relay, standing } from "../../machine.ts";
-import { member, projects } from "../../project.ts";
+import { changed, type Env, handle, type Module, outside } from "../../env.ts";
+import { relay } from "../../machine.ts";
+import { machineFor, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
 import { dropDocsSite, dropGitSite, gitSite } from "../sites/contract.ts";
@@ -20,7 +18,7 @@ import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
 /** Адрес автора у событий памяти и у запросов машине. */
-const FROM = MEMORY;
+const FROM = `.${NAME}`;
 const DAY = 86_400_000;
 /** Сколько помнится принятый коммит: повтор сигнала приходит с восстановлением связи машины — через минуты, а не недели. */
 const KEEP = 7 * DAY;
@@ -30,20 +28,6 @@ const QUEUE = "memory.queue";
 const FIXED = "memory/fixed", QUEUE_SUBJECT = "memory/queue";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, sha))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-
-/** Машина, которая ответит о памяти проекта. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
-export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
-  const sessions = await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
-  const warm = new Set(sessions.filter((s) => s.spec.project === project).map((s) => machineOf(s.callsign)));
-  return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
-}
-
-/** Запрос экрана: спросивший — участник проекта; запрос идёт машине, её ответ или отказ — спросившему как есть. */
-const screen = <I extends { project: string }, O>(def: RequestDef<I, O>, to: RequestDef<I & { to: string }, O>): Bound =>
-  handle(def, async (i, ctx) => {
-    await member(ctx, i.project);
-    return (await relay(ctx, ctx.fleet, ctx.trace, FROM, { ...i, type: to.name, to: await machineFor(ctx, ctx.fleet, i.project) })) as NoInfer<O>;
-  });
 
 const short = (commit: string) => commit.slice(0, 8);
 
@@ -162,21 +146,6 @@ export const memory: Module = {
         text: `Сессия ${i.by}, машина ${machineOf(i.by)}, копия ${i.dir}\nФайлы: ${i.files.join(", ")}\nЧто в ней: git -C <копия> diff HEAD. ${i.stands ? "Сессию запустят — правка уйдёт сама; копия нужна ей, её не убирать." : "Убрать копию: git worktree remove --force."}`,
       });
       return {};
-    }),
-
-    screen(projectBook, memoryBook),
-    screen(projectLog, memoryLog),
-    screen(projectGrep, memoryGrep),
-    screen(projectText, memoryText),
-
-    /** Слово человека о секциях памяти: говорит он сам со своего устройства; машине слово идёт с его почтой и именем — они встают
-     *  автором коммита. Событие проекту слово само не заводит: закрепление придёт сигналом о коммите. */
-    handle(projectSay, async (i, ctx) => {
-      if (kindOf(ctx.who.addr) !== "device") throw new Refusal("no_word", "закрепляет и снимает человек: со своего устройства — у секции страницы, а через сессию — сообщением ей (она назовёт его слово инструментом memory_word)");
-      await member(ctx, i.project);
-      const got = await within(ctx.platform.fleetCall(ctx.fleet, ctx.who, { type: "people.list", id: newId("r"), trace: ctx.trace }), CALL_MS, "объект флота не назвал людей");
-      const name = got.ok ? (got.result as { people?: { person: string; name?: string }[] }).people?.find((p) => p.person === ctx.who.person)?.name : undefined;
-      return (await relay(ctx, ctx.fleet, ctx.trace, FROM, { ...i, type: memorySay.name, to: await machineFor(ctx, ctx.fleet, i.project), by: ctx.who.person, ...(name ? { name } : {}) })) as { commit: string };
     }),
   ],
 };

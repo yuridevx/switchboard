@@ -1,6 +1,6 @@
 // Порядок проектов в списке: заголовок тянут настоящим жестом (lib/drag.ts), раскладка — столбиком. Чьё: слово владельца 23 дек. — «нужна фича реордерить проекты».
-import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { prefsGet, prefsSet, sessionUpdate } from "@sb/protocol";
+import { act as flush, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { peopleList, prefsGet, prefsSet, projectSet, sessionUpdate } from "@sb/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
@@ -15,9 +15,9 @@ import { Work } from "./Work.tsx";
 
 /** Заголовки в тесте стоят столбиком от TOP: выше и у нижнего края список прокручивался бы сам. */
 const ROW = 40, TOP = 100, pane = () => document.querySelector<HTMLElement>('[aria-label="Работа"]')!;
-const projects = () => [...pane().querySelectorAll<HTMLElement>("[data-drop-group]")].map((x) => x.querySelector(".grp-name .trunc")!.textContent);
-const head = (name: string) => within(pane()).getByRole("button", { name: new RegExp(`^${name}`), expanded: undefined }).closest<HTMLElement>(".grp")!;
-const lines = () => pane().querySelectorAll("[data-call]").length;
+const projects = () => [...pane().querySelectorAll<HTMLElement>("[data-drop-group]")].map((x) => x.querySelector(".grp .name")!.textContent);
+const head = (name: string) => [...pane().querySelectorAll<HTMLElement>(".proj > .grp")].find((x) => x.querySelector(".name")!.firstChild!.textContent === name)!;
+const lines = () => pane().querySelectorAll(".rowwrap").length;
 const at = (y: number, pointerType = "mouse") => ({ pointerType, button: 0, clientX: 90, clientY: y });
 /** Взять заголовок: дальше на экране одни заголовки, по ROW каждый. */
 async function lift(name: string) {
@@ -90,18 +90,29 @@ describe("проект тянут за заголовок", () => {
     expect(saves(spy)).toEqual([{ name: "projects", value: [] }]);
   });
   it("что свёрнуто и раскрыто, перенос не меняет; отпускание — не щелчок по заголовку", async () => {
-    fireEvent.click(head("Инфра").querySelector(".grp-name")!);
+    fireEvent.click(head("Инфра").querySelector("button.chev")!);
     const was = getLocal<string[]>("work.closed", []), n = lines();
     await lift("Инфра");
     await over(0);
-    drop("mouse", head("Инфра").querySelector(".grp-name")!);
+    drop("mouse", head("Инфра"));
     await waitFor(() => expect(projects()[0]).toBe("Инфра"));
     expect([getLocal<string[]>("work.closed", []), lines()]).toEqual([was, n]);
+  });
+  it("заголовок-корневая: перенесли — её разговор не открылся, нажали — открылся", async () => {
+    void apiModule.api.call(projectSet, { project: "infra", root: "ingest@server" });
+    await waitFor(() => expect(head("Инфра").dataset.call).toBe("ingest@server"));
+    const openHere = () => head("Инфра").getAttribute("aria-current");
+    await lift("Инфра");
+    await over(0);
+    drop("mouse", head("Инфра"));
+    await waitFor(() => expect(projects()[0]).toBe("Инфра"));
+    expect(openHere()).toBeNull();
+    await waitFor(() => (fireEvent.click(head("Инфра")), expect(openHere()).toBe("true")));
   });
   it("при поиске не тянется; «Без проекта» не тянется никогда и стоит последним", async () => {
     flush(() => apiModule.mock!.setRow("docs@laptop", { spec: { name: "docs", cwd: "~" } }));
     await waitFor(() => expect(projects().at(-1)).toBe("Без проекта"));
-    const grab = async (name: string) => { const h = [...pane().querySelectorAll<HTMLElement>(".proj > .grp")].find((x) => x.textContent.startsWith(name))!; fireEvent.pointerDown(h, at(400)); flush(() => void fireEvent.pointerMove(window, at(500))); const up = !!pane().querySelector(".proj.dragging"); drop(); return up; };
+    const grab = async (name: string) => { const h = head(name); fireEvent.pointerDown(h, at(400)); flush(() => void fireEvent.pointerMove(window, at(500))); const up = !!pane().querySelector(".proj.dragging"); drop(); return up; };
     expect(await grab("Без проекта")).toBe(false);
     // ниже последнего — всё равно перед «Без проекта»
     await lift("Бот");
@@ -143,11 +154,26 @@ describe("порядок без мыши и с другого устройств
   it("заголовок только нажали, список прокрутили, порядок пришёл с другого устройства — прокрутка прежняя", async () => {
     const box = pane().querySelector(".dragbox")!;
     fireEvent.pointerDown(head("Инфра"), at(400));
-    drop("mouse", head("Инфра").querySelector(".grp-name")!);
+    drop("mouse", head("Инфра"));
     box.scrollTop = 170;
     void apiModule.api.call(prefsSet, { name: "projects", value: ["sb"] });
     await waitFor(() => expect(projects()[0]).toBe("Switchboard"));
     expect(box.scrollTop).toBe(170);
+  });
+  // чьё: сверка снимков 23 дек. — настройки пришли раньше имён, проекты встали по именам, а список остался прокрученным к прежнему месту
+  it("имена проектов пришли последними — список встал заново и показан с начала", async () => {
+    cleanup();
+    reads.clear();
+    let named = () => {};
+    const wait = new Promise<void>((r) => (named = r)), real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => { if (def === peopleList) await wait; return real(def, input, o); }) as never);
+    page(<Work />, "/work/docs@laptop", "/work/:callsign?");
+    await waitFor(() => { expect(projects()[0]).toBe("bot"); expect(reads.getQueryData(["prefs.get", {}])).toBeTruthy(); });
+    const box = pane().querySelector(".dragbox")!;
+    box.scrollTop = 170;
+    named();
+    await waitFor(() => expect(projects()[0]).toBe("Бот"));
+    expect(box.scrollTop).toBe(0);
   });
   it("проект исчез, пока ложился, — страница цела", async () => {
     await lift("Бот");

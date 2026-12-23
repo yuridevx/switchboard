@@ -136,7 +136,7 @@ describe("история флота: журнал машин в ClickHouse", () 
   });
 
   // источник: тикет «warn и error общего журнала служб видны в запросе журнала флота» (находка code-host 5 дек.: хозяин записи рядом — без очереди)
-  it("журнал служб: отказ запросу (warn) с именем флота ложится в историю строкой части services; info и строка без флота — нет", async () => {
+  it("журнал служб: отказ запросу с именем флота ложится в историю строкой части services, хотя отказ на просьбу — info; удачный запрос и строка без флота — нет", async () => {
     const s = stand(undefined, { env: CH });
     clickhouse(s);
     const env = bound as unknown as Record<string, unknown>;
@@ -152,12 +152,12 @@ describe("история флота: журнал машин в ClickHouse", () 
       return new Response("");
     });
     try {
-      // удачный запрос — строка info; строка без флота; отказ — строка warn с флотом: в историю идёт только она
+      // удачный запрос — строка info; строка без флота; отказ с флотом: в историю идёт только она
       expect((await s.ask("log.query", {}, "kyura1")).ok).toBe(true);
       log.warn("строка без флота");
       expect(await write(s, [line(T, "call")], 0, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
       await refusal;
-      expect(rows).toMatchObject([{ fleet: s.fleet, machine: "", file: "services", part: "services", level: "warn", msg: "отказ" }]);
+      expect(rows).toMatchObject([{ fleet: s.fleet, machine: "", file: "services", part: "services", level: "info", msg: "отказ" }]);
       expect(JSON.parse(String(rows[0]!.data))).toMatchObject({ type: "log.write", word: "forbidden", ok: false });
     } finally {
       net.mockRestore();

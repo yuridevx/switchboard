@@ -167,7 +167,7 @@ export class FakeProxy {
   up = true;
   /** сколько раз Host открывал канал */
   dials = 0;
-  private on: { frame(f: Frame): void; closed(why: string): void } | undefined;
+  private on: { frame(f: Frame): void; closed(why: string, planned?: boolean): void } | undefined;
 
   static secretOf = (who: string): string => `${who}.stand-signature`;
 
@@ -228,10 +228,10 @@ export class FakeProxy {
     this.on?.frame({ type: "proxy.seat", ...seat });
   }
   /** Обрыв канала: посредник упал или остановлен. */
-  drop(why = "посредник остановлен"): void {
+  drop(why = "посредник остановлен", planned?: boolean): void {
     const on = this.on;
     this.on = undefined;
-    on?.closed(why);
+    on?.closed(why, planned);
   }
   get open(): boolean {
     return !!this.on;

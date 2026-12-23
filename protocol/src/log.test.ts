@@ -1,7 +1,7 @@
 // Вид строки журнала — одно правило формы: отметка пишущего и уровень, без списка имён событий.
 // Источник свойства — дизайн «Договор: три формы», блок 1.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { lineKind, logger, type LogLine } from "./log.ts";
+import { lineKind, logger, type LogLine, replyLevel } from "./log.ts";
 
 const line = (l: Partial<LogLine>): LogLine => ({ t: 1, level: "info", part: "host", msg: "x", ...l });
 
@@ -21,6 +21,14 @@ describe("вид строки журнала", () => {
     expect(lineKind(line({ msg: "request", ok: false }))).toBe("refuse");
     expect(lineKind(line({ msg: "request", ok: true }))).toBe("note");
   });
+});
+
+// чьё: разбор ошибок рабочего флота 23 дек. — из 170 предупреждений служб сбоев было 9, остальные «уже взят» и «нет такой доски»
+it("уровень строки о запросе: отказ на просьбу — info, сбой — warn, ошибка в модуле — error; незнакомое слово — отказ на просьбу", () => {
+  const level = (error?: string) => replyLevel(error ? { ok: false, error } : { ok: true });
+  expect([level(), level("taken"), level("no_board"), level("bad_input"), level("not_found"), level("новое_слово")]).toEqual(Array(6).fill("info"));
+  expect([level("timeout"), level("offline"), level("analytics_unavailable"), level("records_failed"), level("store_failed")]).toEqual(Array(5).fill("warn"));
+  expect(level("module_failed")).toBe("error");
 });
 
 describe("строка журнала", () => {

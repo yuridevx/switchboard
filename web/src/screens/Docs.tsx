@@ -10,7 +10,7 @@
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «снять»: слово применяется сразу.
-import { docsSite, type KindDef, peopleList, projectSay, siteGet, workDictionary } from "@sb/protocol";
+import { docsSite, type KindDef, peopleList, memorySay, siteGet, workDictionary } from "@sb/protocol";
 import { IconArrowLeft, IconArrowUpRight, IconLayoutSidebarLeftExpand, IconTarget } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -90,7 +90,7 @@ export function Docs() {
       // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
       // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
-        if (!(await act(projectSay, { project: pick ?? "", says }))) return;
+        if (!(await act(memorySay, { project: pick ?? "", says }))) return;
         tell({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
