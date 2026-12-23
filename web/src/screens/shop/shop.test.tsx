@@ -1,44 +1,18 @@
 // Каркас «Мастерской» и вкладки «Сессии», «Числа», «Устройство». Дизайн — page/d-shop, слово владельца 23 дек. 2026: «все страницы не визуальны и не читаемы».
-import { CallError, type SessionRow, workshopPause } from "@sb/protocol";
+import { CallError, workshopPause } from "@sb/protocol";
 import { act as flush, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Profiler } from "react";
-import { Route, Routes, useLocation } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { reads } from "../../reads.ts";
-import { FailedBar } from "../../shell/FailedBar.tsx";
-import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
-import { Workshop } from "./Shop.tsx";
+import { all, open, path, seat, seen, served, shopTests, text } from "./test-shop.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
-beforeEach(async () => {
-  // полдень: «минут назад» мока ложатся в один день в любой час запуска
-  vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
-  await fleetUp();
-  reads.clear();
-});
-afterEach(() => (fleetDown(), vi.restoreAllMocks()));
-
-const At = () => <output data-testid="at">{useLocation().pathname}</output>, path = () => screen.getByTestId("at").textContent;
-const open = (at: string, shown = () => {}) => page(<><FailedBar /><At /><Routes><Route path="/workshop/:project?/:tab?" element={<Profiler id="shop" onRender={shown}><Workshop /></Profiler>} /><Route path="*" element={null} /></Routes></>, at);
-const all = (css: string) => [...document.querySelectorAll<HTMLElement>(css)], text = (css: string) => all(css).map((x) => x.textContent);
-const seen = (css: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(css); expect(el).toBeTruthy(); return el!; });
-/** Ответы служб с правкой: change меняет ответ чтения или бросает отказ. */
-const served = (change: (def: string, r: any) => any) => {
-  const call = apiModule.api.call.bind(apiModule.api);
-  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => change(def.name, await call(def, input, o))) as never);
-};
+shopTests();
 const book = (edit: (r: any) => any) => served((def, r) => (def === "book.get" ? edit(r) : r));
-/** Сессии «Арены»: на моке их строк нет — ставим живые, какими их прислала бы машина. */
-let n = 0;
-const seat = (name: string, more: Partial<SessionRow> & { human?: string } = {}) => flush(() => {
-  const m = apiModule.mock!, { human, ...row } = more, base = m.state.sessions["docs@laptop"];
-  m.setRow(`${name}@server`, { ...structuredClone(base), callsign: `${name}@server`, serial: `s-22222222-2222-4222-8222-${String(++n).padStart(12, "0")}`, state: "idle", title: undefined, ask: undefined, unread: undefined, now: undefined, background: undefined, last: Date.now() - 5 * 3_600_000, spec: { name, cwd: "~", key: "claude", model: "claude-opus-5-5", project: "arena", ...(human ? { human } : {}) }, ...row });
-});
 
 describe("каркас", () => {
   it("проект — в шапке, вкладки — адресами; проект из меню открывается на той же вкладке", async () => {

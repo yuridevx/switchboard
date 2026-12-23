@@ -61,9 +61,9 @@ describe("что видно", () => {
   it("у дела — его части строками, сделанные ниже; у обычного тикета их нет", async () => {
     open(52);
     await read();
-    expect(screen.getByRole("heading", { name: "1 из 5 частей сделано" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "2 из 6 частей сделано" })).toBeTruthy();
     const rows = [...document.querySelectorAll(".tr")].map((x) => x.getAttribute("data-ticket"));
-    expect([rows.length, rows.at(-1)]).toEqual([5, "arena-w49"]);
+    expect([rows.length, rows.at(-1)]).toEqual([6, "arena-w48"]);
   });
 
   // чьё: дизайн ожиданий, 22 дек.: ждущий называет, чего ждёт, а корень — кто стоит за ним

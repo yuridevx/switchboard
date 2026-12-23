@@ -9,7 +9,6 @@ import "./styles.css";
 import "./screens/screens.css";
 import "./screens/fleet/fleet.css";
 import "./screens/docs/docs.css";
-import "./screens/workshop.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
