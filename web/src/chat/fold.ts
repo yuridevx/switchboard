@@ -35,7 +35,7 @@ export type Row =
 export type MeState = "sending" | "waking" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** процесс умер, не дождавшись ответа об этом вызове: итога у него не будет */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; /** ход кончился или процесс умер, а итога нет: уже и не будет, если вызов не ушёл в фон */ cut?: true; note?: string; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
 /** Модель субагента: из его ответов; до первого ответа — из запроса, если названа. */
 export const agentModel = (t: Tool | undefined): string | undefined => t?.model ?? (typeof t?.input?.model === "string" ? t.input.model : undefined);
 /** Фоновая работа или субагент. started — когда началась на машине, мс: часы страницы началом не бывают. */
@@ -67,6 +67,8 @@ type Work = {
   taken: Set<string>;
   /** строки сообщений в очереди ввода по номеру */
   queued: Map<string, Extract<Row, { k: "me" | "in" }>>;
+  /** вызовы, у которых итога ещё нет: номер → вызов субагента, под которым он идёт */
+  going: Map<string, string | undefined>;
   /** строки, поставленные страницей */
   mine: Array<Extract<Row, { k: "me" }>>;
   /** аккаунт последнего ответа основного разговора */
@@ -186,6 +188,7 @@ function answer(w: Work, r: Rec<"out">) {
       const tool = toolOf(v, p.id);
       Object.assign(tool, { name: p.tool, kind: p.kind, input: p.input });
       tool.at ??= r.at;
+      if (!tool.result) w.going.set(p.id, r.under);
       if (p.kind === "todos" && main) v.todos = (p.input.todos as Todo[]) ?? [];
       parts.push({ k: "tool", id: p.id });
     }
@@ -195,9 +198,16 @@ function answer(w: Work, r: Rec<"out">) {
   if (main) v.open = true;
 }
 
+/** Хода больше нет: у его вызовов без итога итога не будет. Шаг субагента живёт, пока жив сам субагент: он бывает и в фоне. */
+function settle(w: Work, over: boolean) {
+  const live = (t: Tool) => { const task = t.task && w.v.tasks[t.task]; return task ? !task.end : !t.result && !t.cut; };
+  for (const [id, under] of w.going) if (under ? !live(toolOf(w.v, under)) : over) w.v.tools[id].cut = true;
+}
+
 function ended(w: Work, r: Rec<"end">) {
   if (r.under) return;
   const { v } = w;
+  for (const [id, under] of w.going) if (!under) (v.tools[id].cut = true), w.going.delete(id);
   // печать гаснет: что успело напечататься, остаётся текстом
   for (const { row } of w.typing.values()) row.parts = row.parts.map((p) => (p.k === "tool" ? p : { ...p, live: false }));
   w.typing.clear();
@@ -270,7 +280,7 @@ function mark(w: Work, r: Rec<"mark">) {
 const RECORD: { [K in TalkRecord["kind"]]: (w: Work, r: Rec<K>) => void } = {
   in: incoming,
   out: answer,
-  tool: (w, r) => void (toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error, ...(r.denied ? { denied: true as const, ...(r.why ? { why: r.why } : {}) } : {}) }),
+  tool: (w, r) => void (w.going.delete(r.id), toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error, ...(r.denied ? { denied: true as const, ...(r.why ? { why: r.why } : {}) } : {}) }),
   end: ended,
   mark,
 };
@@ -386,7 +396,8 @@ function local(w: Work, e: Local) {
 /** Живое, которое без своих записей ничего не значит: печать, слова о ходе, подсказка ввода. */
 const FLEETING = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
 
-export function fold(events: readonly Event[]): View {
+/** turn — у сессии идёт ход: без него вызов, оставшийся без итога, уже не идёт. */
+export function fold(events: readonly Event[], turn = true): View {
   const records = events.filter(isRec);
   // отметки отката и очистки скрывают записи: правило одно на флот — в договоре
   const shown = new Set(visible(records).map((r) => r.seq));
@@ -395,7 +406,7 @@ export function fold(events: readonly Event[]): View {
   let place = 0;
   const w: Work = {
     v: { rows: [], tools: {}, tasks: {}, hint: "", compacting: false, thinking: null, open: false },
-    sub: 0, n: 0, typing: new Map(), queued: new Map(), mine: [], steps: 0, ctx: 0,
+    sub: 0, n: 0, typing: new Map(), queued: new Map(), going: new Map(), mine: [], steps: 0, ctx: 0,
     taken: new Set(records.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : []))),
   };
   for (const e of events) {
@@ -410,6 +421,7 @@ export function fold(events: readonly Event[]): View {
       (RECORD[e.kind] as (w: Work, r: TalkRecord) => void)(w, e);
     }
   }
+  settle(w, !turn);
   ends(w.v.rows, records);
   return w.v;
 }
@@ -419,7 +431,7 @@ export function fold(events: readonly Event[]): View {
  *  Ключ строки несёт номер её разговора: места записей у разных разговоров совпадают. */
 export function behind(past: readonly { talk: string; events: readonly Event[] }[], own: View): View {
   if (!past.length) return own;
-  const views = past.map((p) => ({ talk: p.talk, v: fold(p.events) }));
+  const views = past.map((p) => ({ talk: p.talk, v: fold(p.events, false) }));
   const rows = views.flatMap(({ talk, v }) => v.rows.map((row): Row => {
     const { uuid: _uuid, seq: _seq, end: _end, ...rest } = row as Row & { uuid?: string; seq?: number; end?: unknown };
     return { ...rest, key: `${talk}:${row.key}` };

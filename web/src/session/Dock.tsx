@@ -29,7 +29,7 @@ export type Run = { id: string; task?: Task; tool?: Tool };
 /** Что идёт сейчас у сессии: незаконченные задачи (субагенты и фоновые команды) и субагенты, о которых харнес ещё не прислал задачу. */
 export function runningOf(v: View): Run[] {
   const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined }));
-  const bare: Run[] = Object.values(v.tools).filter((t) => isAgent(t) && !t.result && !t.task).map((t) => ({ id: t.id, tool: t }));
+  const bare: Run[] = Object.values(v.tools).filter((t) => isAgent(t) && !t.result && !t.cut && !t.task).map((t) => ({ id: t.id, tool: t }));
   // субагенты — раньше команд; внутри — по времени запуска
   return [...tasks, ...bare].sort((x, y) => Number(agentOf(y)) - Number(agentOf(x)) || (startedOf(x) ?? 0) - (startedOf(y) ?? 0));
 }
