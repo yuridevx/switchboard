@@ -10,7 +10,7 @@ import { waitOr, type Clock } from "../clock.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Kept as Translated, type Open } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Held, type Kept as Translated, type Open } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -133,18 +133,19 @@ const sdkAnswer = (r: PermissionResult): unknown =>
 
 /** Память движка между кусками вывода: память переводчика и отказы человека, ждущие записи результата. v — номер формы. */
 type Kept = { v: 1; t: Translated; denied: Array<[string, { why?: string }]>; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
-const EMPTY: Translated = { v: 1, held: [], kinds: [], compacted: null, refused: null };
+const EMPTY: Translated = { v: 1, kinds: [], compacted: null, refused: null };
 
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
  *  denied — отказ человека по номеру вызова. */
-function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept?: Translated) {
-  const t = translate(sent, now, denied, kept);
+function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept: Translated | undefined, filed: (r: EngineRecord) => EngineRecord) {
+  const t = translate(sent, now, denied, kept, filed);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
   /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
   const strange = new Set<string>();
   return {
     keep: t.keep,
+    held: t.held,
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[]; open?: Open[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
@@ -259,13 +260,17 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
         const no = denied.get(id);
         denied.delete(id);
         return no;
-      }, kept?.t);
+      }, kept || o.parts ? { ...(kept?.t ?? EMPTY), ...(o.parts ? { held: o.parts as Array<[string, Held]> } : {}) } : undefined, o.filed);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = kept?.summary ?? "";
       /** память движка между кусками, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
       let stored = kept ? JSON.stringify(kept) : "";
-      /** Память движка, если она изменилась: undefined — прежняя, null — хранить больше нечего. */
+      /** Что изменилось в памяти движка: поле шага, которого нет, — прежнее, null — хранить больше нечего. */
+      const remembered = (): Pick<Step, "keep" | "parts"> => {
+        const small = keep(), parts = t.held();
+        return { ...(small !== undefined ? { keep: small } : {}), ...(parts.length ? { parts } : {}) };
+      };
       const keep = (): Kept | null | undefined => {
         const translated = t.keep();
         const text = translated || denied.size || summary ? JSON.stringify({ v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } satisfies Kept) : "";
@@ -409,8 +414,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
         // сообщение ушло процессу, а шлюз его строку не узнал: отметки «отдаётся» нет — после смены Host оно ушло бы второй раз
         for (const id of out.taken ?? []) if (owners.waits(id)) out.lines.push({ level: "warn", msg: "input_unmarked", message: id, why: `сообщение ${id} взято ходом, а шлюз ввода его строку не узнал: отметки «отдаётся» у него не было` });
         // кусок ленты память переводчика не меняет
-        const kept = m?.type === "stream_event" && m.event?.type !== "message_delta" ? undefined : keep();
-        return { ...out, ...(seq !== undefined ? { seq, upto: done } : {}), ...(kept !== undefined ? { keep: kept } : {}) };
+        const memory = m?.type === "stream_event" && m.event?.type !== "message_delta" ? {} : remembered();
+        return { ...out, ...(seq !== undefined ? { seq, upto: done } : {}), ...memory };
       }
 
       /** о ненайденном счёте строка журнала уже есть: одна на процесс */
@@ -444,8 +449,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
             while (queue.length) yield queue.shift()!;
             if (keepDue) {
               keepDue = false;
-              const kept = keep();
-              if (kept !== undefined) yield { records: [], live: [], lines: [], keep: kept };
+              const memory = remembered();
+              if (memory.keep !== undefined || memory.parts) yield { records: [], live: [], lines: [], ...memory };
             }
             next ??= it.next().then((r) => ({ r }));
             const got = await Promise.race([next, new Promise<null>((r) => (wake = () => r(null)))]);
