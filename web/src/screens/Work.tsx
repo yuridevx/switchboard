@@ -1,6 +1,6 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
-import { aboveOf, asks, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
+import { aboveOf, asks, bySerial, type Branch, found, isUp, overOf, peopleList, type Place as Spot, projectSet, sessionUpdate, type SessionRow, treeOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -148,7 +148,7 @@ function NameForm({ of, onClose }: { of: Naming; onClose: () => void }) {
 }
 
 export function Work() {
-  const { callsign } = useParams();
+  const { callsign: at } = useParams();
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
@@ -165,7 +165,6 @@ export function Work() {
   const find = useRef<HTMLInputElement>(null);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
   const [last, setLast] = useLocal<string>("work.last", "");
-  const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
   const [editFilters, setEditFilters] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const custom = (prefs.values.filters as Filter[] | undefined) ?? NONE;
@@ -175,10 +174,15 @@ export function Work() {
   const { boards, hands, titles } = useBoards(people.data?.projects, sessions);
   const all = useMemo(() => rowsOf({ sessions, you }, BUILTIN[1]), [sessions, you]);
   const kept = useMemo(() => all.filter((s) => matches({ sessions, you }, s, filter)), [all, sessions, you, filter]);
+  // сессию, которую смотрят, перенесли на другую машину: позывной другой, номер тот же
+  const seenAs = useRef<SessionRow>(undefined), gone = at && !sessions[at] && seenAs.current?.callsign === at ? bySerial(all, seenAs.current.serial)?.callsign : undefined;
   const rows = useMemo(() => (asked ? (past ? all : kept).filter((s) => found(s, asked)) : kept), [all, kept, asked, past]);
   // найденное вне фильтра: сколько его — строкой под списком
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
+  // что открыто: названная в адресе; на широком экране «Работа» без сессии в адресе открывает её сама — пустого разговора нет ни на кадр, адрес догоняет
+  const pick = gone ?? (you && wide && !at ? pickOpen(sessions, rows.map((s) => s.callsign), me, last) : undefined), callsign = pick ?? at;
+  const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
   // имена, корневые и порядок проектов приходят после картины. Список встаёт один раз — когда прочитано и то и другое: раньше он стоял бы под номерами вместо имён и переставлялся на глазах
   const settled = !people.isPending && !prefs.pending;
   const groups = useMemo(() => (settled ? groupsOf(rows, projectOrder, names) : NONE), [settled, rows, projectOrder, names]);
@@ -194,10 +198,10 @@ export function Work() {
   const flat = blocks.flatMap((b) => [...(b.root && !asked ? [b.root] : []), ...seenOf(b.nodes, closed, callsign)]).map((s) => s.callsign);
   const held = callsign && flat.includes(callsign) ? callsign : undefined;
   const open = (c: string) => void go(`/work/${c}`);
-  // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
+  // открытая сессия запоминается
   const known = callsign && sessions[callsign] ? callsign : undefined;
   useEffect(() => { if (known && known !== last) setLast(known); }, [known, last, setLast]);
-  const pick = you && wide && !callsign ? pickOpen(sessions, rows.map((s) => s.callsign), me, last) : undefined;
+  useEffect(() => { if (known) seenAs.current = sessions[known]; });
   useEffect(() => {
     if (!pick) return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
@@ -299,7 +303,7 @@ export function Work() {
   };
 
   return (
-    <div ref={split.box} className={`panes${callsign || pick ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
+    <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
         <div className="scroll dragbox" ref={box} {...watch} onScroll={(e) => (watch.onScroll(), useList.setState({ top: e.currentTarget.scrollTop }))}>
@@ -319,12 +323,7 @@ export function Work() {
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
-      {/* сессия вот-вот откроется — место разговора уже занято: список не встаёт на миг посреди экрана */}
-      {(callsign || pick) && (
-        <section className="pane detail">
-          {callsign && <Talk callsign={callsign} onBack={on.back} />}
-        </section>
-      )}
+      {callsign && <section className="pane detail"><Talk callsign={callsign} onBack={on.back} /></section>}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>
       <Place c={placing} onClose={() => setPlacing(undefined)} />
       <NamePage of={naming} onClose={() => setNaming(null)} />
