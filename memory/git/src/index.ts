@@ -18,6 +18,8 @@ export type Repo = {
   /** адрес репозитория: всё, что понимает git clone */
   url: string;
   branch: string;
+  /** коммит, на котором читать; нет — ветка, какой её знает клон. Ответ из нескольких команд — об одном коммите, а ветка между ними уходит */
+  at?: string;
   /** папка общего клона машины */
   clone: string;
   /** окружение входа git: заголовок с токеном, ключ ssh — как у вызывающего принято */
@@ -70,7 +72,7 @@ const who = (a: Copy["author"]) => ({ GIT_AUTHOR_NAME: a.name, GIT_AUTHOR_EMAIL:
 /** Конец опций git: всё, что за ним, git читает ревизией, адресом или путём, что бы в строке ни стояло. Им отделена каждая строка,
  *  пришедшая в пакет параметром: пакет не полагается на то, что вызывающий её проверил. git умеет это с 2.24. */
 const END = "--end-of-options";
-const tip = (r: Repo) => `origin/${r.branch}`;
+const tip = (r: Repo) => r.at ?? `origin/${r.branch}`;
 const rev = async (g: Run, what: string) => (await g.ok(["rev-parse", what])).out.trim();
 const names = (out: string) => out.split("\0").filter(Boolean);
 

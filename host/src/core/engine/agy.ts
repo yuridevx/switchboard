@@ -765,9 +765,9 @@ export function agyEngine(a: AgyOpts): Engine {
           return {};
         },
         // «разрешено всё» — флаг запуска: в него и из него — только новым процессом; остальные режимы agy меняет на ходу. С каким флагом
-        // запущен процесс, подхваченный у прежнего Host, движок не знает — и он ждёт нового
+        // запущен процесс, подхваченный у прежнего Host, движок не знает — и он ждёт нового. Вернули тот, с которым поднят, — ждать нечего
         async tune(t) {
-          if (o.start === "attach" || o.mode === "all" || !MODE_IDS[t.mode as Mode]) return false;
+          if (o.start === "attach" || o.mode === "all" || !MODE_IDS[t.mode as Mode]) return o.start !== "attach" && t.mode === o.mode;
           await moded(t.mode as Mode);
           return true;
         },
