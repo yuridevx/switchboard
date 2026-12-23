@@ -8,7 +8,9 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { partIn } from "@sb/protocol";
 import { place } from "../box/programs.mjs";
+import { buildDir } from "../build/out.mjs";
 import { fleetEnv } from "../dev.mjs";
 import { check, Failed, local, root } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
@@ -18,7 +20,7 @@ await check(async (t) => {
   const win = process.platform === "win32";
   const machine = "svc" + t.tag;
   const build = (await t.must("builds.list", {})).stable;
-  const keeper = path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64");
+  const keeper = path.join(buildDir(root, build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64");
   const home = path.join(os.homedir(), ".switchboard2", t.fleet);
   /** keeper с аргументами и строками stdin; ответ — код выхода и вывод. Ждём выхода самого процесса. */
   const run = (args, lines = [], file = keeper) => new Promise((done, fail) => {
@@ -70,11 +72,11 @@ await check(async (t) => {
       const row = (await t.must("fleet.list", {})).machines.find((m) => m.name === machine);
       // машина ещё не на связи — службу не спрашиваем; пока Host не поднят, запрос к службе отказывает: это «ещё нет», а не сбой
       const r = row?.online ? await t.call("keeper.state", { to: `.keeper@${machine}` }) : null;
-      const k = r?.ok ? r.result : null;
-      last = `на связи ${row?.online ?? "нет строки"}, Host ${k?.host?.build} (${k?.host?.state}${k?.host?.why ? ": " + k.host.why : ""})${r && !r.ok ? `, служба: ${r.error}` : ""}`;
-      return k?.host.build === build && k.host.state === "running" && { row, k };
+      const k = r?.ok ? r.result : null, host = partIn(k, "host");
+      last = `на связи ${row?.online ?? "нет строки"}, Host ${host?.build} (${host?.state}${host?.why ? ": " + host.why : ""})${r && !r.ok ? `, служба: ${r.error}` : ""}`;
+      return host?.build === build && host.state === "ready" && { row, k };
     }, () => last);
-    return `${machine}: ${seen.row.os}, служба ${seen.k.build}, Host ${seen.k.host.build}`;
+    return `${machine}: ${seen.row.os}, служба ${seen.k.build}, Host ${build}`;
   });
 
   await t.step("скрипт на поставленной машине выполняется", async () => {
@@ -94,9 +96,9 @@ await check(async (t) => {
     ctl("kill", "--signal=KILL", "--kill-whom=main", unit);
     let last = "";
     await t.wait(`${machine}: новая служба на связи`, async () => {
-      const now = main(), r = now !== "0" && now !== was ? await t.call("keeper.state", { to: `.keeper@${machine}` }) : null;
-      last = `служба ${ctl("show", "--property=ActiveState,SubState,Result", "--value", unit).split("\n").join(" ")}, Host ${r?.result?.host?.state ?? r?.error ?? "не спрошен"}`;
-      return r?.ok && r.result.host.state === "running";
+      const now = main(), r = now !== "0" && now !== was ? await t.call("keeper.state", { to: `.keeper@${machine}` }) : null, host = r?.ok ? partIn(r.result, "host") : undefined;
+      last = `служба ${ctl("show", "--property=ActiveState,SubState,Result", "--value", unit).split("\n").join(" ")}, Host ${host?.state ?? r?.error ?? "не спрошен"}`;
+      return host?.state === "ready";
       // не встала — причину знает только systemd: его строки о службе идут в отказ
     }, () => `${last}\n${execFileSync("sh", ["-c", `systemctl --version | head -1; systemctl --user show -p Result,ExecMainStatus,NRestarts,ControlGroup,Delegate,DelegateControllers ${unit} switchboard2-places-${t.fleet}.service; journalctl --user -u ${unit} -u switchboard2-places-${t.fleet}.service -n 25 --no-pager -o short-monotonic`], { encoding: "utf8" })}`);
     const after = pids(), other = Object.keys(before).filter((id) => after[id] !== before[id] || !alive(before[id]));

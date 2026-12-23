@@ -13,6 +13,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { digest, hostBundle, prints, proxyBundle } from "./digest.mjs";
+import { buildDir } from "./out.mjs";
 import { KEEPER_ONLY, OWN, packed, pins, PLATFORMS, sha256File, TAR } from "./programs.mjs";
 import { fleetMust } from "../deploy/machines.mjs";
 
@@ -25,7 +26,7 @@ const own = (p) => !process.argv.includes("--own") || p === OWN;
 const platforms = Object.keys(PLATFORMS).filter(own);
 // файл Keeper собирается и под системы без Host
 const KEEPERS = { ...PLATFORMS, ...KEEPER_ONLY };
-const out = path.join(root, "dist", "builds", String(build));
+const out = buildDir(root, build);
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 

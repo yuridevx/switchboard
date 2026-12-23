@@ -24,7 +24,7 @@ await check(async (t) => {
   const frame = () => page.frameLocator('iframe[name="sb-doc"]');
   // предупреждение памяти о сессии — сбой её операции: строки, которую ждём, после него не будет. Шаг красный сразу, с его текстом
   const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () => {
-    const lines = (await t.must("machine.journal", { to: "@" + writer.machine, session: writer.callsign, limit: 200 })).lines.filter((l) => l.msg === "memory");
+    const lines = (await t.journal({ session: writer.callsign })).filter((l) => l.msg === "memory");
     const got = lines.find((l) => l.why === why && fits(l)), bad = lines.find((l) => l.level === "warn");
     if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
     return got;

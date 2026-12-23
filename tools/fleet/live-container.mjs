@@ -2,6 +2,7 @@
 // Круг: место заказано и сессия открыта на нём сразу → ответила → Keeper места убит, цикл поднял его, а процесс сессии тот же и отвечает → место
 // отпущено. После всех: контейнеров этого провайдера на машине 0. Кругов — SB2_ROUNDS; время до первого ответа — медианой.
 // Много кругов — мимо общего списка, у него предел проверки четыре минуты.
+import { partIn } from "@sb/protocol";
 import { check, Failed, local, LIVE_PROJECT } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
@@ -25,7 +26,7 @@ await check(async (t) => {
   const inside = (name, script) => t.call("shell.run", { to: "@" + name, shell: "bash", script, wait: 30 });
   /** Номера процессов Claude Code в контейнере. */
   const model = async (name) => (await inside(name, "pgrep -f '[c]laude' | sort -n | tr '\\n' ' '")).result?.out?.trim();
-  const keeper = async (name) => (await t.call("keeper.state", { to: ".keeper@" + name })).result?.pid;
+  const keeper = async (name) => partIn((await t.call("keeper.state", { to: ".keeper@" + name })).result, "keeper")?.pid;
 
   async function round(n) {
     const w = (k) => `seat-${t.tag}-${n}-${k}`, at = Date.now();

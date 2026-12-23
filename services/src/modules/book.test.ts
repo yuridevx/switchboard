@@ -1,7 +1,7 @@
 // Эталоны «Книги метрик»: числа проекта-мастерской. чьё: дизайн мастерской, секции «Книга метрик: у числа одна мера
 // и хозяин» и «Базы данных: ClickHouse — первая» (слово владельца 10 дек.); правило «пост только на переходе» — уточнение приёмки 10 дек.
 import { describe, expect, it } from "vitest";
-import { type BookConnection, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type BookConnection, bookGet, type BookNumber, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { FILE, type Repo, repoFleet, STOOD, storedDef } from "../../test/workshop.ts";
@@ -511,6 +511,17 @@ describe("книга метрик: числа — условия побудки 
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
     expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
+  });
+
+  // чьё: закреплённое «Книга метрик: у числа одна мера и хозяин»; находка 23 дек. — описание звало к двум снятым мерам и молчало о пяти
+  it("описание book_get называет ровно те готовые меры, что есть, и ровно их параметры", () => {
+    const said = /measure — готовая мера(.*?); либо check /.exec(bookGet.tool!)![1]!;
+    const named = [...said.matchAll(/([a-z][a-z-]*) \{([a-z, ]+)\}/g)].map(([, name, params]) => [name!, params!.split(", ").sort()] as const);
+    // остальное книга даёт мере сама
+    const own = ["fleet", "project", "workers"];
+    const real = Object.entries(MEASURES).map(([name, sql]) => [name, [...new Set([...sql.matchAll(/\{(\w+):/g)].map((m) => m[1]!))].filter((x) => !own.includes(x)).sort()] as const);
+    expect(Object.fromEntries(named)).toEqual(Object.fromEntries(real));
+    expect(named).toHaveLength(real.length);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {

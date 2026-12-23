@@ -6,10 +6,11 @@
 import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
+import { waitOr, type Clock } from "../clock.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, ruleOf, summaryText, type Kept as Translated } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Kept as Translated, type Open } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -20,10 +21,16 @@ export type ClaudeSdk = {
   bin?: string;
 };
 
+/** Шаг до дочитанного счёта: open — ответы субагентов без него. */
+type Raw = Step & { open?: Open[] };
+
+/** Предел чтения разговора субагента, мс: файл свой, на той же машине. */
+const READ_MS = 5_000;
+
 const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
 
 /** Сообщение памяти Claude: что из него нужно месту отката. */
-type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
+type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { id?: string; content?: unknown; stop_reason?: string | null; usage?: Record<string, any> } };
 /** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
 const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
 const textOf = (m: Said): string => {
@@ -138,7 +145,7 @@ function translator(sent: (id: string) => boolean, now: () => number, denied: (i
   const strange = new Set<string>();
   return {
     keep: t.keep,
-    step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
+    step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[]; open?: Open[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
       const lines = !m || typeof m !== "object" || (init && inited) ? [] : troubles(m);
@@ -146,12 +153,12 @@ function translator(sent: (id: string) => boolean, now: () => number, denied: (i
         inited = true;
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }
-      const { records, live, unknown } = t.step(m);
+      const { records, live, unknown, open } = t.step(m);
       // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала, одна на вид
       if (unknown && !strange.has(unknown)) strange.add(unknown), lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
-      return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines };
+      return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines, ...(open ? { open } : {}) };
     },
   };
 }
@@ -218,7 +225,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
   };
 }
 
-export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
+export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Engine {
   return {
     harness: "claude",
     version,
@@ -351,8 +358,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       } } });
 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
-      function step(m: any): Step | null {
-        const out: Step = { records: [], live: [], lines: [] };
+      function step(m: any): Raw | null {
+        const out: Raw = { records: [], live: [], lines: [] };
         if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
           // очистка: харнес начал свой разговор заново
           current = m.session_id;
@@ -381,7 +388,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
 
       /** Отметка сжатия без текста получает сводку, которую отдал хук «после сжатия». Хука не было — отметка идёт без текста, причина —
        *  строкой журнала. */
-      function summarized(st: Step): Step {
+      function summarized(st: Raw): Raw {
         const at = st.records.findIndex((r) => r.kind === "mark" && r.what === "compact");
         if (at < 0) return st;
         const text = summary;
@@ -393,17 +400,39 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       }
 
       /** Сообщение SDK — шагом: кусок, из которого оно получено, и по какой кусок теперь разобрано всё. */
-      function taken(m: any): Step {
+      function taken(m: any): Raw {
         const at = typeof m?.uuid === "string" ? pend.findIndex((e) => e.uuid === m.uuid) : -1;
         const seq = at < 0 ? undefined : pend[at]!.seq;
         if (seq !== undefined) (pend.splice(0, at + 1), (done = seq), drain());
         // сводка встаёт в отметку до снимка памяти: в хранилище использованная сводка не остаётся
-        const out: Step = summarized(step(m) ?? { records: [], live: [], lines: [] });
+        const out = summarized(step(m) ?? { records: [], live: [], lines: [] });
         // сообщение ушло процессу, а шлюз его строку не узнал: отметки «отдаётся» нет — после смены Host оно ушло бы второй раз
         for (const id of out.taken ?? []) if (owners.waits(id)) out.lines.push({ level: "warn", msg: "input_unmarked", message: id, why: `сообщение ${id} взято ходом, а шлюз ввода его строку не узнал: отметки «отдаётся» у него не было` });
         // кусок ленты память переводчика не меняет
         const kept = m?.type === "stream_event" && m.event?.type !== "message_delta" ? undefined : keep();
         return { ...out, ...(seq !== undefined ? { seq, upto: done } : {}), ...(kept !== undefined ? { keep: kept } : {}) };
+      }
+
+      /** о ненайденном счёте строка журнала уже есть: одна на процесс */
+      let uncounted = false;
+      /** Шаг с дочитанным счётом ответов субагентов. Итог их вызовов SDK сообщением не шлёт, а кладёт в файл разговора субагента — раньше, чем
+       *  тот отвечает снова. Итога нет (вызов оборван, файла нет) — запись идёт без счёта. */
+      async function settled({ open, ...st }: Raw): Promise<Step> {
+        if (!open) return st;
+        const read = async (agent: string): Promise<Said[]> => {
+          const all = await waitOr<unknown>(clock, Promise.resolve(sdk.functions.getSubagentMessages!(current, agent, { dir: o.cwd })).catch(() => undefined), READ_MS, () => undefined);
+          return Array.isArray(all) ? all : [];
+        };
+        const agents = [...new Set(open.flatMap((x) => x.agent ?? []))], said = new Map(await Promise.all(agents.map(async (a) => [a, await read(a)] as const)));
+        const full = new Map<EngineRecord, EngineRecord>(open.flatMap((x) => {
+          const final = said.get(x.agent ?? "")?.findLast((r) => r.message?.id === x.id && r.message?.stop_reason)?.message?.usage;
+          return final ? [[x.rec, counted(x.rec, x.first, final)] as const] : [];
+        }));
+        if (full.size < open.length && !uncounted) {
+          uncounted = true;
+          st.lines.push({ level: "warn", msg: "subagent_usage", why: "в разговоре субагента нет итога его вызова: ответ записан без счёта токенов" });
+        }
+        return { ...st, records: st.records.map((r) => full.get(r) ?? r) };
       }
 
       return {
@@ -426,7 +455,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
               while (queue.length) yield queue.shift()!;
               return;
             }
-            yield taken(got.r.value);
+            yield await settled(taken(got.r.value));
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),

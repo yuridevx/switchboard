@@ -1,20 +1,26 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «Поставить заново»: новый компьютер под тем же именем заберёт её сессии. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { buildsList, dueOf, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
+import { buildsList, dueOf, keeperState, ledgerRead, machineJournal, partIn } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { personWord, SessionLine, useCall } from "../common.tsx";
+import { ownerOf, personWord, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { filesOf, rollState } from "../lib/roll.ts";
+import { stateOf } from "../lib/state.tsx";
 import { ago, day, hhmm } from "../lib/time.ts";
-import { byUrgency, hostDown, keeperOn, machineOfCall, useFleet } from "../store/fleet.ts";
+import { nameOfRow } from "../lib/work.ts";
+import { byUrgency, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
+import { Row, saysOf, timeOf } from "./WorkRow.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
+
+/** Сессии машины — строками списка «Работы» без дерева. Карточки по наведению здесь нет: имя из позывного и чья сессия стоят в строке; машина — сам экран. */
+const SHOWS = { doing: true, ticket: false, model: true, when: true, call: false }, still = () => {};
 
 export function Machine() {
   const { name = "" } = useParams();
@@ -32,7 +38,7 @@ export function Machine() {
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
   if (!m) return <div className="hole"><span>Такой машины нет: <span className="mono">{name}</span></span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
-  const k = keeper.data;
+  const k = keeper.data, host = partIn(k, "host");
   return (
     <div className="scroll">
       <div className="page">
@@ -53,7 +59,7 @@ export function Machine() {
             <Text fw={600}>{tended ? "Сейчас" : "Последнее известное"}</Text>
             <dl className="kv">
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
-              {!scripts && <><dt>Host</dt><dd style={k?.host.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{k?.host.since ? ` · с ${hhmm(k.host.since)}` : ""}</dd></>}
+              {!scripts && <><dt>Host</dt><dd style={host?.why ? { color: "var(--st-failed)" } : undefined}>{hostWord(m, k)}{host?.since ? ` · с ${hhmm(host.since)}` : ""}</dd></>}
               <dt>Keeper</dt><dd>{keeperWord(m, keeper)}</dd>
               {tended && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{osWord(k?.os ?? m.os)}</dd>
@@ -61,9 +67,13 @@ export function Machine() {
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>
           </div>
           {m.online && !scripts && <HostNow machine={m.name} />}
-          {!scripts && <div className="card" style={{ padding: "14px 0 6px" }}>
+          {!scripts && <div className="card" style={{ gridColumn: "1 / -1", padding: "14px 0 6px" }}>
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
-            {here.map((s) => <SessionLine key={s.callsign} s={s} onPick={() => go(`/work/${s.callsign}`)} />)}
+            <div className="here">{here.map((s) => {
+              const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
+              return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "точка не сохранилась", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
+                tag={[s.spec.name, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
+            })}</div>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}
           <div className="card">

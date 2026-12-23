@@ -1,7 +1,7 @@
 // Флот в коробке: весь Switchboard на одном компьютере — без Cloudflare, машин флота, ключей и аккаунтов.
 //   node tools/box/box.mjs <команда…>   поднять, выполнить команду, снять; код выхода — её
 //   node tools/box/box.mjs              поднять и держать: печатает адрес страницы со входом; Ctrl+C — снять
-// Что поднимается: платформа и службы (wrangler dev на этом компьютере, свои порты и своя папка данных), страница из web/dist,
+// Что поднимается: платформа и службы (wrangler dev на этом компьютере, свои порты и своя папка данных), страница, собранная в папку коробки,
 // хранилище — локальный R2 служб и вход в него по подписанным ссылкам (tools/box/storage),
 // машины m1 и m2: сборка уходит в каталог флота шагом «машины» выкладки, ставит и держит Host служба машины из этой же сборки;
 // машина для скриптов s1: та же служба машины, в её плане она одна — Host на ней нет;
@@ -21,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { obsMetrics, openPort } from "@sb/protocol";
 import tmpRoot from "../../protocol/testing/tmp-root.ts";
+import { buildDir, pageDir } from "../build/out.mjs";
 import { buildPage } from "../build/page.mjs";
 import * as docs from "./docs.mjs";
 import * as github from "./github.mjs";
@@ -51,6 +52,7 @@ const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
 const state = path.join(root, "dist", "box", String(process.pid));
+process.env.SB2_OUT = path.join(state, "out"); // собранное — своё у каждой коробки: его читают и её проверки
 // временные папки частей, сессий и проверок — в одной, она уходит с коробкой: части коробка снимает, и убрать за собой они не успевают. Не в
 // папке коробки: та внутри репозитория, и сессии проверок прочли бы его устав
 const untmp = await tmpRoot();
@@ -163,7 +165,7 @@ async function up() {
   const bucket = product.r2_buckets[0].bucket_name;
   const secret = { R2_ACCESS_KEY_ID: "box", R2_SECRET_ACCESS_KEY: "box-secret-0000" };
   const ch = history ? { CH_URL: history.origin, CH_USER: decodeURIComponent(history.username) || "default", CH_PASSWORD: decodeURIComponent(history.password) } : {};
-  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...product, assets: { ...product.assets, directory: path.join(root, "web/dist") }, vars: { ...product.vars, HIRE_PAID: "1", SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
+  fs.writeFileSync(path.join(state, "services.jsonc"), JSON.stringify({ ...product, assets: { ...product.assets, directory: pageDir(root) }, vars: { ...product.vars, HIRE_PAID: "1", SITES_HOST: "-box.sites.test", DIGEST: "box", R2_ENDPOINT: base, GITHUB_API: `http://127.0.0.1:${pGithub}`, TELEGRAM_API: `http://127.0.0.1:${pTelegram}`, ...secret, ...ch } }));
   fs.writeFileSync(path.join(state, "storage.jsonc"), JSON.stringify({ name: "sb2-box-storage", main: path.join(root, "tools/box/storage/worker.js"), compatibility_date: product.compatibility_date, r2_buckets: [{ binding: "FILES", bucket_name: bucket }], services: [{ binding: "SERVICES", service: product.name }, { binding: "PLATFORM", service: platform.name }], vars: { FILES_BUCKET: bucket, ...secret } }));
   fs.writeFileSync(path.join(state, "platform.jsonc"), JSON.stringify({ ...platform, vars: { BOOT: "box", DIGEST: "box" } }));
   start("services", process.execPath, [
@@ -214,7 +216,7 @@ async function up() {
     if (m !== SCRIPTS) programs.place(path.join(state, "programs"), home);
     // вид машины называет приглашение: служба и её настройки у машины для скриптов те же
     const { invite } = await call("invite", { addr: "@" + m, ...(m === SCRIPTS ? { kind: "scripts" } : {}) }, admin);
-    await install(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), home, base, invite);
+    await install(path.join(buildDir(root, build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), home, base, invite);
     keep(m, path.join(home, win ? "keeper.exe" : "keeper"), home, gitconfig);
   }
   // обычная машина на связи — её Host сборки; машина для скриптов — её служба

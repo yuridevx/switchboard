@@ -201,7 +201,9 @@ describe("инструменты: одна таблица для страниц�
         `cd ${dir} && cat SKILL.md`, "cd /home/me/memory/fleet/skills; cat owner-word/SKILL.md", `gc a.md,${dir}/SKILL.md`,
         `python3 - <<'E'\nprint("cat")\nE\ncat ${dir}/SKILL.md`,
       ]) expect(named(text)).toEqual([text, "owner-word"]);
-      for (const text of [`cat ${dir}/SKILL.md ${other}/SKILL.md`, `cat ${dir}/SKILL.md; ls; sed -n 1,9p ${other}/SKILL.md; tail -2 ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", "cat $M/{fleet/skills/owner-word,site/skills/job-lead}/SKILL.md"])
+      for (const text of [`cat ${dir}/SKILL.md ${other}/SKILL.md`, `cat ${dir}/SKILL.md; ls; sed -n 1,9p ${other}/SKILL.md; tail -2 ${dir}/SKILL.md`, "cat fleet/skills/{owner-word,job-lead}/SKILL.md", "cat $M/{fleet/skills/owner-word,site/skills/job-lead}/SKILL.md",
+        // список бывает в списке, а труба и «;» — вплотную к пути
+        "cat $M/{fleet/skills/{owner-word,job-lead},site/memory/a}/SKILL.md; ls", "cat $M/{a,fleet}/skills/{owner-word,job-lead}/SKILL.md|head -9", "cat $M/{fleet/skills/owner-word/SKILL.md,site/skills/job-lead/SKILL.md,notes.md}"])
         expect(named(text)).toEqual([text, "owner-word, job-lead"]);
     });
     it("файл скила ищут, пишут, считают, ведут в git или лишь называют — это команда", () => {
@@ -220,6 +222,8 @@ describe("инструменты: одна таблица для страниц�
       [`/bin/bash -lc "cat > notes.md <<'EOF'\n${big(`cat ${file}\nsh -c 'echo' -x \\"y\\" `)}\nEOF"`, "Команда"],
       [`${big("sh -c '")}${file}`, "Команда"], [`bash ${big("-l ")}cat ${file}`, "Команда"], [big("cat skills/") + "SKILL.md", "Команда"], [`cat <<E ${big("<<E ")}${file}`, "Скил"],
       [`cat ${big("-n ")}${file} notes.md`, "Скил"], [`cat ${big("-n 5 ")}${file}; ls`, "Скил"], [`cat ${big('"a" ')}${file}`, "Скил"], [`${big("ls; ")}cat ${file}`, "Скил"], [`cat ${big("{a,b}")}/${file}`, "Скил"],
+      // слово, кавычки и строки без пары: поиск заново с каждого знака стоил бы квадрата длины
+      [`echo ${big("a")}; cat ${file}`, "Скил"], [`bash -c "${big('\\"')}${file}`, "Команда"], [`cat ${big("'")}${file}`, "Скил"], [`${big("\n")}cat ${file}`, "Скил"], [`cat ${"{a,".repeat(130_000)}/${file}`, "Скил"],
     ]) expect([text!.slice(0, 40), toolLook({ name: "exec_command", kind: "command", input: { command: text } }).word]).toEqual([text!.slice(0, 40), word]);
   });
   // чьё: факт — красный выкладки 10 дек. (шов «страница в браузере»): страница подписалась на ленту по открытию сокета зрителя, ответ модели
