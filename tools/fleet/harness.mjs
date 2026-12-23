@@ -424,6 +424,11 @@ export function kit(o) {
     if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.out ?? "").trim().slice(-200)}`);
     return String(r.out ?? "");
   }
+  // час запаса — на часы машины, идущие не вровень с часами проверки
+  const began = clock.now() - 3_600_000;
+  /** Строки журнала машины, новые первыми; о своей сессии — session, её машину называет позывной. Старше самой проверки ей ничего не нужно, а без
+   *  начала (since) машина читает файлы за все дни: под полным списком ответ шёл до 25 с (23 дек. 2026). */
+  const journalOf = async ({ session, machine = session ? session.slice(session.indexOf("@") + 1) : o.machine, ...q } = {}) => (await must("machine.journal", { to: "@" + machine, since: began, limit: 200, ...(session ? { session } : {}), ...q })).lines;
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
    *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). */
@@ -798,7 +803,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, journal: journalOf, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

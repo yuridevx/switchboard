@@ -25,16 +25,15 @@ await check(async (t: any) => {
   const stepToken = t.only("token");
   /** Свой негодный аккаунт проверки: токен не настоящий. */
   const BOGUS = `${KIND}/bogus-${t.tag}@example.com`;
-  const machine = "@" + t.machine;
   /** Строки журнала машины о своей сессии. */
-  const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.must("machine.journal", { to: machine, session, limit: 200 })).lines.filter((l: any) => l.msg === msg);
+  const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.journal({ session })).filter((l: any) => l.msg === msg);
   /** Правка ключей флота дошла до посредника машины: после неё он перечитал лестницу — строка ladder.read новее прежней. Без этого барьера
    *  следующий вызов сессии успевает уйти по прежней лестнице. */
   const reread = async <T,>(act: () => Promise<T>): Promise<T> => {
-    const last = async (since = 0): Promise<number> => Math.max(0, ...(await t.must("machine.journal", { to: machine, since, limit: 200 })).lines.filter((l: any) => l.msg === "ladder.read").map((l: any) => l.t as number));
+    const last = async (since?: number): Promise<number> => Math.max(0, ...(await t.journal(since ? { since } : {})).filter((l: any) => l.msg === "ladder.read").map((l: any) => l.t as number));
     const was = await last();
     const r = await act();
-    await t.wait("посредник машины перечитал лестницу", async () => (await last(was + 1)) > was, () => `строки ladder.read новее ${was} нет`);
+    await t.wait("посредник машины перечитал лестницу", async () => (await last(was && was + 1)) > was, () => `строки ladder.read новее ${was} нет`);
     return r;
   };
   /** Строки журнала машины о своей сессии, среди которых уже есть нужная: строку машина пишет отдельно от итога хода. */
@@ -181,7 +180,7 @@ await check(async (t: any) => {
     // первой; вторая видит аккаунт уже выбывшим, её строка тише
     let told: any;
     await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => {
-      for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.must("machine.journal", { to: "@" + m, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
+      for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.journal({ machine: m, level: "error" })).find((l: any) => l.msg === "account.token" && l.account === BOGUS);
       return told;
     }, () => "строки нет");
     if (told.word !== "bad_token") throw new Failed("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
