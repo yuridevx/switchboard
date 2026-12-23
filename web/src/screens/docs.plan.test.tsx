@@ -207,6 +207,20 @@ describe("эталоны «Скилы из документов» — экран
   });
 
   // чьё: слово владельца 23 дек. — комментарий остаётся его путём поправить что угодно и хуже стать не должен
+  // чьё: приёмка code-design-shop 24 дек. — выбирать сессию ради комментария — лишняя работа владельцу
+  it("сессия не выбрана, а та, что вела сайт, не работает — комментарий уходит корневой проекта", async () => {
+    const root = mock.state.sessions["cto@server"];
+    mock.state.projects.find((p) => p.id === "bot")!.root = root.serial;
+    mock.setRow("show@server", { state: "stopped" });
+    const spy = vi.spyOn(apiModule.api, "call"), to = () => called(spy, message).map((m) => m.to);
+    docs("/docs/bot/page/charter");
+    const page = (await waitFor(() => apiModule.api.call(memoryBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!.page;
+    await waitFor(() => expect(one(".tchat .tsess")?.textContent).toBe("СТО"));
+    const note = (text: string) => dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, text, 1] } } }));
+    note("короче");
+    await waitFor(() => expect(to()).toEqual(["cto@server"]));
+    expect(one(".tunsent")).toBeNull();
+  });
   it("рабочей сессии нет — запись говорит, что комментарий не отправлен, и даёт выбрать кому; выбрали — ушёл, слова больше нет", async () => {
     const real = apiModule.api.call.bind(apiModule.api), spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { const r = await (real as any)(def, input); return def === siteGet ? { ...r, by: undefined } : r; }) as never);
     docs("/docs/bot/page/charter");
