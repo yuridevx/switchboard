@@ -448,7 +448,8 @@ await check(async (t) => {
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`очистка: ${r.error} ${short(r.why ?? "")}`);
     await t.wait("отметка очистки в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "clear"));
-    if (bare) return `ушло ходов ${r.result.gone} · память проекта не проверена: репозитория проектов нет`;
+    // пустой разговор харнес не сжимает: следующему шагу нужен ход после очистки
+    if (bare) { await act.turn(script(say("заново-" + tag))); return `ушло ходов ${r.result.gone} · память проекта не проверена: репозитория проектов нет`; }
     const line = await memoryAgain("clear");
     // память нового разговора видна модели: строка индекса записи проекта — в её контексте
     const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
@@ -469,7 +470,7 @@ await check(async (t) => {
   });
 
   // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
-  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
+  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy" && !bare) await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
     const compacts = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact"), marks = async () => (await compacts()).length;
     const before = await marks();
     // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
