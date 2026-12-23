@@ -145,6 +145,8 @@ export const SessionRow = z.object({
   /** когда открыта и когда кончился последний ход, мс */
   since: z.number(),
   last: z.number().optional(),
+  /** открыта остановленной, и процесса у неё ещё не было: папка списка. Снимает поле первый запуск */
+  fresh: z.literal(true).optional(),
   /** заголовок разговора от claude */
   title: z.string().optional(),
   ask: Ask.nullable().optional(),

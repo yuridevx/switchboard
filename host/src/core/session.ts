@@ -331,7 +331,7 @@ export class Session {
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY);
     return {
-      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(this.rec.fresh ? { fresh: true as const } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
@@ -486,6 +486,7 @@ export class Session {
         rec.applied = parts.print;
         // новый процесс взял нынешний набор и версию: ждать больше нечего
         rec.waits = undefined;
+        rec.fresh = undefined;
         // фоновые работы — прежнего процесса: он ушёл, пока Host не было, и об их конце уже никто не скажет
         this.work([]);
       }
