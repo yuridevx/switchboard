@@ -33,6 +33,62 @@ describe("chat", () => {
     expect(proc.inputs[1]!.message.content).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
   });
 
+  // чьё: решение code-front и условия code-trim 23 дек. (w797) — ответ на отправку потерялся, а сообщение дошло: повтор с тем же номером второго не даёт
+  it("повтор с тем же номером — тот же ответ и одна запись: до того, как ход взял сообщение, после и после подмены Host", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site"), uuid = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77", later = "1f3a9c52-77d0-4b0e-8f1a-2b9d4e6c8a10";
+    const say = async (text: string, id: string, from = PULT) => st!.request("message", { to: "site@laptop", text, uuid: id }, from);
+    const words = () => st!.talk().filter((r) => r.kind === "in").map((r) => (r as { text: string }).text);
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    // сообщение ещё в очереди ввода
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => s.state === "busy" && words().length === 1, "ход взял сообщение");
+    expect((await say("работай", uuid)).result).toEqual({ queued: false, uuid });
+    // следующее ждёт конца хода и переживает подмену Host в очереди, первое — записью
+    expect((await say("потом", later)).result).toEqual({ queued: true, uuid: later });
+    const { home, holders } = st;
+    old = st;
+    await st.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat()] });
+    const again = st.kernel.sessions.get("site@laptop")!;
+    await until(() => again.launched === "attach", "подключение к процессу");
+    // с телефона того же человека — тоже он; тот же номер от другого человека или сессии — отказ
+    expect((await say("работай", uuid, PHONE)).result).toEqual({ queued: false, uuid });
+    expect((await say("потом", later)).result).toMatchObject({ uuid: later });
+    expect([await say("чужое", uuid, ANYA), await say("чужое", later, "docs@server")].map((r) => r.error)).toEqual(["not_owner", "not_owner"]);
+    // одинаковый текст с новым номером — новое сообщение
+    expect((await say("потом", "0a4d7e90-1b2c-4d3e-8f50-617283940a5b")).ok).toBe(true);
+    // в разговоре и в очереди вместе: каждое — один раз
+    const { live = [] } = (await st.request("session.watch", { to: "site@laptop" }, PULT)).result as { live?: { text?: string }[] };
+    const all = [...words(), ...live.map((q) => q.text)];
+    expect([all.filter((x) => x === "работай").length, all.filter((x) => x === "потом").length]).toEqual([1, 2]);
+  });
+
+  // чьё: условие code-trim 23 дек. (w797) — ход взял сообщение, а записи ещё нет: повтор и в этот миг не второй
+  it("повторы на каждом шаге, пока ход берёт сообщение, — одно сообщение: из очереди в запись оно переходит без промежутка", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site"), uuid = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77", said: unknown[] = [];
+    const say = () => st!.request("message", { to: "site@laptop", text: "работай", uuid }, PULT).then((r) => said.push(r.ok));
+    const records = () => st!.talk().filter((r) => r.kind === "in").length;
+    await say();
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    const all: Promise<unknown>[] = [];
+    let before = 0;
+    for (; !records(); before++) (all.push(say()), await new Promise((r) => setImmediate(r)));
+    all.push(say());
+    await Promise.all(all);
+    expect(before).toBeGreaterThan(0);
+    expect(said.every(Boolean)).toBe(true);
+    await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "ход идёт");
+    const { live = [] } = (await st.request("session.watch", { to: "site@laptop" }, PULT)).result as { live?: { t: string }[] };
+    expect([records(), proc.inputs.length, live.filter((l) => l.t === "queue").length]).toEqual([1, 1, 0]);
+  });
+
   // чьё: совет prod49 (17 дек.), находка Neon — конец хода, пришедший новому Host до готовности, шёл переходом «стартует → свободна»:
   // ни времени ответа, ни непрочитанного, ни итога
   it("ход кончился, пока Host лежал: новый Host по концу хода из буфера держателя пишет итог, непрочитанное и время ответа", async () => {

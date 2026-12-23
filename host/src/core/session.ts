@@ -304,6 +304,7 @@ export class Session {
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         stay: () => self.stay(),
         queue: () => [...self.waiting].flatMap(([id, w]) => (w.rec ? [self.queued(id, w)] : [])),
+        got: (id) => self.got(id),
         cancel: (id) => self.unsay(id),
         mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
         called: (c) => void self.calls.push(c.account ?? null),
@@ -997,8 +998,8 @@ export class Session {
     // вложение — текст в контекст: ни реплика, ни команда; ход его возьмёт вместе с сообщением или на границе шага
     const quiet = opts.attach !== undefined;
     if (quiet && typeof content !== "string") throw new Error(`${this.callsign}: вложение ${opts.attach} — не текст`);
-    // метка стенда и пустой ввод — не реплики
-    const rec: EngineRecord | undefined = text && !quiet ? { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } : undefined;
+    // метка стенда и пустой ввод — не реплики; файл без слов — реплика
+    const rec: EngineRecord | undefined = (text || files?.length) && !quiet ? { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } : undefined;
     // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
     // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
     if (rec && !uuid) this.record(rec);
@@ -1539,6 +1540,15 @@ export class Session {
   /** Место сообщения в разговоре флота — по записям машины. */
   place(id: string): number | undefined {
     return this.rec.talk ? this.k.talk.find(this.rec.talk, id) : undefined;
+  }
+
+  /** Сообщение с этим номером: ждёт в очереди либо уже записью разговора. Своего списка виденных нет: оба места переживают подмену Host.
+   *  Промежутка между ними нет: ход взял — запись встаёт и строка очереди уходит одним шагом, без ожиданий, и запись — первой. */
+  private got(id: string): { from: string; waits: boolean } | undefined {
+    const w = this.waiting.get(id)?.rec;
+    if (w?.kind === "in") return { from: w.from ?? "", waits: true };
+    const seq = this.place(id), r = seq === undefined ? undefined : this.k.talk.at(this.rec.talk!, seq);
+    return r?.kind === "in" ? { from: r.from ?? "", waits: false } : undefined;
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
