@@ -32,12 +32,14 @@ import { usePlace } from "./place.ts";
 import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
+/** Значение ряда под полем ввода — кнопкой; loud — не обычное: лицо цветом. */
+const valClass = (loud?: boolean) => `docval${loud ? " loud" : ""}`;
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
 function Chip({ label, head, word, value, options, later, onPick, face, item, loud }: { label: string; /** заголовок меню, когда нынешнего значения среди вариантов нет */ head?: string; /** значение словом — для подсказки */ word: string; value?: string; options: ReadonlyArray<readonly [string, string]>; later?: boolean; onPick: (v: string) => void; face: React.ReactNode; /** свой вид варианта в меню; нет — словом */ item?: (v: string) => React.ReactNode; /** значение не обычное — лицо цветом */ loud?: boolean }) {
   return (
     <Menu position="top-start" withinPortal>
       <Menu.Target>
-        <button type="button" className={`docval${loud ? " loud" : ""}`} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
+        <button type="button" className={valClass(loud)} aria-label={label} title={`${label}: ${word}`}>{face}<AfterTurn on={!!later} brief /></button>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{head ?? label}</Menu.Label>
@@ -71,7 +73,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
       <Chip label="Режим" word={modeWord} value={mode} options={MODES.filter(([m]) => modeOn(s.spec.key, m) === true)} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
         face={<><ModeIcon size={15} />{mode !== "all" && <span className="w">{modeWord}</span>}</>}
         item={(v) => { const I = MODE_ICON[v as keyof typeof MODE_ICON]; return <span className="menu-face"><I size={15} />{MODES.find(([m]) => m === v)![1]}</span>; }} />
-      <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
+      <ModelPicker value={s.spec} className={valClass(!!s.answers)} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
       {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
