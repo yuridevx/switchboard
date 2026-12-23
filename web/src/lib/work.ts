@@ -59,7 +59,9 @@ export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRo
     while (words.every((w) => k < w.length && w[k] === words[0][k])) k++;
     // голый номер — со знаком: рядом стоит счёт тех, кто под ней
     const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
-    twins.forEach((s, i) => out.set(s.callsign, { label, tag: numbered ? `#${rest[i] || 1}` : rest[i] || words[i].at(-1)! }));
+    const tags = words.map((w, i) => (numbered ? `#${rest[i] || 1}` : rest[i] || w.at(-1)!));
+    // и имена одни — сессии на разных машинах: различает машина
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: tags.filter((t) => t === tags[i]).length > 1 ? machineOfCall(s.callsign) : tags[i] }));
   }
   return out;
 }

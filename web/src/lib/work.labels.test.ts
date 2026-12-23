@@ -19,4 +19,7 @@ it("имени нет — имя сессии; тёзок различает т�
   expect(say([row("solo")])).toEqual(["solo"]);
   expect(say([row("job", "кодер"), row("job-2", "кодер"), row("job-10", "кодер")])).toEqual(["кодер | #1", "кодер | #2", "кодер | #10"]);
   expect(say([row("council-sage", "совет"), row("council-elder", "совет")])).toEqual(["совет | sage", "совет | elder"]);
+  // дев-флот, 23 дек.: одна проба на двух машинах — у обеих стояло «#1»
+  const on = (s: SessionRow, m: string): SessionRow => ({ ...s, callsign: `${s.spec.name}@${m}`, serial: `s-${s.spec.name}-${m}` });
+  expect(say([on(row("probe", "проба"), "lin"), on(row("probe", "проба"), "win"), row("probe-2", "проба")])).toEqual(["проба | lin", "проба | win", "проба | #2"]);
 });

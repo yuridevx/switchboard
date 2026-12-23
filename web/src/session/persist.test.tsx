@@ -196,7 +196,7 @@ it("шапка разговора: фраза «сейчас» с возраст
   }
   expect(says({ wait: hour })).toContain(`ждёт сброса лимита до ${till(hour)}`);
   // под кем стоит — последним, ссылками от корня: места мало — обрезается первым
-  const top = row(WORKS), path = `${row(RESTS).title} › ${top.title}`;
+  const top = row(WORKS), path = `под: ${row(RESTS).title} › ${top.title}`;
   set(WORKS, { spec: { ...top.spec, under: row(RESTS).serial } });
   set(PLAIN, { spec: { ...row(PLAIN).spec, under: top.serial } });
   expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин · ${path}`);
