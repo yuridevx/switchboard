@@ -21,7 +21,7 @@ async function busy(st: Stand, proc: FakeProc): Promise<void> {
   const n = proc.inputs.length - 1;
   proc.send(running);
   proc.send({ type: "assistant", uuid: `11111111-1111-4111-8111-11111111111${st.holders.spawns.length}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
-  await until(() => !!st.kernel.sessions.get(CS)!.rec.turn, "ход идёт");
+  await until(() => !!st.kernel.sessions.get(CS)!.rec.turn?.since, "ход идёт");
 }
 async function working(holders = new FakeHolders(), from = BOSS): Promise<Stand> {
   const st = keep(await stand({ holders, modules: [chat()] }));
@@ -205,7 +205,7 @@ describe("процесс умер посреди хода", () => {
       await until(() => s.state === "busy", "занята приказом");
       const next = await killed(st);
       await st.settle(CS);
-      expect([next.inputs.map((i) => String(i.message.content)).filter((t) => t.includes("прежний процесс")), s.rec.broken, s.rec.ordered]).toEqual([[], undefined, undefined]);
+      expect([next.inputs.map((i) => String(i.message.content)).filter((t) => t.includes("прежний процесс")), s.rec.broken, s.rec.turn?.order]).toEqual([[], undefined, undefined]);
     });
 
     it("ход кончен, агент ещё работает — сессия занята, но хода нет: новому говорят о работе, а не о ходе", async () => {
