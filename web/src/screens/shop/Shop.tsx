@@ -79,7 +79,7 @@ function Screen({ project, tab, at, page, projects }: { project: string; tab: st
             {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
           </header>
           {onBoards.error ? <Failed error={onBoards.error} retry={() => void onBoards.refetch()} /> : !(s && def && boards) ? <div className="sh-wait" />
-            : at !== undefined || page !== undefined ? w && (here ? <PlacePage at={here} s={s} w={w} home={home} title={name} /> : <RecordPage f={feat} page={page ?? ""} at={w.places.find((p) => feat && (feat.place === p.path || feat.place.startsWith(`${p.path}/`)))} s={s} w={w} home={home} title={name} />)
+            : at !== undefined || page !== undefined ? w && (here ? <PlacePage at={here} s={s} w={w} home={home} title={name} project={project} /> : <RecordPage f={feat} page={page ?? ""} at={w.places.find((p) => feat && (feat.place === p.path || feat.place.startsWith(`${p.path}/`)))} s={s} w={w} home={home} title={name} project={project} />)
             : tab === "boards" ? <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />
             : tab === "people" ? <People s={s} hands={hands} def={def} project={project} />
             : tab === "numbers" ? onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : onBook.data && <Numbers numbers={numbers} points={points} now={onBook.data.now} s={s} def={def} />

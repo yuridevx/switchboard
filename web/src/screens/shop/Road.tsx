@@ -77,7 +77,7 @@ export function Areas({ s, w, home }: { s: Shop; w: Whole; home: string }) {
   const most = Math.max(1, ...[all, rest, ...lines.map((x) => x.l)].map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
-      <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is"><Link to={`${home}/page/system`}>что есть</Link>{w.feats.some((f) => f.use) && <Legend />}</span>} when="куда идём" />
+      <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is"><Link to={`${home}/page/system`}>что есть</Link>{w.feats.some((f) => f.use) && <Legend />}</span>} when="направление" />
       <Row l={all} s={s} near={near} most={most} home={home} whole />
       {lines.map(({ p, l }) => <Row key={p.path} l={l} s={s} near={near} most={most} home={home} whole area={{ at: p, feats: w.feats.filter((f) => f.place === p.path), w }} />)}
       {rest.open.length > 0 && <Row l={rest} s={s} near={near} most={most} home={home} whole area={{ feats: [], w }} />}

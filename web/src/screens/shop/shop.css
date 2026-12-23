@@ -186,3 +186,5 @@
 @media (max-width: 860px) { .sh-new span { display: none; } .sh-head.deep { display: none; } .rec-up { font-size: 15px; min-height: 40px; margin: -4px 0 -10px; } .rec-up a:first-child::before { content: "‹"; margin-right: 6px; } }
 
 @media (max-width: 860px) { .pulse.short .ps:nth-child(3) .only-short { display: none; } }
+
+.pl-say { margin-bottom: 14px; } .pl-say .say { max-width: none; flex: 1; }
