@@ -39,7 +39,7 @@
 .look a { display: flex; align-items: baseline; gap: 7px; min-width: 0; flex: 0 1 auto; max-width: 420px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 13.5px; } .look a:hover { border-color: var(--mantine-color-text); } .look a:nth-of-type(n + 4) { display: none; } .look small { font-size: 12.5px; color: var(--muted); white-space: nowrap; flex: none; }
 
 /* пульс */
-.pulse { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, .74fr) minmax(0, .96fr) minmax(0, 1.74fr); gap: 0 28px; } .pulse:not(:has(> :nth-child(4))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr); }
+.pulse { display: grid; grid-template-columns: minmax(0, 1.46fr) minmax(0, .78fr) minmax(0, .92fr) minmax(0, 1.66fr); gap: 0 28px; } .pulse:not(:has(> :nth-child(4))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr); }
 .ps { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .ps p { margin: 0; font-size: 13px; line-height: 17px; color: var(--muted); }
 .ps-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; font-size: 13.5px; align-items: center; } .ps-lines > a { display: contents; } .ps-lines .trunc { line-height: 19px; } .ps-marks { display: flex; gap: 2.5px; justify-content: flex-end; --ic: 12px; }
 .ps-crew { display: flex; flex-wrap: wrap; gap: 4px; min-height: 40px; align-content: center; --ic: 13px; } .ps-crew a { display: grid; }

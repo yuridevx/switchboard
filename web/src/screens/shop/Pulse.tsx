@@ -6,7 +6,7 @@ import { count, lasts, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { type Cause, type Item, LIVE, type Shop } from "./model.ts";
-import { sumOf, useNear } from "./Road.tsx";
+import { Sum, sumOf, useNear } from "./Road.tsx";
 import { DAY, dueWord, nameOf, nameParts, WIDE } from "./words.ts";
 
 const HOUR = 3_600_000;
@@ -66,7 +66,7 @@ export function verdict(s: Shop, hands: Hand[], paused?: WsPause): { word: strin
 const HOLD_WORD: Partial<Record<Cause["hold"], string>> = { you: "ждёт вас", off: "нет связи", stopped: "сессии остановлены" };
 
 /** Скорость: сколько закрыто (вверх) и сколько пришло (вниз) по часам двух суток. */
-export function Speed({ s }: { s: Shop }) {
+export function Speed({ s, deeds }: { s: Shop; /** главное число названо, и дела счётом стоят здесь */ deeds?: boolean }) {
   const N = 48, W = 6, end = Math.ceil(s.now / HOUR) * HOUR, bins = Array.from({ length: N }, () => [0, 0] as [number, number]);
   const put = (t: number, k: 0 | 1) => { const i = N - 1 - Math.floor((end - t) / HOUR); if (i >= 0 && t <= s.now) bins[i][k]++; };
   let day = 0, was = 0, came = 0;
@@ -80,6 +80,7 @@ export function Speed({ s }: { s: Shop }) {
         {bins.map(([d, n], i) => <g key={i}>{d > 0 && <rect x={i * W + 0.7} y={30 - (d / top) * 29} width={W - 1.4} height={(d / top) * 29} className="b-done" />}{n > 0 && <rect x={i * W + 0.7} y={31.5} width={W - 1.4} height={(n / top) * 14} className="b-came" />}</g>)}
       </svg>}
       <p>было {was} · пришло {came}{came > day * 1.15 && came - day > 4 && " ↑"}</p>
+      {deeds && s.deeds.length > 0 && <><p><Sum s={s} short /></p><First s={s} /></>}
     </section>
   );
 }
@@ -103,9 +104,14 @@ export function Spark({ n, points, w = 288, h = 46 }: { n: BookNumber; points: P
   );
 }
 
+/** Дело, которое кончится раньше всех: час и имя. */
+function First({ s }: { s: Shop }) {
+  const d = [...s.deeds].filter((x) => x.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0];
+  return d ? <p className="ps-first"><Link to={ticketPath(d.id)} data-ticket={d.id}><b>{dueWord(d.deed!.at!, s.now)}</b> <span className="trunc">{nameParts(d.title)[0]}</span></Link></p> : null;
+}
 /** Главное число проекта; его владелец не назвал — сколько частей дел осталось. */
 export function Main({ list, points, s, home }: { list: BookNumber[]; points: Points; s: Shop; home: string }) {
-  const n = list.find((x) => x.main), bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left } = sumOf(s), first = [...s.deeds].filter((d) => d.deed!.at !== undefined).sort((a, b) => a.deed!.at! - b.deed!.at!)[0], again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
+  const n = list.find((x) => x.main), bad = list.filter((x) => x.out).length, off = bad > 0 && <Link to={`${home}/numbers`} className="ps-off"><b className="off">{bad}</b> {plural(bad, "число", "числа", "чисел")} вне цели</Link>, { done, left } = sumOf(s), again = new Set(s.deeds.flatMap((d) => d.open).filter((x) => x.t.round)).size;
   if (n) return (
     <section className="ps" aria-label="Главное число">
       <h2><Link to={`${home}/numbers?n=${n.name}`}><b className={n.out ? "off" : "ok"}>{n.value === undefined ? "—" : valueWord(n)}<Sign n={n} /></b> <span>цель {goalWord(n)}</span></Link></h2>
@@ -120,7 +126,7 @@ export function Main({ list, points, s, home }: { list: BookNumber[]; points: Po
       <h2><b>{s.deeds.length}</b> {plural(s.deeds.length, "дело", "дела", "дел")}</h2>
       <div className="ps-bar"><i style={{ flex: done }} /><i style={{ flex: left }} /></div>
       <p>осталось {left} из {count(done + left, "части", "частей", "частей")}{again > 0 && ` · ${again} на новом круге`}</p>
-      {first && <p className="ps-first"><Link to={ticketPath(first.id)} data-ticket={first.id}><b>{dueWord(first.deed!.at!, s.now)}</b> <span className="trunc">{nameParts(first.title)[0]}</span></Link></p>}
+      <First s={s} />
       {off}
     </section>
   );
@@ -131,7 +137,7 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 /** Что держит работу — предложением: сколько стоит и за чем. */
 function sayHold(c: Cause): string {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
-  return { you: `${stand} без вашего ответа`, pause: `${stand}: проект на паузе`, off: `${stand}: машина ${c.machine} без связи`, stopped: `${stand}: сессии остановлены`, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${wait}, пока кончится`, hour: `${wait} своего часа` }[c.hold];
+  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: `${stand}: проект на паузе`, off: `${stand}: машина ${c.machine} без связи`, stopped: `${stand}: сессии остановлены`, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${wait} тикет`, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {
@@ -156,7 +162,7 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
     <section className="ps" aria-label="Стоит">
       {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{!c.x && <small>{whenOf(c, s.now)}</small>}</h2>}
       {c && <div className="ps-why">
-        <Link to={to(c)} className="why top" data-ticket={c.x?.t.id}>{c.x && <><span className="clamp2">{nameParts(c.x.t.title)[0]}</span><span className="why-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
+        <Link to={to(c)} className="why top" data-ticket={c.x?.t.id}>{c.x && <><span className="clamp2">«{nameParts(c.x.t.title)[0]}»</span><span className="why-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
         {more.map((y) => <Link key={y.key} to={to(y)} className={`why${y.hot ? " hot" : ""}`} data-ticket={y.x?.t.id}><b><i>ещё</i> {y.n}</b><span className="trunc">{line(y)}</span><span className="why-when">{whenOf(y, s.now)}</span></Link>)}
       </div>}
     </section>

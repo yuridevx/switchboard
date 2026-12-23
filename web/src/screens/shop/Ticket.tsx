@@ -1,23 +1,23 @@
 // Страница тикета: одно дело целиком. Сверху — что с ним и последнее слово; рисунок цепочки — чего ждёт и кто ждёт за ним; у дела — его части.
 // Ниже — суть, условие готовности, хронология. Внизу — одна полоса: слово к делу и действия с ним.
 import { boardGet, forHuman, linkOf, type WsTicket } from "@sb/protocol";
-import { IconArrowRight, IconClock, IconExternalLink, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
+import { IconArrowRight, IconClock, IconExternalLink, IconFileText, IconGitPullRequest, IconRuler2 } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Failed, useCall } from "../../common.tsx";
-import { waitHuman } from "../../lib/tickets.ts";
+import { titlesOf, waitHuman, whyStands } from "../../lib/tickets.ts";
 import { byDay, hhmm, lasts, resetWord } from "../../lib/time.ts";
+import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../shell/Page.tsx";
 import { Act } from "./Act.tsx";
 import { FATE_WORD, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { useShop } from "./useShop.ts";
-import { nameOf } from "./words.ts";
+import { nameOf, OUTCOME } from "./words.ts";
 import { Words } from "./Words.tsx";
 import "./shop.css";
 
-const OUTCOME = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" } as const;
 const URL_AT = /https?:\/\/[^\s)»"',]+/g;
 /** Ссылки, которые сессии назвали в тикете: посмотреть сделанное. Поздние — первыми, каждая один раз. */
 const linksIn = (t: WsTicket) => [...new Set([...t.lines].reverse().flatMap((l) => l.text.match(URL_AT) ?? []).concat(t.gist.match(URL_AT) ?? []))].slice(0, 6);
@@ -47,13 +47,14 @@ export function WorkshopTicket() {
   if (!t || !s || !def || !boards) return <RoutePage title={name ?? ""} home={home}>{null}</RoutePage>;
   const closed = t.state === "closed", me: Item = s.items.get(t.id) ?? { t, fate: closed ? (t.outcome === "done" ? "done" : "cut") : "wait" }, board = boards.find((b) => b.name === t.board), human = !closed && !!board && forHuman(board, t);
   const parts = (me.t.pieces?.all ?? []).flatMap((p) => s.items.get(p) ?? []), left = parts.filter((x) => x.t.state !== "closed"), done = parts.filter((x) => x.fate === "done").reverse(), cut = parts.filter((x) => x.fate === "cut");
-  const links = linksIn(t), refs = t.links.map(linkOf).filter((l) => l.kind !== "ticket"), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith("."));
+  // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
+  const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith("."));
   return (
     <RoutePage home={home} whole wide title={t.title}>
       <Peek s={s}>
         <div className="shop tp">
           <div className="tp-state">
-            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${lasts(t.moved, s.now)} назад` : me.since !== undefined ? ` ${lasts(me.since, s.now)}` : ""}</span>
+            <span className={`tp-fate ${me.fate}`}><i className={`tmk ${me.fate}`} />{closed ? OUTCOME[t.outcome ?? "done"] : FATE_WORD[me.fate]}{closed ? ` ${lasts(t.moved, s.now)} назад` : me.since !== undefined ? ` ${lasts(me.since, s.now)}: ${whyStands(t, titlesOf(boards), def.checks, human)}` : ""}</span>
             {!closed && me.at !== undefined && <span>не раньше {resetWord(me.at, s.now)}</span>}
             {t.holder && (t.holder.startsWith("~") ? <span>вы</span> : <Link to={`/work/${t.holder}`}><Who holder={t.holder} /></Link>)}
             {!!t.passes && t.passes > 2 && <span>передач {t.passes}</span>}
@@ -73,7 +74,7 @@ export function WorkshopTicket() {
             <h3>Как шло</h3>
             <ol className="tp-lines">{byDay(shown, (l) => l.at).map(([d, lines]) => <Fragment key={d}><li className="day">{d}</li>{lines.map((l, i) => <li key={i} className={l.sys || l.by.startsWith(".") ? "sys" : l.by.startsWith("~") ? "you" : undefined}><time>{hhmm(l.at)}</time><span>{!l.by.startsWith(".") && <b>{nameOf(l.by)}</b>} <Words text={l.text} /></span></li>)}</Fragment>)}</ol>
           </section>}
-          {refs.length > 0 && <section><h3>Ссылки</h3><p className="tp-refs">{refs.map((l) => l.kind === "pr" ? <a key={l.name} href={`https://github.com/${l.name.replace("#", "/pull/")}`} target="_blank" rel="noreferrer"><IconGitPullRequest size={15} stroke={1.8} />{l.name.split("#")[1]}</a> : l.kind === "number" ? <Link key={l.name} to={`${home}/numbers?n=${l.name}`}><IconRuler2 size={15} stroke={1.8} />{def.numbers[l.name]?.title ?? l.name}</Link> : <span key={l.name}><IconRuler2 size={15} stroke={1.8} />{def.checks[l.name.split(" ")[0]]?.title ?? l.name}</span>)}</p></section>}
+          {refs.length > 0 && <section><h3>Ссылки</h3><p className="tp-refs">{refs.map((l) => l.kind === "ticket" ? (/-w\d+$/.test(l.name) ? <Link key={l.name} to={ticketPath(l.name)} data-ticket={l.name}><i className={`tmk ${s.items.get(l.name)?.fate ?? "wait"}`} />{s.items.get(l.name)?.t.title ?? l.name.split("-").at(-1)}</Link> : <Link key={l.name} to={docsPath(project, l.name)}><IconFileText size={15} stroke={1.8} />{l.name.replace(/^page\//, "")}</Link>) : l.kind === "pr" ? <a key={l.name} href={`https://github.com/${l.name.replace("#", "/pull/")}`} target="_blank" rel="noreferrer"><IconGitPullRequest size={15} stroke={1.8} />{l.name.split("#")[1]}</a> : l.kind === "number" ? <Link key={l.name} to={`${home}/numbers?n=${l.name}`}><IconRuler2 size={15} stroke={1.8} />{def.numbers[l.name]?.title ?? l.name}</Link> : <span key={l.name}><IconRuler2 size={15} stroke={1.8} />{def.checks[l.name.split(" ")[0]]?.title ?? l.name}</span>)}</p></section>}
           {t.machine && <details className="tp-machine"><summary>Для машин</summary><pre>{t.machine}</pre></details>}
           {!closed && <div className="tp-act"><Act t={t} human={human} /></div>}
         </div>
