@@ -227,7 +227,7 @@ describe("движок agy", () => {
     agy.say("остановился");
     agy.end();
     await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && s.state === "idle", "второй ход кончился");
-    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["interrupted", "done"]);
+    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [[r.stop, r.halt]] : []))).toEqual([["interrupted", { why: "message", by: PULT }], ["done", undefined]]);
     expect(st!.holders.spawns).toHaveLength(1);
     // запись о процессе сессии называет программу сессии: её имя и версию держатель получает от Host, путь файла — команда
     expect([st!.holders.spawns[0]!.program, st!.holders.spawns[0]!.command]).toEqual([{ name: "agy", version: ANTIGRAVITY.version }, AGY_BIN]);

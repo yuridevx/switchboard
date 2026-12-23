@@ -44,7 +44,7 @@ try {
   const journalLog = journal(join(home, "journal"), { machine: env.SB_MACHINE, fleet: env.SB_FLEET });
   const clock = { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) };
   const proxy = await start({ data: env.SB_DATA ?? join(home, PART, "data"), base: base.replace(/\/+$/, ""), pass: () => readFileSync(join(home, "machine.key"), "utf8").trim(), clock, log: journalLog }).catch((e: unknown) => {
-    journalLog.error("start", { stop: true, why: (e as Error).message });
+    journalLog.error("start", { stop: true, by: ".proxy", why: (e as Error).message });
     throw e;
   });
   log = journalLog;

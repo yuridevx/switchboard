@@ -186,10 +186,12 @@ function settled(input) {
     return head ? [] : [own];
   });
 }
-/** Чего ход ещё ждёт: новый сценарий человека ожидание снимает. */
+/** Ход кончен: ответом модели либо прерван — Codex ставит об этом сообщение с пометкой. */
+const over = (it) => it.type === "message" && (it.role === "assistant" || said(it.content).includes("<turn_aborted>"));
+/** Чего ход ещё ждёт. Ожидание снимает конец хода, а не новый сценарий: влитый в идущий ход, он встаёт после команды. */
 function pending(input) {
-  const at = input.findLastIndex((it) => it.wait !== undefined || /_output$/.test(it.type));
-  return at < 0 || input.slice(at).some((it) => it.type === "message" && parse(said(it.content))) ? undefined : input[at].wait;
+  const at = input.findLastIndex((it) => /_output$/.test(it.type));
+  return at < 0 || input.slice(at).some(over) ? undefined : input[at].wait;
 }
 
 /** Запрос OpenAI Responses → вид Anthropic: сообщения, вызовы инструментов и их итоги — по одному на элемент input. */
