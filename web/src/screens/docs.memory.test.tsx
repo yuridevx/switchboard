@@ -277,9 +277,10 @@ describe("память проекта на экране", () => {
 
   it("17 · поиск не состоялся — на месте списка его причина и «Повторить», а не «Ничего не найдено»; пустой ответ — «Ничего не найдено»", async () => {
     // чьё: тикет pmx6r0757-w806 — ни одной машины на связи: искать некому
+    // отказ — как его шлёт флот: ответ, который прошёл службы, несёт отметки пути; без них обрыв был бы у самой страницы, и слова — о нём
     const real = apiModule.api.call.bind(apiModule.api);
     let off = true;
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === projectGrep ? (off ? Promise.reject(new CallError("offline", "машина не на связи")) : Promise.resolve({ found: [] })) : real(def, input))) as never);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === projectGrep ? (off ? Promise.reject(new CallError("offline", "машина не на связи", "t1", [{ part: "services", ms: 1 }])) : Promise.resolve({ found: [] })) : real(def, input))) as never);
     docs("/docs/sb");
     fireEvent.change(await screen.findByLabelText("Найти в документах"), { target: { value: "клон" } });
     const list = () => one('nav.ttree[aria-label="Найдено"]')!;
