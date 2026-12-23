@@ -278,6 +278,12 @@ await check(async (t) => {
       if (r.ok) await t.wait(`режим ${mode} в документе сессии`, async () => (now = (await a.row()).spec.mode) === mode, () => `режим ${mode} принят, а в документе ${now}`);
       if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
       if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
+      // «правки без вопросов» — на ходу у того же процесса: правка файла прошла, а вопроса человеку не было
+      if (r.ok && mode === "edits") {
+        const { records } = await a.turn(script(H.write(`${a.cwd}/edits-${tag}.txt`, "ок " + tag), say("сделано")));
+        if (records.some((x) => x.kind === "mark" && x.what === "answer")) throw new Failed("в режиме «правки без вопросов» о правке спросили");
+        await t.wait("файл на диске машины", async () => (await a.file(`edits-${tag}.txt`)) === H.written("ок " + tag));
+      }
       got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);
     }
     return got.join(" · ");
