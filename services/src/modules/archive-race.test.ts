@@ -187,3 +187,71 @@ it.each([["ещё стирают, давно", -86_400_000, null], ["ещё ст
   for (const sid of ["live", "next"]) expect((await remove(s, sid)).ok).toBe(true);
   expect(await s.env.FILES.head(await key(s, SHARED))).toBeNull();
 });
+
+/** База архива, у которой один раз перед пачкой со словами text случается meanwhile: между чтением и записью встал другой запрос. */
+function between(s: Stand, text: string, work: () => Promise<unknown>): void {
+  const real = s.env.RECORDS;
+  let done = false;
+  s.env.RECORDS = new Proxy(real, {
+    get(t, p) {
+      const f = Reflect.get(t, p) as unknown;
+      if (p !== "get") return typeof f === "function" ? (f.bind(t) as unknown) : f;
+      return (id: DurableObjectId) => {
+        const stub = real.get(id);
+        return {
+          run: async (...a: Parameters<typeof stub.run>) => {
+            if (!done && a[1].some((op) => String(op[0]).includes(text))) {
+              done = true;
+              await work();
+            }
+            return stub.run(...a);
+          },
+        };
+      };
+    },
+  });
+}
+/** Точка point сессии one из одного блока. */
+async function lie(s: Stand, point: string, text: string): Promise<void> {
+  await lay(s, text);
+  expect(await s.ask("points.put", { sid: "one", callsign: "one@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: "one.jsonl", blocks: [await sha256hex(text)], size: text.length }] }, "klaptop")).toMatchObject({ result: { done: true } });
+}
+const names = async (s: Stand) => ((await s.ask("points.list", { sid: "one" })).result as { points: { point: string }[] }).points.map((p) => p.point);
+const stored = async (s: Stand, text: string) => !!(await s.env.FILES.head(await key(s, text)));
+
+// чьё: стоп совета прода 67 (GPT Astra), 23 дек. 2026 — точка легла между сверкой и удалением и стиралась вместе с блоками, а ответ был «удалено»
+it.each([["всю запись", {}], ["одну точку", { point: "p1" }]])("удаляют %s, видев последней p1, а в тот же миг легла p2: отказ changed, обе точки и их блоки на месте", async (_what, more) => {
+  const s = await stand();
+  await lie(s, "p1", SHARED);
+  between(s, "DELETE FROM points", () => lie(s, "p2", OWN));
+  expect(await s.ask("points.delete", { sid: "one", expect: "p1", ...more })).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining("p2") });
+  expect([await names(s), await stored(s, SHARED), await stored(s, OWN)]).toEqual([["p2", "p1"], true, true]);
+  // последняя названа верно — удаление проходит
+  expect((await s.ask("points.delete", { sid: "one", expect: "p2" })).ok).toBe(true);
+  expect([(await s.ask("points.get", { sid: "one" })).ok, await stored(s, SHARED), await stored(s, OWN)]).toEqual([false, false, false]);
+});
+
+it("две точки в одну миллисекунду: последняя — одна и та же в списке, у подъёма и у удаления", async () => {
+  const s = await stand();
+  await lie(s, "p1", SHARED);
+  await lie(s, "p2", OWN);
+  await base(s).run("UPDATE points SET at = 1800000000000");
+  expect([await names(s), (await s.ask("points.get", { sid: "one" })).result]).toMatchObject([["p2", "p1"], { point: { point: "p2" } }]);
+  expect(await s.ask("points.delete", { sid: "one", expect: "p1" })).toMatchObject({ ok: false, error: "changed" });
+  expect((await s.ask("points.delete", { sid: "one", expect: "p2" })).ok).toBe(true);
+});
+
+// чьё: приёмка code-triage, 23 дек. 2026 — срок точки считан до ответа, а убирается она после: человек успевал убрать новейшие, и линия пустела
+it("пока считали сроки, убрали остающиеся точки: просроченная стала последней и цела; следующая запись убирает её по сроку", async () => {
+  const s = await stand();
+  await lie(s, "p1", SHARED);
+  await lie(s, "p2", "второе\n");
+  await base(s).run("UPDATE points SET at = at - ? WHERE point = 'p1'", 400 * 86_400_000);
+  between(s, "DELETE FROM points", async () => {
+    for (const point of ["p2", "p3"]) expect((await s.ask("points.delete", { sid: "one", point })).ok).toBe(true);
+  });
+  await lie(s, "p3", OWN);
+  expect([await names(s), await stored(s, SHARED)]).toEqual([["p1"], true]);
+  await lie(s, "p4", OWN);
+  expect([await names(s), await stored(s, SHARED)]).toEqual([["p4"], false]);
+});
