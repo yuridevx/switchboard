@@ -55,6 +55,8 @@ export function serve(port, log = () => {}) {
         const [, token, method] = called;
         if (token !== TOKEN) return send(401, { ok: false, error_code: 401, description: "Unauthorized" });
         if (!methods[method]) return send(404, { ok: false, error_code: 404, description: `Not Found: method ${method}` });
+        // длинный текст сам Telegram не укорачивает — отказывает
+        if (method === "sendMessage" && body.text.length > 4096) return send(400, { ok: false, error_code: 400, description: "Bad Request: message is too long" });
         const result = methods[method](body);
         calls.push({ n: calls.length + 1, method, body, ...(result?.message_id ? { message: result.message_id } : {}), ...(method === "createForumTopic" ? { thread: result.message_thread_id } : {}) });
         log(`бот: ${method} ${JSON.stringify(body).slice(0, 120)}`);

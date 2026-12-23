@@ -39,20 +39,23 @@ const botOf = (env: Env, fleet: string) => db(env, fleet).first<Bot>("SELECT tok
 
 const bytes = (o: unknown) => new TextEncoder().encode(JSON.stringify(o));
 
-/** Открытый текст пуша в пределе службы: длинный текст укорачивается с «…». */
-function fit(n: Note): Uint8Array | null {
-  const whole = bytes(n);
-  if (whole.length <= MAX_PLAIN) return whole;
-  const chars = Array.from(n.text);
-  const cut = (k: number) => bytes({ ...n, text: chars.slice(0, k).join("") + "…" });
-  if (cut(0).length > MAX_PLAIN) return null;
+/** Самый длинный текст, который проходит, — целиком или укороченный с «…»; не проходит и пустой — null. */
+function shorten(text: string, fits: (t: string) => boolean): string | null {
+  if (fits(text)) return text;
+  const chars = Array.from(text), cut = (k: number) => chars.slice(0, k).join("") + "…";
+  if (!fits(cut(0))) return null;
   let [lo, hi] = [0, chars.length];
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (cut(mid).length <= MAX_PLAIN) lo = mid;
+    if (fits(cut(mid))) lo = mid;
     else hi = mid - 1;
   }
   return cut(lo);
+}
+/** Открытый текст пуша в пределе службы. */
+function fit(n: Note): Uint8Array | null {
+  const text = shorten(n.text, (t) => bytes({ ...n, text: t }).length <= MAX_PLAIN);
+  return text === null ? null : bytes({ ...n, text });
 }
 
 /** Чем работает отправка: вызывается и запросом reach.send, и оповещением о сбоях. */
@@ -133,11 +136,13 @@ async function topic(w: Wire, token: string, d: Db, chat: number, callsign: stri
 const buttonData = (i: number, ask: string) => `${i}:${ask}`;
 const fitsButton = (ask: string) => new TextEncoder().encode(buttonData(99, ask)).length <= 64;
 
+/** Предел текста sendMessage, знаков UTF-16: длиннее Telegram не принимает вовсе. */
+const TG_MAX = 4096;
 /** Одно сообщение одному чату: в тему сессии; у вопроса — кнопки вариантов. Человек удалил тему — новая тема и ещё одна попытка. */
 async function tell(c: Sender, token: string, d: Device, n: Note, again = true): Promise<boolean> {
   const store = db(c.env, c.fleet);
   const thread = n.callsign ? await topic(c, token, store, d.chat!, n.callsign) : null;
-  const text = thread === null && n.callsign ? `${n.callsign} · ${n.title}\n\n${n.text}` : `${n.title}\n\n${n.text}`;
+  const text = shorten(`${thread === null && n.callsign ? `${n.callsign} · ` : ""}${n.title}\n\n${n.text}`, (t) => t.length <= TG_MAX);
   const buttons = n.ask && n.options?.length && fitsButton(n.ask) ? { reply_markup: { inline_keyboard: n.options.map((label, i) => [{ text: label, callback_data: buttonData(i, n.ask!) }]) } } : {};
   const a = await bot<{ message_id: number }>(c, token, "sendMessage", { chat_id: d.chat, text, ...(thread === null ? {} : { message_thread_id: thread }), ...buttons });
   if (a.ok) {
@@ -236,9 +241,14 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
     try {
       const callsign = m ? await callsignOf(d, m.chat.id, { ...m, reply_to_message: { message_id: m.message_id } }) : null;
       const from = m ? await senderOf(d, platform, fleet, m.chat.id, q.from) : null;
-      if (!m || !callsign || !from) {
-        refuse("not_linked", `кнопка от ${q.from.id}: нет привязки или сессии`);
+      if (!m || !from) {
+        refuse("not_linked", `кнопка от ${q.from.id}: нет привязки`);
         await ack("Нет привязки к флоту");
+        return done;
+      }
+      if (!callsign) {
+        refuse("not_found", `кнопка от ${from}: сессия сообщения ${m.message_id} не найдена`);
+        await ack("Вопрос устарел: ответьте в самой сессии");
         return done;
       }
       const no = await barred(platform, fleet, from, "answer", callsign);
@@ -354,6 +364,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
   };
   const plain = c.env.VAPID_PRIVATE ? fit(n) : null;
   const tg = devices.some((x) => x.kind === "telegram") ? await botOf(c.env, c.fleet) : null;
+  if (!tg && devices.some((x) => x.kind === "telegram")) c.log.warn("Telegram: сообщение не ушло", { module: NAME, fleet: c.fleet, person: i.to, why: "чат привязан, а бот флота не подключён" });
   const sent = await Promise.all(
     devices.map((x) => {
       if (x.kind === "webpush") return plain ? push(c, x, plain) : false;
