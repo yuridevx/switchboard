@@ -1,5 +1,5 @@
 // Пульс проекта — одна полоса над роадмапом: кто в деле, с какой скоростью, сколько осталось или главное число, и что держит работу.
-import { type BookNumber, goalUnit, type PanelRow, type SessionRow, type WorkshopDef } from "@sb/protocol";
+import { type BookNumber, crewOf, goalUnit, type SessionRow, type WorkshopDef } from "@sb/protocol";
 import { Link } from "react-router";
 import { ST_WORD, type St, StateMark, stIn } from "../../lib/state.tsx";
 import { plural } from "../../lib/time.ts";
@@ -12,17 +12,21 @@ import { DAY, dueWord, long, midnight, nameOf, nameParts, whyOf } from "./words.
 const HOUR = 3_600_000, LIVE = new Set<St>(["busy", "back", "pack", "starting"]);
 const ORDER: St[] = ["ask", "failed", "busy", "back", "pack", "starting", "limit", "other", "done", "rest", "idle", "stopping", "asleep", "off", "stopped"];
 /** Чем занят работник: в деле или нет, и если нет — одним словом почему. Одно и то же слово у многих — одна группа. */
-export type Hand = { w: PanelRow; s: SessionRow; st: St; live: boolean };
-export function useHands(workers: PanelRow[]): Hand[] {
+export type Hand = { s: SessionRow; role?: string; /** тикеты в руках */ held: Item[]; st: St; live: boolean };
+/** Работники — из живых строк сессий и тикетов досок: начался ход — счёт сменился сразу, отдельного чтения нет. */
+export function useHands(project: string, def?: WorkshopDef, s?: Shop): Hand[] {
   const f = useFleet((x) => x);
-  return workers.flatMap((w) => { const s = w.callsign ? f.sessions[w.callsign] : undefined; if (!s) return []; const st = stIn(f, s); return [{ w, s, st, live: LIVE.has(st) }]; }).sort((a, b) => ORDER.indexOf(a.st) - ORDER.indexOf(b.st));
+  if (!def || !s) return [];
+  const held = new Map<string, Item[]>();
+  for (const x of s.open) if (x.t.holder) held.set(x.t.holder, [...(held.get(x.t.holder) ?? []), x]);
+  return crewOf(project, def.roles, Object.values(f.sessions), (r) => held.has(r.callsign)).flatMap(({ role, s: r }) => { if (!r) return []; const st = stIn(f, r); return [{ s: r, role, held: held.get(r.callsign) ?? [], st, live: LIVE.has(st) }]; }).sort((a, b) => ORDER.indexOf(a.st) - ORDER.indexOf(b.st));
 }
 const GROUP: Partial<Record<St, string>> = { done: "свободны", idle: "свободны", off: "без связи", stopped: "остановлены", limit: "ждут лимита", rest: "отдыхают", ask: "ждут вас", failed: "упали", other: "ждут ответа", asleep: "спят", back: "ждут своих команд" };
 export const groupWord = (st: St) => GROUP[st] ?? ST_WORD[st];
 
 /** На какой доске руки: чей тикет в работе, иначе доска роли; вне ролей и досок — своим делом. */
-export const boardOf = (h: Hand, s: Shop, def: WorkshopDef): string | undefined => {
-  const own = h.w.tickets.map((t) => s.items.get(t.id)).find((x) => x?.fate === "work") ?? s.items.get(h.w.tickets[0]?.id ?? ""), board = own?.t.board ?? (h.w.role ? def.roles[h.w.role]?.boards.find((b) => def.boards[b]?.owner === h.w.role) ?? def.roles[h.w.role]?.boards[0] : undefined);
+export const boardOf = (h: Hand, def: WorkshopDef): string | undefined => {
+  const own = h.held.find((x) => x.fate === "work") ?? h.held[0], role = h.role ? def.roles[h.role] : undefined, board = own?.t.board ?? role?.boards.find((b) => def.boards[b]?.owner === h.role) ?? role?.boards[0];
   return board && def.boards[board] ? board : undefined;
 };
 /** Над чем работают сейчас: дело с кусками в работе — одной строкой, тикет вне дел — своей. Больше рук и больше ждущих — выше. */
@@ -49,7 +53,7 @@ export function Crew({ hands, to, s, home }: { hands: Hand[]; to: string; s: Sho
 
 /** Кто на этой доске: поимённо, хозяйка — первой. */
 export function Team({ hands, owner, home }: { hands: Hand[]; owner: string; home: string }) {
-  const busy = hands.filter((h) => h.live && h.st !== "back").length, list = [...hands].sort((a, b) => Number(b.w.role === owner) - Number(a.w.role === owner));
+  const busy = hands.filter((h) => h.live && h.st !== "back").length, list = [...hands].sort((a, b) => Number(b.role === owner) - Number(a.role === owner));
   return (
     <section className="ps" aria-label="Сессии">
       <h2><Link to={`${home}/people`}><b>{busy}</b> {plural(busy, "сессия работает", "сессии работают", "сессий работают")} <span>из {hands.length}</span></Link></h2>

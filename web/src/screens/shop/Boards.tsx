@@ -85,7 +85,7 @@ export function Boards({ s, boards, def, hands, numbers, home, project }: Given)
       {one && of && one.owner !== HUMAN && (
         <>
           <header className="bd-one"><Link to="?" aria-label="Все доски"><IconArrowLeft size={18} stroke={2} /></Link><h2>{one.title}</h2><span>{one.about}</span></header>
-          <div className="pulse"><Team hands={hands.filter((h) => boardOf(h, s, def) === board)} owner={owner} home={home} /><Speed s={of} /><Goals list={numbers.filter((n) => n.owner === owner || n.board === board)} home={home} /><Holds s={of} home={home} live={hands.some((h) => h.live && boardOf(h, s, def) === board)} /></div>
+          <div className="pulse"><Team hands={hands.filter((h) => boardOf(h, def) === board)} owner={owner} home={home} /><Speed s={of} /><Goals list={numbers.filter((n) => n.owner === owner || n.board === board)} home={home} /><Holds s={of} home={home} live={hands.some((h) => h.live && boardOf(h, def) === board)} /></div>
           {of.deeds.length > 0 && <Road s={of} home={home} deedsOnly say />}
         </>
       )}

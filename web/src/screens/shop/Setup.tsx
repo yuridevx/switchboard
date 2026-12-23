@@ -26,7 +26,7 @@ export function Setup({ a, s, hands, connections, now }: { a?: OutputOf<typeof w
     <div className="su">
       <div className="su-row su-head"><span>что будит</span><span>{count(roles.length, "роль", "роли", "ролей")}</span><span>доски</span></div>
       {roles.map(([name, r]) => {
-        const owns = r.boards.filter((b) => def.boards[b]?.owner === name), more = r.boards.filter((b) => !owns.includes(b)), crew = hands.filter((h) => h.w.role === name);
+        const owns = r.boards.filter((b) => def.boards[b]?.owner === name), more = r.boards.filter((b) => !owns.includes(b)), crew = hands.filter((h) => h.role === name);
         return (
           <div key={name} className="su-row" data-role={name}>
             <Wakes def={def} w={r.wake} />

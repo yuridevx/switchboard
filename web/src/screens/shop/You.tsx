@@ -31,7 +31,7 @@ function Ask({ x, now, project, close }: { x: Item; now: number; project: string
 export function You({ list, now, home, project }: { list: Item[]; now: number; home: string; project: string }) {
   const [open, set] = useState<string>(), at = list.find((x) => x.t.id === open), phone = useNear() < WIDE;
   return (
-    <section className="asks" aria-label="Ждёт вас">
+    <section className="qs" aria-label="Ждёт вас">
       <h2>Ждёт вас<b>{list.length}</b></h2>
       <div className="you-row">
         {at ? <Ask key={at.t.id} x={at} now={now} project={project} close={() => set(undefined)} /> : list.slice(0, phone ? 12 : 3).map((x) => (

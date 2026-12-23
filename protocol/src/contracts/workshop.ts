@@ -139,6 +139,14 @@ export const roleSessions = (role: string, r: Pick<RoleDef, "at" | "size">): str
 /** Роль сессии по её позывному: сессия — работник роли, если зовётся одним из её имён на её машине. Не работник — undefined. */
 export const roleOf = (roles: Record<string, RoleDef>, callsign: string): string | undefined => Object.entries(roles).find(([role, r]) => roleSessions(role, r).includes(callsign))?.[0];
 
+/** Кто работает в мастерской проекта — одно правило службам и странице: работники ролей по порядку определения, за ними сессии вне ролей, которые
+ *  держат тикет или говорят с человеком. У роли без единой сессии — строка без сессии. */
+export function crewOf(project: string, roles: Record<string, RoleDef>, sessions: SessionRow[], holds: (s: SessionRow) => boolean): Array<{ role?: string; s?: SessionRow }> {
+  const at = new Map(sessions.map((s) => [s.callsign, s])), ours = (s?: SessionRow): s is SessionRow => s?.spec?.project === project;
+  const staff = Object.entries(roles).flatMap(([role, r]) => { const have = roleSessions(role, r).map((c) => at.get(c)).filter(ours); return have.length ? have.map((s) => ({ role, s })) : [{ role }]; });
+  return [...staff, ...sessions.filter((s) => (ours(s) && !!s.spec.human) || holds(s)).filter((s) => !(ours(s) && roleOf(roles, s.callsign))).map((s) => ({ s }))];
+}
+
 /** Запрос на слияние в ссылке тикета — полным именем владелец/репозиторий#номер или адресом запроса; ответ — полное имя. Не запрос — undefined. */
 export function prOf(link: string): string | undefined {
   const m = /^([A-Za-z0-9-]+\/[\w.-]+)#([1-9]\d*)$/.exec(link) ?? /^https:\/\/github\.com\/([A-Za-z0-9-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/.exec(link);
