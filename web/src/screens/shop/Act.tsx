@@ -1,56 +1,30 @@
-// Что человек делает с тикетом сам, без сессии-посредника: ответить, сказать, отложить, пометить срочным, закрыть, снять, завести.
-import { boardDo, type InputOf, kindOf, type WsRow, type WsTicket } from "@sb/protocol";
-import { Popover } from "@mantine/core";
+// Что человек делает с тикетом сам, без сессии-посредника: одно поле и кнопки рядом. Набранное — слово к делу, ответ на вопрос или причина
+// закрытия. Ответ и закрытие уходят через пять секунд: столько их можно отменить, как ответ на вопрос в разговоре.
+import { boardDo, type InputOf, isQuestion, type WsRow } from "@sb/protocol";
 import { IconArrowUp, IconCheck, IconFlag, IconFlagFilled, IconX } from "@tabler/icons-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { act } from "../../api.ts";
+import { later } from "../../common.tsx";
+import { nameOf } from "./words.ts";
 
-/** Поле слова: одна строка и «Отправить». */
-export function Field({ hint, auto, send, word }: { hint: string; auto?: boolean; /** кнопка словом: действие, а не сообщение; пустая строка ему годится */ word?: string; send: (text: string) => Promise<unknown> }) {
-  const [text, set] = useState(""), [busy, wait] = useState(false), on = !!text.trim() || !!word;
-  const go = async (e: FormEvent) => { e.preventDefault(); if (!on || busy) return; wait(true); if (await send(text.trim())) set(""); wait(false); };
+type Do = Omit<InputOf<typeof boardDo>, "ticket">;
+/** human — тикет ждёт человека: его вопрос закрывает слово, его дело — «сделано». */
+export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "by" | "term" | "urgent" | "holder">; human?: boolean; auto?: boolean; done?: () => void }) {
+  const [text, set] = useState(""), line = text.trim(), asked = human && isQuestion(t);
+  const now = async (f: Do, word?: string) => { if (await act(boardDo, { ticket: t.id, ...f }, word)) set(""); };
+  const soon = (f: Do, label: string) => { later({ key: t.id, label, run: () => act(boardDo, { ticket: t.id, ...f }) }); set(""); done?.(); };
+  const answer = (said: string) => soon({ do: "add", line: said }, `Ответ: ${said}`), over = (outcome: "done" | "dropped", word: string) => soon({ do: "close", outcome, ...(line || outcome === "dropped" ? { line: line || "не нужно" } : {}) }, line ? `${word}: ${line}` : word);
   return (
-    <form className="say" onSubmit={(e) => void go(e)}>
-      <input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={hint} aria-label={hint} autoFocus={auto} enterKeyHint="send" />
-      <button type="submit" className={word ? "word" : undefined} aria-label={word ?? "Отправить"} disabled={!on || busy}>{word ?? <IconArrowUp size={16} stroke={2.2} />}</button>
+    <form className="act" onSubmit={(e) => { e.preventDefault(); if (line) asked ? answer(line) : void now({ do: "add", line }, "Записано"); }}>
+      {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="yes" onClick={() => answer("да, как рекомендуете")}>Как рекомендуете</button>}
+      <span className="say">
+        <input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={asked ? (t.term ? "Возразить" : "Ответить") : t.holder ? `Сказать ${nameOf(t.holder)}` : "Сказать об этом деле"} aria-label="Слово к тикету" autoFocus={auto} enterKeyHint="send" />
+        <button type="submit" aria-label="Отправить" disabled={!line}><IconArrowUp size={16} stroke={2.2} /></button>
+      </span>
+      {asked && t.term && <button type="button" onClick={() => void now({ do: "add", in: "1d", or: t.term!.or }, "Час сдвинут на сутки").then(done)}>Ещё сутки</button>}
+      {!human && <button type="button" aria-pressed={!!t.urgent} onClick={() => void now({ do: "urgent", urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>}
+      {!asked && <button type="button" onClick={() => over("done", "Сделано")}><IconCheck size={15} stroke={2} />Сделано</button>}
+      {!asked && <button type="button" onClick={() => over("dropped", "Снято")}><IconX size={15} stroke={2} />Снять</button>}
     </form>
-  );
-}
-/** Слово человека к тикету: держатель слышит его сразу. */
-export const Say = ({ id, hint, auto }: { id: string; hint: string; auto?: boolean }) => <Field hint={hint} auto={auto} send={(line) => act(boardDo, { do: "add", ticket: id, line })} />;
-
-/** Ответ на вопрос: согласиться с рекомендацией одним нажатием, сдвинуть названный час на завтра или своим словом. Спросила служба — её вопрос
- *  закрывает «сделано», а не слово. */
-export function Answer({ t, auto, done }: { t: Pick<WsRow, "id" | "gist" | "by" | "term">; auto?: boolean; done?: () => void }) {
-  const send = async (f: Omit<InputOf<typeof boardDo>, "ticket">, word: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word); if (ok) done?.(); return ok; }, asked = !!t.by && kindOf(t.by) === "session";
-  return (
-    <div className="answer">
-      {asked && /рекоменду/i.test(t.gist ?? "") && <button type="button" className="yes" onClick={() => void send({ do: "add", line: "да, как рекомендуете" }, "Ответ ушёл: да, как рекомендуете")}>Как рекомендуете</button>}
-      {asked && t.term && <button type="button" onClick={() => void send({ do: "add", in: "1d", or: t.term!.or }, "Час сдвинут на завтра")}>Ещё сутки</button>}
-      {!asked && <button type="button" className="yes" onClick={() => void send({ do: "close", outcome: "done" }, "Закрыт: сделано")}>Сделано</button>}
-      <Field hint={!asked ? "Сказать" : t.term ? "Возразить" : "Ответить"} auto={auto} send={(line) => send({ do: "add", line }, asked ? `Ответ ушёл: ${line}` : "Записано")} />
-    </div>
-  );
-}
-
-/** Закрыть своим словом: слово человека и есть факт. Причина — одной строкой, можно без неё. */
-function Close({ id, done }: { id: string; done: boolean }) {
-  const [open, set] = useState(false), word = done ? "Сделано" : "Снять", sure = done ? "Да, закрыть" : "Да, снять";
-  const send = async (line: string) => { const ok = await act(boardDo, { do: "close", ticket: id, outcome: done ? "done" : "dropped", line: line || (done ? undefined : "не нужно") }, done ? "Закрыт: сделано" : "Снят"); if (ok) set(false); return ok; };
-  return (
-    <Popover opened={open} onChange={set} position="bottom-end" shadow="md" width={320} withinPortal trapFocus>
-      <Popover.Target><button type="button" onClick={() => set(!open)}>{done ? <IconCheck size={15} stroke={2} /> : <IconX size={15} stroke={2} />}{word}</button></Popover.Target>
-      <Popover.Dropdown p={8}><Field auto hint={done ? "Чем видно" : "Почему: не нужно"} word={sure} send={send} /></Popover.Dropdown>
-    </Popover>
-  );
-}
-/** Действия с тикетом. У вопроса человеку их нет: на него отвечают, и любой ответ его закрывает. */
-export function Acts({ t }: { t: WsTicket }) {
-  return (
-    <span className="acts" role="group" aria-label="Действия">
-      <button type="button" aria-pressed={!!t.urgent} onClick={() => void act(boardDo, { do: "urgent", ticket: t.id, urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>
-      <Close id={t.id} done />
-      <Close id={t.id} done={false} />
-    </span>
   );
 }

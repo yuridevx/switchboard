@@ -41,12 +41,11 @@ export const siteGet = request("site.get", {
 });
 /** Сайты флота, чьи комментарии человека идут на адрес to (сессии или посту): исполнитель назван сайту (feedback), а не назван —
  *  выложившая сессия. Сайт из папки проекта в git и сайт документов проекта сюда не входят: исполнителя их комментариев выкладка не называет, перевести их нечем.
- *  Спрашивает машина, когда сессия убирает себя: за ушедшей сессией комментарии не дошли бы никому. project — страницы, которые выложили сессии
- *  проекта, свежие первыми: их спрашивает «Мастерская». */
+ *  Спрашивает машина, когда сессия убирает себя: за ушедшей сессией комментарии не дошли бы никому. */
 export const siteList = request("site.list", {
   owner: "sites", target: "service", reads: true,
-  input: z.object({ to: z.string().min(1).optional(), project: z.string().optional() }),
-  output: z.object({ sites: z.array(z.object({ name: SiteName, title: z.string().optional(), by: z.string().optional(), at: z.number().optional(), url: z.string().optional() })) }),
+  input: z.object({ to: z.string().min(1) }),
+  output: z.object({ sites: z.array(z.object({ name: SiteName })) }),
 });
 export const siteDb = request("site.db", {
   owner: "sites", target: "service",

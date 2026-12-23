@@ -88,6 +88,8 @@ export type BoardDef = z.infer<typeof BoardDef>;
 export const NumberDef = z.strictObject({
   title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), measure: Name.optional(), params: z.record(Name, z.string()).optional(),
   check: Command.optional(), goal: Goal, every: Term, board: Name.optional(), main: z.literal(true).optional(),
+  /** число говорит, сколько ждёт прода самое старое слитое: по нему книга называет час прода; такое одно, единица цели — ч или дн */
+  prod: z.literal(true).optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
 /** Проверка проекта: команда на машине, чьё «да» (код выхода 0) — факт «сделано» у тикета со ссылкой check:имя. title — имя для людей.
@@ -178,6 +180,8 @@ export type WsTerm = z.infer<typeof WsTerm>;
 export const WsPieces = z.object({
   done: z.number().optional(), dropped: z.number().optional(), dup: z.number().optional(), false: z.number().optional(),
   ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
+  /** номера всех кусков — только у дела: два куска и больше, и сам не кусок другого дела */
+  all: z.array(z.string()).optional(),
 });
 export type WsPieces = z.infer<typeof WsPieces>;
 /** Дорога дела: left — сколько незакрытых тикетов идёт подряд по самой длинной цепочке ожиданий от его кусков, и через чужие дела; pace — за сколько мс
@@ -198,15 +202,12 @@ export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
   asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
-  /** раньше этого часа не кончится: свой срок, час того, кого ждёт, или час, который назвала проверка. Не знает никто — поля нет: тикет в работе, свободен, стоит
-   *  или ждёт слова человека без срока */
+  /** раньше этого часа не кончится: самый поздний из его срока и часов всех, кого он ждёт; у кого-то одного часа нет — нет и у него */
   due: z.number().optional(),
-  /** вопрос человеку — его суть и кто спросил: ответить можно, не открывая тикет */
+  /** ждёт человека — о чём и кто спросил: ответить можно, не открывая тикет */
   gist: z.string().optional(), by: z.string().optional(),
-  /** закрытый — чем кончилось: факт «сделано» или почему снят; merged — закрыт слитым запросом: в проде он только после выкладки */
-  fact: z.string().optional(), merged: z.literal(true).optional(),
-  /** номера кусков дела: тикеты из его ссылок. Сами куски — строками рядом: открытые — на досках, закрытые — в done */
-  parts: z.array(z.string()).optional(),
+  /** закрыт слитым запросом — когда тот слит: в проде он только после выкладки */
+  merged: z.number().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
@@ -220,10 +221,12 @@ export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "stat
 export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()) });
 export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
-export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()), /** закрытые за последние дни и куски открытых дел: moved — когда закрыт, holder — кем */ done: z.array(WsRow).optional() });
+export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()), /** в полном ответе — закрытые за двое суток и закрытые куски открытых дел */ ended: z.array(WsRow).optional() });
 export type WsBoard = z.infer<typeof WsBoard>;
 /** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
 export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | null }): boolean => board.owner === HUMAN && (!t.holder || kindOf(t.holder) === "person");
+/** Вопрос или дело: спросила сессия — слово человека и есть ответ, оно закрывает; завела служба или он сам — дело, его закрывают «сделано». */
+export const isQuestion = (t: { by?: string }): boolean => !!t.by && kindOf(t.by) === "session";
 
 /** Действие с тикетом: post — завести, add — дописать, edit — переписать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть,
  *  urgent — срочность. */
@@ -260,9 +263,9 @@ export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
   tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
-  /** find — слова: тикеты за всё время, открытые и закрытые, свежие первыми */
-  input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional() }),
-  output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional(), found: z.array(WsRow).optional() }),
+  /** full — ответ для страницы: ещё ended у досок, gist и by у ждущих человека. find — слова: на тех же досках только подошедшее, открытое и закрытое за всё время */
+  input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional(), full: z.literal(true).optional(), find: z.string().min(1).optional() }),
+  output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
 });
 
 export const boardDo = request("board.do", {
