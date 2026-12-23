@@ -274,6 +274,21 @@ describe.each(ALL)("память убранной сессии и архив · 
   });
 });
 
+// чьё: код — память убранной сессии бывает в сотни мегабайт, а на остановку у Host 30 секунд: недописанное начнёт следующий
+it("архив молчит, пока дописывается точка убранной сессии: остановка Host её не ждёт", async () => {
+  const f = new Fleet(), was = await f.up(), id = (await was.open("site")).s.rec.sessionId;
+  HARNESS.claude.talk(was, id, "начало");
+  f.answer = "отказывает";
+  await remove(f, was);
+  await stayed(was, id);
+  f.answer = "молчит";
+  const st = await f.again(was);
+  await pass(st, () => st.services.of("points.put").length > 0, "точка дописывается");
+  await st.kernel.shutdown("SIGTERM");
+  expect(st.exits).toEqual([0]);
+  f.free();
+});
+
 it("папку живой сессии сменили, процесс пишет в прежнюю: память в точке, и после удаления она там же", async () => {
   const f = new Fleet(), st = await f.up(), { s } = await st.open("site"), id = s.rec.sessionId, file = HARNESS.claude.talk(st, id, "начало");
   const other = realpathSync(mkdtempSync(join(tmpdir(), "sb-other-")));
