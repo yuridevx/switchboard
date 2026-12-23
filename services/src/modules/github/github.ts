@@ -103,8 +103,8 @@ const manifestForm = (redirect: string, hook: string, org?: string) => ({
   },
 });
 
-/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и чем кончилось — слит, закрыт без слияния или ревью просит правок (text — его слова). */
-export type PrEvent = { pr: string; outcome: "merged" | "closed" | "changes"; text: string; by: string };
+/** Событие GitHub о PR глазами флота: PR (владелец/имя#номер) и что с ним стало — слит, закрыт без слияния, открыт снова или ревью просит правок (text — его слова). */
+export type PrEvent = { pr: string; outcome: "merged" | "closed" | "reopened" | "changes"; text: string; by: string };
 
 /** Принятое событие приложения: подпись сверена секретом приложения флота. Ответ — событие о PR или null, если флоту оно ни о чём не говорит.
  *  Секрета нет (приложение создано без событий) или подпись не та — отказ bad_signature. */
@@ -125,6 +125,7 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   const pr = `${repo}#${n}`;
   const kind = headers.get("x-github-event");
   if (kind === "pull_request" && x.action === "closed") return { pr, outcome: x.pull_request!.merged ? "merged" : "closed", text: "", by: x.sender?.login ?? "" };
+  if (kind === "pull_request" && x.action === "reopened") return { pr, outcome: "reopened", text: "", by: x.sender?.login ?? "" };
   if (kind === "pull_request_review" && x.action === "submitted" && x.review?.state === "changes_requested") return { pr, outcome: "changes", text: x.review.body ?? "", by: x.review.user?.login ?? "" };
   return null;
 }

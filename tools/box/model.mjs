@@ -311,9 +311,10 @@ const AGY_SERVICE = {
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
   fetchAdminControls: {},
   // флаги опытов, которые у настоящего Antigravity включены (опыты 2 дек.): без первых трёх agy подключает сервер MCP, но инструментов модели
-  // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без последнего не объявляет команду «/compact» и шлёт её текст
+  // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без kind-rule и kind-skill не читает правил и скилов рабочей
+  // папки; без последнего не объявляет команду «/compact» и шлёт её текст
   // модели обычным сообщением (находка 16 дек.: настоящий бэкенд этот флаг отдаёт)
-  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status", "enable-compact-slash-command"].map((name) => ({ name, boolValue: true })) },
+  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status", "enable-customization-kind-rule", "enable-customization-kind-skill", "enable-compact-slash-command"].map((name) => ({ name, boolValue: true })) },
 };
 /** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
  *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */
@@ -391,7 +392,7 @@ function chatgpt(req, res, url, raw, log) {
     // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
     return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
   }
-  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, default_reasoning_level: "low", supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
   if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
     const body = JSON.parse(raw);

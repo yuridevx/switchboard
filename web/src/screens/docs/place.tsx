@@ -46,7 +46,7 @@ function EntityList({ rows, kind }: { rows: MemoryDoc[]; kind: KindDef }) {
         {shown.map((r) => (
           <DocRow key={r.id} doc={r} attrs={{ "data-entity": r.id }} open={() => open(r)} mark={<Tile state={r.state} />}>
             <span className="vkind">{stateWord(kind, r.state)}</span>
-            <span className="fwhen">{r.at ? ago(r.at) : ""}</span>
+            <span className="twhen">{r.at ? ago(r.at) : ""}</span>
           </DocRow>
         ))}
         {rows.length > 300 && !only && <span className="muted">и ещё {rows.length - 300}</span>}
@@ -95,7 +95,7 @@ function DocCard({ v }: { v: MemoryDoc }) {
       {waits > 0 && <span className="schip ask">ждут слова: {waits}</span>}
       {broken > 0 && <span className="schip bad">нарушено: {broken}</span>}
       <span className="vkind">{t.kindOf(v)}</span>
-      <span className="fwhen">{v.at ? ago(v.at) : ""}</span>
+      <span className="twhen">{v.at ? ago(v.at) : ""}</span>
     </DocRow>
   );
 }
@@ -131,7 +131,7 @@ export function Place({ at }: { at: string }) {
 
       {/* закреплённое места: части его документов — что ждёт слова и что закреплено; строка открывает свой документ и показывает
           часть на его странице; что закреплено выше и действует здесь — знаками состояний */}
-      <div className="gist here" role="list" aria-label="Закреплено здесь">
+      <div className="gist held" role="list" aria-label="Закреплено здесь">
         {own.map((s) => <Line key={s.id} s={s} open={() => t.toPage(s.doc, undefined, s.id)} where={docOf(s)?.title ?? s.doc} />)}
         {(ups.length > 0 || !own.length) && (
           <div className="tups">

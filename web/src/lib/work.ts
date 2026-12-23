@@ -83,13 +83,14 @@ export function placed(order: string[], seen: string[], id: string, before: stri
   return reorder(rest, id, before ?? rest[rest.indexOf(last ?? "") + 1] ?? null);
 }
 
-/** Куда упала строка: перед какой строкой (или в конец) и в какой группе; nest — середина строки кладёт внутрь неё (into). rects — видимые строки сверху вниз, y — координата указателя. */
-export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number, nest = false): { before: string | null; group: string; lineY: number; into?: string } | null {
+/** Куда упала строка: перед какой строкой (или в конец) и в какой группе; nest — середина строки кладёт внутрь неё (into). rects — видимые строки сверху вниз, whole — на неё кладут целиком (заголовок проекта); y — координата указателя. */
+export function dropTarget(rects: Array<{ id: string; group: string; top: number; bottom: number; whole?: boolean }>, groups: Array<{ group: string; top: number; bottom: number }>, y: number, nest = false): { before: string | null; group: string; lineY: number; into?: string } | null {
   if (!groups.length) return null;
   const g = groups.find((x) => y >= x.top && y <= x.bottom) ?? (y < groups[0].top ? groups[0] : groups.at(-1)!);
   const rows = rects.filter((r) => r.group === g.group), edge = nest ? 0.25 : 0.5;
   for (const r of rows) {
     const part = (y - r.top) / (r.bottom - r.top);
+    if (r.whole) { if (part <= 1) return { before: null, group: g.group, lineY: r.top, into: r.id }; continue; }
     if (part < edge) return { before: r.id, group: g.group, lineY: r.top };
     if (nest && part <= 1 - edge) return { before: null, group: g.group, lineY: r.top, into: r.id };
   }

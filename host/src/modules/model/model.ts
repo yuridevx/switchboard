@@ -336,9 +336,11 @@ export function make(): Module {
       const pair = fresh.get(id) ?? (await learn(s.spec.key!, s.spec.model!));
       fresh.delete(id);
       const was = seatOf(s).get();
-      // та же пара, что уже в документе: ни команды, ни перезапуска
-      if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair }));
       const live = isReady(s.state);
+      // окружение пары (окно сжатия) процесс берёт при запуске: поднят с другим — пара ждёт нового целиком
+      const waits = live && launchSig(pair) !== was?.ran, later = waits ? keys.filter((key) => key === "model" || key === "key") : undefined;
+      // та же пара, что уже в документе: ни команды, ни перезапуска
+      if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair })), later;
       // разговор живой сессии больше окна новой модели: она его не прочтёт. Отказ словом — ядро сначала сжимает разговор прежней моделью
       const size = cacheOfSession(s)?.size ?? 0;
       if (live && pair.window && size > pair.window && !squeezed.has(s.callsign)) throw new Refusal("too_long", `${s.callsign}: разговор — ${Math.round(size / 1000)} К токенов, окно модели ${pair.model} — ${Math.round(pair.window / 1000)} К`);
@@ -362,7 +364,6 @@ export function make(): Module {
           throw new Refusal((e as Refusal).word ?? "no_proxy", `${id}: посредник не принял смену модели — ${say(e)}`);
         }
       }
-      let waits = false;
       if (live) {
         if (s.state !== "idle") swapped.add(s.callsign);
         try {
@@ -371,12 +372,10 @@ export function make(): Module {
           back();
           throw new Refusal("model_refused", `${id}: ${say(e).replace(/^.*setModel — /, "")}`);
         }
-        // модель сменена на ходу; её окружение (окно сжатия) у процесса прежнее — ждёт нового процесса
-        waits = launchSig(pair) !== was?.ran;
         host.log.info("model_switch", { callsign: s.callsign, from: was?.pair ? `${was.pair.key}/${was.pair.model}` : "", to: id, protocol: pair.protocol, how: waits ? "waits" : "hot", ms: now() - t0, why: `${s.callsign}: модель ${id}${waits ? " — окружение модели ждёт нового процесса" : ""}` });
       }
       s.sync();
-      if (waits) return keys.filter((key) => key === "key" || key === "model");
+      return later;
     },
     // Пара — из записи сессии, пока она о паре документа: на старте связи с флотом может не быть. Секрет сессии и дверь посредника процессу ставит ядро.
     async compose(s): Promise<QueryPart> {
@@ -437,8 +436,8 @@ export function make(): Module {
         else if (r.kind === "in") squeezed.delete(s.callsign);
       },
       state(s, state: SessionState, was: SessionState) {
-        // процесс поднят: с каким окружением — в запись сессии.
-        if (was === "starting" && takesMessages(state)) {
+        // процесс поднят: с каким окружением — в запись сессии. Пережил подмену Host — окружение у него прежнее, и запись о нём уже есть
+        if (was === "starting" && takesMessages(state) && s.info.launch !== "attach") {
           const pair = known(s);
           if (pair) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
         }

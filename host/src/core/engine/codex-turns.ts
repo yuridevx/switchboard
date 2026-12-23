@@ -45,7 +45,7 @@ export async function cutOf(call: Call, threadId: string, at?: string, head?: st
   // место идущего хода без сообщения — он сам; в списке его ещё нет — конец списка. Идёт ход с другим сообщением — места нет
   const tail = turns.at(-1);
   if (from < 0 && at === head) from = tail?.status !== "inProgress" ? turns.length : first(tail) ? -1 : turns.length - 1;
-  if (from < 0) throw new Refusal("not_found", `Codex режет разговор по границе хода, а сообщения ${at} среди начал его ходов нет: оно пришло посреди хода либо его нет в разговоре`);
+  if (from < 0) throw new Refusal("not_found", "Codex режет разговор только по началу хода, а этим сообщением ход не начат: выберите то, с которого он начался");
   const text = at === undefined ? undefined : (first(turns[from])?.content ?? []).map((c) => c.text ?? "").join("");
   return { gone: turns.length - from, ...(from > 0 ? { kept: turns[from - 1]!.id } : {}), ...(text ? { text } : {}) };
 }

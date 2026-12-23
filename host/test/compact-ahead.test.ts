@@ -9,11 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { expect, it } from "vitest";
-import { procModel, strange } from "../src/core/engine/claude.ts";
+import { COMPACT_ASK } from "@sb/protocol";
+import { compactHooks, procModel, strange } from "../src/core/engine/claude.ts";
+import { troubles } from "../src/core/engine/troubles.ts";
 import { launchEnv } from "../src/modules/model/pair.ts";
 
 /** Ходы, у которых провайдер назвал такие размеры разговора. calls — вызовы по порядку: размер либо «сводка»; later — сочла ли программа модель незнакомой. */
-async function run(model: string, window: number, sizes: number[]): Promise<{ calls: Array<number | "сводка">; later: boolean }> {
+async function run(model: string, window: number, sizes: number[]): Promise<{ calls: Array<number | "сводка">; later: boolean; asked: string[]; summed: string[]; told: string[] }> {
+  const asked: string[] = [], summed: string[] = [], told: string[] = [];
   const seen: Array<number | "сводка"> = [], home = mkdtempSync(join(tmpdir(), "sb2-ahead-"));
   const server = createServer((req, res) => {
     let raw = "";
@@ -22,6 +25,7 @@ async function run(model: string, window: number, sizes: number[]): Promise<{ ca
       if (!req.url!.startsWith("/v1/messages")) return void res.writeHead(404).end("{}");
       if (req.url!.includes("count_tokens")) return json({ input_tokens: 1000 });
       const body = JSON.parse(raw), sums = /<summary>/.test(JSON.stringify(body.messages.at(-1))), size = sums ? 5000 : body.tools?.length ? sizes[Math.min(seen.filter((x) => x !== "сводка").length, sizes.length - 1)]! : 500;
+      if (sums) asked.push(JSON.stringify(body.messages.at(-1)));
       if (sums || body.tools?.length) seen.push(sums ? "сводка" : size);
       const answer = { id: `msg_${seen.length}`, type: "message", role: "assistant", model: body.model, stop_sequence: null }, text = sums ? "<summary>кратко</summary>" : "ок", usage = { input_tokens: size, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 };
       if (!body.stream) return json({ ...answer, content: [{ type: "text", text }], stop_reason: "end_turn", usage });
@@ -45,9 +49,12 @@ async function run(model: string, window: number, sizes: number[]): Promise<{ ca
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC)/.test(k)));
   try {
     const env = { ...own, ...launchEnv({ key: "claude", model, protocol: "claude", window }), CLAUDE_CONFIG_DIR: join(home, "claude"), ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-stand", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_UPDATES: "1" };
-    const q = query({ prompt: input, options: { cwd: home, model: procModel(model, window), settingSources: [], env } }), later = strange(await q.initializationResult(), procModel(model, window));
-    for await (const m of q) if (m.type === "result") next();
-    return { calls: seen, later };
+    const q = query({ prompt: input, options: { cwd: home, model: procModel(model, window), settingSources: [], env, hooks: compactHooks((x) => void summed.push(x)) } }), later = strange(await q.initializationResult(), procModel(model, window));
+    for await (const m of q) {
+      told.push(...troubles(m).map((l) => `${l.level} ${l.msg}`));
+      if (m.type === "result") next();
+    }
+    return { calls: seen, later, asked, summed, told };
   } finally {
     server.closeAllConnections();
     server.close();
@@ -63,4 +70,13 @@ it.each([["окно в миллион", 1_000_000, 970_000], ["окно в 200 �
 
 it("прежняя модель, которую программа знает, незнакомой не названа", async () => {
   expect(await run("claude-opus-4-8", 1_000_000, [20_000])).toMatchObject({ later: false });
+});
+
+// чьё: проба 23 дек. 2026 (pmx6r0757-w1067) — с указанием, что удержать, сессия после трёх сжатий верно отвечает на 65 % вопросов вместо 50
+it("сжатие само по себе: указание, что удержать, стоит в просьбе о сводке целиком и один раз, сводка доходит, бед в ленте нет", async () => {
+  const { asked, summed, told } = await run("claude-opus-4-8", 200_000, [20_000, 170_000]);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.split(JSON.stringify(COMPACT_ASK).slice(1, -1))).toHaveLength(2);
+  expect(summed).toEqual([expect.stringContaining("кратко")]);
+  expect(told).toEqual([]);
 });

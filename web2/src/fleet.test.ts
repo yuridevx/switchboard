@@ -1,7 +1,7 @@
 // Выборки из картины флота: поиск в чужой раскладке и зов человека.
 import type { MachineRow, Picture, SessionRow } from "@sb/protocol";
 import { expect, test } from "vitest";
-import { calls, finds, lampOf } from "./fleet.ts";
+import { byWord, calls, finds, lampOf } from "./fleet.ts";
 import { C, ME } from "./test-wire.ts";
 
 test("запрос, набранный в чужой раскладке, находит то же, что в своей", () => {
@@ -24,4 +24,9 @@ test("вопрос зовёт того, кому задан, и только п�
 
 test("ход идёт и пока сессия запускается; останавливается — уже не свободна", () => {
   expect((["starting", "busy", "waiting", "idle", "stopping", "stopped"] as const).map((state) => lampOf(picture(), row({ state })))).toEqual(["busy", "busy", "busy", "idle", "off", "off"]);
+});
+
+// чьё: приёмка code-front 23 дек. (w979) — прерванный ход показывал человека полным адресом с почтой
+test("кто прервал ход: человек — именем, сессия — позывным, сама машина не названа", () => {
+  expect(["~yuri@example.com", "phone~yuri@example.com", "lead@box", "@box"].map(byWord)).toEqual(["yuri", "yuri", "lead@box", ""]);
 });

@@ -1,6 +1,6 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
+  actionOf, CALL_MS, canReach, contract, errFields, fail, fleetList, type Frame, kindOf, type MachineRow, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, replyLevel, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
@@ -9,6 +9,7 @@ import type { Spent } from "./records.ts";
 import { send } from "./machine.ts";
 import { withLate } from "./modules/builds/contract.ts";
 import { note } from "./modules/obs/contract.ts";
+import { machineFor, member } from "./project.ts";
 
 /** Обработчики по имени запроса: у имени один модуль. */
 export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> & { gone: { module: string; run: NonNullable<Module["gone"]> }[] } {
@@ -66,6 +67,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   let fleet = "";
   let reply: Reply;
   let to: string | undefined;
+  /** действие человека: имя и с чего он работал — остаются в строке запроса */
+  let use: Pick<Frame, "hand"> & { use?: string } = {};
   try {
     const def = contract.request(f.type);
     // запрос посреднику идёт местным каналом машины: входом служб его на машину не доставить
@@ -82,7 +85,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       who = got;
     }
     // from и to у запроса службы — поля ввода (период отчёта); отправителя кадра вход ставит сам
-    const { type: _t, id: _i, trace: _r, ...fields } = f;
+    const { type: _t, id: _i, trace: _r, hand, ...fields } = f;
+    // метке верят только у устройства: запросы машин и сессий — не действия человека
+    if ((hand === "pc" || hand === "phone") && who && kindOf(who.addr) === "device") use = { hand, use: actionOf(def.name, fields) };
     // запрос сессии на адрес человека или устройства: подсказка из определения запроса вместо «ввод не по схеме»
     if (def.toPerson && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
       throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: ${def.toPerson}`);
@@ -101,7 +106,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       const h = handlers.get(def.name);
       if (!h) throw new Refusal("unknown_request", `${def.name}: обработчика нет`);
       const ctx: Ctx = {
-        env, fleet, who: who!, trace, platform, origin: caller.origin, fetch: deps.fetch ?? outbound,
+        env, fleet, who: who!, hand: use.hand, trace, platform, origin: caller.origin, fetch: deps.fetch ?? outbound,
         log: log.with({ module: h.module, trace, fleet }),
         after: (work) => void later.push(work.catch((e) => log.error("работа после ответа упала", { module: h.module, trace, fleet, ...errFields(e) }))),
       };
@@ -120,7 +125,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         for (const g of handlers.gone)
           later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
-      reply = (await send({ platform }, fleet, { ...input, to: String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
+      const project = def.target === "project" ? (await member({ platform, fleet, who: who! }, String(input.project))).id : undefined;
+      reply = (await send({ platform }, fleet, { ...input, to: project ? await machineFor({ platform }, fleet, project) : String(input.to), type: def.name, id, trace, from: who!.addr })) ?? ok(id);
     }
   } catch (e) {
     if (e instanceof Refusal) reply = fail(id, e.word, e.why);
@@ -132,7 +138,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   const ms = lap();
   reply = { ...reply, id, trace, spans: [...(reply.spans ?? []), { part: "services", ms }] };
   const from = who?.addr ?? "";
-  const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why };
+  const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why, ...(use.use ? use : {}) };
   // об удачном запросе хватает строки журнала; в наблюдение идёт только отказ. Неопознанный пришедший назвал флот сам: записи наблюдения
   // под таким именем заводятся, только если флот есть в списке платформы — вопрос идёт после ответа
   if (fleet && !reply.ok && !f.type.startsWith("obs.")) {
@@ -144,10 +150,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
         .catch((e) => log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) })),
     );
   }
-  const done = reply.ok;
   // работа после ответа добавляет свою (запрос к провайдеру дожил после отказа — строка истории о нём): ждём, пока список растёт
   const drained = async () => { for (let n = 0; n < later.length; ) await Promise.all(later.slice(n, (n = later.length))); };
-  exec.waitUntil(drained().then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
+  exec.waitUntil(drained().then(() => log[replyLevel(reply)](line.ok ? "запрос" : "отказ", { ...line, ...spent })));
   return reply;
 }
 

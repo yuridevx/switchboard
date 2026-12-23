@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, replyLevel, sessionHistory, socketLink, stopwatch, visible,
   type Api, type Frame, type Halt, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type SessionRow, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
@@ -22,11 +22,12 @@ import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
-import { cutOf } from "./broken.ts";
+import { current, cutLater, cutOf } from "./broken.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
 import { Removed } from "./removed.ts";
+import { Roots } from "./root.ts";
 import { begun, Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
@@ -174,6 +175,8 @@ export class Kernel {
   private opening = new Set<string>();
   /** убранные сессии, чья память ещё на диске */
   readonly removed: Removed;
+  /** корневые сессии проектов: отказы и подъём упавшей */
+  readonly roots = new Roots(this);
   /** модуль ядра: запросы о сессиях */
   private readonly core: CoreModule;
   /** строка журнала прямо сейчас уходит в ленту сессии */
@@ -573,6 +576,8 @@ export class Kernel {
     if (this.shutting) return;
     for (const rec of leaving) this.erase(rec, "удаление, начатое прежним Host, доведено");
     this.log.info("ready", { build: this.o.build });
+    // упавшие до этого старта сами не поднимаются — кроме корневых
+    for (const s of this.sessions.values()) if (s.state === "failed") this.roots.fell(s);
   }
 
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
@@ -612,7 +617,7 @@ export class Kernel {
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
-      this.log.warn("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
+      this.log.info("link_closed", { why: LINK_WHY[why ?? ""] ?? why });
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");
@@ -710,10 +715,7 @@ export class Kernel {
     const to = typeof f.to === "string" ? f.to : undefined;
     const done = (r: Reply, module?: string): Reply => {
       const ms = lap();
-      const line = { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module };
-      if (r.ok) this.log.info("request", line);
-      else if (r.error === "module_failed") this.log.error("request", line);
-      else this.log.warn("request", line);
+      this.log[replyLevel(r)]("request", { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module });
       return { ...r, ...(f.trace ? { trace: f.trace } : {}), spans: [{ part: "host", ms }] };
     };
     if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
@@ -973,7 +975,8 @@ export class Kernel {
   async seat(list: Landing[]): Promise<Session[]> {
     const ready: Array<{ rec: CoreRecord; cut: Halt | undefined; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
-      const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = rows.session as CoreRecord;
+      const old = current(rows.session as CoreRecord, this.machine);
+      const { turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, broken, fork: _fork, ...was } = old;
       // снимок мог сделать Host прежней сборки: ключей, которых в договоре больше нет, документ не несёт
       const spec = this.document({ ...was.spec, ...patch }), callsign = `${spec.name}@${this.machine}`;
       if (this.sessions.has(callsign) || this.opening.has(callsign)) throw new Refusal("name_taken", `${callsign} уже есть`);
@@ -983,7 +986,7 @@ export class Kernel {
       if (moved) await this.checkSpec(spec, null);
       // компьютер погиб после снимка — разговор мог уйти дальше: номера записей продолжаются с последнего, который приняла история, а взятое ею
       // сообщение второй раз не идёт. Отпущенная сессия снята уже остановленной
-      const later = was.talk && !moved ? (await this.told(was.talk, at)).filter((r) => r.seq > at) : [];
+      const talk = was.talk && !moved ? await this.told(was.talk, at) : [], later = talk.filter((r) => r.seq > at);
       const taken = new Set(later.flatMap((r) => (r.kind === "in" && r.id ? [r.id] : [])));
       // ход оборван на прежнем компьютере: идущим его застал снимок либо после снимка его начало последнее входящее, а конца в истории нет
       const beat = later.findLast((r) => !r.under && (r.kind === "in" || r.kind === "end"));
@@ -993,7 +996,7 @@ export class Kernel {
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         cut: (beat ? beat.kind === "in" : begun(turn)) ? { why: moved ? "move" : "died", by: `@${this.machine}`, ...(moved ? {} : { text: "прежнего компьютера больше нет" }) } : undefined,
-        rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
+        rec: { ...was, callsign, spec, cwd, ran: was.ran ?? was.cwd, sessionId: memory, replaced: true, broken: { ...(moved ? (broken ?? cutOf(old, "")) : cutLater(old, talk, at, input.map(([, w]) => w))), moved: moved ? "asked" : "lost", told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });
     }
@@ -1067,6 +1070,7 @@ export class Kernel {
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       seat: async (list) => (await this.seat(list)).map((s) => s.facade(m)),
+      keep: (s, what) => this.roots.keep(this.sessions.get(s.callsign)!, what),
       files: (s) => this.mods.flatMap((x) => this.guard(x, "files", undefined, () => x.files?.(s)) ?? []),
       harness: (key) => this.engine({ key }).harness,
       call: (def, input, o) => this.call(def, input, o) as never,
@@ -1094,6 +1098,7 @@ export class Kernel {
   }
 
   private async down(why: string): Promise<void> {
+    this.roots.stop();
     this.log.info("shutdown", { stop: true, by: `.keeper@${this.machine}`, why: `остановка: ${why}` });
     this.abort.abort();
     let waits = "начатые запросы";

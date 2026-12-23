@@ -3,6 +3,7 @@ package main
 import (
 	"os/exec"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -19,12 +20,19 @@ func pidAlive(pid int) bool {
 }
 
 // waitGone — дождаться выхода процесса, и не своего потомка: описатель процесса срабатывает, когда процесс вышел.
-func pidGone(pid int) {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+func pidGone(pid int) { pidGoneSince(pid, time.Now()) }
+
+// pidGoneSince — вышел процесс pid, живший в миг at: номер вышедшего Windows скоро отдаёт другому, и чужого процесса ждать нельзя.
+func pidGoneSince(pid int, at time.Time) {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return // процесса нет
 	}
 	defer windows.CloseHandle(h)
+	var born, x windows.Filetime
+	if windows.GetProcessTimes(h, &born, &x, &x, &x) == nil && time.Unix(0, born.Nanoseconds()).After(at) {
+		return // номер уже у другого
+	}
 	windows.WaitForSingleObject(h, windows.INFINITE)
 }
 
