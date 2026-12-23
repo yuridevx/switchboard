@@ -48,6 +48,9 @@ func TestMain(m *testing.M) {
 			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_OWNER_WAIT")); err == nil {
 				setOwnerWait(d)
 			}
+			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_WRITE_WAIT")); err == nil {
+				setWriteWait(d)
+			}
 			holderProbes()
 			os.Exit(runHolder(os.Args[1:]))
 		}
