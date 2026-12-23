@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { act, api, quietly, sayError } from "../api.ts";
 import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
 import { onWake } from "../lib/wake.ts";
 
@@ -379,9 +379,9 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
   return { view, events, loading: known.reading || known.source || (known.unheard && !events.length && !error), error, reread, more: !!known.up, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
-/** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */
+/** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. Держит её машина: без связи снять некому, вернётся — снимется. */
 export function useMarkRead(callsign: string) {
-  const unread = useFleet((f) => !!f.you && !!f.sessions[callsign]?.unread?.includes(f.you.person));
+  const unread = useFleet((f) => !!f.you && !linkOf(f.machines, callsign) && !!f.sessions[callsign]?.unread?.includes(f.you.person));
   useEffect(() => {
     if (unread) void act(sessionRead, { to: callsign });
   }, [callsign, unread]);
