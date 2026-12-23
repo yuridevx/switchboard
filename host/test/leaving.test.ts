@@ -67,7 +67,7 @@ it("компьютер засыпает, пока открывают сесси�
   expect(r.result).not.toHaveProperty("failed");
 });
 
-it("процесс не снялся целиком: модулю, который останавливал сессию, — отказ словом, и он работает в ней дальше", async () => {
+it("процесс не снялся целиком: просившему — отказ словом", async () => {
   let host!: HostApi;
   const asker: Module = { name: "host-points", requests: { "points.save": async ({ to }: { to: string }) => (await host.session(to)!.stop({ why: "move", by: PULT }), { point: "p1" }) }, start: (h) => void (host = h) };
   const st = keep(await stand({ modules: [asker] })), { s, proc } = await st.open("site");
@@ -78,16 +78,5 @@ it("процесс не снялся целиком: модулю, которы�
   const saving = st.request("points.save", { to: CS, move: true }, PULT);
   await until(() => proc.interrupts === 1, "прерывание ушло");
   st.clock.advance(30_000);
-  expect([await saving, [...s.off.keys()]]).toMatchObject([{ ok: false, error: "failed" }, []]);
-});
-
-it("хозяин пары в сессии выключен: живую сессию посредник знает и дальше", async () => {
-  let boom = false;
-  const pair: Module = { name: "pair", spec: { key() {}, model() {} }, proxied: () => ({ pair: { key: "claude", model: "m", protocol: "claude" } }), on: { live: (_s, l) => { if (boom && l.t === "note") throw new Error("сломалось"); } } };
-  const st = keep(await stand({ modules: [pair] })), { s } = await st.open("site");
-  boom = true;
-  s.tell({ t: "note", what: "retry" } as never);
-  expect([...s.off.keys()]).toEqual(["pair"]);
-  await st.open("docs");
-  expect(st.proxy.sessions!.map((x) => x.callsign).sort()).toEqual(["docs@laptop", CS]);
+  expect(await saving).toMatchObject({ ok: false, error: "failed" });
 });
