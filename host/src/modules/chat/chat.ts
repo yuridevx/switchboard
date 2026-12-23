@@ -366,7 +366,7 @@ export function make(): Module {
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
-        if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
+        if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился — ответьте сообщением");
         ask.answer(to, id, answer, ctx.from, via);
         return {};
       },
