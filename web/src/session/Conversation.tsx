@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { aboveOf, inTurn, isUp, CLAUDE, effortPick, hireGet, hireRelease, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -9,9 +9,9 @@ import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, usePins, useUi, useWide, wordOf } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useNow, useUi, useWide, wordOf } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
-import { nameOfRow, ownWord } from "../lib/work.ts";
+import { isFolder, nameOfRow, ownWord } from "../lib/work.ts";
 import { lampOf, isPlace, machineOfCall, phaseOf, type Power, powerOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -26,6 +26,7 @@ import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, talkHref } from "./addr.ts";
 import { usePlace } from "./place.ts";
+import { dropFolder, Place } from "./TreePlace.tsx";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -168,7 +169,7 @@ function save(name: string, text: string) {
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
-  const { pins, toggle: pin } = usePins("pins");
+  const [placing, setPlacing] = useState(false);
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
@@ -181,18 +182,19 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          <Menu.Item onClick={() => pin(s.callsign)}>{pins.includes(s.callsign) ? "Открепить" : "Закрепить"}</Menu.Item>
+          <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
-          <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
+          {isFolder(s) ? <Menu.Item color="red" disabled={offline} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
             title: `Убрать ${s.callsign}?`, body: turn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
             confirm: turn ? "Убрать после хода" : "Убрать",
             // машина ждёт конца хода и тогда, когда он начался, пока человек читал вопрос; у свободной убирает сразу
             onConfirm: () => act(sessionRemove, { to: s.callsign, after_turn: true }, turn ? "Сессия уберётся после хода" : undefined),
-          })}>Убрать сессию</Menu.Item>
+          })}>Убрать сессию</Menu.Item>}
         </Menu.Dropdown>
       </Menu>
       <SessionActs s={s} offline={offline} />
+      <Place c={placing ? s.callsign : undefined} onClose={() => setPlacing(false)} />
     </div>
   );
 }
@@ -343,10 +345,10 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     go(link.getAttribute("href")!.slice(1));
   };
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
-  // форка: страница называет только заголовок и «без родителя». Текст сообщения встаёт новой сессии черновиком поля ввода
+  // форка: страница называет только заголовок; место — рядом с исходной — ставит машина. Текст сообщения встаёт новой сессии черновиком поля ввода
   const title = s.spec.title ?? s.title;
   const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element } = {}) => {
-    const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { ...(title ? { title } : {}), parent: null }, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
+    const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: title ? { title } : {}, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);

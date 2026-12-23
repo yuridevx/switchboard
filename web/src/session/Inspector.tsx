@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsList, pointsSave, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, kindOf, laterWord, peopleList, pointsList, pointsSave, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -40,9 +40,8 @@ function Overview({ s }: { s: SessionRow }) {
         <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       </>}
       <dl className="kv">
-        <dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd>
+        <dt>Открыл</dt><dd className="mono">{kindOf(s.by) === "session" ? <Link to={`/work/${s.by}`}>{s.by}</Link> : personWord(s.by)}</dd>
         <dt>Открыта</dt><dd>{ago(s.since)}</dd>
-        {s.spec.parent && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
         {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
         {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>
