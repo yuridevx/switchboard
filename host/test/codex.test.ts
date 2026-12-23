@@ -71,6 +71,41 @@ async function hook(event: Record<string, unknown>, secret = HOOK): Promise<{ st
 }
 
 describe("движок Codex", () => {
+  // чьё: факт — 22 дек. 2026 дочь на Codex звала board_do раньше, чем поднялся сервер флота: «is not a function», поручение вернулось без ответа;
+  // опыт 23 дек. на Codex 0.179.0 — без отсрочки в настройках ход ждёт сервер секунду
+  it("сервер инструментов поднялся за 3 с — первый ход его видит: и у новой сессии, и после очистки, и у поднятой; ожидание не дольше 10 с", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const turn = async (n: number) => {
+      await say(`слово ${n}`, n);
+      st!.codex(CS).say("готово");
+      st!.codex(CS).end();
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n && row().state === "idle", `ход ${n} кончился`);
+    };
+    const seen = () => [3000, 10_000, 10_001].map((ms) => st!.codex(CS).sees(ms));
+    expect(seen()).toEqual([true, true, false]);
+    await turn(1);
+    expect((await st!.request("session.rewind", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => st!.codex(CS).of("thread/start").length === 2, "новый тред");
+    expect(seen()).toEqual([true, true, false]);
+    await turn(2);
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    expect([st!.codex(CS).of("thread/resume").length, ...seen()]).toEqual([1, true, true, false]);
+  });
+
+  // чьё: слово code-chief, 23 дек. — «строка в журнале, когда инструменты так и не подключились: сейчас это молчит»
+  it("сервер инструментов отказал или поднялся позже предела — строка в журнале с его именем и причиной; поднялся вовремя — строки нет", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), late = () => (st!.journal() as Array<{ msg: string; level: string; why: string }>).filter((l) => l.msg === "codex.tools_late");
+    cx.toolServer("ready", 9_000);
+    cx.toolServer("ready", 14_200);
+    cx.toolServer("failed", 30_000, "timed out after 30 seconds");
+    await until(() => late().length === 2, "две строки в журнале");
+    expect(late()).toMatchObject([{ level: "warn", why: expect.stringContaining("fleet подключался 14200 мс") }, { level: "warn", why: expect.stringContaining("fleet не подключился: timed out") }]);
+  });
+
   // чьё: дизайн «Паритет харнесов», решение 1; факты проб 15–16 дек. 2026 на Codex 0.177.4 — адреса двери ключами запуска (с ними прямых
   // соединений с chatgpt.com нет), серверы инструментов и доверие хукам параметром thread/start, «разрешено всё» — granular с формами серверов
   it("запуск: app-server с адресами двери посредника и номером сессии, папка данных — в папке Host; thread/start несёт папку, модель, «разрешено всё», сервер инструментов флота и добавку; запись входа — заглушка с секретом посредника", async () => {

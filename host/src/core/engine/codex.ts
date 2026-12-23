@@ -36,6 +36,9 @@ export type CodexOpts = { bin: () => string | undefined; dir: string; /** две
 
 /** Срок ответа Codex на запрос действия над разговором: не ответил — отказ словами. */
 const RPC_MS = 60_000;
+/** Сколько ход ждёт серверы инструментов, мс. Своя отсрочка Codex — секунда: сервер поднялся позже — модель без его инструментов до конца хода
+ *  (опыт 23 дек. 2026, Codex 0.179.0: сервер за 1,5 и 3 с первый ход не видел). Кто отказал сразу, хода не держит. */
+const SERVERS_MS = 10_000;
 
 /** События Codex, на которые встают точки хода, и предел хука, секунды. */
 const HOOK_EVENTS = ["PreToolUse", "Stop"], HOOK_S = 60;
@@ -425,6 +428,10 @@ export function codexEngine(a: CodexOpts): Engine {
             const live = behind();
             if (live.length) conn.emit({ live });
             finish(STOPS[String(t.status)] ?? "error", t.error?.message ? String(t.error.message) : undefined);
+          } else if (method === "mcpServer/startupStatus/updated") {
+            const late = p.status === "ready" && Number(p.durationMs ?? 0) > SERVERS_MS;
+            const why = p.status === "failed" ? `не подключился: ${String(p.error ?? "причины Codex не назвал").slice(0, 300)} — его инструментов у модели нет` : `подключался ${p.durationMs} мс — дольше ${SERVERS_MS / 1000} с, которые ждёт ход: начатый раньше ход идёт без его инструментов`;
+            if (late || p.status === "failed") conn.emit({ lines: [{ level: "warn", msg: "codex.tools_late", why: `сервер инструментов ${p.name} ${why}` }] });
           } else if (method === "error" && p?.willRetry === true) conn.emit({ live: reply.again(String(p.error?.message ?? "")) });
           else if (method === "error") conn.emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
         },
@@ -495,7 +502,7 @@ export function codexEngine(a: CodexOpts): Engine {
       }
 
       const ask = (method: string, params: Record<string, unknown>) => conn.call(method, params, limit);
-      const common = () => ({ cwd: o.cwd, ...(model ? { model } : {}), approvalPolicy: policyOf(allowed), sandbox: "danger-full-access", config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) });
+      const common = () => ({ cwd: o.cwd, ...(model ? { model } : {}), approvalPolicy: policyOf(allowed), sandbox: "danger-full-access", config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers), mcp_optional_startup_grace_ms: SERVERS_MS }, ...(o.append ? { developerInstructions: o.append } : {}) });
 
       /** Разговор начинается заново в том же процессе: новый тред с теми же серверами, моделью и режимом; прежний остаётся в памяти Codex,
        *  его события движок больше не слушает. Ядро узнаёт шагом conversation + cleared.
