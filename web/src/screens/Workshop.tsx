@@ -3,7 +3,7 @@ import { bookGet, boardGet, forHuman, goalUnit, HUMAN, linkOf, panelGet, pileOf,
 import { Tooltip } from "@mantine/core";
 import { Link } from "react-router";
 import { Failed, useCall } from "../common.tsx";
-import { type Titles, titlesOf, waitHuman, waitWord } from "../lib/tickets.ts";
+import { OUTCOME, type Titles, titlesOf, waitHuman, waitWord } from "../lib/tickets.ts";
 import { ago, resetWord } from "../lib/time.ts";
 import { ticketPath } from "../session/index.ts";
 import { Deeds } from "./WorkshopDeeds.tsx";
@@ -11,7 +11,6 @@ import { useFleet } from "../store/fleet.ts";
 import { foremost, Marks, Round, standing, Stands } from "./WorkshopStands.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
-const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 const callName = (call: string) => (call.includes("@") ? sessionName(call) : call);
 /** В чьих руках тикет: у поручения — от кого к кому, на приёмке у поручившей — «принимает»; у обычного — держатель. */

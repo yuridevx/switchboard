@@ -6,7 +6,8 @@ import { back, lasts } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import { useFleet } from "../../store/fleet.ts";
 import type { Item, Shop } from "./model.ts";
-import { dueWord, nameOf, OUTCOME } from "./words.ts";
+import { dueWord, nameOf } from "./words.ts";
+import { OUTCOME } from "../../lib/tickets.ts";
 
 /** Кто ведёт: состояние его сессии знаком и имя. Никого нет — пусто. */
 export function Who({ holder }: { holder?: string }) {
