@@ -89,6 +89,10 @@ test("исход проверки: аккаунт не дал проверить
   assert.equal(verdict(null, [closed], FLEET), "красная"); // процесс снят по пределу
   for (const place of [BOX, PROD]) assert.equal(verdict(1, [closed], place), "красная");
   assert.equal(verdict(0, [step("сессия открыта", true)], FLEET), "прошла");
+  // красных нет, а один шаг внешний мир проверить не дал — «не проверена» и на проде: метку она не держит
+  const shut = step("/spend", true, { unproven: true, cause: "окружение (история: ClickHouse не ответил за предел)" });
+  for (const place of [FLEET, PROD]) assert.equal(verdict(0, [shut, step("/fleet", true)], place), "не проверена");
+  assert.equal(verdict(1, [shut, red("утверждение")], PROD), "красная");
 });
 
 // чьё: решение оркестратора уборки 22 дек. 2026 — по числу молчаний каталога решают, возвращаться ли к правке продукта: оно видно отдельно

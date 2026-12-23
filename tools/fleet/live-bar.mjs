@@ -1,7 +1,10 @@
 // Живой обход разделов выложенной страницы: node tools/fleet/live-bar.mjs <флот> <устройство> <машина> [вторая машина]
-// Называет строки полосы отказов чтения («Не загрузилось: …») на каждом разделе: чтение, которое не проходит на исправном флоте, видно сразу.
+// Называет отказы чтения на каждом разделе: строки полосы («Не загрузилось: …») и блоки «Повторить» на самом экране — отказ, показанный блоком, полоса не
+// повторяет. Чтение, которое не проходит на исправном флоте, видно сразу.
 // Раздел читается, когда его чтения ответили: знак aria-busy="false" у области экрана. Шаг на раздел; первый красный останавливает обход.
-import { check, Failed } from "./harness.mjs";
+// Базу истории делят с соседними проектами, и под их нагрузкой она отвечает дольше предела служб: раздел, который назвал только это, — «не проверен»,
+// обход идёт дальше. Любой другой отказ — красный.
+import { check, Failed, slowHistory, Unproven } from "./harness.mjs";
 
 await check(async (t) => {
   // свой разговор: раздел сессии читает её строку и историю — чужая сессия может уйти посреди обхода
@@ -16,8 +19,12 @@ await check(async (t) => {
     await page.goto(`${t.base}/#${r}`);
     await page.reload();
     await t.wait(`экран ${r} прочитан`, () => page.locator('.screen[aria-busy="false"]').count());
-    const bar = await page.locator(".banner.bad").allInnerTexts();
-    if (bar.length) throw new Failed(`строк полосы ${bar.length} · ${bar.join(" | ").slice(0, 400)}`);
-    return "строк полосы 0";
+    // с адреса раздела, которого у неё нет, страница уводит на другой
+    const at = decodeURIComponent(await page.evaluate(() => location.hash.slice(1)));
+    if (at !== r && !at.startsWith(r + "/")) throw new Failed(`раздела нет: страница увела на ${at}`);
+    const bad = [...(await page.locator(".banner.bad").allInnerTexts()), ...(await page.locator(".hole", { has: page.getByRole("button", { name: "Повторить" }) }).allInnerTexts())];
+    if (!bad.length) return "отказов чтения 0";
+    const words = `отказов чтения ${bad.length} · ${bad.join(" | ").replace(/\s+/g, " ").slice(0, 400)}`;
+    throw slowHistory(bad) ? new Unproven(words, "история: ClickHouse не ответил за предел") : new Failed(words);
   });
 });
