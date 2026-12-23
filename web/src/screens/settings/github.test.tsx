@@ -1,11 +1,12 @@
 /// <reference types="node" />
 // Экран «Настройки → GitHub» на моке флота: при замене приложения владельца нового называет человек — поле стоит у кнопки замены.
-import { reposSet } from "@sb/protocol";
+import { githubApp, reposSet } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
+import { reads } from "../../reads.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -29,6 +30,19 @@ describe("«Настройки → GitHub»", () => {
     const at = { origin: "https://f.example", pathname: "/" };
     expect(setupAsk(" team ", true, at)).toEqual({ redirect: "https://f.example/?open=settings/github", org: "team", replace: true });
     expect(setupAsk("", false, at)).toEqual({ redirect: "https://f.example/?open=settings/github" });
+  });
+
+  // чьё: код — служба отдаёт адрес установки целиком (github.ts, installUrl)
+  it("обе кнопки доступа ведут ровно на адрес, который отдала служба", async () => {
+    const app = await waitFor(() => apiModule.api.call(githubApp, {})), real = apiModule.api.call.bind(apiModule.api);
+    expect(app.url).toMatch(/\/installations\/new$/);
+    const { unmount } = page(<GitHub />);
+    expect((await screen.findByRole("link", { name: "Доступ на GitHub" })).getAttribute("href")).toBe(app.url);
+    unmount();
+    reads.clear();
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === githubApp ? Promise.resolve({ installed: false, name: app.name, url: app.url }) : real(def, input))) as never);
+    page(<GitHub />);
+    expect((await screen.findByRole("link", { name: "Дать доступ к репозиториям" })).getAttribute("href")).toBe(app.url);
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — список репозиториев читается и пишется у хозяина GitHub

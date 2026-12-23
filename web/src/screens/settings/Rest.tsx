@@ -84,7 +84,7 @@ export function GitHub() {
           <Text>Приложение <a href={app.data.url} target="_blank" rel="noreferrer">{app.data.name}</a> установлено.</Text>
           <Repos open={app.data.repos ?? []} admin={admin} />
           <Group>
-            {app.data.url && <Button component="a" href={`${app.data.url}/installations/new`} target="_blank" rel="noreferrer" size="xs" variant="default">Доступ на GitHub</Button>}
+            {app.data.url && <Button component="a" href={app.data.url} target="_blank" rel="noreferrer" size="xs" variant="default">Доступ на GitHub</Button>}
           </Group>
           {admin && (
             <Group align="end" gap="sm">
@@ -96,7 +96,7 @@ export function GitHub() {
       ) : app.data?.name ? (
         <div className="card">
           <Text>Приложение <b>{app.data.name}</b> создано, но не установлено ни в один репозиторий.</Text>
-          {app.data.url && <Button component="a" href={`${app.data.url}/installations/new`} target="_blank" rel="noreferrer" w="fit-content">Дать доступ к репозиториям</Button>}
+          {app.data.url && <Button component="a" href={app.data.url} target="_blank" rel="noreferrer" w="fit-content">Дать доступ к репозиториям</Button>}
         </div>
       ) : (
         <div className="card">
