@@ -48,6 +48,9 @@ type SessionRow = { sid: string; callsign: string; cwd: string | null; project: 
 /** files — раскладка точки, у большой памяти сотни КБ: читается только у одной точки. */
 type PointRow = { sid: string; point: string; at: number; label: string | null; bytes: number | null };
 
+/** Порядок точек линии, последняя первой; двое в одну миллисекунду — по имени. Им же порядок стоит на странице: «последняя» у всех одна. */
+const NEWEST = "ORDER BY at DESC, point DESC";
+
 const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string; serial?: string | null } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
   ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.project ? { project: s.project } : {}), ...(s.bytes != null ? { bytes: s.bytes } : {}),
@@ -82,7 +85,7 @@ const weekOf = (t: number) => Math.floor((Math.floor(t / DAY) + 3) / 7);
 
 /** Срок каждой точки сессии: null — без срока. Чистая функция над точками одной сессии. */
 export function expiries(points: { point: string; at: number }[]): Map<string, number | null> {
-  const sorted = [...points].sort((a, b) => a.at - b.at || a.point.localeCompare(b.point));
+  const sorted = [...points].sort((a, b) => a.at - b.at || (a.point < b.point ? -1 : 1));
   const lastBy = (group: (at: number) => number) => {
     const last = new Map<number, string>();
     for (const p of sorted) last.set(group(p.at), p.point);
@@ -100,12 +103,13 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
 const TILL = "coalesce((SELECT till FROM ends e WHERE e.hash = refs.hash AND e.sid = refs.sid AND e.point = refs.point), '~')";
 
 /** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блок объявляется
- *  стираемым той же пачкой, что снимает последнюю ссылку, а стирается после неё: сбой хранилища оставит лишний блок, а не битую точку. */
-async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<number> {
+ *  стираемым той же пачкой, что снимает последнюю ссылку, а стирается после неё: сбой хранилища оставит лишний блок, а не битую точку.
+ *  stop — на чём стояло решение удалить: запрос вернул строку — за это время архив сменился, не убрано ничего, ответ — эта строка. */
+async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all", stop?: Op): Promise<{ blocks: number } | { stopped: Record<string, unknown> }> {
   const whole = names === "all", d = db(env, fleet, machine);
   const those = whole ? "sid = ?1" : "sid = ?1 AND point IN (SELECT value FROM json_each(?2))", args = whole ? [sid] : [sid, JSON.stringify(names)];
   const by = newId("e"), now = Date.now(), dead = `sid = ?1 AND NOT EXISTS (SELECT 1 FROM points p WHERE p.sid = ?1 AND p.point >= refs.point AND p.point < ${TILL})`;
-  const got = await d.batch([
+  const ops: Op[] = [
     ...["points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those}`, ...args]),
     ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
     // на отрезке блока точек не осталось — ссылка мертва
@@ -118,16 +122,18 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
     // брошенное чужое берёт одно стирание: у следующего оно уже свежее
     ["UPDATE dying SET by = ?, since = ? WHERE done IS NULL AND since < ?", by, now, now - ERASE_MS],
     ["SELECT hash FROM dying WHERE done IS NULL AND by = ?", by],
-  ]);
-  const hashes = got.at(-1)!.map((r) => r.hash as string);
+  ];
+  const got = stop ? await d.batchUnless(stop, ops) : { rows: await d.batch(ops) };
+  if ("stopped" in got) return { stopped: got.stopped[0]! };
+  const hashes = got.rows.at(-1)!.map((r) => r.hash as string);
   for (let i = 0; i < hashes.length; i += DELETE_AT_ONCE) {
     // к половине срока остаток отдан следующему: взявший его не должен встретить здесь ещё идущее стирание
-    if (Date.now() - now > ERASE_MS / 2) return i;
+    if (Date.now() - now > ERASE_MS / 2) return { blocks: i };
     const part = hashes.slice(i, i + DELETE_AT_ONCE);
     await env.FILES.delete(part.map((h) => blockKey(fleet, machine, h)));
     await d.run(`UPDATE dying SET done = ${CLOCK} WHERE by = ? AND hash IN (SELECT value FROM json_each(?))`, by, JSON.stringify(part));
   }
-  return hashes.length;
+  return { blocks: hashes.length };
 }
 /** Число точек в записи сессии — по её точкам. */
 const recount = (sid: string): Op => ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid];
@@ -172,7 +178,7 @@ async function placesOf(env: Env, fleet: string, machine: string, sid: string): 
 /** Точка сессии: названная или последняя. */
 async function pointOf(env: Env, fleet: string, machine: string, sid: string, name?: string): Promise<PointRow & { files: string }> {
   const d = db(env, fleet, machine);
-  const p = name ? await d.first<PointRow & { files: string }>("SELECT * FROM points WHERE sid = ? AND point = ?", sid, name) : await d.first<PointRow & { files: string }>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC LIMIT 1", sid);
+  const p = name ? await d.first<PointRow & { files: string }>("SELECT * FROM points WHERE sid = ? AND point = ?", sid, name) : await d.first<PointRow & { files: string }>(`SELECT * FROM points WHERE sid = ? ${NEWEST} LIMIT 1`, sid);
   if (!p) throw new Refusal("not_found", name ? `точки ${name} у сессии ${sid} нет` : `у сессии ${sid} нет точек`);
   return p;
 }
@@ -246,9 +252,11 @@ export const archive: Module = {
       // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
       const all = got.at(-1) as unknown as { point: string; at: number }[];
       const until = expiries(all);
-      const expired = all.filter((p) => until.get(p.point) != null && until.get(p.point)! <= now).map((p) => p.point);
+      const expired = all.filter((p) => until.get(p.point) != null && until.get(p.point)! <= now).map((p) => p.point), kept = all.map((p) => p.point).filter((p) => !expired.includes(p));
+      // срок точки считан по соседям: убрали одну из остающихся — просроченная могла стать последней сама, срок сочтёт следующая запись
       if (expired.length)
-        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then((blocks) => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks })));
+        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired, ["SELECT value AS gone FROM json_each(?2) WHERE NOT EXISTS (SELECT 1 FROM points WHERE sid = ?1 AND point = value)", i.sid, JSON.stringify(kept)])
+          .then((r) => ctx.log.info("stopped" in r ? "точки с вышедшим сроком оставлены: точек стало меньше, пока срок считали" : "точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, ...("stopped" in r ? { gone: r.stopped.gone } : r) })));
       return { upload: {}, done: true };
     }),
 
@@ -262,7 +270,7 @@ export const archive: Module = {
       /** Запись архива и её точки. */
       const lineOf = async ({ machine, row }: { machine: string; row: SessionRow }) => {
         const d = db(ctx.env, ctx.fleet, machine);
-        const pts = await d.all<PointRow>("SELECT sid, point, at, label, bytes FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
+        const pts = await d.all<PointRow>(`SELECT sid, point, at, label, bytes FROM points WHERE sid = ? ${NEWEST}`, row.sid);
         const until = expiries(pts);
         const bases = new Map((await d.all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", row.sid)).map((b) => [b.point, b.base]));
         const places = await placesOf(ctx.env, ctx.fleet, machine, row.sid);
@@ -289,7 +297,7 @@ export const archive: Module = {
         const rows = await d.all<SessionRow & { serial: string | null }>("SELECT s.*, n.serial FROM sessions s LEFT JOIN serials n ON n.sid = s.sid WHERE s.last < ? AND s.last >= ? ORDER BY s.last DESC LIMIT ?", before, since, limit + 1);
         // разговор флота каждой сессии — по её последней точке
         const talks = new Map((await d.all<{ sid: string; talk: string }>(
-          "SELECT p.sid, p.talk FROM places p JOIN points pt ON pt.sid = p.sid AND pt.point = p.point WHERE pt.at = (SELECT max(at) FROM points WHERE sid = p.sid) AND p.sid IN (SELECT value FROM json_each(?))",
+          `SELECT p.sid, p.talk FROM places p WHERE p.point = (SELECT point FROM points WHERE sid = p.sid ${NEWEST} LIMIT 1) AND p.sid IN (SELECT value FROM json_each(?))`,
           JSON.stringify(rows.map((r) => r.sid)),
         )).map((r) => [r.sid, r.talk]));
         return rows.map((r) => ({ ...seen(r, m), ...(talks.has(r.sid) ? { talk: talks.get(r.sid)! } : {}) }));
@@ -348,13 +356,11 @@ export const archive: Module = {
         if (!ctx.who.admin && ctx.who.person !== owner) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
       for (const { machine, row: { sid } } of hits) {
-        if (i.expect !== undefined) {
-          const head = await pointOf(ctx.env, ctx.fleet, machine, sid);
-          if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
-        }
         if (i.point) await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
-        const blocks = await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
-        ctx.log.info("архив: удалено", { machine, sid, point: i.point, blocks });
+        // последняя точка — та, которую видел человек; сверяется вместе с удалением: легла новая — не убрано ничего
+        const r = await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all", i.expect === undefined ? undefined : [`SELECT head FROM (SELECT (SELECT point FROM points WHERE sid = ?1 ${NEWEST} LIMIT 1) AS head) WHERE head IS NOT ?2`, sid, i.expect]);
+        if ("stopped" in r) throw r.stopped.head ? new Refusal("changed", `в архиве уже точка ${r.stopped.head as string}, а не ${i.expect}`) : new Refusal("not_found", `у сессии ${sid} нет точек`);
+        ctx.log.info("архив: удалено", { machine, sid, point: i.point, ...r });
       }
       if (hits.length) await changed(ctx, NAME);
       return {};
