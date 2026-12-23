@@ -5,7 +5,7 @@ import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, St
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconRefresh, IconRobot, IconTag } from "@tabler/icons-react";
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
@@ -23,8 +23,8 @@ import { persistChip, Persisting } from "./Persist.tsx";
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
-import { type Anchor, atEnd, stuckAfter, hold, keyed, mark, wantsOlder, rowAt } from "./anchor.ts";
+import { AddrOpen, docsPath, type FromFeed, talkHref } from "./addr.ts";
+import { usePlace } from "./place.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -312,26 +312,13 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   const me = useFleet((f) => f.you?.person);
   const offline = useOut(s.callsign);
   useMarkRead(s.callsign);
-  const box = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const [rewindAt, setRewindAt] = useState<string | null>(null);
   const [drop, setDrop] = useState(false);
-  // у низа ли лента: stick — для расчётов между отрисовками, stuck — его же для кнопки «К последнему»
-  const stick = useRef(true), [stuck, setStuck] = useState(true), pin = (on: boolean) => setStuck((stick.current = on));
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
-  const project = s.spec.project;
-  const column = !!slot, place = placeKey(s.callsign, column), anchor = useRef<Anchor | null>(null);
-  // место, на которое лента ещё не вернулась: снимается, когда она встала на него, и когда человек прокрутил её сам
-  const back = useRef(leftAt.get(place));
-  useEffect(() => void leftAt.delete(place), [place]);
-  // колонка чужого экрана показывает итоги ходов: шаги сессии — на экране «Работа»
-  const [focus, setFocus] = useState(back.current?.focus ?? column);
-  const leave = useCallback((link?: Element) => {
-    // форк из меню нажат не в ленте: место — строка у верха окна; лента у конца открывается в конце и так
-    const el = box.current!, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
-    leftAt.set(place, { focus, off: 0, ...(row ? { row: row.dataset.row, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top } : {}) });
-  }, [place, focus]);
+  const project = s.spec.project, column = !!slot;
+  const { box, rows, stuck, focus, setFocus, scrolled, toLast, leave } = usePlace(s.callsign, column, talk, s.ask?.id);
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
     // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
     if (!column) leave(link);
@@ -357,64 +344,8 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     go(talkHref(made).slice(1));
   }, [s.callsign, title, leave, go]);
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
-  const toLast = () => {
-    const el = box.current;
-    back.current = undefined;
-    if (el) el.scrollTop = el.scrollHeight;
-    pin(true);
-  };
   /** Отправил — видит своё сообщение: лента встаёт у низа. Поле ввода после отправки сжимается, и сама лента этот сдвиг от прокрутки не отличит. */
   const saying: Talk = { ...talk, send: (...a) => (toLast(), talk.send(...a)) };
-  // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
-  // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
-  const rows = useRef<HTMLDivElement>(null);
-  const wants = talk.more && talk.older === "idle" && !talk.loading;
-  /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
-  const put = useRef(-1);
-  const settle = useRef((_scrolled?: boolean) => {});
-  settle.current = (scrolled) => {
-    const el = box.current;
-    if (!el) return;
-    // прокрутку дала сама лента, встав у низа, а до её события содержимое успело вырасти (догрузились картинки, страница прошлого
-    // копии): человек ленту не крутил — она остаётся у низа и встаёт на него снова
-    const own = !!scrolled && stick.current && Math.abs(el.scrollTop - put.current) < 1;
-    if (scrolled && !own) (back.current = undefined), pin(stuckAfter(el, stick.current));
-    if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
-    else if (anchor.current) hold(el, anchor.current);
-    anchor.current = mark(el, rows.current!);
-    if (wants && wantsOlder(el, stick.current)) talk.loadMore();
-  };
-  // talk.view меняется и со страницей прошлого копии: её записи стоят выше своего разговора
-  useLayoutEffect(() => settle.current(), [talk.view, talk.loading, talk.asides, talk.older, focus]);
-  useEffect(() => {
-    const seen = new ResizeObserver(() => settle.current());
-    seen.observe(rows.current!);
-    // и само окно ленты: поле ввода выросло или встала клавиатура телефона — окно стало ниже, а низ ленты должен остаться над полем
-    seen.observe(box.current!);
-    return () => seen.disconnect();
-  }, []);
-  // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
-  // откуда человек ушёл; иначе остаётся в конце. Место не у низа — сама вниз больше не едет
-  const stand = (on: HTMLElement, off: number) => {
-    const el = box.current!;
-    back.current = undefined;
-    el.scrollTop = Math.max(0, el.scrollTop + on.getBoundingClientRect().top - el.getBoundingClientRect().top - off);
-    // всё уместилось без прокрутки — её события не будет: у низа ли лента, решается здесь
-    pin(atEnd(el));
-  };
-  useEffect(() => {
-    const card = talk.loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
-    if (card) stand(card, 12);
-  }, [s.ask?.id, talk.loading]);
-  // место старше прочитанного — лента дочитывает до него страницами, как прокрутка. Дальше, чем человек уже дочитывал сам, она не идёт
-  useEffect(() => {
-    const left = back.current;
-    if (!left?.row || talk.loading || talk.older === "loading") return;
-    const row = rowAt(rows.current!, left.row);
-    if (row) stand(row, left.off);
-    else if (row === undefined && talk.more && talk.older === "idle") talk.loadMore(true);
-    else back.current = undefined;
-  }, [talk.loading, talk.older, talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isUp(s.state) && !offline;
   const { cancel, resend, drop: forget } = talk;
@@ -432,7 +363,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     <>
       <div className="feed-wrap">
         <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
-          onScroll={() => settle.current(true)}
+          onScroll={scrolled}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onDragLeave={() => setDrop(false)}
           onDrop={(e) => { if (!live || !e.dataTransfer.files.length) return; e.preventDefault(); setDrop(false); composer.current?.addFiles([...e.dataTransfer.files]); }}>
