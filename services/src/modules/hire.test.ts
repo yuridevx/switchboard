@@ -313,6 +313,20 @@ describe("сон и подъём", () => {
     expect(w.got.map((f) => f.text)).toEqual(["раз", "два"]);
   });
 
+  // чьё: факт — дев-флот, 23 дек.: место на связи, а сообщение ждало ещё 19 секунд обычного такта
+  it("спящего подняли сообщением — такты идут раз в 10 секунд, и ждавшее уходит на ближайшем после выхода на связь", async () => {
+    const w = await world();
+    await up(w);
+    await w.tick(56 * MIN);
+    await w.s.ask("message", { to: "site@box", text: "раз" });
+    await w.tick(1000);
+    expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
+    await w.tick(10_000);
+    w.join("box");
+    await w.tick(10_000);
+    expect(w.got.map((f) => f.text)).toEqual(["раз"]);
+  });
+
   // чьё: договор, раздел 4 — «offline — ждёт дальше, timeout — исход неизвестен, не повторяется, отправителю — слово»; отказ сессии — тоже
   it("связь пропала под доставкой — кадр ждёт на своём месте; сессия отказала — отправитель получает её слово, второй раз кадр не идёт", async () => {
     const w = await world(), answer = w.s.state.answer;
