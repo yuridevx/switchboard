@@ -62,7 +62,7 @@ describe("лента", () => {
       answered("q4", "pult" + ME, { q: { id: "q4", kind: "question", text: "Ветка?", options: [{ label: "main" }, { label: "dev" }], at: T }, answer: { answers: { "Ветка?": "dev" } } }),
     ], "site@laptop"));
     expect(v.rows.slice(0, 3).map((r) => (r.k === "line" ? r.text + (r.dim ?? "") : r.k))).toEqual(["отвечено: main · phone yuri · из уведомления", "отвечено: отказ · pult anya", "вопрос снят"]);
-    expect(v.rows[3]).toMatchObject({ k: "asked", kind: "question", qs: [{ question: "Ветка?", options: ["main", "dev"], chosen: ["dev"] }], who: "pult yuri" });
+    expect(v.rows[3]).toMatchObject({ k: "asked", ask: { kind: "question" }, got: { qs: [{ question: "Ветка?", options: ["main", "dev"], chosen: ["dev"] }], who: "pult yuri" } });
     expect(askOutcome({ kind: "plan", by: "pult" + ME, answer: { action: "allow_always" } }, ME)).toEqual({ text: "отвечено: одобрить и разрешать правки", dim: " · вы (pult)" });
     expect(askOutcome({ kind: "form", answer: { action: "accept", content: { a: 1 } } }).text).toBe("отвечено: форма заполнена");
   });
