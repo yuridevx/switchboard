@@ -1,7 +1,7 @@
 // Структура проекта слева на экране «Документы»: места и документы на своих местах, а при поиске — найденное.
 import { Menu } from "@mantine/core";
 import { type EntityState, fixed, type MemoryDoc, under } from "@sb/protocol";
-import { IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconMap2, IconRobot, IconSearch, IconSelector, IconX } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconMap2, IconRobot, IconSearch, IconSelector, IconUsers, IconX } from "@tabler/icons-react";
 import { useEffect, useEffectEvent } from "react";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
@@ -92,7 +92,7 @@ export function ProjectPick({ value, all, onPick }: { value: string; all: { id: 
 }
 
 /** Значки обзоров проекта в шапке структуры. */
-const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
+const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot, use: IconUsers };
 
 /** Левая колонка: поиск, обзоры проекта и структура. Шапка — сам поиск: раздел виден в панели слева, проект — корнем структуры. Слова поиска
  *  держит экран: колонку убирают и возвращают, а они остаются. failed — реестр не перечитался, а записи на экране есть. */
