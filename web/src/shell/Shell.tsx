@@ -116,7 +116,7 @@ export function Shell() {
         <NavLink to="/work"><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
         <NavLink to="/docs"><IconLock size={21} stroke={1.6} />Документы</NavLink>
-        {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
+        {NAV.filter(([t]) => t === "/fleet" || t === "/workshop").reverse().map(([to, word, I]) => <NavLink key={to} to={to}><I size={21} stroke={1.6} />{word}</NavLink>)}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
       </nav>
