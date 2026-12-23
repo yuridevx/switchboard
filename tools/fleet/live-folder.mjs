@@ -34,9 +34,12 @@ await check(async (t) => {
   /** Живёт по правилам и скилам папки here, а не прежней. */
   async function lives(s, here, gone) {
     const got = await sees(s, RULES, [here.rule, here.skill, gone.rule, gone.skill]);
+    // Claude Code и Codex дописывают правила новой папки в разговор: прежние остаются в нём прошлым, и двойник, читающий контекст подряд, их находит.
+    // Какие из них нынешние, отвечает только настоящая модель. У Antigravity разговор продолжен копией: прежних слов нет и у двойника
+    const past = scripted && process.env.SB2_HARNESS !== "agy";
     const no = [here.rule, here.skill].filter((w) => !got.words.includes(w)), extra = [gone.rule, gone.skill].filter((w) => got.words.includes(w));
     if (no.length) throw new Failed(`слов папки ${here.name} модель не видит: ${no.join(", ")} · ${got.quote}`);
-    if (extra.length) throw new Failed(`слова прежней папки ещё здесь: ${extra.join(", ")} · ${got.quote}`);
+    if (extra.length && !past) throw new Failed(`слова прежней папки ещё здесь: ${extra.join(", ")} · ${got.quote}`);
   }
   /** Папка процесса — по команде, которую исполнил он сам. */
   async function stands(s, here) {
