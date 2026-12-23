@@ -59,9 +59,9 @@ export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRo
     while (words.every((w) => k < w.length && w[k] === words[0][k])) k++;
     // голый номер — со знаком: рядом стоит счёт тех, кто под ней
     const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
-    const tags = words.map((w, i) => (numbered ? `#${rest[i] || 1}` : rest[i] || w.at(-1)!));
-    // и имена одни — сессии на разных машинах: различает машина
-    twins.forEach((s, i) => out.set(s.callsign, { label, tag: tags.filter((t) => t === tags[i]).length > 1 ? machineOfCall(s.callsign) : tags[i] }));
+    // имя без номера — первая, ей метка не нужна: у копии номер свой, и начинается он с единицы. Одно имя на двух машинах различает машина
+    const alone = (i: number) => rest.indexOf(rest[i]) === rest.lastIndexOf(rest[i]);
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: !alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)! }));
   }
   return out;
 }
