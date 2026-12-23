@@ -897,7 +897,7 @@ export class Session {
       return this.fail(why);
     }
     // новый процесс встал, узнал о смерти прежнего и умер, не кончив хода: второй сбой подряд — дальше решает человек
-    if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${this.rec.broken.why} · ${words(x)}`);
+    if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${[...new Set([this.rec.broken.why, how])].join(" · ")}`);
     this.breaks(how, works);
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
