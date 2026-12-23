@@ -229,7 +229,7 @@ describe("копия своей памятью харнеса", () => {
     // процесс взял сообщение и ведёт ход: ответ ещё не кончен
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     proc.send({ type: "assistant", uuid: "a2-part", user_message_uuids: [proc.inputs.at(-1)!.uuid], message: { content: [{ type: "text", text: "смотрю подвал" }] } });
-    await until(() => !!s.rec.turn, "ход начат");
+    await until(() => !!s.rec.turn?.since, "ход начат");
     expect(s.rec.turn).toMatchObject({ since: done + 1 });
     withMemory(st, [user(ids[0]!, "Почини меню"), bot("a1", "сделано"), user(now, "Теперь подвал"), bot("a2-part", "смотрю подвал")]);
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
