@@ -354,8 +354,6 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   );
 }
 
-const VIA: Record<string, string> = { session: "сессия", service: "служба" };
-
 /** Текст входящего; длинный свёрнут и сворачивается обратно. */
 function Clamp({ text, children }: { text: string; children: ReactNode }) {
   const [whole, setWhole] = useState(false);
@@ -363,20 +361,13 @@ function Clamp({ text, children }: { text: string; children: ReactNode }) {
   return <><div className={whole ? undefined : "peer-clamp"}>{children}</div><button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button></>;
 }
 
-/** Слова машины сессии и сообщение без вида — строкой с отправителем. */
-function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
-  const env = useContext(Env), session = r.via === "session", acts = session ? fromHere(env, r) : [];
-  return (
-    <div className={`peer via-${r.via}`} data-row={r.key}>
-      <Text size="xs" className="muted peer-from">
-        {session ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && !session ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
-      </Text>
-      <Clamp text={r.text}><Md text={r.text} /></Clamp>
-      {acts.length > 0 && <div className="me-note">{acts}</div>}
-    </div>
-  );
-}
+/** Слова машины сессии — строкой с отправителем: вида у них нет. */
+const Incoming = ({ r }: { r: Extract<Row, { k: "in" }> }) => (
+  <div className="peer" data-row={r.key}>
+    <Text size="xs" className="muted peer-from"><span><span className="mono">{r.from}</span> · служба{r.at ? ` · ${r.at}` : ""}</span></Text>
+    <Clamp text={r.text}><Md text={r.text} /></Clamp>
+  </div>
+);
 
 /** Облик карточки входящего от флота по виду: слово и значок; цвет полосы — в стилях. У сообщения соседа слова нет: отправителя достаточно. */
 const PEER: Record<string, { word?: string; icon: string }> = {
@@ -418,7 +409,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "me":
       return <Mine r={r} />;
     case "in":
-      // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
+      // входящее от флота несёт вид — карточка вида; слова машины — строкой с отправителем
       return r.kind ? <PeerCard r={r} /> : <Incoming r={r} />;
     case "reply":
       return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;

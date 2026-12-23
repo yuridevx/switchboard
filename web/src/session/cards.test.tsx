@@ -163,7 +163,7 @@ it("смена аккаунта и харнеса, близкий лимит: з
 
 describe("входящие и размышление", () => {
   it("сообщение сессии — разметкой, со значком; ждёт в очереди — помечено; длинное сворачивается обратно", async () => {
-    rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
+    rows([{ k: "in", key: "1", via: "session", kind: "message", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
     expect((await screen.findByText("готово")).tagName).toBe("STRONG");
     expect(document.querySelector('[data-icon="messages-square"]')).toBeTruthy();
     expect(screen.getByText(/12:00 · в очереди/)).toBeTruthy();
