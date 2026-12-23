@@ -534,6 +534,41 @@ describe("«Мастерская»", () => {
     expect(h1.classList.contains("trunc")).toBe(false);
   });
 
+  // чьё: приёмка code-front 23 дек. (w979) — пока доски и определение читались, стояло «ждёт тикет другого проекта» и «никто не взял»
+  it("страница тикета: почему стоит — только когда это прочитано; до того и при отказе — одно «стоит с»", async () => {
+    const call = apiModule.api.call.bind(apiModule.api), stands = Date.now() - 3_600_000, bare = `стоит с ${new Date(stands).getHours()}:00`;
+    const since = async (id: string) => waitFor(() => { const el = document.querySelector(".wticket [data-since]"); expect(el, id).toBeTruthy(); return el!; });
+    /** Чтение name ждёт, пока его не отпустят — ответом или отказом; тикет стоит и ждёт waits. */
+    const held = (name: string, waits?: string[]) => {
+      let go!: (refusal?: Error) => void;
+      const gate = new Promise<Error | undefined>((yes) => (go = yes));
+      vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+        const refusal = def.name === name && !input.ticket ? await gate : undefined;
+        if (refusal) throw refusal;
+        const got: any = await call(def, input, o);
+        return got.ticket ? { ticket: { ...got.ticket, stands, waits, term: undefined } } : got;
+      }) as never);
+      return go;
+    };
+    const boards = held("board.get", ["arena-w60"]), one = open("/workshop/arena/t/arena-w59");
+    await waitFor(() => expect(document.querySelector(".wticket .chip")).toBeTruthy());
+    expect((await since("доски держим")).textContent).toBe(bare);
+    boards();
+    await waitFor(() => expect(document.querySelector(".wticket [data-since]")!.textContent).toMatch(/: ждёт: \S/));
+    expect(document.querySelector(".wticket [data-since]")!.textContent).not.toContain("другого проекта");
+    one.unmount();
+    const no = held("board.get", ["arena-w60"]), two = open("/workshop/arena/t/arena-w59");
+    no(new CallError("records_failed", "записи не ответили"));
+    await waitFor(() => expect(reads.getQueryCache().getAll().some((q) => q.state.status === "error")).toBe(true));
+    expect((await since("доски отказали")).textContent).toBe(bare);
+    two.unmount();
+    const defs = held("workshop.get");
+    open("/workshop/arena/t/arena-w41");
+    expect((await since("определение держим")).textContent).toBe(bare);
+    defs();
+    await waitFor(() => expect(document.querySelector(".wticket [data-since]")!.textContent).toBe(`${bare}: ждёт ответа человека`));
+  });
+
   it("страница тикета: строки системы выделены, часть для машин свёрнута", async () => {
     open("/workshop/arena/t/arena-w52");
     const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
