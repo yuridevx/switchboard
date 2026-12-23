@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
+import { CODEX_PROGRAM, codexSecret, RULES } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { cutOf } from "../src/core/engine/codex-turns.ts";
@@ -129,6 +129,8 @@ describe("движок Codex", () => {
     expect(opened.config.bypass_hook_trust).toBe(true);
     expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-tools-lack": "turn_end", "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
+    // чьё: факт опыта 23 дек. — инструкций сервера Codex модели не показывает: правила флота несёт добавка
+    expect(opened.developerInstructions.split(RULES)).toHaveLength(2);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
     const auth = JSON.parse(readFileSync(join(st!.home, "codex", "auth.json"), "utf8"));

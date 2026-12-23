@@ -1,12 +1,12 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, within, z } from "@sb/protocol";
+import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, RULES, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
 import { toolLine } from "../analytics/contract.ts";
-import { GUIDES, RULES, RULES_OUT } from "./guide.ts";
+import { GUIDES, RULES_OUT } from "./guide.ts";
 
 /** Версии протокола MCP, которые сервер понимает; первая — та, что предлагается на незнакомую. */
 const KNOWN = ["2025-06-18", "2025-03-26", "2024-11-05"];
