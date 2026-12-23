@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
-import { cutOf, goes, turnOf } from "./broken.ts";
+import { cutOf, goes, KILLED, turnOf } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
@@ -42,7 +42,7 @@ const steady = ({ phase }: Run) => phase === "open" || phase === "ready";
  *  у каждой фазы после build; seen — состояние от харнеса, пришедшее до готовности; joined — подхвачен с идущим ходом; print — отпечаток
  *  набора этого запуска; why — слова движка, отказавшего запуску; handed — номера сообщений, которые движок этого запуска взял из очереди
  *  ввода: второй раз ему они не отдаются. */
-type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** снимается сбоем сессии: причина */ fatal?: string };
+type Run = { kind: Launch; phase: Phase; wire?: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; seen?: SessionState; joined?: boolean; print?: string; why?: string; /** процесс снимает сама машина: почему */ cut?: string; /** снимается сбоем сессии: причина */ fatal?: string };
 /** Столько ходов подряд разговор не влез в окно и не сжался — сессия останавливается: каждая побудка слала бы его целиком заново. */
 const UNFIT_MAX = 2;
 /** Кто держит ввод: каждый отпускает только своё. */
@@ -549,6 +549,7 @@ export class Session {
           // связь с ним оборвалась — это и сломало поток: дальше ведёт событие выхода
           if (this.run !== run || !steady(run) || held.exitCode !== null) return;
           k.log.warn("steps_failed", { callsign: this.callsign, why: (e as Error)?.message ?? String(e), stack: (e as Error)?.stack });
+          run.cut = `поток его сообщений сломался: ${(e as Error)?.message ?? String(e)}`;
           this.down(run, "drop");
         }
       })();
@@ -620,7 +621,7 @@ export class Session {
     /** Движок отказал запуску: процесс снимается — его выход ведёт ветку сбоя. */
     unready: ({ run, why }: Extract<Ev, { t: "unready" }>) => {
       if (run.phase !== "open") return;
-      run.why = why;
+      run.why = run.cut = why;
       // процесс уже вышел — от этого движок и отказал: дальше ведёт событие выхода
       if (run.held!.exitCode === null) this.down(run, "drop");
     },
@@ -669,7 +670,7 @@ export class Session {
       // держатель снял группу умершего целиком; назвал оставшихся — они живут рядом с новым процессом, и это видно
       if (!lowered(run) && ev.x.left) this.k.log.warn("left", { callsign: this.callsign, left: ev.x.left, why: `процесс умер, а в его группе ОС осталось процессов: ${ev.x.left} — живут рядом с новым` });
       // харнес сам отказал запуску (why): живого процесса не было, снимать было нечего — это «вышел сам». Отказал в подключении — снят живой
-      if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop" && (!run.why || run.kind === "attach"), works);
+      if (!lowered(run)) return this.crashed({ ...ev.x, stderr: ev.x.stderr || (run.why ?? "") }, run.phase === "drop" && (!run.why || run.kind === "attach"), works, run.phase === "drop" ? run.cut : undefined);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
       if (this.want === "run") return run.fatal ? this.fail(run.fatal) : this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
@@ -692,7 +693,7 @@ export class Session {
         this.rising?.fail(new Error(`${callsign}: ${why}`));
         return this.fail(why);
       }
-      if (phase === "open") log.error("initialize_late", { callsign, why: `процесс не ответил на initialize за ${INIT_MS / 1000} с — kill` });
+      if (phase === "open") log.error("initialize_late", { callsign, why: `процесс не ответил на initialize за ${INIT_MS / 1000} с — kill` }), (run.cut = `не ответил на initialize за ${INIT_MS / 1000} с`);
       else log.warn("stop_late", { callsign, stop: true, by: `@${this.k.machine}`, why: `${phase === "turn" ? "нет итога хода после прерывания" : "нет выхода процесса после закрытия ввода"} за ${secs} с — kill` });
       this.down(run, phase === "open" ? "drop" : "kill");
     },
@@ -866,7 +867,7 @@ export class Session {
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
-  private crashed(x: Exit, dropped = false, works = 0): void {
+  private crashed(x: Exit, dropped = false, works = 0, /** процесс сняла сама машина: почему */ cut?: string): void {
     const { k, callsign } = this;
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     if (x.os_stop) {
@@ -878,7 +879,10 @@ export class Session {
       if (this.again) this.rec.broken!.again = true;
       return this.setState("stopped");
     }
-    k.log.warn("session_exited", { callsign, stop: true, by: `@${k.machine}`, why: `процесс ${this.harness} вышел, ${words(x)}` });
+    // сессии и человеку — чем кончился процесс, словами; код, сигнал и хвост вывода остаются в журнале
+    const how = cut ? `снят машиной: ${cut}` : x.signal === "SIGKILL" ? KILLED : words(x.code === null && !x.signal ? x : { ...x, stderr: "" });
+    // оборван идущий ход — о смерти процесса скажет его конец: второй строки в ленте не нужно
+    k.log[this.rec.turn ? "info" : "warn"]("session_exited", { callsign, stop: true, by: `@${k.machine}`, why: `процесс ${this.harness} вышел: ${how}`, exit: words(x) });
     k.meter.count("session.crash");
     if (this.undone(words(x))) return;
     // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
@@ -894,8 +898,7 @@ export class Session {
     }
     // новый процесс встал, узнал о смерти прежнего и умер, не кончив хода: второй сбой подряд — дальше решает человек
     if (this.rec.broken?.told) return this.fail(`процесс умер второй раз подряд, не кончив хода: ${this.rec.broken.why} · ${words(x)}`);
-    // сессии — чем кончился процесс; хвост его вывода остаётся в журнале
-    this.breaks(words(x.code === null && !x.signal ? x : { ...x, stderr: "" }), works);
+    this.breaks(how, works);
     k.meter.count("session.resume");
     // процесс снял или снимет Host: держатель отказал, связь с ним потеряна, поток шагов сломан; иначе он вышел сам
     this.cause = { why: this.loose || dropped ? "dropped" : "died" };
