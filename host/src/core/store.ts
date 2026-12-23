@@ -36,6 +36,8 @@ export type CoreRecord = {
   /** последнее наблюдение состояния: у процесса, пережившего подмену Host, состояние называет он сам */
   state?: SessionState;
   by: string;
+  /** постоянный номер открывшей сессии; открыл человек — нет */
+  bySerial?: string;
   since: number;
   last?: number;
   fork?: string;

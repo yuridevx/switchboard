@@ -72,7 +72,8 @@ export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen
   if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
-  const parent = p.sessions[s.by];
+  // открывшая могла переехать: её находят по номеру, а у открытых до него — по адресу
+  const parent = s.bySerial ? Object.values(p.sessions).find((x) => x.serial === s.bySerial) : p.sessions[s.by];
   return parent ? isMine(p, parent, seen) : false;
 }
 

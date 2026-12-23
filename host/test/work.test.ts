@@ -116,6 +116,21 @@ describe("сессия убирает себя", () => {
     expect((await remove()).deny).toBeUndefined();
   });
 
+  // чьё: сверка проверяющей с продом 23 дек. — переехавшая ушла и бросила открытую ею сессию
+  it("открывшая переехала: своих она узнаёт по номеру, а не по прежнему адресу; открытая другой сессией с её адресом — не своя", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc, s } = await design(st), { serial } = s.rec, spec = { name: "x", cwd: "~", project: "site", under: serial };
+    st.services.handlers["fleet.list"] = () => ({
+      machines: [], people: [], sessions: [
+        { callsign: "kid@server", serial: serialOf("kid"), state: "idle", since: 1, by: "design@server", bySerial: serial, spec },
+        { callsign: "alien@server", serial: serialOf("alien"), state: "idle", since: 1, by: "design@laptop", bySerial: serialOf("namesake"), spec },
+      ],
+    });
+    expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE })).deny).toBe(
+      "Сессия не убрана — за тобой: сессия kid@server — убери (session_remove) или поставь в корень (session_update, place: {under: null}). Сдай названное и вызови session_remove ещё раз.",
+    );
+  });
+
   // чьё: сверка проверяющей с продом 12 дек. — закреплённая секция «Сдача: за сессией не остаётся ничего»
   it("убрать себя после хода: дочерняя сессия или человек появились между вызовом и концом хода — удаление снято, ход возвращается с остатком", async () => {
     st = await stand({ modules: [chat(), work()] });

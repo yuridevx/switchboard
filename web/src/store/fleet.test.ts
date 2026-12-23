@@ -47,4 +47,11 @@ describe("картина флота", () => {
     expect(isMine(p, p.sessions["wing@laptop"])).toBe(true);
     expect(isMine(p, p.sessions["landing@anya-pc"])).toBe(false);
   });
+  // чьё: находка хранителя фич 23 дек. — после переноса открывшей её дочери пропадали из «Моих»
+  it("открывшая переехала — открытая ею всё ещё моя: её находят по номеру, а не по прежнему адресу", async () => {
+    const p = await snap(), mother = { ...p.sessions["wing@laptop"], callsign: "wing@server", serial: "s-wing", by: p.you!.addr };
+    const kid = (o: object) => ({ ...p.sessions["landing@anya-pc"], callsign: "kid@laptop", by: "wing@laptop", ...o });
+    const moved = { ...p, sessions: { "wing@server": mother, "wing@laptop": p.sessions["landing@anya-pc"] } };
+    expect([isMine(moved, kid({ bySerial: "s-wing" })), isMine(moved, kid({ bySerial: "s-чужая" }))]).toEqual([true, false]);
+  });
 });
