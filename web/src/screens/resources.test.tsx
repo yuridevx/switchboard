@@ -125,10 +125,12 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     const { keys } = await waitFor(() => apiModule.api.call(keysList, {}));
     for (const kind of [CLAUDE, CHATGPT, GEMINI]) expect(names(document.querySelector(`[data-section="resources"][data-kind="${kind}"]`)).sort()).toEqual(keys.filter((k) => k.protocol === kind).map((k) => k.name).sort());
     expect(document.querySelector('[data-section="projects"], [data-section="pool"], [data-section="free"]')).toBeNull();
-    // почта общая у двух видов: к имени — слово вида; решение code-front 23 дек. (w862)
-    expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri · Claude", "yuri · ChatGPT"]);
+    // чьё: слово владельца 23 дек. — почта общая у двух видов: имя одно, вид называет значок
+    expect([res(E("yuri")), res(GPT)].map((r) => [r.querySelector(".rs-name")!.firstChild!.textContent, r.querySelector(".rs-kindicon")!.getAttribute("aria-label")])).toEqual([["yuri", "Claude"], ["yuri", "ChatGPT"]]);
+    // у трёх видов три разных значка
+    expect(new Set([E("yuri"), GPT, G].map((n) => res(n).querySelector(".rs-kindicon svg")!.innerHTML)).size).toBe(3);
     // обрезается само имя, а не значок рядом с ним: «без прокси» у длинного имени виден целиком
-    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri · Claude");
+    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri");
   });
 
   it("3 · проект: «Все» и пулы исключают друг друга — keys.route несёт либо all, либо pools; последняя снятая отметка снимает запись", async () => {
@@ -587,8 +589,10 @@ describe("рядом с ресурсами", () => {
     ] }));
     page(<Accounts part="history" />);
     await waitFor(() => expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => x.textContent)).toEqual([
-      "yuri.g: обмен токена — напрямую, ответ 400", "docs@laptop: yuri · Claude → yuri · ChatGPT · сменилась модель", "yuri · ChatGPT: неделя GPT 58 %", "gone: неделя — закрыто", `work · обычные: первым · ~${E("yuri")}`,
+      "yuri.g: обмен токена — напрямую, ответ 400", "docs@laptop: yuri → yuri · сменилась модель", "yuri: неделя GPT 58 %", "gone: неделя — закрыто", `work · обычные: первым · ~${E("yuri")}`,
     ]));
+    // у имени, общего двум видам, — значок провайдера; у остальных имён его нет
+    expect([...document.querySelectorAll('[data-card="moves"] .move .grow')].map((x) => [...x.querySelectorAll(".rs-kindicon")].map((k) => k.getAttribute("aria-label")))).toEqual([[], ["Claude", "ChatGPT"], ["ChatGPT"], [], []]);
   });
 
   it("22б · история не прочиталась — сказано почему, а не пустая рамка; событий нет — так и сказано", async () => {
