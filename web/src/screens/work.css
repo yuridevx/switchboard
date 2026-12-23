@@ -1,32 +1,33 @@
 /* «Работа»: дерево сессий. Одна сессия — одна строка одной высоты; у всех значков одна величина и своя клетка: сменился рисунок — место и размер те же */
 .pane.list > .dragbox, .peek, .here { --rh: 30px; --step: 15px; }
 .pane.list > .dragbox { padding-bottom: 40px; }
-.cl .ic svg, .cl .inf, .cl .chev svg, .cl .handle svg, .proj > .grp :is(.asks, .grp-acts) svg { flex: none; display: block; width: var(--ic); height: var(--ic); }
+.cl .ic svg, .cl .inf, .cl .chev svg, .cl .handle svg, .grp-acts svg { flex: none; display: block; width: var(--ic); height: var(--ic); }
 .ic { flex: none; width: var(--ic); height: var(--ic); display: grid; place-items: center; }
 .beyond { display: block; padding: 10px 18px; font-size: 13px; }
 /* «Вид списка»: полоса выключателей над списком */
 .viewbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
 
-/* шапка проекта: стоит наверху, пока видны его строки */
-.proj + .proj { border-top: 1px solid var(--line); margin-top: 2px; }
-.proj > .grp { position: sticky; top: 0; z-index: 5; min-height: 32px; padding: 6px 8px 4px 5px; gap: 8px; font-size: 14px; background: var(--surface); }
-/* заголовок тянут, как строку: до удержания палец прокручивает список */
-.proj > .grp { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+/* заголовок проекта — строка его корневой: геометрия та же, что у строк, полоса отличает проект от веток; стоит наверху, пока видны его сессии */
+.proj + .proj { margin-top: 6px; }
+.proj > .grp { --face: color-mix(in srgb, var(--surface-2) 72%, var(--surface)); position: sticky; top: 0; z-index: 5; height: calc(var(--rh) + 4px); padding: 0 8px 0 3px; font-size: 15px; font-weight: 400; color: var(--mantine-color-text); touch-action: pan-y; -webkit-user-select: none; user-select: none; background: var(--face); }
+.proj > .grp:hover { --face: var(--surface-2); }
+.proj > .grp.sel { --face: color-mix(in srgb, var(--st-busy) 12%, var(--surface)); }
+.proj > .grp.target { --face: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); border-radius: 6px; }
 .proj.dragging > .grp { opacity: .4; }
-.grp-name { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--mantine-color-text); }
-.grp-name .n { margin-left: 5px; color: var(--muted); font-size: 11.5px; font-weight: 400; }
-.grp-acts { margin-left: auto; display: flex; gap: 2px; opacity: 0; }
-.grp:is(:hover, :focus-within) > .grp-acts { opacity: 1; }
-/* у свёрнутого — знаки тех, кто в нём: в тех же клетках, что у строк; действия встают на их место */
-.grp > .lit { margin-left: auto; padding-right: 43px; display: flex; gap: 5px; }
-.grp:has(> .lit) > .grp-acts { position: absolute; right: 8px; background: var(--surface); }
+.grp .name { font-weight: 700; }
+.grp .name .n { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+/* действия проекта — под рукой, между словами и клетками: клетки видны и под мышью */
+.grp > .end { order: 2; }
+.grp-acts { order: 1; flex: none; width: 0; align-self: stretch; position: relative; margin-left: -6px; opacity: 0; }
+.grp-acts > span { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: 2px; padding-left: 6px; background: var(--face); }
+.grp:is(:hover, :focus-within) > .grp-acts, .grp-acts:has([aria-expanded="true"]) { opacity: 1; }
 
 /* строка */
 .rowwrap { position: relative; scroll-margin-top: 40px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
 .cl { position: relative; display: flex; align-items: center; gap: 6px; height: var(--rh); padding: 0 8px 0 calc(3px + var(--d) * var(--step)); font-size: 15px; line-height: 20px; cursor: pointer; }
 .cl.calm:not(.top) { color: color-mix(in srgb, var(--mantine-color-text) 74%, var(--surface)); }
 .cl.cold { color: var(--muted); }
-.cl:hover, .rowwrap:has(.handle[aria-expanded="true"]) > .cl { background: var(--surface-2); }
+.cl:not(.sel):hover, .rowwrap:has(.handle[aria-expanded="true"]) > .cl:not(.sel) { background: var(--surface-2); }
 .cl.sel { background: var(--st-busy-weak); color: var(--mantine-color-text); }
 .cl.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--st-busy); }
 .cl > .chev { position: relative; flex: none; width: 14px; height: var(--rh); display: grid; place-items: center; color: var(--muted); }
@@ -88,11 +89,11 @@ button.chev:hover { color: var(--mantine-color-text); }
 
 @media (max-width: 860px) {
   :is(.pane.list > .dragbox, .here) { --rh: 40px; --step: 16px; }
-  .proj > .grp { min-height: 36px; }
-  /* наведения у пальца нет: действия проекта видны всегда и стоят рядом со знаками */
-  .grp > .grp-acts { opacity: 1; }
-  .grp > .lit { padding-right: 0; }
-  .grp:has(> .lit) > .grp-acts { position: static; margin-left: 0; }
+  /* наведения у пальца нет: меню проекта видно всегда, «+» — первым пунктом в нём */
+  .proj > .grp { font-size: 16px; }
+  .grp > .grp-acts { width: auto; margin: 0; opacity: 1; }
+  .grp-acts > span { position: static; height: 100%; padding: 0; }
+  .grp-acts button { width: 36px; height: 100%; }
   .cl { font-size: 16px; line-height: 21px; gap: 7px; }
   .cl > .nm { height: 21px; }
   .cl > .chev { width: 20px; margin-left: -3px; }

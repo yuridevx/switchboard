@@ -127,6 +127,8 @@ export function createMock(o: MockOptions = {}) {
     };
   };
   const sessions: Record<string, SessionRow> = {};
+  /** Корневую не останавливают и не убирают: назначают другую. */
+  const keepRoot = (s: SessionRow) => { const p = projects.find((x) => x.root && x.root === s.serial); if (p) throw new Refusal("root", `${s.callsign} — корневая проекта ${p.name}: сначала назначьте другую`); };
   const add = (r: SessionRow) => (sessions[r.callsign] = r);
 
   add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", last: T - 1 * MIN, context: 0.42 }));
@@ -765,7 +767,13 @@ export function createMock(o: MockOptions = {}) {
     },
     "project.set": (f) => {
       const p = projects.find((x) => x.id === f.project);
-      if (p) Object.assign(p, { name: f.name, ...(f.members ? { members: f.members } : {}) });
+      if (p && f.root) {
+        const s = sessions[String(f.root)];
+        if (!s || s.spec.project !== p.id) throw new Refusal("not_found", `${f.root}: такой сессии в проекте нет`);
+        if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${f.root} не работает: корневая всегда живая`);
+        p.root = s.serial;
+      }
+      if (p) Object.assign(p, { ...(f.name ? { name: f.name } : {}), ...(f.members ? { members: f.members } : {}) });
       else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME] });
       return {};
     },
@@ -859,10 +867,11 @@ export function createMock(o: MockOptions = {}) {
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: slow };
     },
-    "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
+    "session.stop": (f) => (keepRoot(sess(f).s), setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
     "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
+      if (sessions[c]) keepRoot(sessions[c]);
       if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
       return setRow(c, null), {};
     },
@@ -1254,6 +1263,8 @@ export function createMock(o: MockOptions = {}) {
     /** память проекта в git не отвечает: нет машины на связи */
     /** строка сессии меняется, как от машины: кадром всем страницам */
     setRow,
+    /** прошлый ход разговора: что сказал человек и чем сессия ответила */
+    pastTurn: (c: string, ago: number, ask: string, answer: string) => void emit(c, shortTurn(now() - ago, ask, answer)),
     setMemoryDown: memory.setDown,
     /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */
     trouble: (c: string, level: "warn" | "error", msg: string, why: string) => void emit(c, [trouble(level, msg, why, now())]),
