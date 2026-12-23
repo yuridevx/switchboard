@@ -193,10 +193,11 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
 
 /** Сжатие разговора: до него программе говорят, что удержать в сводке, после — забирают сводку: поток SDK её не несёт, а хук приходит раньше итога хода
  *  сжатия. Слова хука PreCompact программа ставит в свою просьбу о сводке, и к сжатию самому по себе тоже; в типах SDK этого нет — держит эталон
- *  на настоящей программе (compact-ahead.test.ts). Сжатие субагента, у события его номер, — не сжатие разговора сессии. */
+ *  на настоящей программе (compact-ahead.test.ts). Сжатие субагента, у события его номер, — не сжатие разговора сессии.
+ *  Порядок имён держать: SDK нумерует хуки по нему, а процесс, переживший подмену Host, зовёт их прежними номерами. Новый — всегда последним. */
 export const compactHooks = (compacted: (summary: string) => void): Record<string, unknown[]> => ({
-  PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
   PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
+  PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
 });
 
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
