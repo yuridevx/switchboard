@@ -1,5 +1,5 @@
 // Модель «Мастерской»: из чтений досок — дела и доски строками одной сетки, у каждого тикета — что с ним и когда он кончится.
-// Правило срока одно: свой час, час того, кого ждёт, или остаток меры; не знает никто — срока нет, и видно почему.
+// Срок, корень цепочки и «стоит» называют службы: здесь их только раскладывают.
 import { forHuman, linkOf, pileOf, type SessionRow, standsNow, type WsBoard, type WsRow } from "@sb/protocol";
 
 /** Что с тикетом — одно: сделан; снят; в работе; ждёт часа, меры или другого тикета; ждёт за вопросом человеку; свободен; стоит; сам вопрос человеку. */
@@ -15,36 +15,19 @@ export type Shop = {
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
 
-const HOUR = 3_600_000, SPAN = /прошло ([\d.,]+) ?(ч|дн|мин)[^\d]*из ([\d.,]+) ?(ч|дн|мин)/, MS: Record<string, number> = { мин: 60_000, ч: HOUR, дн: 24 * HOUR };
-const ms = (n: string, u: string) => Number(n.replace(",", ".")) * MS[u]!;
-/** Мера сказала «рано: прошло 4 ч из 7 дн» — остаток и есть её час. */
-const early = (wait: string, now: number) => { const m = SPAN.exec(wait); return m ? now + ms(m[3]!, m[4]!) - ms(m[1]!, m[2]!) : undefined; };
 const oldest = (l: Item[]) => Math.min(...l.map((x) => x.since ?? x.t.since));
 
 export function shopOf(boards: WsBoard[], sessions: Record<string, SessionRow>, now: number, live?: number): Shop {
   const rows = new Map<string, WsRow>(), human = new Set<string>();
   for (const b of boards) for (const t of [...(b.done ?? []), ...b.tickets]) { rows.set(t.id, t); if (t.state !== "closed" && forHuman(b, t)) human.add(t.id); }
-  const waitsFor = (t: WsRow) => (t.waits ?? []).flatMap((w) => { const x = linkOf(w).kind === "ticket" ? rows.get(w) : undefined; return x && x.state !== "closed" ? [x] : []; });
   const stands = (t: WsRow) => standsNow(t, sessions[t.holder ?? ""]);
-  // ждёт ли тикет, прямо или по цепочке, вопроса человеку без «идём так»
-  const byYou = (t: WsRow, seen: ReadonlySet<string> = new Set()): boolean => !seen.has(t.id) && waitsFor(t).some((w) => (human.has(w.id) && !w.term) || byYou(w, new Set(seen).add(t.id)));
-  const when = new Map<string, number | undefined>();
-  const due = (t: WsRow, seen: ReadonlySet<string> = new Set()): number | undefined => {
-    if (when.has(t.id)) return when.get(t.id);
-    if (seen.has(t.id)) return undefined;
-    const on = new Set(seen).add(t.id), hours: Array<number | undefined> = [];
-    if (t.term) hours.push(t.term.at);
-    for (const w of t.waits ?? []) if (linkOf(w).kind === "check") hours.push(early(w, now));
-    for (const w of waitsFor(t)) hours.push((human.has(w.id) && !w.term) || stands(w) !== undefined ? undefined : due(w, on));
-    const at = hours.length && hours.every((h) => h !== undefined) ? Math.max(now, ...(hours as number[])) : undefined;
-    when.set(t.id, at);
-    return at;
-  };
+  // цепочка держится на вопросе человеку, у которого нет «идём так»
+  const byYou = (t: WsRow) => { const r = t.root ? rows.get(t.root) : undefined; return !!r && human.has(r.id) && !r.term; };
   const items = new Map<string, Item>();
   for (const t of rows.values()) {
     if (t.state === "closed") { items.set(t.id, { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }); continue; }
     const since = stands(t), yours = !human.has(t.id) && byYou(t);
-    items.set(t.id, { t, yours, fate: human.has(t.id) ? "you" : since !== undefined ? "stuck" : yours ? "held" : pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: due(t), since });
+    items.set(t.id, { t, yours, fate: human.has(t.id) ? "you" : since !== undefined ? "stuck" : yours ? "held" : pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: t.due, since });
   }
   for (const x of items.values()) if (x.t.root) x.root = items.get(x.t.root);
   const inDeed = new Set<string>(), deeds: Line[] = [], open = [...items.values()].filter((x) => x.t.state !== "closed");

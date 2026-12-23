@@ -68,7 +68,7 @@ export function WorkshopTicket() {
             {!human && <Link to={`${home}/boards?b=${t.board}`}>{board?.title ?? t.board}</Link>}
             <span className="mono">{t.id.split("-").at(-1)}</span>
             {!!t.count && t.count > 1 && <span title="сколько раз пришло событие">×{t.count}</span>}
-            {t.state !== "closed" && <Acts t={t} human={human} />}
+            {t.state !== "closed" && !human && <Acts t={t} />}
           </div>
           {spoken && t.state !== "closed" && <blockquote><Words text={spoken.text} /><cite>{nameOf(spoken.by)}, {long(spoken.at, s.now)}</cite></blockquote>}
           {t.state === "closed" && t.fact && <blockquote>{t.fact}</blockquote>}

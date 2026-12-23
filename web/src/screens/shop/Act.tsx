@@ -42,11 +42,12 @@ function Close({ id, done }: { id: string; done: boolean }) {
     </Popover>
   );
 }
-export function Acts({ t, human }: { t: WsTicket; /** вопрос человеку: на него отвечают, срочным его не делают */ human: boolean }) {
+/** Действия с тикетом. У вопроса человеку их нет: на него отвечают, и любой ответ его закрывает. */
+export function Acts({ t }: { t: WsTicket }) {
   return (
     <span className="acts" role="group" aria-label="Действия">
-      {!human && <button type="button" aria-pressed={!!t.urgent} onClick={() => void act(boardDo, { do: "urgent", ticket: t.id, urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>}
-      {!human && <Close id={t.id} done />}
+      <button type="button" aria-pressed={!!t.urgent} onClick={() => void act(boardDo, { do: "urgent", ticket: t.id, urgent: !t.urgent })}>{t.urgent ? <IconFlagFilled size={15} /> : <IconFlag size={15} stroke={2} />}Срочно</button>
+      <Close id={t.id} done />
       <Close id={t.id} done={false} />
     </span>
   );

@@ -1,10 +1,27 @@
 // Мок «Мастерской» на настоящих данных: снимок шести мастерских флота без почт, имён людей и адресов. Меняет он только своё: ответ человека
 // ложится строкой в тикет, вопрос закрывается, пауза ставится — экран показывает результат, на флот ничего не идёт.
-import { type BookConnection, type BookNumber, HUMAN, type MachineRow, type PanelRow, type Project, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { type BookConnection, type BookNumber, forHuman, HUMAN, linkOf, type MachineRow, type PanelRow, type Project, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 
 type Shop = { at: number; boards: WsBoard[]; workers: PanelRow[]; book: { now: number; numbers: BookNumber[]; connections: BookConnection[] }; workshop: { project: string; repo: string; commit: string; at: number; paused: boolean; def: WorkshopDef }; tickets: Record<string, WsTicket>; past?: WsRow[]; pages?: Array<{ name: string; title?: string; by?: string; at?: number; url?: string }> };
 export type Real = { at: number; projects: Project[]; machines: MachineRow[]; sessions: SessionRow[]; byProject: Record<string, Shop> };
 type Put = { H: Record<string, (f: any) => unknown>; machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; projects: Project[]; ME: string; changed: (m: string) => void; now: () => number };
+
+const HOUR = 3_600_000, SPAN = /прошло ([\d.,]+) ?(ч|дн|мин)[^\d]*из ([\d.,]+) ?(ч|дн|мин)/, MS: Record<string, number> = { мин: 60_000, ч: HOUR, дн: 24 * HOUR };
+/** Срок тикета — как его посчитает служба: свой час, час того, кого ждёт, час проверки. Проверка снимка часа не называет — он взят из её слов «прошло 4 ч из 7 дн». */
+function dated(boards: WsBoard[], at: number): WsBoard[] {
+  const rows = new Map(boards.flatMap((b) => b.tickets.map((t) => [t.id, t] as const))), mine = new Set(boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)).map((t) => t.id))), known = new Map<string, number | undefined>();
+  const ms = (n: string, u: string) => Number(n.replace(",", ".")) * MS[u]!, early = (w: string) => { const m = SPAN.exec(w); return m ? at + ms(m[3]!, m[4]!) - ms(m[1]!, m[2]!) : undefined; };
+  const due = (t: WsRow, seen: ReadonlySet<string> = new Set()): number | undefined => {
+    if (known.has(t.id)) return known.get(t.id);
+    if (seen.has(t.id)) return undefined;
+    const on = new Set(seen).add(t.id), hours: Array<number | undefined> = t.term ? [t.term.at] : [];
+    for (const w of t.waits ?? []) { const l = linkOf(w), x = l.kind === "ticket" ? rows.get(w) : undefined; if (l.kind === "check") hours.push(early(w)); else if (x) hours.push((mine.has(x.id) && !x.term) || x.stands !== undefined ? undefined : due(x, on)); }
+    const got = hours.length && hours.every((h) => h !== undefined) ? Math.max(at, ...(hours as number[])) : undefined;
+    known.set(t.id, got);
+    return got;
+  };
+  return boards.map((b) => ({ ...b, tickets: b.tickets.map((t) => ({ ...t, due: due(t) })) }));
+}
 
 export function realMock(r: Real, { H, machines, sessions, projects, ME, changed, now }: Put) {
   const mine = <T,>(x: T): T => JSON.parse(JSON.stringify(x).replaceAll("~you@example.com", ME)) as T;
@@ -19,7 +36,7 @@ export function realMock(r: Real, { H, machines, sessions, projects, ME, changed
   Object.assign(H, {
     "board.get": (f: { project?: string; ticket?: string; find?: string }) => {
       if (f.find !== undefined) { const s = shop(f.project), w = f.find.toLowerCase().split(/\s+/), seen = new Set<string>(); return { found: [...s.boards.flatMap((b) => [...b.tickets, ...(b.done ?? [])]), ...(s.past ?? [])].filter((t) => !seen.has(t.id) && seen.add(t.id) && w.every((x) => t.title.toLowerCase().includes(x) || t.id.endsWith(x))).sort((a, b) => b.moved - a.moved).slice(0, 60) }; }
-      if (f.ticket === undefined) return { boards: shop(f.project).boards };
+      if (f.ticket === undefined) return { boards: dated(shop(f.project).boards, r.at) };
       return { ticket: of(f.ticket).t };
     },
     "panel.get": (f: { project: string }) => ({ project: f.project, workers: shop(f.project).workers }),
