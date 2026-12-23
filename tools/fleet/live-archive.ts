@@ -75,7 +75,7 @@ await check(async (t) => {
     const mover = await t.session({ name: "mvq" }), word = "queued-" + t.tag;
     // перенос идёт через архив: первую точку машина снимает при открытии, и под нагрузкой она приходит позже хода
     const { serial } = (await mover.row())!;
-    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).points.length > 0);
+    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).sessions.length > 0);
     await mover.hold();
     const queued = await mover.send(turn(say(word)));
     const cwd = `${await t.tmp(t.second)}/moved-queue-${t.tag}`;
