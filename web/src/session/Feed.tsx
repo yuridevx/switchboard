@@ -393,7 +393,7 @@ function PeerCard({ r }: { r: Extract<Row, { k: "in" }> }) {
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
         {errand && r.ticket && <a className="pcard-from mono" href={`#${ticketPath(r.ticket)}`} data-ticket={r.ticket}>{r.ticket}</a>}
-        {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
+        {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state === "queued" && r.quiet ? "к сведению" : r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && fromHere(env, r, true)}
       </div>
       <Clamp text={r.text}><Md text={r.text} /></Clamp>

@@ -155,8 +155,8 @@ export function make(): Module {
             s.stay();
             return why;
           }
-          // во вводе есть не взятое ходом: следующий ход начнётся сам, а о поручении, которого сессия ещё не читала, не спрашивают
-          if (!s.queue().length) return errands(s);
+          // во вводе есть не взятое ходом: следующий ход начнётся сам, а о поручении, которого сессия ещё не читала, не спрашивают. Письмо хода не начнёт
+          if (s.queue().every((q) => q.t === "queue" && q.quiet)) return errands(s);
         },
         limits: { before: POINT_S, end: POINT_S },
       };

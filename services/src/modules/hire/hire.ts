@@ -303,6 +303,8 @@ async function quiet(c: World, o: Order, m: MachineRow | undefined, alive: boole
   await set(c.env, c.fleet, { id: NOW, kind: NAME, at: now });
 }
 
+/** Ждущее, ради которого компьютер поднимают: письмо «к сведению» уйдёт, когда его поднимет другое. */
+const LOUD = "json_extract(frame, '$.priority') IS NOT 'quiet'";
 /** Нужен ли спящему компьютер: ему написали, его держат, или он застигнут под работой — ход, сброс лимита, непрерывный режим: будить её больше некому. */
 const wanted = (o: Order, rows: SessionRow[], waits: number, now: number) => !o.dead && (!!waits || o.keep !== "work" || rows.some((s) => awake(s, now)));
 
@@ -311,7 +313,7 @@ on(NAME, async (env, fleet, _input, w) => {
   // сначала списки провайдеров, потом записи: компьютер, заказанный между ними, в списке ещё не стоит и лишним не покажется
   const lists = new Map(await Promise.all([...defs].map(async ([name, def]) => [name, await driver.list(c, def).catch((e: unknown) => (c.log.warn("hire.list", { module: NAME, fleet, driver: name, ...errFields(e) }), null))] as const)));
   const [[orders, waits], machines, sessions] = await Promise.all([
-    d.batch([["SELECT * FROM orders"], ["SELECT name, count(*) AS n, count(sent) AS sent FROM waiting GROUP BY name"]]) as unknown as Promise<[Order[], { name: string; n: number; sent: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
+    d.batch([["SELECT * FROM orders"], [`SELECT name, count(*) AS n, count(*) FILTER (WHERE ${LOUD}) AS loud, count(*) FILTER (WHERE sent IS NULL AND ${LOUD}) AS due FROM waiting GROUP BY name`]]) as unknown as Promise<[Order[], { name: string; n: number; loud: number; due: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
   ]);
   const work: Promise<void>[] = [];
   for (const [name, got] of lists)
@@ -321,18 +323,18 @@ on(NAME, async (env, fleet, _input, w) => {
         work.push(driver.destroy(c, defs.get(name)!, x.name).then(() => {}));
       }
   for (const o of orders) {
-    const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), { n, sent } = waits.find((x) => x.name === o.name) ?? { n: 0, sent: 0 }, list = lists.get(o.driver);
+    const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), { n, due } = waits.find((x) => x.name === o.name) ?? { n: 0, due: 0 }, list = lists.get(o.driver);
     work.push((async () => {
       const def = defs.get(o.driver)!, own = list?.find((x) => x.name === o.name);
       // прежний ещё стоит у провайдера — новый после того, как его добьёт сверка: имя у них одно
-      if (o.state === "asleep") return wanted(o, rows, n - sent, now) && list && !own ? raise(c, o, now) : undefined;
+      if (o.state === "asleep") return wanted(o, rows, due, now) && list && !own ? raise(c, o, now) : undefined;
       await d.batch(bill(o, def, now));
       if (m?.online) return live(c, { ...o, paid: paidTo(o, def, now) }, def, own?.born ?? o.born, rows, n, now);
       if (list) await quiet(c, o, m, !!own?.alive, now);
     })());
   }
   // кого-то ждут, а компьютер ещё встаёт или поднят этим тактом — следующий раньше минуты
-  if (orders.some((o) => waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
+  if (orders.some((o) => waits.some((x) => x.name === o.name && x.loud) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
   // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
   for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
   if (!defs.size) await drop(env, fleet, { id: NAME });
@@ -360,7 +362,7 @@ onAsleep(async (w, fleet, f) => {
     return ok(id, {});
   }
   // спящего из-за денег не поднять — просящий узнаёт сразу, и просьба в очередь не ложится
-  if (def?.wakes && o.state === "asleep") {
+  if (def?.wakes && o.state === "asleep" && f.priority !== "quiet") {
     const price = (await driversOf(c)).get(o.driver)?.sizes[o.size]?.price ?? 0, now = Date.now(), over = overWord(await d.all<Over>(OVER, ...overOf(o, price, now)));
     if (over) return no("over_limit", over);
   }
@@ -380,7 +382,7 @@ onAsleep(async (w, fleet, f) => {
   if (def.target === "session" && !known) return no("not_found", `${f.type}: сессии ${f.to} нет на ${name}`);
   // папок на новом диске нет ни одной, а открывшему узнать это неоткуда: bad_dir пришёл бы, когда компьютер уже поднят и час оплачен
   await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(open ? { ...f, mkdir: true } : f));
-  await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
+  if (f.priority !== "quiet") await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
   await changed(c, NAME);
   return ok(id, def.target === "machine" ? { callsign, queued: true } : { queued: true });
 });

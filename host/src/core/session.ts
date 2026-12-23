@@ -16,7 +16,7 @@ import { Events } from "./events.ts";
 import type { Exit, Group, Hold } from "./holders.ts";
 import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import type { After, CoreRecord, Old, Waiting } from "./store.ts";
+import { uncarried, type After, type CoreRecord, type Old, type Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -309,7 +309,7 @@ export class Session {
         },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         stay: () => self.stay(),
-        queue: () => [...self.waiting].flatMap(([id, w]) => (w.rec ? [self.queued(id, w)] : [])),
+        queue: () => self.letters(),
         got: (id) => self.got(id),
         cancel: (id) => self.unsay(id),
         mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
@@ -1035,8 +1035,8 @@ export class Session {
     // вложение — текст в контекст: ни реплика, ни команда; ход его возьмёт вместе с сообщением или на границе шага
     const quiet = opts.attach !== undefined;
     if (quiet && typeof content !== "string") throw new Error(`${this.callsign}: вложение ${opts.attach} — не текст`);
-    // метка стенда и пустой ввод — не реплики; файл без слов — реплика
-    const rec: EngineRecord | undefined = (text || files?.length) && !quiet ? { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } : undefined;
+    // метка стенда и пустой ввод — не реплики; файл без слов — реплика; вложение с отправителем — письмо
+    const rec: EngineRecord | undefined = (text || files?.length) && (!quiet || from !== undefined) ? { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } : undefined;
     // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
     // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
     if (rec && !uuid) this.record(rec);
@@ -1044,7 +1044,7 @@ export class Session {
     if (cuts && cut === undefined) this.stopped = this.turns;
     // слово человека соседнее «сейчас» не перебивает: прервал он
     if (cuts && !(this.rec.turn?.stopped ?? this.rec.early)) this.halted({ why: opts.order === "clear" ? "clear" : "message", by: from ?? `@${this.k.machine}` });
-    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
+    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet || uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
     if (w.rec) this.tell(this.queued(id, w));
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
@@ -1090,8 +1090,8 @@ export class Session {
   private async *stream(run: Run): AsyncGenerator<Input> {
     while (this.run === run && steady(run)) {
       const free = run.phase === "ready" ? this.available() : [];
-      // вид разговора — последним из вложений, прямо перед словами сообщения
-      const quiet = free.filter(([, w]) => w.opts?.attach).sort(([, a], [, b]) => Number(a.opts!.attach === HISTORY) - Number(b.opts!.attach === HISTORY));
+      // вложения — по времени прихода: снятое сообщение вернуло своё в конец очереди. Вид разговора — последним из них, прямо перед словами сообщения
+      const quiet = free.filter(([, w]) => w.opts?.attach).sort(([, a], [, b]) => Number(a.opts!.attach === HISTORY) - Number(b.opts!.attach === HISTORY) || a.at - b.at);
       const next = free.find(([, w]) => !w.opts?.attach) ?? (this.engine.steps && isBusy(this.state) ? quiet[0] : undefined);
       if (!next) {
         await new Promise<void>((r) => (this.wake = r));
@@ -1099,9 +1099,9 @@ export class Session {
       }
       const [id, w] = next;
       // вложения сливаются в строку сообщения одной операцией базы: дальше у них его судьба — отметка «отдаётся», суд после смены Host, «ход взял»
-      if (w.rec && quiet.length) this.k.disk.tx(() => {
+      if (w.rec && !w.opts?.attach && quiet.length) this.k.disk.tx(() => {
         for (const [aid] of quiet) this.waiting.delete(aid);
-        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content) }))] });
+        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content), ...(a.rec ? { rec: a.rec } : {}) }))] });
       });
       // команда снимается в момент отдачи: «ход взял» на неё не придёт
       if (w.cmd) this.waiting.delete(id);
@@ -1337,21 +1337,24 @@ export class Session {
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       if (w.rec) this.record(w.rec);
-      // вложение записью разговора не становится: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
+      const at = this.rec.seq;
+      // письма встают за сообщением, с которым ушли: начало хода и место отката — его
+      for (const a of w.carry ?? []) if (a.rec) this.record(a.rec);
+      // прочие вложения записью разговора не становятся: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
       // сообщением его взял ход; взятое само называет себя. size — знаков; самого текста в журнале нет
       const given = w.opts?.attach ? [{ name: w.opts.attach, text: String(w.content) }] : (w.carry ?? []);
       for (const a of given) this.k.log.info("attach", { callsign: this.callsign, name: a.name, message: id, size: a.text.length, seq: this.rec.seq ?? 0 });
       // вид взят: память харнеса с этого сообщения полна
       if (this.rec.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.rec.view = { after: this.rec.view.after, msg: id };
       // к служебному ходу или к приказу присоединилось чьё-то сообщение — ход уже его
-      if (w.rec) this.rec.service = this.rec.ordered = undefined;
+      if (w.rec && !w.opts?.attach) this.rec.service = this.rec.ordered = undefined;
       this.save();
       this.waiting.delete(id);
       this.wake();
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает
       if (!this.rec.turn && !step.ended && !w.opts?.attach) {
         this.resulted = false;
-        this.rec.turn = { ...(w.rec?.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: this.rec.seq! };
+        this.rec.turn = { ...(w.rec?.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: at! };
         this.save();
       }
     }
@@ -1591,17 +1594,22 @@ export class Session {
 
   /** Сообщение с этим номером: ждёт в очереди либо уже записью разговора. Своего списка виденных нет: оба места переживают подмену Host.
    *  Промежутка между ними нет: ход взял — запись встаёт и строка очереди уходит одним шагом, без ожиданий, и запись — первой. */
-  private got(id: string): { from: string; waits: boolean } | undefined {
-    const w = this.waiting.get(id)?.rec;
-    if (w?.kind === "in") return { from: w.from ?? "", waits: true };
+  private got(id: string): { from: string; waits: boolean; quiet?: true } | undefined {
+    const w = this.letters().find((x) => x.id === id);
+    if (w) return { from: w.from ?? "", waits: true, ...(w.quiet ? { quiet: true } : {}) };
     const seq = this.place(id), r = seq === undefined ? undefined : this.k.talk.at(this.rec.talk!, seq);
     return r?.kind === "in" ? { from: r.from ?? "", waits: false } : undefined;
   }
 
+  /** Сообщения очереди ввода живыми кусками — и письма, которые уже ушли с сообщением, но ходом ещё не взяты. */
+  private letters(): Array<Extract<Live, { t: "queue" }>> {
+    return [...this.waiting].flatMap(([id, w]) => [...(w.rec ? [this.queued(id, w)] : []), ...(w.carry ?? []).flatMap((a) => (a.rec ? [this.queued(a.id, uncarried(a))] : []))]);
+  }
+
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
-  private queued(id: string, w: Waiting): Live {
+  private queued(id: string, w: Waiting): Extract<Live, { t: "queue" }> {
     const r = w.rec?.kind === "in" ? w.rec : undefined;
-    return { t: "queue", id, status: "queued", at: w.at, text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
+    return { t: "queue", id, status: "queued", at: w.at, ...(w.opts?.attach ? { quiet: true } : {}), text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
   }
 
   /** Снять принятое, которое до хода не дошло. Отправителю было отвечено «принято»: след остаётся в разговоре — кто отправил, что и почему не дошло. */
@@ -1622,7 +1630,7 @@ export class Session {
         const { carry = [] } = this.waiting.get(id)!;
         this.waiting.delete(id);
         // сообщение до хода не дошло: его вложения — снова строки очереди, уйдут со следующим
-        for (const a of carry) this.waiting.set(a.id, { at: a.at, content: a.text, opts: { attach: a.name } });
+        for (const a of carry) this.waiting.set(a.id, uncarried(a));
       }
     });
     for (const id of seen) this.tell({ t: "queue", id, status: "cancelled" });
