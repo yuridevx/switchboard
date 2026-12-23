@@ -108,12 +108,15 @@ export type After = { op: "remove" | "move" | "restart"; at: number; by?: string
  *  cmd — команда Host самому харнесу: «ход взял» на неё не приходит, строка снимается в момент отдачи.
  *  cut — сообщение прервало ход: какой по счёту и что уйдёт процессу вместо content, если прервало его только оно.
  *  given — отметка «отдаётся»: запуск держателя и номер строки ввода, которой сообщение ему уходит; пишется до отправки.
- *  Вложение — строка с opts.attach (его имя): не cmd, а rec у него — только у письма. carry — вложения, которые уходят с этим сообщением: их строки слиты в него
+ *  Вложение — строка с opts.attach (его имя): ни rec, ни cmd у него нет. letter — запись письма «к сведению»: вложения, которое, как и сообщение,
+ *  видно в очереди и становится записью разговора. carry — вложения, которые уходят с этим сообщением: их строки слиты в него
  *  в момент отдачи и дальше живут его судьбой; сообщение снято, не дойдя до хода, — они снова строки очереди. */
-export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; cut?: { turn: number; content: string }; given?: { start: number; seq: number }; carry?: Carried[] };
-export type Carried = { id: string; at: number; name: string; text: string; rec?: EngineRecord };
+export type Waiting = { at: number; rec?: EngineRecord; letter?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; cut?: { turn: number; content: string }; given?: { start: number; seq: number }; carry?: Carried[] };
+export type Carried = { id: string; at: number; name: string; text: string; letter?: EngineRecord };
 /** Вложение, которое ушло с сообщением, — снова своей строкой очереди. */
-export const uncarried = ({ at, name, text, rec }: Carried): Waiting => ({ at, content: text, opts: { attach: name }, ...(rec ? { rec } : {}) });
+export const uncarried = ({ at, name, text, letter }: Carried): Waiting => ({ at, content: text, opts: { attach: name }, ...(letter ? { letter } : {}) });
+/** Запись разговора, которой строка очереди станет: сообщение или письмо. */
+export const recordOf = (w: Waiting | undefined): EngineRecord | undefined => w?.rec ?? w?.letter;
 
 /** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
  *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */

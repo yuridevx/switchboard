@@ -993,7 +993,7 @@ export class Kernel {
       // вложения дал прежний компьютер: здесь их дадут заново, а письма не даст никто — они остаются; отданное прежнему процессу и не взятое им в ход —
       // снова в очереди
       const input = (rows.input as Array<[string, Waiting]>).flatMap(([id, { given: _given, carry = [], ...w }]): Array<[string, Waiting]> => [[id, w] as [string, Waiting], ...carry.map((a): [string, Waiting] => [a.id, uncarried(a)])])
-        .filter(([id, w]) => (!w.opts?.attach || w.rec) && !taken.has(id));
+        .filter(([id, w]) => (!w.opts?.attach || w.letter) && !taken.has(id));
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({

@@ -16,7 +16,7 @@ import { Events } from "./events.ts";
 import type { Exit, Group, Hold } from "./holders.ts";
 import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import { uncarried, type After, type CoreRecord, type Old, type Waiting } from "./store.ts";
+import { recordOf, uncarried, type After, type CoreRecord, type Old, type Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -1055,9 +1055,9 @@ export class Session {
     if (cuts && cut === undefined) this.stopped = this.turns;
     // слово человека соседнее «сейчас» не перебивает: прервал он
     if (cuts && !(this.rec.turn?.stopped ?? this.rec.early)) this.halted({ why: opts.order === "clear" ? "clear" : "message", by: from ?? `@${this.k.machine}` });
-    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet || uuid ? (rec ? { rec } : {}) : { cmd: true }) };
+    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(cuts && cut !== undefined ? { cut: { turn: this.turns, content: cut } } : {}), ...(quiet ? (rec ? { letter: rec } : {}) : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
-    if (w.rec) this.tell(this.queued(id, w));
+    if (recordOf(w)) this.tell(this.queued(id, w));
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
     // Прерывание не ответило за ступень — сообщение отдаётся как есть
@@ -1110,9 +1110,9 @@ export class Session {
       }
       const [id, w] = next;
       // вложения сливаются в строку сообщения одной операцией базы: дальше у них его судьба — отметка «отдаётся», суд после смены Host, «ход взял»
-      if (w.rec && !w.opts?.attach && quiet.length) this.k.disk.tx(() => {
+      if (w.rec && quiet.length) this.k.disk.tx(() => {
         for (const [aid] of quiet) this.waiting.delete(aid);
-        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content), ...(a.rec ? { rec: a.rec } : {}) }))] });
+        this.waiting.edit(id, { carry: [...(w.carry ?? []), ...quiet.map(([aid, a]) => ({ id: aid, at: a.at, name: String(a.opts!.attach), text: String(a.content), ...(a.letter ? { letter: a.letter } : {}) }))] });
       });
       // команда снимается в момент отдачи: «ход взял» на неё не придёт
       if (w.cmd) this.waiting.delete(id);
@@ -1354,10 +1354,11 @@ export class Session {
       const w = this.waiting.get(id);
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
-      if (w.rec) this.record(w.rec);
+      const rec = recordOf(w);
+      if (rec) this.record(rec);
       const at = this.rec.seq;
       // письма встают за сообщением, с которым ушли: начало хода и место отката — его
-      for (const a of w.carry ?? []) if (a.rec) this.record(a.rec);
+      for (const a of w.carry ?? []) if (a.letter) this.record(a.letter);
       // прочие вложения записью разговора не становятся: след — строка журнала с местом последней записи разговора в этот миг. message — с каким
       // сообщением его взял ход; взятое само называет себя. size — знаков; самого текста в журнале нет
       const given = w.opts?.attach ? [{ name: w.opts.attach, text: String(w.content) }] : (w.carry ?? []);
@@ -1365,7 +1366,7 @@ export class Session {
       // вид взят: память харнеса с этого сообщения полна
       if (this.rec.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.rec.view = { after: this.rec.view.after, msg: id };
       // к служебному ходу или к приказу присоединилось чьё-то сообщение — ход уже его
-      if (w.rec && !w.opts?.attach) this.rec.service = this.rec.ordered = undefined;
+      if (w.rec) this.rec.service = this.rec.ordered = undefined;
       this.save();
       this.waiting.delete(id);
       this.wake();
@@ -1620,19 +1621,19 @@ export class Session {
 
   /** Сообщения очереди ввода живыми кусками — и письма, которые уже ушли с сообщением, но ходом ещё не взяты. */
   private letters(): Array<Extract<Live, { t: "queue" }>> {
-    return [...this.waiting].flatMap(([id, w]) => [...(w.rec ? [this.queued(id, w)] : []), ...(w.carry ?? []).flatMap((a) => (a.rec ? [this.queued(a.id, uncarried(a))] : []))]);
+    return [...this.waiting].flatMap(([id, w]) => [...(recordOf(w) ? [this.queued(id, w)] : []), ...(w.carry ?? []).flatMap((a) => (a.letter ? [this.queued(a.id, uncarried(a))] : []))]);
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
   private queued(id: string, w: Waiting): Extract<Live, { t: "queue" }> {
-    const r = w.rec?.kind === "in" ? w.rec : undefined;
-    return { t: "queue", id, status: "queued", at: w.at, ...(w.opts?.attach ? { quiet: true } : {}), text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
+    const rec = recordOf(w), r = rec?.kind === "in" ? rec : undefined;
+    return { t: "queue", id, status: "queued", at: w.at, ...(w.letter ? { quiet: true } : {}), text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
   }
 
   /** Снять принятое, которое до хода не дошло. Отправителю было отвечено «принято»: след остаётся в разговоре — кто отправил, что и почему не дошло. */
   lose(ids: string[], why: string): void {
     for (const id of ids) {
-      const rec = this.waiting.get(id)?.rec;
+      const rec = recordOf(this.waiting.get(id));
       if (rec?.kind === "in") this.record({ kind: "mark", what: "dropped", id, ...(rec.from ? { from: rec.from } : {}), text: rec.text, why });
     }
     this.drop(ids);
@@ -1641,7 +1642,7 @@ export class Session {
   /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */
   private drop(ids: string[]): void {
     const gone = ids.filter((id) => this.waiting.has(id));
-    const seen = gone.filter((id) => this.waiting.get(id)!.rec);
+    const seen = gone.filter((id) => recordOf(this.waiting.get(id)));
     this.k.disk.tx(() => {
       for (const id of gone) {
         const { carry = [] } = this.waiting.get(id)!;
