@@ -32,7 +32,7 @@ import { Find, Keys, More } from "./shell/Find.tsx";
 import { NewSession } from "./shell/NewSession.tsx";
 import { Shell } from "./shell/Shell.tsx";
 import { giveSpeech } from "./speech/index.ts";
-import { theme } from "./theme.ts";
+import { look } from "./theme.ts";
 
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
@@ -93,14 +93,14 @@ const lacks = browserLacks();
 // Ошибка отрисовки: React отдаёт её сюда с местом в дереве; без этого браузер показывает безымянную «Script error.»
 const start = () => createRoot(document.getElementById("root")!, rootErrors(report)).render(
   lacks.length ? (
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+    <MantineProvider {...look}>
       <div className="hole" role="alert" style={{ height: "100dvh", flexDirection: "column", gap: 8, padding: 24, textAlign: "center" }}>
         <b>Браузер устарел</b>
         <span>Странице не хватает: {lacks.join(", ")}. Обновите браузер или откройте страницу в другом.</span>
       </div>
     </MantineProvider>
   ) : (
-  <MantineProvider theme={theme} defaultColorScheme="auto">
+  <MantineProvider {...look}>
     <QueryClientProvider client={reads}>
         <Notifications position="bottom-right" />
         <Boundary name="Страница"><Gate>{isConsent ? <Consent /> : <RouterProvider router={router} />}</Gate></Boundary>

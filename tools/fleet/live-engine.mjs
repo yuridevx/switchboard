@@ -117,6 +117,16 @@ await check(async (t) => {
     return short(text);
   });
 
+  // свойство: правила работы с флотом видны модели у любого харнеса — инструкциями сервера или добавкой
+  if (t.lacks("mind")) await partTurn("правила флота видны модели: поручение и необратимое", async () => {
+    const heads = ["- task ticket=", "- Необратимое — по слову человека об этом самом деле"];
+    for (const head of heads) {
+      const text = (await s.turn(script(say(`{в контексте ${head}}`)))).scripted;
+      if (!text.startsWith(head)) throw new Failed(`модель не видит строки «${head}»: ${short(text)}`);
+    }
+    return `строк ${heads.length}`;
+  });
+
   await partTurn("Ф13 расход вызова: запись ответа со счётом несёт модель и токены входа и выхода", async () => {
     const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
     // харнес, который называет токены каждого вызова модели, даёт запись со счётом на вызов; харнес, который называет их только за ход

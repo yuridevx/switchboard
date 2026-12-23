@@ -92,9 +92,9 @@ await check(async (t) => {
     const line = await t.wait("строка отказа платформы в истории флота", async () => {
       const { lines } = await t.must("log.query", { machine: t.machine, msg: "соединение не принято", since });
       seen = lines.length;
-      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden" && l.data.from === own.addr);
+      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.word === "forbidden" && l.from === own.addr);
     }, () => `строк «соединение не принято» с начала шага: ${seen}, отказа устройству ${own.addr} среди них нет`);
-    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word} · ${line.data.from}`;
+    return `${line.part} · ${line.level} · ${line.msg} · ${line.word} · ${line.from}`;
   });
 
   // только в коробке: флот помнит убранную машину вместе с её прошлым насовсем, и на живом флоте каждый прогон оставлял бы по имени

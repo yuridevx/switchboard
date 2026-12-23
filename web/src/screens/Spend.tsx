@@ -69,7 +69,7 @@ export function Spend() {
             </Group>
             <SegmentedControl size="xs" w={wide ? "fit-content" : "100%"} value={by} onChange={(v) => setBy(v)} data={BY.map(([value, label]) => ({ value, label }))} aria-label="Разрез" />
             <div className="card">
-              <BarChart h={wide ? 240 : 180} data={rows.map((r) => ({ day: day(Date.parse(r.key)), sum: priced ? r.cost ?? 0 : r.output }))} dataKey="day" series={[{ name: "sum", label: priced ? "Расход" : "Токены ответа", color: "#5f7a71" }]} tickLine="none" gridAxis="y" valueFormatter={priced ? usd : kilo} />
+              <BarChart h={wide ? 240 : 180} data={rows.map((r) => ({ day: day(Date.parse(r.key)), sum: priced ? r.cost ?? 0 : r.output }))} dataKey="day" series={[{ name: "sum", label: priced ? "Расход" : "Токены ответа", color: "var(--muted)" }]} tickLine="none" gridAxis="y" valueFormatter={priced ? usd : kilo} />
             </div>
             {cut.error ? <Failed error={cut.error} retry={cut.refetch} /> : !cut.data ? <Loader size="sm" /> : <StackTable verticalSpacing={6} head={[BY.find(([v]) => v === by)![1], ...[...(priced ? ["Расход"] : []), "Вызовы", "Ввод", "Ответ", "Из кэша"].map(right)]}>
               {lines.map((r) => (
