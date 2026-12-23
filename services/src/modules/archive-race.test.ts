@@ -151,6 +151,18 @@ it.each(["начались в одну миллисекунду", "оба зас
   expect(await broken(s, ["next"])).toEqual([]);
 });
 
+// чьё: случайный опыт w884, 23 дек. 2026 — часы машины ушли назад, и уборка прежней точки стёрла блоки последней
+it("точка названа раньше уже записанной — отказ словом: уборка прежней не забирает блоков из-под принятой", async () => {
+  const s = await stand(), hash = await sha256hex(SHARED);
+  const put = (point: string) => s.ask("points.put", { sid: "one", callsign: "one@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: "one.jsonl", blocks: [hash], size: 1 }] }, "klaptop");
+  await lay(s, SHARED);
+  expect(await put("p5")).toMatchObject({ result: { done: true } });
+  expect(await put("p3")).toMatchObject({ ok: false, error: "out_of_order", why: expect.stringContaining("p5") });
+  expect(await put("p6")).toMatchObject({ result: { done: true } });
+  expect((await s.ask("points.delete", { sid: "one", point: "p5" })).ok).toBe(true);
+  expect(await broken(s, ["one"])).toEqual([]);
+});
+
 // чьё: сомнение совета (GPT Astra) — доделка ждала следующего удаления, а до него точку на этот блок было не записать
 it("стирание оборвалось, удалений больше нет: отказанная запись сама доделывает его, и повтор проходит", async () => {
   const s = await stand();
