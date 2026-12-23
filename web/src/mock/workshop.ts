@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Человек действует сам, и мок отвечает по правилам службы: слово закрывает вопрос сессии, дело — «сделано».
-import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, isQuestion, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, isQuestion, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -15,7 +15,7 @@ export const WORKSHOP_PROJECT = "arena";
 export const ARENA_WORDS: Dictionary = {
   kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
   places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
-  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
+  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],
   writers: MEMORY_WRITERS,
 };
@@ -194,10 +194,12 @@ export function workshopHandlers(c: MockCtx): H {
     const on = waits[t.id] ?? [], hours = [...(t.term ? [t.term.at] : []), ...on.map((w) => { const x = tickets.find((y) => y.id === w); return x ? dueOf(x) : w.startsWith("check:") ? T + 18 * MIN : undefined; })];
     return hours.length && hours.every((h) => h !== undefined) ? Math.max(...(hours as number[])) : undefined;
   };
+  /** как у служб: кто спросил человека — сессия, что положила тикет на его доску; у поручения — кто поручил */
+  const askerOf = (t: WsTicket) => t.asker ?? (t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t) && kindOf(t.by) === "session" ? t.by : undefined);
   /** Строка полного ответа: срок, части дела поимённо; о том, что ждёт человека, — суть и кто спросил. */
   const wide = (t: WsTicket): WsRow => {
-    const all = PARTS[t.id], human = t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t);
-    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
+    const all = PARTS[t.id], human = t.state !== "closed" && forHuman({ owner: def.boards[t.board]!.owner }, t), asker = askerOf(t);
+    return { ...row(t), due: t.state === "closed" ? undefined : dueOf(t), ...(all ? { pieces: { ...piecesOf({ ...t, pieces: undefined, links: all }).pieces, all } } : {}), ...(human ? { gist: t.gist, by: t.by } : {}), ...(asker ? { asker } : {}), ...(t.outcome === "done" ? { merged: t.moved } : {}) };
   };
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
@@ -258,7 +260,7 @@ export function workshopHandlers(c: MockCtx): H {
       if (!x) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
       if (x.state === "closed") throw new Refusal("closed", `тикет ${x.id} закрыт`);
       const over = (outcome: "done" | "dropped", fact?: string) => { Object.assign(x, { state: "closed", outcome, holder: undefined, ...(fact ? { fact } : {}) }); delete waits[x.id]; delete x.term; };
-      const asks = forHuman({ owner: def.boards[x.board]!.owner }, x) && isQuestion(x);
+      const asks = forHuman({ owner: def.boards[x.board]!.owner }, x) && isQuestion({ asker: askerOf(x) });
       if (f.do === "urgent") { x.urgent = f.urgent !== false; say(x, x.urgent ? "пометил срочным" : "снял срочность", true); }
       if (f.do === "close") { say(x, `закрыл: ${f.outcome === "done" ? "сделано" : "снято"}${f.line ? ` — ${f.line}` : ""}`, true); over(f.outcome as "done" | "dropped", f.outcome === "done" ? `подтвердил человек ${c.ME}` : undefined); }
       if (f.do === "add") {

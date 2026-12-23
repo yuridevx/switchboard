@@ -95,6 +95,8 @@ export async function alike(s: Stand, id: string, titles: string[]): Promise<str
 }
 /** Тикет последний раз менялся в этот миг: сутки ожидания тест не ждёт. */
 export const movedAt = (s: Stand, id: string, at: number) => shopDb(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
+/** Строка службы в тикете, о которой держателя не звали. */
+export const serviceLine = (s: Stand, id: string, text: string) => shopDb(s).run("INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, '.workshop', ?, 1)", numberOf(id), Date.now(), text);
 /** Сохранённое определение проекта — эти слова как есть, мимо проверки: такой его оставила прежняя сборка. */
 export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
 /** Строка ящика роли, которую везёт машине побудка, начатая в миг at и не дождавшаяся ответа. */

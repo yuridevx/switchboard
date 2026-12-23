@@ -28,6 +28,8 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
   const going = new Map<string, string>();
   /** идущие запросы квоты Antigravity */
   const asking = new Map<string, Promise<void>>();
+  /** окна, которые последний ответ о квоте назвал выбранными: строка журнала — на перемену, а не на каждый ответ */
+  const shut = new Map<string, Set<string>>();
   let round: unknown;
   let stopped = false;
 
@@ -62,7 +64,9 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
         fresh[b.bucketId] = { used: Math.max(0, 1 - b.remainingFraction), resets: b.resetTime ? Date.parse(b.resetTime) || 0 : 0, at: t };
       }
       if (!Object.keys(fresh).length) throw new Error(`в ответе ${KIND_WORD.gemini} о квоте нет окон`);
-      for (const [n, w] of Object.entries(fresh)) if (w.used >= 1) o.log.warn("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} — всё потрачено${w.resets ? `, закрыто до ${clock(w.resets)}` : ""}` });
+      const was = shut.get(name), full = Object.entries(fresh).filter(([, w]) => w.used >= 1);
+      shut.set(name, new Set(full.map(([n]) => n)));
+      for (const [n, w] of full) if (!was?.has(n)) o.log.info("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} — всё потрачено${w.resets ? `, закрыто до ${clock(w.resets)}` : ""}` });
       await o.ladder.report(name, fresh, { ok: true });
     } catch (e) {
       o.log.warn("probe", { account: name, why: `квота ${name}: ${say(e)}` });

@@ -10,6 +10,8 @@ export const WIDE = 5, NARROW = 2;
 export const colOf = (at: number | undefined, now: number, near = WIDE) => (at === undefined ? near + 1 : Math.min(near, Math.max(0, daysTo(at, now))));
 /** Раньше какого часа не кончится: сегодня и завтра — часом, дальше хватает дня. */
 export const dueWord = (t: number, now: number) => (daysTo(t, now) > 1 ? dueDay(t, now) : resetWord(t, now));
+/** Чем кончился тикет. */
+export const OUTCOME = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" } as const;
 export const nameOf = (holder?: string) => (holder ? (holder.startsWith("~") ? "вы" : sessionName(holder)) : "");
 /** Имя дела — до двоеточия, пояснение — после: имя видно целиком, пояснение сжимается. */
 export function nameParts(title: string): [string, string] {

@@ -17,7 +17,7 @@ const REFUSED: Record<string, string> = { closed: "Тикет уже закры�
 const told = (e: unknown) => { const say = e instanceof CallError ? REFUSED[e.word] : undefined; if (say) notifications.show({ message: say, color: "red", autoClose: 7000 }); return !!say; };
 
 /** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». done — ответ ушёл: свернуть карточку. */
-export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "by" | "term" | "urgent" | "holder">; human?: boolean; auto?: boolean; done?: () => void }) {
+export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean; auto?: boolean; done?: () => void }) {
   const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = usePending((p) => t.id in p.items), line = text.trim(), asked = human && isQuestion(t);
   const now = async (f: Do, word?: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word, told); if (ok && f.line) put(t.id, ""); return ok; };
   const soon = (f: Do, label: string) => (later({ key: t.id, label, run: () => now(f) }), done?.());

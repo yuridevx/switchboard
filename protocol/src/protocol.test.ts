@@ -102,7 +102,7 @@ describe("protocol", () => {
     const requests = contract.all().filter((d) => d.kind === "request");
     const owners = new Set(requests.map((d) => d.owner));
     const using = requests.filter((d) => d.uses);
-    expect(using.map((d) => d.name).sort()).toEqual(["memory.project.book", "memory.project.grep", "memory.project.log", "memory.project.text", "site.get", "strategy.get", "work.dictionary"]);
+    expect(using.map((d) => d.name).sort()).toEqual(["memory.book", "memory.grep", "memory.log", "memory.text", "site.get", "strategy.get", "work.dictionary"]);
     for (const d of using) for (const u of d.uses!) {
       expect(owners, `${d.name}: uses ${u}`).toContain(u);
       expect(u).not.toBe(d.owner);
@@ -111,12 +111,13 @@ describe("protocol", () => {
   it("у имени один хозяин: второе объявление падает", () => {
     expect(() => request("session.open", { owner: "x", target: "machine", input: z.object({}), output: z.object({}) })).toThrow(/session.open уже у host/);
   });
-  it("служебные записи флота — у хозяев: чтение без записи, запись — админу с устройства, инструмента сессиям нет", () => {
+  it("служебные записи флота — у хозяев: чтение без записи, запись — админу; правила и репозитории — с устройства и без инструмента, цены и оповещения — инструментом", () => {
     const owners = { repos: "github", rewrite: "rewrite", alerts: "obs", prices: "analytics" };
     for (const [name, owner] of Object.entries(owners)) {
       expect(contract.request(name + ".get")).toMatchObject({ owner, target: "service", reads: true });
-      expect(contract.request(name + ".set")).toMatchObject({ owner, target: "service", admin: true, deviceOnly: true });
-      for (const d of [contract.request(name + ".get")!, contract.request(name + ".set")!]) expect(d.tool).toBeUndefined();
+      expect(contract.request(name + ".set")).toMatchObject({ owner, target: "service", admin: true });
+      const device = name === "repos" || name === "rewrite";
+      expect([contract.request(name + ".set")!.deviceOnly, ...[".get", ".set"].map((x) => !contract.request(name + x)!.tool)]).toEqual([device || undefined, device, device]);
     }
     const set = (name: string, input: unknown) => contract.request(name)!.input.safeParse(input).success;
     expect(set("repos.set", { repos: ["yuridevx/switchboard"] })).toBe(true);

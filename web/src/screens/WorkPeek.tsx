@@ -15,11 +15,11 @@ const REST_MS = 450, CARD_H = 220;
 export const useRowPeek = (on: boolean) => usePeek({ on, sel: "[data-call]", rest: REST_MS, at: (row, e) => ({ c: row.dataset.call ?? "", x: e.currentTarget.getBoundingClientRect().right + 8, y: row.getBoundingClientRect().top }) });
 
 /** Полное имя, состояние словами, фраза «сейчас» с возрастом, путь, тикеты, модель и позывной; owner — чья, если не моя. */
-export const Peek = memo(function Peek({ s, st, above, tickets = [], owner, at }: { s: SessionRow; st: St; above: SessionRow[]; tickets?: ReturnType<typeof ticketLines>; owner?: string; at: { x: number; y: number } }) {
+export const Peek = memo(function Peek({ s, st, above, crown, tickets = [], owner, at }: { s: SessionRow; st: St; above: SessionRow[]; /** чья она корневая */ crown?: string; tickets?: ReturnType<typeof ticketLines>; owner?: string; at: { x: number; y: number } }) {
   const says = saysOf(s, st), until = st === "limit" ? s.wait : st === "rest" ? s.rest?.until : undefined;
   return (
     <div className="peek" style={{ left: at.x, top: Math.max(8, Math.min(at.y, window.innerHeight - CARD_H)) }}>
-      {above.length > 0 && <div className="pk-path">{above.map(nameOfRow).join(" › ")}</div>}
+      {(crown || above.length > 0) && <div className="pk-path">{crown ? `корневая · ${crown}` : above.map(nameOfRow).join(" › ")}</div>}
       <div className="pk-name">{nameOfRow(s)}</div>
       <div className="pk-st">{isFolder(s) ? <><IconFolder stroke={1.9} className="st fold" /><span>папка</span></> : <><StateMark st={st} /><span>{ST_WORD[st]}{until ? ` — ${resetWord(until)}` : ""} · {ago(s.last ?? s.since)}</span></>}</div>
       {says && says !== s.now?.text && <div className="pk-says">{says}</div>}

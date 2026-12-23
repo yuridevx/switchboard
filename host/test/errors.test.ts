@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { realClock } from "../src/core/clock.ts";
 import { claudeEngine } from "../src/core/engine/claude.ts";
 import { claudeTranslator } from "../src/core/engine/translate.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
@@ -97,7 +96,11 @@ describe("беды Claude — одна таблица на машине", () => 
     const why = (name: string) => troubles(TROUBLE_SAMPLES.find((s) => s.name === name)!.event)[0]!.why;
     expect(why("ход остановлен")).toBe("ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted.");
     expect(why("лимит аккаунта")).toBe("лимит аккаунта (неделя): отказ до 2026-11-19 21:00 UTC");
-    expect(why("сервер инструментов не поднялся")).toBe("серверы инструментов не поднялись: ida");
+    expect(why("сервер флота не поднялся")).toBe("серверы инструментов не поднялись: fleet");
+    expect(why("чужой сервер инструментов не поднялся")).toBe("серверы инструментов не поднялись: ida");
+    expect(troubles({ type: "system", subtype: "init", mcp_servers: ["ida", "fleet", "win"].map((name) => ({ name, status: "failed" })) }).map((l) => [l.level, l.why])).toEqual([["error", "серверы инструментов не поднялись: fleet"], ["info", "серверы инструментов не поднялись: ida, win"]]);
+    // чьё: разбор журнала 23 дек. — виды SDK 0.3.348 и новее шли предупреждением о неназванном сообщении после каждой отправки в git
+    for (const kind of ["system:code_change_published", "system:permission_check_status"]) expect(named(kind), kind).toBe(true);
     expect(why("записи разговора потеряны")).toBe("записи потеряны — диск полон: не сохранено часть разговора");
     expect(why("важное уведомление Claude")).toBe("Stop hook error occurred · ctrl+o to see");
     // обычный ход и обычные сообщения — не беда
@@ -139,7 +142,7 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(claudeTranslator().step({ type: "system", subtype: "hologram" }).unknown).toBe("system:hologram");
     expect(claudeTranslator().step({ type: "auth_status", isAuthenticating: false, output: [] })).toEqual({ records: [], live: [] });
     // стенд сообщение вне закреплённой версии SDK не шлёт: движок — на своём входе, с поддельным query()
-    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
@@ -149,7 +152,7 @@ describe("беды Claude — одна таблица на машине", () => 
   // чьё: слово пользователя 5 дек. — «много новых сообщений Claude незнакомого вида не переведено… затриажить»; факт — журнал прода: 248 строк sdk.unknown за 20 минут на трёх видах
   it("незнакомый вид — одна строка журнала на вид и процесс: 3 сообщения одного вида и 2 другого дают 2 строки", async () => {
     const said = [{ type: "hologram" }, { type: "system", subtype: "hologram" }, { type: "hologram" }, { type: "hologram" }, { type: "system", subtype: "hologram" }];
-    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const lines = [];
     for await (const step of wire.steps) lines.push(...step.lines);
@@ -167,7 +170,7 @@ describe("беды Claude — одна таблица на машине", () => 
   ])("служебное сообщение Claude %s: знакомо, в ленту и в журнал ничего не даёт", async (_name, event) => {
     expect(claudeTranslator().step(event)).toEqual({ records: [], live: [] });
     expect(troubles(event)).toEqual([]);
-    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0", realClock, { warn() {} });
+    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0", { warn() {} });
     const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
@@ -192,18 +195,18 @@ describe("беды Claude — одна таблица на машине", () => 
   });
 
   // чьё: слово пользователя 16 нояб. — «показ ошибок вместо скрытия»: сбой, о котором говорит Claude, человек видит в ленте с причиной
-  it("ход оборвался и сервер инструментов не поднялся: строки error в журнале и по живому куску trouble на каждую в ленте; init второго хода строки не повторяет", async () => {
+  it("ход оборвался и сервер флота не поднялся: строки error в журнале и по живому куску trouble на каждую в ленте; init второго хода строки не повторяет", async () => {
     st = await stand({ modules: [chat(), machine()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
-    const init = { type: "system", subtype: "init", model: "m", claude_code_version: "2.1.321", cwd: "/w", permissionMode: "bypassPermissions", mcp_servers: [{ name: "ida", status: "failed" }] };
+    const init = { type: "system", subtype: "init", model: "m", claude_code_version: "2.1.321", cwd: "/w", permissionMode: "bypassPermissions", mcp_servers: [{ name: "fleet", status: "failed" }, { name: "ida", status: "failed" }] };
     proc.send(init);
     proc.send({ type: "result", subtype: "success", is_error: true, result: "API Error: Request rejected (429) · Subscription quota exhausted." });
     proc.send(init);
     await proc.settle();
     st.clock.advance(WINDOW_MS);
     expect(logs().map((e) => [e.level, e.msg, e.why])).toEqual([
-      ["error", "sdk.init", "серверы инструментов не поднялись: ida"],
+      ["error", "sdk.init", "серверы инструментов не поднялись: fleet"],
       ["error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted."],
     ]);
   });

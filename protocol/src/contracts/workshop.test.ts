@@ -51,6 +51,6 @@ describe("работники мастерской: роли по порядку 
   });
 });
 
-it("вопрос или дело: спросила сессия — слово человека закрывает; завела служба или он сам — нет", () => {
-  expect([isQuestion({ by: "coder@laptop" }), isQuestion({ by: ".book" }), isQuestion({ by: "~a@b.c" }), isQuestion({})]).toEqual([true, false, false, false]);
+it("вопрос или дело: человека спросила сессия — его слово закрывает; спросившей нет — нет", () => {
+  expect([isQuestion({ asker: "coder@laptop" }), isQuestion({})]).toEqual([true, false]);
 });

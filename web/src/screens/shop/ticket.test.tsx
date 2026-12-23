@@ -1,7 +1,7 @@
 // Страница тикета «Мастерской»: что с делом, чего ждёт и кто ждёт за ним, хронология — и действия человека по правилам службы. Дизайн — page/d-shop.
 import { type boardDo, CallError, type InputOf, WorkshopDef } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
@@ -9,6 +9,7 @@ import { UNDO_MS } from "../../common.tsx";
 import { day as dayOf } from "../../lib/time.ts";
 import { reads } from "../../reads.ts";
 import { FailedBar } from "../../shell/FailedBar.tsx";
+import { useFleet } from "../../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
 import { WorkshopTicket } from "./Ticket.tsx";
 import { Words } from "./Words.tsx";
@@ -96,6 +97,32 @@ describe("что видно", () => {
     expect([text(".tp-state")!.includes("принимает crowd-owner"), text(".tp-state")!.includes("передач")]).toEqual([true, false]);
   });
 
+  // чьё: приёмка vizmem-check 23 дек. — прежняя страница называла, почему тикет стоит, и показывала все его ссылки
+  it("стоит — сказано сколько и почему; держатель упал — сказано и это", async () => {
+    served((def, r) => (def !== "board.get" ? r : r.ticket ? { ticket: { ...r.ticket, stands: Date.now() - 5.5 * 3_600_000 } } : { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map((t: any) => (t.id === "arena-w57" ? { ...t, stands: Date.now() - 5.5 * 3_600_000 } : t)) })) }));
+    open(57);
+    await read();
+    expect(text(".tp-fate")).toBe("стоит 5 ч: дела по нему нет, а чего ждёт, держатель не сказал");
+    act(() => useFleet.setState((f) => ({ sessions: { ...f.sessions, "coder-2@server": { ...f.sessions["docs@laptop"], callsign: "coder-2@server", state: "failed", ask: null } } })));
+    expect(text(".tp-fate")).toBe("ждёт: coder-2 упала");
+  });
+
+  it("ссылки: чего ждёт — в цепочке, части — в частях, остальное — отдельно: закрытый тикет, запись памяти, запрос", async () => {
+    served((def, r) => (def === "board.get" && r.ticket ? { ticket: { ...r.ticket, links: ["arena-w57", "arena-w49", "page/d-arena", "example/arena#618", "example/arena#600"] } } : r));
+    open(59);
+    await read();
+    expect([...document.querySelectorAll(".tp-refs a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Кувырок в стену у Лахланна", "/workshop/arena/t/arena-w49"], ["d-arena", "/docs/arena/page/d-arena"], ["600", "https://github.com/example/arena/pull/600"],
+    ]);
+  });
+
+  it("строка части говорит, кто поручил, сколько за ней стоит и чем кончилась снятая", async () => {
+    open(52);
+    await read();
+    const why = (n: number) => text(`.tr[data-ticket="arena-w${n}"] .tr-why`);
+    expect([why(65), why(57), why(49)]).toEqual(["поручил move-owner", "за ним 1", undefined]);
+  });
+
   it("закрытый: исход и факт на месте, действий нет", async () => {
     open(49);
     await read();
@@ -119,7 +146,7 @@ describe("что видно", () => {
 
   // чьё: находки code-front-coder-2, приняты хозяйкой страницы 22 дек. — проект без своего определения обычен, а не сломан
   it.each([["без своего определения", false], ["с определением, где нет ни одной доски", true]])("тикет проекта %s: полосы отказа нет, вопрос говорит, что будет без ответа", async (_what, own) => {
-    const t = { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: Date.now(), moved: Date.now(), by: "coder@server", gist: "", term: { at: Date.now() + 60_000, or: "продлеваю на год" } };
+    const t = { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: Date.now(), moved: Date.now(), by: "coder@server", asker: "coder@server", gist: "", term: { at: Date.now() + 60_000, or: "продлеваю на год" } };
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
       if (def.name === "workshop.get" && own) return { project: "sb", repo: "acme/roles/sb", commit: "0".repeat(40), at: Date.now(), def: WorkshopDef.parse({ project: "sb" }) };
@@ -179,7 +206,7 @@ describe("действия человека", () => {
 
   // чьё: факт — службы, services/src/modules/workshop/action.ts, answered: слово закрывает только вопрос сессии. На рабочем флоте от служб было 10 из 50
   it("дело от службы словом не закрыть: слово — строка к делу, закрывает «Сделано»; набранное становится причиной", async () => {
-    const sent = served(asked({ by: ".book", term: undefined }));
+    const sent = served(asked({ by: ".book", asker: undefined, term: undefined }));
     open(41);
     await read();
     type("проверил сам");

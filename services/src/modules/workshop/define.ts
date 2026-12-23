@@ -1,5 +1,5 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, NAME_FITS, type Note, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -156,8 +156,17 @@ export const defineHandlers: Bound[] = [
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
+    const renamed: string[] = [];
     for (const { callsign, role, r } of want) {
-      if (have.has(callsign)) continue;
+      if (have.has(callsign)) {
+        // роль назвали заново — так же зовутся все её работники; имя, данное работнику отдельно, заменено и названо в ответе
+        const old = was?.def.roles[role]?.title, own = sessions.find((s) => s.callsign === callsign)!.spec.title;
+        if (old === r.title || own === r.title) continue;
+        const got = await toMachine({ type: "session.update", to: callsign, patch: { title: r.title } });
+        if (!got.ok) failed.push({ worker: callsign, why: `имя роли не дошло: ${got.why}` });
+        else if (own && own !== old) renamed.push(`${sessionName(callsign)} — «${own}»`);
+        continue;
+      }
       const why = taken(project, sessions, callsign);
       if (why) { failed.push({ worker: callsign, why }); continue; }
       const x = exacts.get(role)!;
@@ -168,7 +177,12 @@ export const defineHandlers: Bound[] = [
     }
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
     ctx.after(said(p));
-    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed };
+    const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);
+    const notes: Note[] = [
+      ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
+      ...(renamed.length ? [{ sign: "имя" as const, text: `заменила отдельные имена: ${renamed.join(", ")}. Нужно прежнее — session_update {to, patch: {title}}` }] : []),
+    ];
+    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed, ...(notes.length ? { notes } : {}) };
   }),
 
   handle(workshopGet, async (i, ctx) => {
