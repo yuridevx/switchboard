@@ -274,7 +274,7 @@ describe("новый компьютер под прежним именем", () 
     // чьё: второй круг prod71 (Astra) 23 дек. — точка снята до первого обрыва и о продолжении не знает, его видно по истории
     describe("по записям после снимка", () => {
       const at = { talk: "t", seq: 9, at: 1, session: CS }, busy = { turn: {}, state: "busy" as const };
-      const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" } as TalkRecord), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
+      const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" }), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
       const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = took("@laptop");
       it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
         ["ход так и шёл", busy, [said], "продолжает"],

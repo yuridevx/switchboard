@@ -256,17 +256,32 @@ describe("процесс умер посреди хода", () => {
     expect(texts(next).some((x) => x.includes("Продолжи с места"))).toBe(goesOn);
   });
 
-  it("процесс умер, пока ход прерывали ради отката: откат сделан, откаченного хода сессия не продолжает и не вспоминает", async () => {
-    const st = await working(), s = st.kernel.sessions.get(CS)!, was = st.proc(CS);
-    const first = st.talk().find((r) => r.kind === "in")!.id!;
-    const asked = st.request("session.rewind", { to: CS, upto: first }, PULT);
+  it("процесс умер, пока ход прерывали ради отката: откат сделан, откаченного хода новый процесс не продолжает и не вспоминает", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!, was = st.proc(CS), asks = () => st.talk().flatMap((r) => (r.kind === "in" ? [r.id!] : []));
+    await st.turn(CS, [], "готово");
+    await tell(st, "второе дело");
+    await until(() => was.inputs.length === 2, "второе у процесса");
+    await busy(st, was);
+    const [first, second] = asks(), said = [first, second].flatMap((id, n) => [{ type: "user", uuid: id, message: { role: "user", content: `дело ${n}` } }, { type: "assistant", uuid: `a${n}`, message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
+    (st.sdk as unknown as { functions: object }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
+    was.noInterrupt = true;
+    const asked = st.request("session.rewind", { to: CS, upto: second }, PULT);
     await until(() => s.rec.turn?.stopped?.why === "rewind", "ход прерывают ради отката");
     was.exit(null, "", "SIGKILL");
-    await asked;
-    await until(() => s.state === "idle", "сессия свободна");
-    await st.settle(CS);
-    expect(st.proc(CS).inputs.map((i) => JSON.stringify(i.message)).filter((x) => /Продолжи|прежний процесс/.test(x))).toEqual([]);
+    expect(await asked).toMatchObject({ ok: true });
+    await tell(st, "после отката");
+    await until(() => (st.holders.procs.get(CS) ?? was) !== was && st.proc(CS).inputs.length > 0, "сообщение у нового процесса");
+    expect(texts(st.proc(CS))).toEqual(["после отката"]);
     expect(s.rec.broken).toBeUndefined();
+  });
+
+  // чьё: вопрос code-tests 23 дек. — процесс уже мёртв, а Host о том ещё не знает, и сообщение отдано ему: не пропадёт ли оно совсем
+  it("сообщение отдано процессу, который уже умер: в ленте отметка, новый процесс узнаёт его дословно", async () => {
+    const st = await working(), was = st.proc(CS);
+    was.exit(null, "", "SIGKILL");
+    await tell(st, "срочное слово");
+    await until(() => (st.holders.procs.get(CS) ?? was) !== was && st.proc(CS).inputs.length > 0, "ввод у нового процесса");
+    expect(texts(st.proc(CS)).join("\n")).toContain("срочное слово");
   });
 
   // чьё: находка совета prod71 (Opus) 23 дек. — просьба прервать жила в памяти Host и уходила вместе с процессом
