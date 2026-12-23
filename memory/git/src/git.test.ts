@@ -627,6 +627,20 @@ describe("устройство записи: копия своих коммит�
     for (const text of ["порт 7070", "порт 2"]) expect(get(a, NOTE)).toContain(text);
   });
 
+  // чьё: опыт со случайными сбоями, 23 дек. 2026 (pmx6r0757-w917) — в копии из части папок git затирал такой файл с ответом «вышло»
+  it.each(["ушла", "не свелась"])("пока запись идёт, сессия завела файл, который уже завели другие, — запись %s: текст сессии на месте, следующая запись сводит оба", async (end) => {
+    const RULE = "sbdev/memory/rule.md", SAME = "sbdev/memory/same.md", rule = (text: string) => record("rule", `${text}\n`), mine = record("same", "моя строка\n");
+    const c = await machine("part", ["sbdev", "shared"]), message = () => "запись";
+    put(b, SAME, record("same", "чужая строка\n"));
+    if (end === "не свелась") put(b, RULE, rule("чужое правило"));
+    expect((await write(b, { message, judge: yes })).state).toBe("sent");
+    put(c, RULE, rule("моё правило"));
+    await write({ ...c, ran: (op) => void (op === "git merge-tree" && put(c, SAME, mine)) }, { message, judge: yes });
+    expect(get(c, SAME)).toBe(mine);
+    expect((await write(c, { message, judge: yes })).state).toBe("conflict");
+    for (const text of ["моя строка", "чужая строка"]) expect(get(c, SAME)).toContain(text);
+  });
+
   it("отказанная правка: тот же снимок второй раз не судится; копия берёт чужие правки других файлов, спор называет файлом", async () => {
     const judged = { calls: 0 }, judge = () => (judged.calls++, { ok: false }), text = PORTS.replace("порт 8080", "порт 1");
     put(a, NOTE, text);

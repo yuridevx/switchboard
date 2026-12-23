@@ -392,7 +392,8 @@ async function land<V extends { ok: boolean }>(r: Repo, g: Run, w: { from: strin
   return { state: "race", why: `запись не отправлена: ветку ${r.branch} ${ROUNDS} раза подряд меняли другие, пока шло сведение. Правка осталась в копии; следующая запись отправит её` };
 }
 
-/** Перевести файлы копии командой git, у которой всё изменённое уже в индексе. false — файл, который она меняет, правит и читатель: git не
+/** Перевести файлы копии командой git, у которой всё изменённое уже в индексе: новый файл, которого там нет, git в копии из части папок
+ *  (sparse-checkout) молча затирает одноимённым из ветки. false — файл, который она меняет, правит и читатель: git не
  *  тронул ничего. Замка git не взял — это сбой, а не спор правок. */
 async function move(g: Run, args: string[]): Promise<boolean> {
   const r = await g(args);
@@ -421,6 +422,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   if (out.state === "refused") return { ...out, held };
   // копия встаёт на ветку. Остановка Host этого не снимает: остановленная на полпути копия сводила бы своё с самой собой
   const after = git(c, c.dir);
+  // пока шли судья и отправка, читатель мог писать дальше: его правка — в индекс
+  await stage(after, c.roots, await dirty(after, c.roots));
   if (out.state === "torn") {
     // в файлы ложится сведённое с метками. Автор правит этот файл прямо сейчас — сведёт запись той правки
     if (!(await move(after, ["read-tree", "-m", "-u", mine, out.tree]))) return { state: "clean" };
@@ -441,7 +444,7 @@ export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: bool
   const g = git(c, c.dir, signal);
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
   const changed = await dirty(g, c.roots);
-  // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы молча вместе с чужой правкой
+  // новое и убранное git видит правкой только из индекса: иначе убранный файл вернулся бы, а новый затёрся бы молча вместе с чужой правкой
   await stage(g, c.roots, changed);
   if (await follow(c, g)) return { at: await rev(g, "HEAD"), ...(changed.length ? { unsent: true as const } : {}) };
   const theirs = names((await g.ok(["diff", "--name-only", "--no-renames", "-z", "HEAD", tip(c)])).out);
