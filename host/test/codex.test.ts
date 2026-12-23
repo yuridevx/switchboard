@@ -348,6 +348,32 @@ describe("движок Codex", () => {
     expect(s.rec.sessionId).toBe(first.sid);
   });
 
+  // чьё: факт — дев-флот, 23 дек. 2026, Codex 0.179.0: новый процесс, продолжив тред, сам повторяет счёт последнего ответа — в разговор ложилась
+  // пустая запись, и расход считал тот же вызов дважды
+  it("поднятый процесс повторил счёт прошлого ответа вне хода: записи нет; следующий ответ — со своим счётом, занятость — из повтора", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const first = st!.codex(CS), outs = () => st!.talk().filter((r) => r.kind === "out");
+    await say("раз", 1);
+    first.say("ответ");
+    first.usage({ inputTokens: 40, outputTokens: 8 });
+    first.end();
+    await until(() => s.state === "idle", "ход кончился");
+    first.exit(1, "упал");
+    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "resume");
+    const second = st!.codex(CS), had = outs().length;
+    second.usage({ inputTokens: 40, outputTokens: 8 });
+    await second.settle();
+    expect(outs().length).toBe(had);
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" })).toMatchObject({ ok: true, result: { used: 48 } });
+    await say("два", 1);
+    second.say("второй ответ");
+    second.usage({ inputTokens: 60, outputTokens: 5 });
+    second.end();
+    await until(() => s.state === "idle" && outs().length > had, "второй ход кончился");
+    expect(outs().slice(had)).toMatchObject([{ parts: [{ t: "text", text: "второй ответ" }], usage: { in: 60, out: 5 } }]);
+  });
+
   // чьё: дизайн «Паритет харнесов», решение 5 — копия у Codex: thread/fork; факт пробы 15 дек. — запрос работает
   it("копия сессии Codex: новая сессия — свой тред копией памяти исходного (thread/fork), обе сессии ведут разные треды", async () => {
     await fleet();
