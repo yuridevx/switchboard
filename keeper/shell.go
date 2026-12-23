@@ -527,7 +527,7 @@ func (k *Keeper) shellStop() {
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
 
-// shellInfo — что это за машина: ОС, оболочки с путём и версией, папка пользователя; node — версия Node, если он на машине есть.
+// shellInfo — что это за машина: ОС, оболочки с путём и версией, папка пользователя.
 func shellInfo() wire.WireShellInfo {
 	home, _ := os.UserHomeDir()
 	info := wire.WireShellInfo{Os: osName(), Shells: []string{}, Home: home, Found: make([]wire.WireShellInfoFoundItem, 0, len(shellNames))}
@@ -559,10 +559,5 @@ func shellInfo() wire.WireShellInfo {
 		}()
 	}
 	wg.Wait()
-	for _, f := range info.Found {
-		if f.Shell == "node" && f.Version != nil {
-			info.Node = "v" + *f.Version
-		}
-	}
 	return info
 }

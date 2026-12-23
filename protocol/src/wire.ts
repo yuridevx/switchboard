@@ -94,7 +94,7 @@ export const ShellRunIn = z.object({
 });
 /** Запуск по номеру: дождаться (wait — секунды) или снять. */
 export const ShellRunRef = z.object({ run: z.string(), wait: z.number().optional() });
-export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), node: z.string().optional(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
+export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
 
 /* ===== Запись о процессе =====
    Запись procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС. Имена файлов — PROC_FILES.

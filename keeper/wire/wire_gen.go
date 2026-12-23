@@ -233,7 +233,6 @@ type WireShellInfo struct {
 	Os     string                   `json:"os"`
 	Shells []string                 `json:"shells"`
 	Home   string                   `json:"home"`
-	Node   string                   `json:"node,omitempty"`
 	Found  []WireShellInfoFoundItem `json:"found,omitzero"`
 }
 
