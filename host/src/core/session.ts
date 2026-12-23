@@ -1120,7 +1120,7 @@ export class Session {
 
   /** Сообщения очереди ввода — всё, кроме вложений: их снимает уход процесса и откат. Вложение — контекст следующего сообщения, а не
    *  просьба к процессу: его снимает ход или тот, кто положил. */
-  private messages(): string[] {
+  messages(): string[] {
     return [...this.waiting].flatMap(([id, w]) => (w.opts?.attach ? [] : [id]));
   }
 
@@ -1582,8 +1582,6 @@ export class Session {
    *  следующим сообщением — второго прерывания нет. */
   async rewind(kept: string | undefined, id: string, by: string): Promise<void> {
     const { rec } = this, upto = (this.place(id) ?? 1) - 1;
-    // ждавшие сообщения — к разговору, которого больше нет; откат не состоялся — они остаются
-    const gone = this.messages();
     await this.renew(by, () => {
       const { view } = rec;
       // процесс умер, пока ход прерывали ради отката: того хода в разговоре больше нет
@@ -1598,7 +1596,6 @@ export class Session {
       else if (view && upto < view.after) rec.view = undefined;
       return "resume";
     });
-    this.drop(gone);
   }
 
   /** Место сообщения в разговоре флота — по записям машины. */
@@ -1622,7 +1619,7 @@ export class Session {
   }
 
   /** Снять принятое, которое до хода не дошло. Отправителю было отвечено «принято»: след остаётся в разговоре — кто отправил, что и почему не дошло. */
-  private lose(ids: string[], why: string): void {
+  lose(ids: string[], why: string): void {
     for (const id of ids) {
       const rec = this.waiting.get(id)?.rec;
       if (rec?.kind === "in") this.record({ kind: "mark", what: "dropped", id, ...(rec.from ? { from: rec.from } : {}), text: rec.text, why });

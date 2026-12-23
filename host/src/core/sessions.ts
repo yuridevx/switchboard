@@ -292,7 +292,8 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
-  async function rewind({ to, upto, files, dry }: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx: Ctx) {
+  /** waited — сообщения, которые ждали во вводе, когда откат попросили. */
+  async function rewind({ to, upto, files, dry }: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx: Ctx, waited: string[] = []) {
       const s = session(to);
       const api = s.facade(self);
       if (!isReady(api.state)) throw new Refusal("stopped", "сессия не работает: запустите её и повторите");
@@ -329,24 +330,18 @@ export function coreModule(k: Kernel): CoreModule {
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : nofiles !== undefined ? ` · файлы не возвращены: ${nofiles}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto, ctx.from, words);
+        // ждавшие сообщения — к разговору, которого больше нет; откат не состоялся — они остаются. Пришедшие после просьбы — уже к новому
+        s.lose(waited, "разговор откатили раньше, чем ход его взял");
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
         return out;
       };
-      // прерывание хода и возврат файлов идут живым процессом вне очереди сессии: на это время новый ввод процессу не отдаётся —
-      // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
-      s.pause("rewind", true);
-      try {
-        if (!(await s.halt({ why: "rewind", by: ctx.from }))) throw new Refusal("busy", `ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
-        if (changed) {
-          // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
-          const r = await back(false);
-          if ("no" in r) throw new Refusal("no_checkpoint", `файлы к этому сообщению не вернуть — ${r.no}`);
-        }
-        return await cutTalk();
-      } finally {
-        s.pause("rewind", false);
+      if (!(await s.halt({ why: "rewind", by: ctx.from }))) throw new Refusal("busy", `ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
+      if (changed) {
+        // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
+        const r = await back(false);
+        if ("no" in r) throw new Refusal("no_checkpoint", `файлы к этому сообщению не вернуть — ${r.no}`);
       }
-
+      return cutTalk();
   }
 
   self.requests = {
@@ -466,7 +461,17 @@ export function coreModule(k: Kernel): CoreModule {
     /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
     "session.rewind"(input: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx) {
       // показ ничего не правит; сам откат идёт в ряду правок сессии
-      return input.dry ? rewind(input, ctx) : inLine(input.to, () => rewind(input, ctx));
+      return input.dry ? rewind(input, ctx) : inLine(input.to, async () => {
+        // прерывание хода и возврат файлов идут живым процессом вне очереди сессии: на это время новый ввод процессу не отдаётся —
+        // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
+        const s = session(input.to), waited = s.messages();
+        s.pause("rewind", true);
+        try {
+          return await rewind(input, ctx, waited);
+        } finally {
+          s.pause("rewind", false);
+        }
+      });
     },
     async "session.call"({ to, method, args }: { to: string; method: SdkMethod; args?: unknown }, ctx) {
       const s = session(to);
