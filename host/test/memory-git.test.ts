@@ -751,6 +751,32 @@ describe("ключ, проект и копия", () => {
     expect(told("changed")[0]).toMatchObject({ from: given.at, at: tip, told: true });
   });
 
+  // чьё: замер 23 дек. 2026 — при 40 открытиях разом чтение своих копий по одной занимало до 9 с из 12 с предела вклада
+  it("очередь клона стоит на чужом получении ветки: открытие, у которого копия уже есть, читает её и не ждёт", async () => {
+    await fleet();
+    // токен всегда просрочен: каждое получение ветки спрашивает вход
+    let hold = false, free = () => {};
+    const gate = new Promise<void>((r) => (free = r)), NEXT = "next@laptop";
+    st!.services.handlers["github.token"] = async () => { if (hold) await gate; return { token: "t", expires: 0 }; };
+    await open(CLAUDE);
+    const dictionary = st!.services.handlers["work.dictionary"]!;
+    let answer = () => {};
+    const asked = new Promise<void>((r) => (answer = r));
+    st!.services.handlers["work.dictionary"] = async (f: any) => { await asked; return (dictionary as any)(f); };
+    const tokens = () => st!.services.of("github.token").length, was = tokens();
+    const next = st!.request("session.open", { to: "@laptop", spec: { name: "next", cwd: st!.dir, project: "site", tags: ["ui"], ...CLAUDE } }, PULT);
+    // вход спрошен дважды — под ветку и под копию второй: её шаг в очереди идёт, право писать ещё не названо. За ним встаёт раздача первой
+    await until(() => tokens() === was + 2, "копия второй сессии создаётся");
+    hold = true;
+    changed();
+    await until(() => tokens() === was + 3, "получение ветки висит");
+    answer();
+    expect(await next).toMatchObject({ ok: true });
+    await until(() => told("start").some((l) => l.callsign === NEXT), "память во вводе");
+    hold = false;
+    free();
+  });
+
   // чьё: тикет pmx6r0757-w477 — в сохранённых записях сессий остались ключи memory и pieces, хозяина у них больше нет
   it("запись прежней сборки с ключами memory и pieces: перезапуск, правка и копия идут; ключи из документа копии сняты, память есть", async () => {
     await fleet();
