@@ -2,7 +2,7 @@
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
 import { contract, type Note, toolText, type WsBoard, type WsRow } from "@sb/protocol";
-import { ANYA, apply, as, notes, phones, refused, serial, ticket, WORKERS, YURI } from "../../test/coders.ts";
+import { ANYA, apply, as, notes, phones, refused, serial, ticket, trail, WORKERS, YURI } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
 
@@ -32,12 +32,6 @@ const act = (s: Stand, callsign: string | null, fields: Record<string, unknown>)
 const post = async (s: Stand, title: string, more: Record<string, unknown> = {}) => ((await as(s, "coder@laptop", "board.do", { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
 const boards = async (s: Stand) => ((await as(s, "coder@laptop", "board.get")).result as { boards: WsBoard[] }).boards;
 type Posted = { id: string; count?: number; similar?: WsRow[]; notes?: Note[] };
-/** Строки истории флота о тикетах мастерской, которые записала служба. */
-const trail = (s: Stand) =>
-  s.seen.net.filter((n) => n.url.startsWith(CH.CH_URL) && String(n.init?.body ?? "").includes('"file":"workshop"'))
-    .map((n) => JSON.parse(String(n.init!.body)) as { msg: string; kind: string; session: string; machine: string; text: string; data: string })
-    .map((l): Record<string, unknown> => ({ kind: l.kind, session: l.session, machine: l.machine, text: l.text, ...(JSON.parse(l.data) as Record<string, unknown>) }));
-
 /** Вопрос человеку: до какого часа открыт и что сессия делает без ответа. */
 const TERM = { in: "1d", or: "выкладываю в пятницу" };
 

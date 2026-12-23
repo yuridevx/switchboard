@@ -49,7 +49,7 @@ export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise
   const why = await deliver(sh, now, p, o);
   if (why) {
     if ((await read())!.rev === now.rev)
-      await edit(sh, now, { kind: "undelivered", by: WORKSHOP, set: { state: was.t.state, holder: was.t.holder }, errand: was.errand ?? null, term: was.term ?? null, lines: [{ text: `не дошло до ${to}: ${why}`, sys: LINE.service }], data: { to } });
+      await edit(sh, now, { kind: "undelivered", by: WORKSHOP, set: { state: was.t.state, holder: was.t.holder }, errand: was.errand ?? null, term: was.term ?? null, lines: [{ text: `не дошло до ${to}: ${why}`, sys: LINE.service }], data: was.t.holder ? { to: nameOf(sessions, was.t.holder) } : {} });
     return why;
   }
   const owner = sh.def.boards[now.board]?.owner;

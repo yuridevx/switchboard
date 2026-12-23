@@ -3,7 +3,7 @@
 // уже нет то ее можно скинуть обратно в борд»; остальное — дизайн, принятый по умолчанию: у владельца вето.
 import type { Frame, SessionRow, WsBoard } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
-import { act, apply, as, busy, HUMAN, post, refused, serial, session, shop, ticket, WORKERS } from "../../test/coders.ts";
+import { act, apply, as, busy, HUMAN, post, refused, serial, session, shop, ticket, trail, WORKERS } from "../../test/coders.ts";
 import type { Stand } from "../../test/stand.ts";
 
 const LEAD = "move-owner@laptop", KID = "coder@laptop", KID2 = "coder-2@laptop", SIDE = "helper@laptop";
@@ -169,6 +169,8 @@ describe("поручение: кому", () => {
     expect(await act(s, KID, { do: "give", ticket: id, to: SIDE, line: "передаю" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("машина не на связи") });
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: KID, passes: 1, term: { or: "снять замер" } });
     expect((await lines(s, id)).at(-1)).toContain(`не дошло до ${SIDE}`);
+    // to события — у кого тикет после него: мера «стоят без дела» ищет держателя по этому полю
+    expect(trail(s).filter((l) => l.ticket === id).map((l) => [l.kind, l.to])).toEqual([["post", KID], ["add", undefined], ["pass", SIDE], ["undelivered", KID]]);
     expect(refused(await act(s, LEAD, { do: "post", board: "problems", title: "Не дойдёт", ready: "готово", to: SIDE }))).toBe("not_given");
     expect(await count()).toBe(1);
   });
