@@ -11,7 +11,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS points (sid TEXT, point TEXT, at INTEGER, label TEXT, bytes INTEGER, files TEXT NOT NULL, PRIMARY KEY (sid, point))",
   // блоки линии сессии: с какой точки блок в ней стоит и с какой его нет (ends; строки нет — стоит и в последней). Память харнеса растёт с конца, и
   // от точки к точке меняется пара блоков из сотен: запись на каждый блок каждой точки стоила бы миллионы строк в сутки. Точки идут по имени:
-  // в нём час съёма. Блок без ссылок убирается из хранилища
+  // в нём час съёма. Ссылка уходит вместе с последней своей точкой, сам блок остаётся в хранилище
   "CREATE TABLE IF NOT EXISTS refs (hash TEXT, sid TEXT, point TEXT, PRIMARY KEY (hash, sid, point))",
   "CREATE TABLE IF NOT EXISTS ends (hash TEXT, sid TEXT, point TEXT, till TEXT NOT NULL, PRIMARY KEY (hash, sid, point)) WITHOUT ROWID",
   "CREATE INDEX IF NOT EXISTS refs_point ON refs (sid, point)",
@@ -28,10 +28,8 @@ const SCHEMA = [
 const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAME, SCHEMA, machine);
 
 const HASH = /^[0-9a-f]{64}$/;
-/** Столько ключей R2 удаляется одним вызовом. */
-const DELETE_AT_ONCE = 500;
 
-/** Блоки у каждой машины свои: уборка блока не зависит от архивов соседних машин. Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
+/** Блоки у каждой машины свои. Блок лежит сжатым: это видно по имени, а не угадывается по содержимому. */
 export const blockKey = (fleet: string, machine: string, hash: string) => `blocks/${fleet}/${machine}/${hash}.gz`;
 
 type FileIn = { path: string; blocks: string[]; size: number };
@@ -90,23 +88,18 @@ export function expiries(points: { point: string; at: number }[]): Map<string, n
 /** Конец отрезка, на котором блок стоит в линии: точка, в которой его уже нет; стоит до сих пор — позже любой точки. */
 const TILL = "coalesce((SELECT till FROM ends e WHERE e.hash = refs.hash AND e.sid = refs.sid AND e.point = refs.point), '~')";
 
-/** Убрать точки сессии — названные или все, тогда и саму запись архива — и блоки, на которые больше никто не ссылается. Блоки стираются после
- *  записей: сбой хранилища оставит лишний блок, а не битую точку. */
-async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<number> {
+/** Убрать точки сессии — названные или все, тогда и саму запись архива — и ссылки на их блоки. Сами блоки остаются в хранилище: тот же блок в этот
+ *  миг может класть другая точка, и стёртый из-под неё сделал бы её битой (pmx6r0757-w809). */
+async function drop(env: Env, fleet: string, machine: string, sid: string, names: string[] | "all"): Promise<void> {
   const whole = names === "all", d = db(env, fleet, machine);
   const those = whole ? "sid = ?1" : "sid = ?1 AND point IN (SELECT value FROM json_each(?2))", args = whole ? [sid] : [sid, JSON.stringify(names)];
-  const got = await d.batch([
+  await d.batch([
     ...["points", "places", "bases"].map((table): Op => [`DELETE FROM ${table} WHERE ${those}`, ...args]),
     ...(whole ? ["serials", "specs", "sessions"].map((table): Op => [`DELETE FROM ${table} WHERE sid = ?`, sid]) : [recount(sid)]),
     // на отрезке блока точек не осталось — ссылка мертва
-    [`DELETE FROM refs WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM points p WHERE p.sid = ?1 AND p.point >= refs.point AND p.point < ${TILL}) RETURNING hash`, sid],
+    [`DELETE FROM refs WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM points p WHERE p.sid = ?1 AND p.point >= refs.point AND p.point < ${TILL})`, sid],
     ["DELETE FROM ends WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.hash = ends.hash AND r.sid = ?1 AND r.point = ends.point)", sid],
   ]);
-  const freed = JSON.stringify([...new Set(got.at(-2)!.map((r) => r.hash))]);
-  const orphans = await d.all<{ hash: string }>("SELECT value AS hash FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)", freed);
-  const keys = orphans.map((r) => blockKey(fleet, machine, r.hash));
-  for (let i = 0; i < keys.length; i += DELETE_AT_ONCE) await env.FILES.delete(keys.slice(i, i + DELETE_AT_ONCE));
-  return keys.length;
 }
 /** Число точек в записи сессии — по её точкам. */
 const recount = (sid: string): Op => ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid];
@@ -204,12 +197,12 @@ export const archive: Module = {
       const got = await d.batch(ops);
       // точка записана — страницам «изменилось»; шаг «каких блоков не хватает» записей не меняет и кадра не даёт
       await changed(ctx, NAME);
-      // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
+      // правило хранения: с каждой новой точкой линия сессии редеет
       const all = got.at(-1) as unknown as { point: string; at: number }[];
       const until = expiries(all);
       const expired = all.filter((p) => until.get(p.point) != null && until.get(p.point)! <= now).map((p) => p.point);
       if (expired.length)
-        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then((blocks) => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks })));
+        ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, expired).then(() => ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length })));
       return { upload: {}, done: true };
     }),
 
@@ -312,8 +305,8 @@ export const archive: Module = {
           if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
         }
         if (i.point) await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
-        const blocks = await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
-        ctx.log.info("архив: удалено", { machine, sid, point: i.point, blocks });
+        await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
+        ctx.log.info("архив: удалено", { machine, sid, point: i.point });
       }
       if (hits.length) await changed(ctx, NAME);
       return {};
