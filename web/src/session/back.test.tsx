@@ -1,11 +1,12 @@
 /// <reference types="node" />
 // «Назад» в разговор: тот же вид и то же место ленты, даже когда оно старше первой прочитанной страницы истории.
 // чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка» (слово владельца 10 дек.); случаи — проход дев-флота 22 дек.
-import { sessionHistory, sessionWatch, type TalkRecord } from "@sb/protocol";
+import { sessionHistory, sessionOpen, sessionWatch, type TalkRecord } from "@sb/protocol";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { useFleet } from "../store/fleet.ts";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 // куски страницы, которые лента грузит при первом показе, загружены заранее
@@ -32,6 +33,7 @@ beforeEach(async () => {
   const real = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
     if (def === sessionWatch && input.to === SRC) return { seq: TALK.length };
+    if (def === sessionOpen) return { callsign: OTHER };
     if (def !== sessionHistory || input.to !== SRC) return real(def, input, o);
     if (input.before !== undefined) { asked.push(input.before); if (hold) await new Promise<void>((go) => hold!(go)); }
     const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit / 5);
@@ -128,4 +130,26 @@ it("ушли посреди дочитывания — оно кончается
   await goBack();
   expect(feed().scrollTop).toBeGreaterThanOrEqual(feed().scrollHeight - 300);
   expect(asked).toEqual([21]);
+});
+
+/** «Форк отсюда» у ответа i; ответ просьбы — соседняя сессия: в неё страница и переходит. */
+const forkAt = async (i: number) => {
+  fireEvent.click([...reply(i)!.querySelectorAll("button")].find((b) => b.textContent === "Форк отсюда")!);
+  await waitFor(() => expect(document.querySelector(`[data-conv="${OTHER}"]`)).toBeTruthy());
+};
+
+// чьё: закреплённая секция «Одно нажатие: всё как у исходной» — «Назад» возвращает на то же место ленты, заголовок — как у исходной
+it("вид и имя сменили при открытом разговоре — форк от ответа берёт новое имя, а «Назад» открывает «Фокус» на том же ответе", async () => {
+  open();
+  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
+  fireEvent.click(focusButton());
+  await waitFor(() => expect(focusButton().getAttribute("aria-pressed")).toBe("true"));
+  const row = useFleet.getState().sessions[SRC];
+  act(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: SRC, row: { ...row, spec: { ...row.spec, title: "Новое имя" } } }] }));
+  scrollTo(feed().scrollTop + off(reply(9)!) - 40);
+  await forkAt(9);
+  expect.soft(vi.mocked(apiModule.api.call).mock.calls.find((c) => (c[0] as unknown) === sessionOpen)![1]).toMatchObject({ spec: { title: "Новое имя" } });
+  await goBack();
+  expect.soft(focusButton().getAttribute("aria-pressed")).toBe("true");
+  await waitFor(() => expect(off(reply(9)!)).toBe(40));
 });

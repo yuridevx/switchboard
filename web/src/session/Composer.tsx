@@ -60,11 +60,12 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
 /** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
-export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, onModel, top }, handle) {
+export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа; ask — «/model слова»: открыть список моделей с этим поиском */ values?: (ask?: { q: string }) => ReactNode; acts?: ReactNode; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
   const [files, setFiles] = useState<File[]>([]);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
+  const [ask, setAsk] = useState<{ q: string }>();
   const ref = useRef<HTMLTextAreaElement>(null);
   /** модель работает: сообщение можно отправить следующим или сейчас; на вопрос отвечают в его карточке */
   const turn = inTurn(s.state) && s.state !== "waiting";
@@ -125,7 +126,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     const model = modelAsk(body);
     if (q || model !== null || !files.length) setText("");
     if (q) return talk.aside(q);
-    if (model !== null) return onModel?.(model);
+    if (model !== null) return setAsk({ q: model });
     let attached: FileOut[] = [];
     if (files.length) {
       const stop = (load.current = new AbortController());
@@ -207,7 +208,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       </div>
       {/* ряд под полем есть всегда: у стоящей сессии документ правится так же — модель той, что не запустилась, меняют здесь */}
       <div className="composer-opts">
-        {values}
+        {values?.(ask)}
         {acts}
       </div>
     </div>

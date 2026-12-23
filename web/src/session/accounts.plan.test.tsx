@@ -2,7 +2,7 @@
 // Эталоны страницы дизайна «Аккаунты и модели»: в разговоре нет аккаунта и его лимитов; список моделей один в трёх местах; закреп — личный и сверху;
 // «/model» ставит модель документом сессии; час кэша и расхождение модели приходят в строке сессии.
 import { CLAUDE, isAccount, keysList, keysModels, KINDS, message, sessionUpdate } from "@sb/protocol";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
@@ -115,6 +115,22 @@ describe("эталоны страницы «Аккаунты и модели»",
     await waitFor(() => expect(mock.state.sessions["docs@laptop"].spec.key).toBe("orca"));
     setRow("docs@laptop");
     await waitFor(() => expect(within(row()).getByLabelText("Модель").textContent).toBe("qwen-3.5-coder · orca"));
+  });
+
+  it("4б · список, открытый словом «/model» и закрытый, после обрыва и возврата машины сам не открывается", async () => {
+    page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
+    const box = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "/model qwen coder" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByLabelText("Найти модель"), { key: "Escape" });
+    await waitFor(() => expect(listbox()).toBeNull());
+    const link = (online: boolean) => act(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, online } } })));
+    link(false);
+    await waitFor(() => expect(screen.queryByLabelText("Сообщение сессии")).toBeNull());
+    link(true);
+    await screen.findByLabelText("Сообщение сессии");
+    expect(listbox()).toBeNull();
   });
 
   it("5 · модель Claude с окном от миллиона уходит в документ именем каталога как есть; в ряду стоит название из каталога", async () => {
