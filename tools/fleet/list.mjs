@@ -95,6 +95,10 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
+  // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
+  ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
+  ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],
+  ["движок codex: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], CODEX, "коробка", QUIET, ["codex", "clickhouse"]],
   // свой позывной и правила после сжатия называет только модель, которая понимает прочитанное
   ["связь сессий: правила после сжатия", "live-comms.ts", [fleet, device, machine], { SB2_PART: "mind" }, "флот", QUIET, ["mind"]],
   // описание клиента флот читает по публичному адресу https — клиент настоящий: Claude Code. Чужой сайт — не вход ворот слияния: в коробке

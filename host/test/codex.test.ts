@@ -127,7 +127,7 @@ describe("движок Codex", () => {
       approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } },
     });
     expect(opened.config.bypass_hook_trust).toBe(true);
-    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
+    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет

@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { contract, RECORD_SERVICE, toolText, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolText, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
@@ -179,6 +179,54 @@ describe("ответ инструмента — только нужное мод
     const c = toolContent({ run: "r1", state: "done", files: [{ name: "plot.png", size: 4, base64: "AAAA" }, { name: "log.txt", size: 240, base64: file }] });
     expect(c[1]).toEqual({ type: "image", data: "AAAA", mimeType: "image/png" });
     expect(JSON.parse((c[0] as { text: string }).text).files).toEqual([{ name: "plot.png", size: 4, shown: true }, { name: "log.txt", size: 240, base64: file }]);
+  });
+
+  // чьё: page/d-one-api, «Ответ влезает»: за неделю 834 из 1861 чтений разговора модель получила файлом вместо ответа
+  it("длинный разговор входит в ход: остались последние записи и cut; чтение с before и с after доходит до края без пропусков, беды — при своих записях", () => {
+    const all = Array.from({ length: 200 }, (_, i) => ({ talk: "t-1", session: "site@laptop", at: i, seq: i + 1, kind: "in", id: `m${i + 1}`, text: "я".repeat(900) }));
+    const troubles = [0, 1, 100, 199, 200].map((after) => ({ after, at: after, level: "warn", msg: "беда" }));
+    const read = (input: { before?: number; after?: number }) => {
+      const own = all.filter((r) => r.seq < (input.before ?? Infinity) && r.seq > (input.after ?? 0));
+      const [part] = toolContent({ talk: "t-1", records: own, cut: false, troubles: troubles.filter((t) => t.after >= (own[0]?.seq ?? 0) || t.after === 0) }, sessionHistory, { type: "session.history", ...input });
+      const text = (part as { text: string }).text;
+      expect(text.length).toBeLessThanOrEqual(ANSWER_MAX);
+      return JSON.parse(text) as { records: Array<{ seq: number }>; cut: boolean; troubles: Array<{ after: number }> };
+    };
+    const first = read({}), seqs = (r: { records: Array<{ seq: number }> }) => r.records.map((x) => x.seq);
+    expect([first.cut, seqs(first).at(-1), first.records.length > 40, first.troubles.map((t) => t.after)]).toEqual([true, 200, true, [199, 200]]);
+    const back = [...seqs(first)];
+    for (let r = first; r.cut; back.unshift(...seqs(r))) r = read({ before: back[0]! });
+    expect(back).toEqual(all.map((r) => r.seq));
+    const ahead: number[] = [];
+    for (let r = read({ after: 0 }); ; r = read({ after: ahead.at(-1)! })) {
+      expect(r.troubles.every((t) => t.after <= seqs(r).at(-1)!)).toBe(true);
+      ahead.push(...seqs(r));
+      if (!r.cut) break;
+    }
+    expect(ahead).toEqual(all.map((r) => r.seq));
+  });
+
+  // чьё: page/d-one-api — одна строка остаётся всегда; списки новыми вперёд теряют старый край, и дальше читают с before
+  it("журналы и сборки: остаются новые строки; одна длиннее предела — отдаётся одна; ответ короче предела не тронут", () => {
+    const rows = (n: number, size: number) => Array.from({ length: n }, (_, i) => ({ at: n - i, msg: "x y ".repeat(size / 4) }));
+    const told = (raw: object, def: RequestDef<any, any>) => JSON.parse((toolContent(raw, def, { type: def.name })[0] as { text: string }).text);
+    const got = told({ lines: rows(300, 1_000), cut: false }, logQuery);
+    expect([got.cut, got.lines[0].at, got.lines.length]).toEqual([true, 300, expect.any(Number)]);
+    expect(got.lines.length).toBeGreaterThan(40);
+    expect(told({ lines: rows(2, 60_000), cut: false }, logQuery).lines.map((l: { at: number }) => l.at)).toEqual([2]);
+    expect(told({ stable: 9, pins: {}, builds: rows(100, 1_000), programs: [] }, buildsList)).toMatchObject({ stable: 9, cut: true, programs: [] });
+    // харнес назвал свой предел в байтах: ответ, вложенный строкой JSON, в него входит (замер в коробке 23 дек.: agy — 48 КиБ, Codex — 40 000 байт)
+    const cyr = { lines: rows(300, 1_000).map((r) => ({ ...r, msg: "\"я\" ".repeat(250) })), cut: false }, [part] = toolContent(cyr, logQuery, { type: "log.query" }, 39_000);
+    const bytes = new TextEncoder().encode(JSON.stringify((part as { text: string }).text)).length;
+    expect([bytes <= 39_000, bytes > 35_000]).toEqual([true, true]);
+    const short = { lines: rows(3, 100), cut: false };
+    expect(told(short, logQuery)).toEqual(short);
+  });
+
+  it("список, который укорачивают, есть в ответе своего запроса", () => {
+    const long = contract.tools().filter((d) => d.long);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "obs.recent", "points.list", "session.history"]);
+    for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 
   // чьё: слово пользователя 15 нояб. — «убедиться, что мы не гоняем мусор»
