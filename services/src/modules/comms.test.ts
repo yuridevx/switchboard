@@ -127,32 +127,12 @@ describe("знание о флоте", () => {
 
 describe("ответ инструмента — только нужное модели", () => {
   const SIG = "Eq" + "A1b2C3d4".repeat(60);
-  const history = {
-    events: [
-      { type: "user", uuid: "u1", timestamp: "2026-11-15T20:27:54Z", session_id: "s-1", parent_tool_use_id: null, message: { role: "user", content: "проверь трафик" } },
-      { type: "assistant", uuid: "a1", session_id: "s-1", parent_tool_use_id: null, parent_agent_id: null, message: { id: "msg_1", role: "assistant", stop_reason: "tool_use", stop_sequence: null, stop_details: null,
-        usage: { input_tokens: 3, cache_read_input_tokens: 184_220, output_tokens: 412 }, context_management: null,
-        content: [{ type: "thinking", thinking: "", signature: SIG }, { type: "text", text: "Смотрю пакеты." }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "tshark -r dump.pcap" }, caller: { type: "direct" } }] } },
-      { type: "user", uuid: "u2", session_id: "s-1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "88 пакетов" }] } },
-      { type: "result", uuid: "r1", subtype: "success", duration_ms: 4200, num_turns: 2, total_cost_usd: 0.04, usage: { input_tokens: 3 }, modelUsage: { "claude-opus-5-5": { inputTokens: 3 } }, session_id: "s-1" },
-    ],
-    more: false, seq: 4,
-  };
 
   // чьё: слово пользователя 15 нояб. — «не возвращать поля бесполезные типа шифрованных»
-  it("история разговора: подписей, счётчиков и пустых блоков модели нет; текст, вызовы инструментов, их ответы и номер события на месте", () => {
-    expect(lean(history)).toEqual({
-      events: [
-        { type: "user", uuid: "u1", timestamp: "2026-11-15T20:27:54Z", message: { role: "user", content: "проверь трафик" } },
-        { type: "assistant", uuid: "a1", message: { id: "msg_1", role: "assistant", content: [{ type: "text", text: "Смотрю пакеты." }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "tshark -r dump.pcap" } }] } },
-        { type: "user", uuid: "u2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "88 пакетов" }] } },
-        { type: "result", uuid: "r1", subtype: "success", duration_ms: 4200, num_turns: 2, total_cost_usd: 0.04 },
-      ],
-      more: false, seq: 4,
-    });
-    const text = (toolContent(history)[0] as { text: string }).text;
-    expect(text).not.toContain(SIG);
-    expect(text.length).toBeLessThan(JSON.stringify(history).length / 2);
+  it("подписи и шифрованной строки в ответе нет — ни полем, ни в списке; остальное на месте", () => {
+    const got = { rows: [{ name: "a", signature: SIG }, SIG], note: "текст" };
+    expect(lean(got)).toEqual({ rows: [{ name: "a" }], note: "текст" });
+    expect((toolContent(got)[0] as { text: string }).text).not.toContain(SIG);
   });
 
   // чьё: слово пользователя 15 нояб. — «не возвращать поля бесполезные»; у записи разговора служебное — счёт токенов и то, что читатель назвал сам
@@ -186,7 +166,7 @@ describe("ответ инструмента — только нужное мод
     expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
 
-  // чьё: код — пустое вне событий разговора несёт смысл: «сессий нет», «сборка не назначена»
+  // чьё: код — пустое в ответе несёт смысл: «сессий нет», «сборка не назначена»
   it("ответ не о разговоре не меняется: пустой список и null остаются", () => {
     const list = { machines: [], sessions: [], stable: null, title: "" };
     expect(lean(list)).toEqual(list);
