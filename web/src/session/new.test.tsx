@@ -1,7 +1,8 @@
 // Новая сессия: форма одного уровня, папка.
-import { keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
+import { CallError, keysList, peopleList, prefsGet, sessionOpen } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate } from "react-router";
+import { notifications } from "@mantine/notifications";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { NewForm, projectFor, tabInto } from "../shell/NewSession.tsx";
@@ -42,6 +43,45 @@ describe("форма", () => {
     await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
     fireEvent.keyDown(task, { key: "Enter" });
     expect(waits).toHaveLength(2);
+  });
+
+  // чьё: слово code-front 23 дек. (w1025) — «что случилось и что можно сделать, одной фразой, набранное не теряется»; рабочий флот 1 дек.: четыре
+  // отказа подряд, карточка с ними уходила через 7 секунд
+  it("отказали — причина и совет стоят в форме, набранное цело; форму поправили — отказ ушёл", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), toast = vi.spyOn(notifications, "show");
+    let word: [string, string?] = ["open_failed", "процесс вышел до initialize: input/output error"];
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? Promise.reject(new CallError(...(word as [string, string]))) : real(def, input))) as never);
+    page(<NewForm />, "/new?project=site");
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i }), task = screen.getByLabelText<HTMLTextAreaElement>("Первое сообщение"), name = screen.getByLabelText<HTMLInputElement>("Имя");
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.change(name, { target: { value: "phoenix" } });
+    fireEvent.change(task, { target: { value: "Собери" } });
+    fireEvent.click(go);
+    expect((await screen.findByRole("alert")).textContent).toBe("Сессия не открылась: программа модели на этой машине не запустилась — выберите другую машину или повторите позжепроцесс вышел до initialize: input/output error");
+    expect([name.value, task.value]).toEqual(["phoenix", "Собери"]);
+    expect(toast).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: "phoenix-2" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    for (const [w, why, say] of [["name_taken", "phoenix-2@laptop уже есть", /^Имя занято: назовите другое или включите «Номер к имени»/], ["timeout", "машина не ответила", /^Машина не ответила: сессия могла и открыться — посмотрите в «Работе»/], ["over_limit", "предел флота — $50 в месяц", /^Предел денег на месяц: предел флота — \$50 в месяц$/]] as const) {
+      word = [w, why];
+      await waitFor(() => expect(go.disabled || go.dataset.loading).toBeFalsy());
+      fireEvent.click(go);
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(say));
+    }
+    expect(task.value).toBe("Собери");
+  });
+
+  it("с формы ушли раньше ответа — отказ говорит всплывающая карточка", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), toast = vi.spyOn(notifications, "show");
+    let no!: (e: Error) => void;
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === sessionOpen ? new Promise((_, x) => (no = x)) : real(def, input))) as never);
+    const { unmount } = page(<NewForm />, "/new?project=site");
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i });
+    await waitFor(() => expect(go.disabled).toBe(false));
+    fireEvent.click(go);
+    unmount();
+    no(new CallError("open_failed", "процесс вышел"));
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
   });
 
   // чьё: код — «вернулись с сессии, которая не открылась, — в форме всё, что было набрано»; номер к имени из набранного выпадал

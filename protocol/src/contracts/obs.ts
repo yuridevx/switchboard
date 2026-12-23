@@ -19,7 +19,7 @@ export const ObsRow = z.object({
 });
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
-  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"limit":20}, reads: true,
+  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace. cut: true — вошло не всё: дальше читай с before — временем последней строки.", example: {"limit":20}, reads: true, long: { list: "rows" },
   // of — строки одного запроса по его trace; name — имя запроса
   input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), cut: z.boolean() }),

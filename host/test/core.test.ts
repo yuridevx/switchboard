@@ -38,6 +38,7 @@ describe("ядро Host", () => {
     st = await stand();
     await st.open("site");
     st.link.drop();
+    expect(st.journal().find((l) => l.msg === "link_closed")).toMatchObject({ level: "info" });
     st.link.open();
     const hello = st.link.of("machine.hello").at(-1)!;
     expect(hello).toMatchObject({ build: 1, sdk: PINNED });

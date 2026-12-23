@@ -84,7 +84,7 @@ describe("движок agy", () => {
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
       type: "http", name: "fleet", url: `${proxyAt}/mcp`,
       // чего харнес не умеет, модели не объявляют: сервер инструментов узнаёт об этом заголовком
-      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-lack", value: "turn_end" }],
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-lack", value: "turn_end" }, { name: "x-sb-answer-budget", value: "10000" }],
     });
     expect(await st!.request("turn.end", { to: CS }, CS)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не умеет") });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
@@ -507,7 +507,7 @@ describe("движок agy", () => {
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
     expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("не объявил команду сжатия") });
     // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
-    expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found", why: expect.stringMatching(/^Gemini режет разговор только по началу хода/) });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
     expect(st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);

@@ -1,5 +1,5 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, machineOf, peopleList, type Picture, type SessionRow, takesMessages, workshopGet, works, type WsRow } from "@sb/protocol";
+import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, machineOf, peopleList, personOf, type Picture, type SessionRow, takesMessages, workshopGet, works, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
@@ -30,6 +30,8 @@ export function openFleet(): void {
 }
 
 export const nameOf = (callsign: string) => callsign.split("@")[0];
+/** Кто просил — коротко: человек — именем из почты, сессия — позывным; сама машина не названа. */
+export const byWord = (by: string): string => { const person = personOf(by); return person ? person.slice(1).split("@")[0] : by.startsWith("@") ? "" : by; };
 /** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
 export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign) ?? ""]?.online !== false;
 export const titleOf = (s: SessionRow) => s.spec.title ?? s.title ?? nameOf(s.callsign);

@@ -184,8 +184,16 @@ export const SCREENS = [
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
+  ["new-session-refused", "/new?machine=laptop&cwd=~/projects/site&project=site", async (p) => {
+    await p.evaluate(() => { const t = window.__mock.transport, call = t.call.bind(t); t.call = (f, ...a) => f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "open_failed", why: "phoenix@laptop: процесс вышел до initialize — держатель вышел с кодом 1: fork/exec claude: input/output error" }) : call(f, ...a); });
+    await p.getByLabel("Имя").first().fill("phoenix"); await p.getByLabel("Первое сообщение").fill("Собери сборку и прогони тесты"); await p.getByLabel("Имя").first().press("Enter"); await p.getByText(/^Сессия не открылась/).waitFor();
+  }],
   ["palette", "/work", async (p, quiet) => { await p.keyboard.press("Control+k"); await quiet(); await p.keyboard.type("site"); }, "wide"],
   ["keys", "/work", key("Shift+?"), "wide"],
+  // почему остановлено: строка и карточка остановленной сессии, прерванный ход — кто и почему
+  ["halt-stopped", "/work/migrate@server"],
+  ["halt-stopped-list", "/work", async (p) => { await p.evaluate(() => window.__mock.transport.call({ id: "shot", type: "session.stop", to: "cto@server" })); await p.locator('[data-call="cto@server"]').first().getByText("просьба остановить").waitFor(); }],
+  ["halt-cut", "/work/site@laptop", async (p) => { await p.evaluate(() => window.__mock.transport.call({ id: "shot", type: "session.call", to: "site@laptop", method: "interrupt" })); await p.getByText("прервано").first().waitFor(); }],
   // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
   ["archive-stopped", "/work", archiveAfter([{ type: "session.stop", to: "site@laptop" }])],
   // сессия убрана, позывной заняла другая: запись архива не её — действий живой сессии нет

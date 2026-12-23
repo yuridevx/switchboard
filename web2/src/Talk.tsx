@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
-import { lampOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
+import { byWord, lampOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
 import { Rewind } from "./Rewind.tsx";
 import { go, href, useRoute } from "./route.ts";
@@ -201,7 +201,7 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
         ? <a key={o.url} className="opened" href={o.url} target="_blank" rel="noreferrer"><b>{o.title ?? "Сайт"}</b><span className="meta">{o.url.replace(/^https?:\/\//, "")}</span></a>
         : <FileView key={i} file={o.file} title={o.title} />)}
       {(x.stop === "error" || x.stop === "refused") && <p className="mark" data-bad>{x.why ?? "Ход кончился ошибкой"}</p>}
-      {x.stop === "interrupted" && <p className="mark">{["прервано", x.halt && haltWord(x.halt), x.halt && !x.halt.by.startsWith("@") && x.halt.by].filter(Boolean).join(" · ")}</p>}
+      {x.stop === "interrupted" && <p className="mark">{["прервано", x.halt && haltWord(x.halt), x.halt && byWord(x.halt.by)].filter(Boolean).join(" · ")}</p>}
       {x.ms !== undefined && x.text && s && <footer className="meta hover">
         <button className="quiet" onClick={() => void navigator.clipboard.writeText(x.text).then(() => toast("Скопировано"))}>Копировать</button>
         {!past && onlineAt(f, s.callsign) && <button className="quiet" onClick={() => void fork(s, x.seq)}>Форк отсюда</button>}

@@ -57,6 +57,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
   // история разговоров идёт в ClickHouse путём журнала машины: без него проверке нечего читать. ClickHouse в коробке настоящий — шва с флотом у проверки нет
   ["история разговоров", "live-history.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
+  // считает действия людей всего флота: идёт там, где человека нет, и заводит своего человека и ключ
+  ["чем пользуются люди", "live-use.mjs", [fleet, device, machine], {}, "коробка", ALONE, ["clickhouse"]],
   // сьют фич движка сессии: одно тело на любой харнес, фича — шаг; харнес — SB2_HARNESS, ключ и модель — SB2_KEY и SB2_MODEL.
   // Обязательные фичи держат слияние в коробке; на флоте после слияния идут только швы с провайдером
   ["движок: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
@@ -93,6 +95,10 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
+  // предел ответа инструмента у каждого харнеса свой: что дошло до модели, повторяет слово в слово только двойник коробки
+  ["длинный ответ инструмента", "live-long.ts", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
+  ["движок agy: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], AGY, "коробка", QUIET, ["agy", "clickhouse"]],
+  ["движок codex: длинный ответ инструмента", "live-long.ts", [fleet, device, machine], CODEX, "коробка", QUIET, ["codex", "clickhouse"]],
   // свой позывной и правила после сжатия называет только модель, которая понимает прочитанное
   ["связь сессий: правила после сжатия", "live-comms.ts", [fleet, device, machine], { SB2_PART: "mind" }, "флот", QUIET, ["mind"]],
   // описание клиента флот читает по публичному адресу https — клиент настоящий: Claude Code. Чужой сайт — не вход ворот слияния: в коробке

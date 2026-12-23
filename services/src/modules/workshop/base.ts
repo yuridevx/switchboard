@@ -83,10 +83,13 @@ export const OUTCOME: Record<WsOutcome, string> = { done: "сделано", drop
 // Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
 export const idOf = (project: string, n: number) => `${project}-w${n}`;
 const TICKET = /^(.+)-w([1-9]\d*)$/;
+const SHORT = /^w[1-9]\d*$/;
+/** Номер, каким тикет назвали, — полным: короткий (w41) — тикет проекта запроса. Дальше входа короткого номера нет: в записях, ответах и истории он полный. */
+export const full = (project: string, id: string): string => (SHORT.test(id) ? `${project}-${id}` : id);
 /** Номер тикета → проект и число: poe2-w41. */
 export function parse(id: string): { project: string; n: number } {
   const m = TICKET.exec(id);
-  if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета мастерской — проект-wчисло`);
+  if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета — w41 у своего проекта, у другого — проект-w41`);
   return { project: m[1]!, n: Number(m[2]) };
 }
 
@@ -263,6 +266,8 @@ export const boardIn = ({ def }: Pick<Shop, "def">, name: string): string => {
 /** Записи проекта из запроса. */
 export const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace, (work) => ctx.after(work));
 export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
+/** Проект запроса о тикете: названный, из полного номера, а у короткого — проект сессии. */
+export const shopOfTicket = (ctx: Ctx, named?: string, ticket?: string): Promise<string> => shop(ctx, named ?? (ticket === undefined || SHORT.test(ticket) ? undefined : parse(ticket).project));
 /** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
 export const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
 /** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. */
