@@ -261,7 +261,7 @@ function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Powe
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{above.length > 0 && <span className="trunc who"> · {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {power ? `компьютер ${power.word}` : words}</span>{own && !power && <span className="aged"> · {ago(own.at)}</span>}{above.length > 0 && <span className="trunc who"> · под: {above.map((x, i) => <span key={x.callsign}>{i > 0 && " › "}<Link to={`/work/${x.callsign}`}>{nameOfRow(x)}</Link></span>)}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}

@@ -45,7 +45,7 @@ describe("«Работа»: поиск в шапке списка", () => {
   const type = (q: string) => fireEvent.change(field()!, { target: { value: q } });
   const beyond = () => list().querySelector<HTMLElement>(".beyond");
 
-  it("поле стоит в шапке сразу, без заголовка и без кнопки; «/» ставит в него курсор; найденное — одним списком мимо свёрнутого", async () => {
+  it("поле стоит в шапке сразу, без заголовка и без кнопки; «/» ставит в него курсор; найденное — мимо свёрнутого", async () => {
     setLocal("work.closed", ["farm"] as never);
     work();
     await waitFor(() => expect(field()).toBeTruthy());
@@ -127,19 +127,29 @@ describe("«Работа»: поиск в шапке списка", () => {
     expect(field()!.value).toBe("");
   });
 
-  it("совпадения из двух проектов и двух машин идут одним списком: заголовков проектов нет, строки не таскают", async () => {
-    // источник: дизайн, секция «Поиск: название или позывной» — «Найденное идёт одним списком, без групп»
+  // чьё: слово владельца 23 дек. — «при поиске группы проектов сохранялись»
+  it("найденное стоит под своими проектами, в их порядке: у шапки — сколько в нём нашлось; свёрнутый не прячет; строки не таскают и проект не сворачивают", async () => {
     work();
     await ready();
-    expect(list().querySelectorAll("[data-drop-group]").length).toBeGreaterThan(1);
+    const heads = () => [...list().querySelectorAll<HTMLElement>(".proj")].map((p) => ({ name: p.querySelector(".grp .trunc")!.textContent, n: Number(p.querySelector(".grp .n")!.textContent), calls: [...p.querySelectorAll<HTMLElement>("[data-call]")].map((x) => x.dataset.call!) }));
+    const was = heads().map((x) => x.name), home = (c: string) => useFleet.getState().sessions[c].spec.project;
     type("e");
     await waitFor(() => expect(list().querySelector(".find .n")).toBeTruthy());
-    const calls = found();
-    const projects = new Set(calls.map((c) => useFleet.getState().sessions[c].spec.project));
-    const machines = new Set(calls.map((c) => c.slice(c.indexOf("@"))));
-    expect(projects.size).toBeGreaterThan(1);
-    expect(machines.size).toBeGreaterThan(1);
-    expect(list().querySelectorAll("[data-drop-group]")).toHaveLength(0);
-    expect(list().querySelectorAll(".grp")).toHaveLength(0);
+    const got = heads();
+    expect(got.length).toBeGreaterThan(1);
+    expect(got.map((x) => x.name)).toEqual(was.filter((name) => got.some((x) => x.name === name)));
+    for (const { n, calls } of got) expect([n, new Set(calls.map(home)).size]).toEqual([calls.length, 1]);
+    expect(got.flatMap((x) => x.calls).sort()).toEqual(hits("e"));
+    expect(list().querySelectorAll("[data-drop-group], .grp [aria-expanded], .chev[aria-expanded]")).toHaveLength(0);
+    // проект свёрнут — его найденное видно всё равно, а после поиска он свёрнут, как был
+    type("");
+    await ready();
+    fireEvent.click(list().querySelector<HTMLElement>('[data-drop-group="farm"] .grp-name')!);
+    expect(rows()).toEqual([]);
+    type("judge");
+    await waitFor(() => expect(found().sort()).toEqual(hits("judge")));
+    type("");
+    await waitFor(() => expect(list().querySelector('[data-drop-group="farm"]')).toBeTruthy());
+    expect(rows()).toEqual([]);
   });
 });

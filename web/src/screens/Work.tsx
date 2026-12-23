@@ -206,9 +206,11 @@ export function Work() {
   const beyond = useMemo(() => (asked ? all.filter((s) => found(s, asked)).length - rows.length : 0), [all, rows, asked]);
   const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
   const groups = useMemo(() => groupsOf(rows, projectOrder, names), [rows, projectOrder, names]);
-  // найденное идёт одним списком: без проектов и отступов
-  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, nodes: rows.map((s) => ({ s, kids: [], all: [] })) }]
-    : groups.map((g) => { const shut = isShut(closed, g.project); return { id: g.project, name: g.name, rows: g.rows, shut, nodes: shut ? [] : treeOf(g.rows) }; })), [asked, rows, groups, closed]);
+  // найденное стоит под своими проектами, мимо свёрнутого и без отступов: верхней среди найденных может и не быть
+  const blocks = useMemo(() => groups.map((g): Block => {
+    const shut = !asked && isShut(closed, g.project);
+    return { id: g.project, name: g.name, rows: g.rows, shut, nodes: asked ? g.rows.map((s) => ({ s, kids: [], all: [] })) : shut ? [] : treeOf(g.rows) };
+  }), [asked, groups, closed]);
   // короткие имена — по всем сессиям проекта, а не по фильтру: с ним они не меняются
   const labels = useMemo(() => { const up = overOf(all); return new Map(groupsOf(all, NONE).flatMap((g) => [...labelsOf(g.rows, up)])); }, [all]);
   const flat = blocks.flatMap((b) => seenOf(b.nodes, closed, callsign)).map((s) => s.callsign);
@@ -311,7 +313,8 @@ export function Work() {
           {drag.line !== null && <div className="dragline" style={{ top: drag.line, "--d": box.current?.querySelector<HTMLElement>(`[data-drag-id="${CSS.escape(drag.over?.before ?? "")}"]`)?.dataset.depth ?? 0 } as CSSProperties} />}
           {blocks.map((b) => (
             <div key={b.id} className="proj" data-drop-group={asked ? undefined : b.id}>
-              {!asked && <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={b.shut && stands(b.rows)} shut={b.shut} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} />}
+              {asked ? <div className="grp"><span className="grp-name"><span className="st" /><span className="trunc">{b.name}</span><span className="n">{b.rows.length}</span></span></div>
+                : <Grp id={b.id} word={b.name} sts={b.rows.map(stOf)} jam={b.shut && stands(b.rows)} shut={b.shut} on={on} asks={humanOf(boards.get(b.id))} menu={b.id === NO_PROJECT ? undefined : admin ? "admin" : "own"} />}
               {b.nodes.map((n) => branch(b.id, n, 0))}
             </div>
           ))}
