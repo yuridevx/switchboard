@@ -24,6 +24,8 @@ export const useNear = () => (useMediaQuery("(max-width: 860px)", undefined, { g
 const kind = (i: number, near: number) => (i > near ? "rr-none" : i === near ? "rr-later" : i < 2 ? "rr-near" : "rr-day");
 const dayName = (i: number, now: number, near: number): ReactNode => { const t = new Date(now + i * DAY); return i === 0 ? "сегодня" : i === 1 ? "завтра" : i === near ? "дальше" : <><i>{t.toLocaleDateString("ru-RU", { weekday: "short" })}</i><b>{t.getDate()}</b></>; };
 
+/** Части кончились, а у дела идёт своя мера или срок: это и есть остаток. */
+const ownWait = (l: Line) => !!l.deed && !l.open.length && l.deed.fate === "wait" && !!(l.deed.t.waits?.length || l.deed.t.term);
 /** Сколько сделано за сутки — полосой с числом. */
 const Bar = ({ n, most }: { n: number; most: number }) => (n > 0 ? <><b>{n}</b><i style={{ width: `${Math.max(3, (n / most) * 100)}%` }} /></> : null);
 /** В проде: слитое — после выкладки, сделанное без кода — сразу. */
@@ -34,8 +36,7 @@ const openWord = (l: Item[]) => (l.length && l.every((x) => x.fate === l[0].fate
 
 function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
   const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), to = d ? ticketPath(d.t.id) : `${home}/boards?b=${l.id}`, at = d?.at;
-  // частей не осталось, а дело ждёт своей меры — её знак и есть остаток
-  const own = d && !l.open.length && d.fate === "wait" ? [d] : [], over = d && !l.open.length && !own.length;
+  const own = ownWait(l) ? [d!] : [], over = d && !l.open.length && !own.length;
   const block = l.open.find((x) => x.fate === "you") ?? l.open.find((x) => x.fate === "held" || x.fate === "stuck") ?? (d?.fate === "stuck" ? d : undefined), slow = at === undefined ? block ?? l.open.find((x) => x.at === undefined) ?? own[0] : undefined;
   const out = prod === undefined ? [] : l.done.filter((x) => isOut(x, prod)), made = prod === undefined ? l.done : l.done.filter((x) => !isOut(x, prod)), fresh = (x: Item[]) => x.filter((y) => y.at! > now - DAY), [name, tail] = whole ? [l.title, ""] : nameParts(l.title);
   const lead = d ? [...new Set((l.open.some((x) => x.t.holder) ? l.open : [d]).flatMap((x) => x.t.holder ?? []))].map(nameOf) : [l.board!.owner];
@@ -57,7 +58,7 @@ export const DayHead = ({ now, near, prod, made, say, when }: { now: number; nea
 );
 
 /** Дела счётом — столько же, сколько знаков в сетке: части двух дел стоят в обеих строках; дело, у которого части кончились, а своя мера ещё идёт, — тоже остаток. */
-export const sumOf = (s: Shop) => ({ done: s.deeds.reduce((n, d) => n + d.done.length, 0), left: s.deeds.reduce((n, d) => n + (d.open.length || Number(d.deed!.fate === "wait")), 0), last: Math.max(0, ...s.deeds.map((d) => d.deed!.at ?? 0)) });
+export const sumOf = (s: Shop) => ({ done: s.deeds.reduce((n, d) => n + d.done.length, 0), left: s.deeds.reduce((n, d) => n + (d.open.length || Number(ownWait(d))), 0), last: Math.max(0, ...s.deeds.map((d) => d.deed!.at ?? 0)) });
 const sum = (s: Shop) => { const { left, last } = sumOf(s); return s.deeds.length ? [count(s.deeds.length, "дело", "дела", "дел"), left && `осталось ${count(left, "часть", "части", "частей")}`, last && `не раньше ${dueWord(last, s.now)}`].filter(Boolean).join(" · ") : undefined; };
 
 export function Road({ s, home, deedsOnly, say }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean; /** сказать в углу, сколько осталось: над сеткой этого нет */ say?: boolean }) {

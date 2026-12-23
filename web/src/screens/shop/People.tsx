@@ -29,7 +29,7 @@ export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def
       <DayHead now={s.now} near={near} say={total} />
       {groups.map(({ b, list }) => (
         <Fragment key={b}>
-          <div className="rr-sep">{b ? <Link to={`${shopPath(project, "boards")}?b=${b}`}>{def.boards[b].title}</Link> : "Вне досок"} <small>{busy(list) ? `работают ${busy(list)} из ${list.length}` : "никто не работает"}</small></div>
+          <div className="rr-sep">{b ? <Link to={`${shopPath(project, "boards")}?b=${b}`}>{def.boards[b].title}</Link> : "Вне досок"} {busy(hands) > 0 && <small>{busy(list) ? `работают ${busy(list)} из ${list.length}` : "никто не работает"}</small>}</div>
           {list.map((h) => {
             const { s: r, st, live, held } = h, to = `/work/${r.callsign}`, now = held.filter((x) => x.fate === "work"), wait = held.filter((x) => x.fate !== "work");
             return (

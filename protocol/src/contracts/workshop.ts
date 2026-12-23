@@ -243,12 +243,16 @@ export const workshopApply = request("workshop.apply", {
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
 });
 
+/** Пауза мастерской: с какого часа и чья. */
+export const WsPause = z.object({ at: z.number(), by: z.string() });
+export type WsPause = z.infer<typeof WsPause>;
+
 export const workshopGet = request("workshop.get", {
   owner: "workshop", target: "service", reads: true,
   tool: "Определение мастерской проекта: роли с обязанностями и досками, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза. project — номер проекта (сессии не нужен). Отказ: no_workshop — определение не применено.",
   example: {},
   input: z.object({ project: z.string().optional() }),
-  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean(), def: WorkshopDef }),
+  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: WsPause.optional(), def: WorkshopDef }),
 });
 
 export const workshopPause = request("workshop.pause", {

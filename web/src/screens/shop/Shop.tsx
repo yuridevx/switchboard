@@ -27,9 +27,9 @@ const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop"
 
 /** Чтения одного проекта и картина из них: доски, определение, книга. */
 export function useShop(project: string) {
-  const onBoards = useCall(boardGet, { project, full: true }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project }), people = useCall(peopleList, {}), none = bare(onDef.error), sessions = useFleet((f) => f.sessions), boards = onBoards.data?.boards, prod = onBook.data?.prod;
+  const onBoards = useCall(boardGet, { project, full: true }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project }), people = useCall(peopleList, {}), none = bare(onDef.error), f = useFleet((x) => x), boards = onBoards.data?.boards, prod = onBook.data?.prod, paused = onDef.data?.paused;
   useShown(none);
-  const def = useMemo(() => (onDef.data || none ? actingDef(project, onDef.data?.def) : undefined), [onDef.data, none, project]), s = useMemo(() => (boards && def ? shopOf(boards, sessions, Date.now(), def, prod) : undefined), [boards, sessions, def, prod]);
+  const def = useMemo(() => (onDef.data || none ? actingDef(project, onDef.data?.def) : undefined), [onDef.data, none, project]), s = useMemo(() => (boards && def ? shopOf(boards, f, Date.now(), { def, prod, paused }) : undefined), [boards, f, def, prod, paused]);
   return { s, def, boards, onBoards, onBook, applied: onDef.data, home: shopPath(project), name: people.data?.projects.find((p) => p.id === project)?.name };
 }
 
@@ -49,8 +49,7 @@ function Projects({ projects, project, tab }: { projects: Project[]; project: st
 }
 
 function Screen({ project, tab, projects }: { project: string; tab: string; projects: Project[] }) {
-  const { s, def, boards, onBoards, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), numbers = onBook.data?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, paused = !!applied?.paused, word = s && verdict(s, hands, paused);
-  const live = hands.some((h) => h.live);
+  const { s, def, boards, onBoards, onBook, applied, home } = useShop(project), hands = useHands(project, def, s), numbers = onBook.data?.numbers ?? [], points = useCall(bookHistory, { project }, { quiet: true }).data?.points ?? {}, paused = applied?.paused, word = s && verdict(s, hands, paused);
   return (
     <div className="scroll">
       <Peek s={s}>
@@ -62,7 +61,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
             </Menu>
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{TABS.map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={shopPath(project, id)}>{w}</Link>)}</nav>
-            {applied && <button type="button" className="sh-pause" onClick={() => void act(workshopPause, { project, on: !paused })}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
+            {applied && <button type="button" className="sh-pause" aria-label={paused ? "Снять паузу" : "Пауза"} onClick={() => void act(workshopPause, { project, on: !paused })}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} /><span>Пауза</span></>}</button>}
           </header>
           {onBoards.error ? <Failed error={onBoards.error} retry={() => void onBoards.refetch()} /> : !(s && def && boards) ? <div className="sh-wait" />
             : tab === "boards" ? <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />
@@ -72,7 +71,7 @@ function Screen({ project, tab, projects }: { project: string; tab: string; proj
             <>
               <You list={s.you} now={s.now} home={home} />
               <Look project={project} now={s.now} />
-              <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} live={live} /></div>
+              <div className="pulse"><Crew hands={hands} s={s} home={home} /><Speed s={s} /><Main list={numbers} points={points} home={home} s={s} /><Holds s={s} home={home} hands={hands} def={def} paused={paused} /></div>
               <Road s={s} home={home} say={numbers.some((x) => x.main)} />
             </>
           )}

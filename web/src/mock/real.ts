@@ -3,7 +3,7 @@
 import { type BookConnection, type BookNumber, forHuman, hasWords, HUMAN, isQuestion, linkOf, type MachineRow, type Project, Refusal, type SessionRow, type WorkshopDef, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 
 type Site = { name: string; title?: string; by?: string; at: number };
-type Shop = { at: number; boards: WsBoard[]; past?: WsRow[]; pages?: Site[]; history?: Record<string, Array<[number, number]>>; book: { now: number; numbers: BookNumber[]; connections: BookConnection[]; prod?: number }; workshop: { project: string; repo: string; commit: string; at: number; paused: boolean; def: WorkshopDef }; tickets: Record<string, WsTicket> };
+type Shop = { at: number; boards: WsBoard[]; past?: WsRow[]; pages?: Site[]; history?: Record<string, Array<[number, number]>>; book: { now: number; numbers: BookNumber[]; connections: BookConnection[]; prod?: number }; workshop: { project: string; repo: string; commit: string; at: number; paused?: { at: number; by: string }; def: WorkshopDef }; tickets: Record<string, WsTicket> };
 export type Real = { at: number; projects: Project[]; machines: MachineRow[]; sessions: SessionRow[]; byProject: Record<string, Shop> };
 type Put = { H: Record<string, (f: any) => unknown>; machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; projects: Project[]; ME: string; changed: (m: string) => void; now: () => number };
 
@@ -46,7 +46,7 @@ export function realMock(r: Real, { H, machines, sessions, projects, ME, changed
     "book.get": (f: { project: string }) => shop(f.project).book,
     "book.history": (f: { project: string }) => ({ points: shop(f.project).history ?? {} }),
     "workshop.get": (f: { project: string }) => { const w = shop(f.project).workshop; if (!w?.def) throw new Refusal("no_workshop", "определение не применено"); return w; },
-    "workshop.pause": (f: { project: string; on: boolean }) => { const w = shop(f.project).workshop; w.paused = f.on; changed("workshop"); return { paused: w.paused }; },
+    "workshop.pause": (f: { project: string; on: boolean }) => { const w = shop(f.project).workshop; w.paused = f.on ? { at: now(), by: ME } : undefined; changed("workshop"); return { paused: f.on }; },
     // выложенные страницы — строки журнала машин; адресов в снимке нет
     "log.query": (f: { msg?: string; since?: number }) => (f.msg !== "site_publish" ? logs(f) : { cut: false, lines: Object.entries(d.byProject).flatMap(([project, x]) => (x.pages ?? []).map((y) => ({ y, project }))).filter(({ y }) => y.at > (f.since ?? 0)).sort((x, y) => y.y.at - x.y.at).map(({ y, project }) => ({ at: y.at, machine: "server", part: "host", level: "info", msg: "site_publish", session: y.by, data: { site: y.name, title: y.title, project } })) }),
     // действия человека — как у службы: слово закрывает вопрос сессии, срок сдвигает его час, дело закрывают «сделано» и «снято»

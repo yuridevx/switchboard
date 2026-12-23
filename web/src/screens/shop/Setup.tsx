@@ -1,5 +1,5 @@
 // «Устройство»: кто за что отвечает — путём работы. Слева — что будит роль, посередине — роль и её сессии, справа — доски, которые она держит. Меняют словом.
-import { type BookConnection, type OutputOf, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
+import { type BookConnection, HUMAN, type OutputOf, termMs, type WorkshopDef, type workshopGet } from "@sb/protocol";
 import { IconBolt, IconClock, IconDatabase, IconFileText, IconGitPullRequest, IconWebhook } from "@tabler/icons-react";
 import { Link } from "react-router";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
@@ -7,6 +7,7 @@ import { StateMark } from "../../lib/state.tsx";
 import { ago, count, day, duration, hhmm } from "../../lib/time.ts";
 import type { Hand } from "./Pulse.tsx";
 import type { Shop } from "./model.ts";
+import { nameOf } from "./words.ts";
 
 /** Что будит роль: каждое — значком и словом. */
 function Wakes({ def, w }: { def: WorkshopDef; w?: WorkshopDef["roles"][string]["wake"] }) {
@@ -20,10 +21,12 @@ function Wakes({ def, w }: { def: WorkshopDef; w?: WorkshopDef["roles"][string][
 export function Setup({ a, s, hands, connections, now }: { a?: OutputOf<typeof workshopGet>; s: Shop; hands: Hand[]; connections?: BookConnection[]; now?: number }) {
   if (!a) return <p className="bd-none">Своего определения нет — работает одна доска «Задачи»</p>;
   const { def } = a, open = (b: string) => s.open.filter((x) => x.t.board === b).length, owner = (name: string) => Object.values(def.boards).some((b) => b.owner === name);
+  // кому сказать: корневая сессия проекта; её пока нет в записи проекта — хозяйка первой доски
+  const lead = hands.find((h) => h.role && h.role === Object.values(def.boards).find((b) => b.owner !== HUMAN)?.owner);
   const roles = Object.entries(def.roles).sort(([x], [y]) => Number(owner(y)) - Number(owner(x)));
   return (
     <div className="su">
-      <header className="su-top"><b>{count(roles.length, "роль", "роли", "ролей")}</b><span>меняет сессия по вашему слову</span><span>действует с {day(a.at)} {hhmm(a.at)}, <span className="mono">{a.repo.split("/").at(-1)} {a.commit.slice(0, 7)}</span></span><span>непрерывный режим — {def.persist ? "свой текст" : "текст флота"}</span></header>
+      <header className="su-top"><b>{count(roles.length, "роль", "роли", "ролей")}</b><span>меняют словом{lead && <> — <Link to={`/work/${lead.s.callsign}`} data-session={lead.s.callsign}>скажите {nameOf(lead.s.callsign)}</Link></>}</span><span>действует с {day(a.at)} {hhmm(a.at)}, <span className="mono">{a.repo.split("/").at(-1)} {a.commit.slice(0, 7)}</span></span><span>непрерывный режим — {def.persist ? "свой текст" : "текст флота"}</span></header>
       {roles.map(([name, r]) => {
         const owns = r.boards.filter((b) => def.boards[b]?.owner === name), more = r.boards.filter((b) => !owns.includes(b)), crew = hands.filter((h) => h.role === name);
         return (
