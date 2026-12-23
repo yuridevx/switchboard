@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { actingDef, CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { bySerial, actingDef, CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -126,12 +126,6 @@ export const quietly = (env: Env, w: Outside, fleet: string, project: string, lo
 export const running = async (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) =>
   (await paused(db(env, fleet, project))) ? null : quietly(env, w, fleet, project, lost, data);
 
-/** Строка сессии с этим постоянным номером. Пока сессию переносят, их в картине две — на новой машине и остановленная на прежней: берётся живая,
- *  за ней остановленная, упавшая — последней. */
-export function bySerial(sessions: SessionRow[], serial?: string | null): SessionRow | undefined {
-  const rank = (s: SessionRow) => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
-  return serial ? sessions.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
-}
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
 export const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
 export const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");

@@ -2,10 +2,10 @@
 // сверка держателей с картиной флота и конец хода сессии. Кому что можно и куда тикет уходит, решают правила (errands.ts); правка тикета —
 // одна на всех, edit основы. Доставка — сразу за записью: машина отказала — тикет возвращается туда, где был. Пауза мастерской поручения не
 // держит: поручает сессия, а не мастерская.
-import { HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP, type WsTerm } from "@sb/protocol";
+import { bySerial, HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP, type WsTerm } from "@sb/protocol";
 import { ask } from "../../machine.ts";
 import type { Db } from "../../records.ts";
-import { applied, bySerial, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, waiting } from "./base.ts";
+import { applied, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, waiting } from "./base.ts";
 import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { rouse, toHolder } from "./wake.ts";
 

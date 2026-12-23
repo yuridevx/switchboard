@@ -2,11 +2,18 @@
 // объекту флота. Место ничего не обещает: прав и обязанностей не даёт, кем верхняя приходится нижней — оркестратор, проверяющая, папка, — не говорит.
 
 /** Что правилу нужно от сессии. */
-export type Seated = { callsign: string; serial?: string; since: number; spec: { under?: string; at?: number; project?: string } };
+export type Seated = { callsign: string; serial?: string; since: number; state?: string; /** строка без документа — в корне */ spec?: { under?: string; at?: number; project?: string } };
 /** Место среди соседей; не названо — час открытия: новая встаёт последней. */
-export const atOf = (s: Seated): number => s.spec.at ?? s.since;
+export const atOf = (s: Seated): number => s.spec?.at ?? s.since;
 /** Порядок соседей. Места бывают равны — двое двигали разом: второй ключ — постоянный номер, и порядок у всех один. */
 export const byPlace = (a: Seated, b: Seated): number => atOf(a) - atOf(b) || ((a.serial ?? a.callsign) < (b.serial ?? b.callsign) ? -1 : 1);
+
+/** Пока сессию переносят, строк с её номером две — на новой машине и остановленная на прежней: берётся живая, за ней остановленная, упавшая — последней. */
+const rank = (s: { state?: string }): number => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
+/** Строка сессии с этим постоянным номером. */
+export function bySerial<T extends { serial?: string; state?: string }>(rows: T[], serial?: string | null): T | undefined {
+  return serial ? rows.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
+}
 
 /** Узел дерева: сессия и те, кто под ней. */
 export type Branch<T> = { s: T; kids: Branch<T>[]; /** все под ней, на любую глубину */ all: T[] };
@@ -27,8 +34,7 @@ export function treeOf<T extends Seated>(rows: T[]): Branch<T>[] {
 }
 /** Кто стоит прямо над сессией — из тех же строк. */
 export function overOf<T extends Seated>(rows: T[]): (s: T) => T | undefined {
-  const by = new Map(rows.map((s) => [s.serial, s]));
-  return (s) => { const top = s.spec.under ? by.get(s.spec.under) : undefined; return top && top !== s && top.spec.project === s.spec.project ? top : undefined; };
+  return (s) => { const top = bySerial(rows, s.spec?.under); return top && top !== s && top.spec?.project === s.spec?.project ? top : undefined; };
 }
 /** Все над сессией, от корня. */
 export function aboveOf<T extends Seated>(rows: T[], s: T): T[] {
@@ -36,8 +42,8 @@ export function aboveOf<T extends Seated>(rows: T[], s: T): T[] {
   for (let x = up(s); x && x !== s && !out.includes(x); x = up(x)) out.unshift(x);
   return out;
 }
-/** Число последнего места: больше, чем у всех соседей. */
-export const atLast = (peers: Seated[]): number => (peers.length ? Math.max(...peers.map(atOf)) + 1 : 0);
+/** Число последнего места: час, а у соседа часы спешили — больше, чем у него. */
+export const atLast = (peers: Seated[], now: number): number => Math.max(now, ...peers.map((s) => atOf(s) + 1));
 /** Число места перед соседом: среднее между ним и тем, кто выше. peers — будущие соседи без самой сессии. */
 export function atBefore(peers: Seated[], before: Seated): number {
   // у соседей бывает одно место: встать надо перед всеми, кто на нём, — иначе порядок решит номер
