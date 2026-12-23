@@ -206,11 +206,11 @@ export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
 export type WsBoard = z.infer<typeof WsBoard>;
-/** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
 /** Адрес страницы мастерской проекта; tab — её вкладка. */
 export const shopPath = (project: string, tab = ""): string => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 /** Адрес страницы тикета; проект назван в самом номере: site-w12. */
 export const ticketPath = (id: string): string => shopPath(id.slice(0, id.lastIndexOf("-w")), `t/${id}`);
+/** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
 export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | null }): boolean => board.owner === HUMAN && (!t.holder || kindOf(t.holder) === "person");
 
 /** Действие с тикетом: post — завести, add — дописать, edit — переписать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть,
