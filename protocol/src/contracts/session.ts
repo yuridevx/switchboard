@@ -437,11 +437,12 @@ export const siteCheck = request("site.check", {
 
 /** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
  *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
- *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. */
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. talk — номер разговора: тот же позывной
+ *  раньше мог носить другой разговор, и история по позывному отдаёт его, пока записей этого в ней ещё нет. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
   input: z.object({ to: Callsign, after: z.number().int().optional() }),
-  output: z.object({ seq: z.number(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
+  output: z.object({ seq: z.number(), talk: z.string().optional(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 

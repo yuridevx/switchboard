@@ -228,16 +228,17 @@ describe("chat: строка и лента", () => {
     const again = await watch(1);
     expect(again.seq).toBe(3);
     expect(again.events!.map((e) => e.seq)).toEqual([2, 3]);
-    expect(await watch(3)).toEqual({ seq: 3 });
+    const { talk } = events(st)[0]!;
+    expect(await watch(3)).toEqual({ seq: 3, talk });
     shipped();
     for (const n of [4, 5]) result(n);
     await proc.settle();
     // у машины записи с 4-й: после места 1 следующей нет
-    expect(await watch(1)).toEqual({ seq: 5, gap: true });
+    expect(await watch(1)).toEqual({ seq: 5, talk, gap: true });
     expect((await watch(3)).events!.map((e) => e.seq)).toEqual([4, 5]);
     // файла разговора у машины нет совсем: после места 3 следующей записи тоже нет
     shipped();
-    expect(await watch(3)).toEqual({ seq: 5, gap: true });
+    expect(await watch(3)).toEqual({ seq: 5, talk, gap: true });
   });
 
   it("сообщение «сейчас» посреди хода: сначала прерывание, потом сообщение процессу; «следующим» хода не прерывает", async () => {

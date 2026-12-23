@@ -385,6 +385,6 @@ describe("кто написал и чем кончился ход", () => {
     expect(fold([...base, local("queued", { id: "m7" })]).rows[2]).toMatchObject({ state: "queued", uuid: "m7" });
     expect(fold([...base, local("lost", { why: "Машина не на связи" })]).rows[2]).toMatchObject({ state: "lost", why: "Машина не на связи" });
     // ход кончился — сообщение ушло сессии
-    expect(fold([...base, local("queued", { id: "m7" }), ...seated([done(T, 1000)], "site@laptop", 2)]).rows[2]).toMatchObject({ state: "sent" });
+    expect(fold([...base, local("queued", { id: "m7" }), ...seated([done(T, 1000)], "site@laptop", 2)]).rows.at(-1)).toMatchObject({ state: "sent" });
   });
 });

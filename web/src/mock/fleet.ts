@@ -1065,7 +1065,7 @@ export function createMock(o: MockOptions = {}) {
       watched.add(c);
       const all = talk(c), seq = all.length;
       const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
-      const base = { seq, ...(going.length ? { live: going } : {}) };
+      const base = { seq, talk: talkOf(c), ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
       return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },
@@ -1295,6 +1295,8 @@ export function createMock(o: MockOptions = {}) {
     /** память проекта в git не отвечает: нет машины на связи */
     /** строка сессии меняется, как от машины: кадром всем страницам */
     setRow,
+    /** события ленты, как их шлёт машина: записи встают в разговор, живые куски идут одним зрителям */
+    feed: (c: string, events: Ev[]) => void emit(c, events),
     /** прошлый ход разговора: что сказал человек и чем сессия ответила */
     pastTurn: (c: string, ago: number, ask: string, answer: string) => void emit(c, shortTurn(now() - ago, ask, answer)),
     setMemoryDown: memory.setDown,

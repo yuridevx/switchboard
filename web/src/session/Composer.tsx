@@ -11,7 +11,7 @@ import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, I
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { act } from "../api.ts";
-import { useCall, useSessionCall } from "../common.tsx";
+import { useCall, usePress, useSessionCall } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { speech } from "../speech/index.ts";
 import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
@@ -94,6 +94,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     },
   });
   const on = voice.state !== "off";
+  const halt = usePress(() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" })));
   // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь текст остаётся черновиком, и в поиск уйти можно, —
   // но не с вложением и не посреди разговора голосом: их черновик не хранит
   const go = useNavigate(), toFind = getHotkeyHandler([["mod+K", () => go("/find"), KEY]]);
@@ -200,7 +201,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
             else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send());
           }}
         />
-        {(turn || voice.state === "speaking") && <Tooltip label={turn ? "Прервать ход" : "Замолчать"}><ActionIcon size="lg" variant="default" aria-label={turn ? "Прервать ход" : "Замолчать"} onClick={() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" }))}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
+        {(turn || voice.state === "speaking") && <Tooltip label={turn ? "Прервать ход" : "Замолчать"}><ActionIcon size="lg" variant="default" aria-label={turn ? "Прервать ход" : "Замолчать"} {...halt}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
         {/* пока идёт ход, срочностей две и обе — кнопками: молния — сейчас, стрелка — следующим */}
         {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty || loading} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
         <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} loading={loading} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
