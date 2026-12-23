@@ -24,7 +24,7 @@ await check(async (t) => {
     let troubles = [];
     const refused = await t.wait("беда отказа в истории сессии", async () => {
       troubles = (await s.history(end.seq)).troubles ?? [];
-      return troubles.find((e) => e.msg === "call" && String(e.why ?? "").startsWith(REFUSED));
+      return troubles.find((e) => e.msg === "call.refused" && String(e.why ?? "").startsWith(REFUSED));
     }, () => `беды в истории: ${troubles.map((e) => e.msg).join(", ") || "нет"}`);
     // причина — не один статус: за двоеточием стоят слова провайдера
     const said = String(refused.why).split("): ")[1] ?? "";
