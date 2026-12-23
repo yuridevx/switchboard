@@ -319,6 +319,44 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
   });
 
+  /** Открытый экран «Документы»: n чтений ветки разом; done — сколько из них отвечено. */
+  const screen = (n: number) => {
+    const got = { done: 0, all: Promise.resolve() };
+    got.all = Promise.all(Array.from({ length: n }, async () => {
+      expect(await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true });
+      got.done++;
+    })).then(() => {});
+    return got;
+  };
+
+  // чьё: факт 23 дек. 2026, дев-флот — экран прислал два десятка чтений ветки по 1–2 с, десять открытий стояли за ними до 32 с и не уложились
+  // в предел вклада в запуск («compose не вернулся за 12 с»)
+  it("десятки чтений экрана в очереди — открытие сессии впереди них: ждёт только идущее; чтения отвечены все", async () => {
+    await fleet();
+    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const reads = screen(24);
+    await until(() => reads.done >= 1, "экран читает ветку");
+    const from = reads.done;
+    await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    // у открытия в очереди три действия: получение ветки, копия, чтение папок; на каждое — не больше одного идущего чтения впереди
+    expect(reads.done - from).toBeLessThanOrEqual(3);
+    await reads.all;
+    expect(reads.done).toBe(24);
+  });
+
+  // чьё: код — раздача уступает и экрану: после «Да» человека коммит раздаётся каждой копии, а экран перечитывает запись
+  it("раздача правок ветки уступает чтению экрана: ответ экрану раньше, чем раздача дошла до последней копии", async () => {
+    await fleet();
+    const names = ["site", "s1", "s2", "s3", "s4", "s5"];
+    for (const name of names) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length >= 1, "раздача началась");
+    await screen(1).all;
+    expect(told("changed").length).toBeLessThan(names.length);
+    await until(() => told("changed").length === names.length, "раздача дошла до всех копий");
+  });
+
   // чьё: находка совета о сборке 123 (18 дек. 2026) — каждый сигнал о ветке клал раздачу на копию, дубли не сводились
   it("сигналы о ветке подряд: ждущая раздача у копии одна — получений в копию не больше, чем сигналов врозь; копия стоит на последнем коммите", async () => {
     const trace = join(base, "trace.jsonl");
