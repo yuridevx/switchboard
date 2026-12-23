@@ -103,7 +103,7 @@ const over = (status: unknown) => !!status && status !== "running" && status !==
  *  (held у translator); здесь оно лежит только у памяти, записанной сборкой 135 и раньше. v — номер формы. */
 export type Kept = { v: 1; held?: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null; said?: string };
 type Out = Extract<EngineRecord, { kind: "out" }>;
-export type Held = { id: string; first: Record<string, any> | undefined; rec: Out; after: EngineRecord[]; /** номер субагента, чей это ответ */ agent?: string };
+export type Held = { id: string; first: Record<string, any> | undefined; rec: Out; after: EngineRecord[]; /** номер субагента, чей это ответ */ agent?: string; /** который по счёту: конец хода отдаёт ответы потоков в этом порядке; у памяти сборки 135 его нет: её ответы — следом, как стоят в списке */ n?: number };
 /** Ответ субагента, отданный без счёта: итога вызова среди его сообщений нет. Его дочитывает движок — по номеру субагента и номеру ответа. */
 export type Open = Pick<Held, "id" | "first" | "rec" | "agent">;
 /** Запись ответа со счётом: начало вызова, поверх — его итог. Размышление называет только итог: в начале ответа его счёт — ноль у любого ответа. */
@@ -119,7 +119,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
    *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
    *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
-  const held = new Map<string, Held>(kept?.held?.map(([key, h]) => [key, { ...h, after: h.after.map(filed) }]));
+  let next = Math.max(-1, ...(kept?.held ?? []).map(([, h]) => h.n ?? -1)) + 1;
+  const held = new Map<string, Held>((kept?.held ?? []).map(([key, h]): [string, Held & { n: number }] => [key, { ...h, after: h.after.map(filed), n: h.n ?? next++ }]).sort(([, a], [, b]) => a.n - b.n));
   /** потоки, чьё придержанное изменилось с прошлого вопроса: работа — на новое, а не на всё, что накопили десятки субагентов */
   const touched = new Set<string>(held.keys());
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
@@ -173,7 +174,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
     const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
     touched.add(key);
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [], ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
+    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [], n: next++, ...(typeof m.agent_id === "string" ? { agent: m.agent_id as string } : {}) });
     return [...mark(), ...before];
   }
 

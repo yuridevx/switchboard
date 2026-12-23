@@ -310,7 +310,7 @@ describe("движок Codex", () => {
     cx.say("остановился");
     cx.end();
     await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && s.state === "idle", "второй ход кончился");
-    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["interrupted", "done"]);
+    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [[r.stop, r.halt]] : []))).toEqual([["interrupted", { why: "message", by: PULT }], ["done", undefined]]);
     expect(st!.holders.spawns).toHaveLength(1);
   });
 
