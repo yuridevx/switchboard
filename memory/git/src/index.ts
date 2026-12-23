@@ -145,17 +145,35 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
 }
 
 /** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
- *  Ответ — коммит копии: это и есть «что дано читателю». */
-export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
-  const g = git(c, c.dir, signal);
-  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, tip(c)]);
+ *  Ответ — коммит копии: это и есть «что дано читателю». left — копия встаёт такой, какой её застал unsent: на том же коммите, с той же правкой. */
+export async function addCopy(c: Copy, signal?: AbortSignal, left?: Unsent): Promise<string> {
+  const g = git(c, c.dir, signal), at = left?.at ?? tip(c);
+  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, at]);
   else {
-    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, tip(c)]);
+    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, at]);
     await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
     await g.ok(["checkout", "--detach"]);
   }
+  if (left) await g.ok(["apply", "--index", "--whitespace=nowarn"], Buffer.from(left.diff, "base64"));
   return rev(g, "HEAD");
 }
+
+/** Правка копии, которой в ветке нет: at — коммит ветки, от которого она, diff — заплатка git (base64). С ней та же копия встаёт в другом клоне. */
+export type Unsent = { at: string; diff: string };
+/** Чего из копии в ветке нет; всё ушло — ничего. */
+export async function unsent(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<Unsent | undefined> {
+  const g = git(c, c.dir, signal), changed = await dirty(g, c.roots);
+  if (!changed.length) return undefined;
+  await stage(g, c.roots, changed);
+  // после своей отправки копия стоит на своём коммите, пока не взяла ветку: другому клону взять его неоткуда, а общий предок в ветке есть. Правка
+  // той же строки поверх отправленной от него — спор: его сведёт автор, текст цел
+  const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
+  return { at, diff: (await g.ok(["diff", "--cached", "--binary", at, ...only(c.roots)])).raw.toString("base64") };
+}
+
+const ASIDE = "-unsent-";
+/** Отложенная ли это копия — та, которую removeCopy не снесла. */
+export const isAside = (dir: string) => dir.includes(ASIDE);
 
 /** Убрать рабочую копию. Правку, которой в ветке ещё нет, git не сносит — такая копия отложена рядом, ответ — её папка и файлы
  *  правки. fresh — копию завёл и не довёл этот же вызов: читатель в неё не писал. */
@@ -164,7 +182,7 @@ export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: Abo
   if (gone.code === 0) return undefined;
   const files = (await dirty(git(c, c.dir, signal), [""])).map((l) => l.slice(3));
   if (!files.length) throw new GitError("git worktree remove", gone.out.trim());
-  const dir = `${c.dir}-unsent-${Date.now()}`;
+  const dir = `${c.dir}${ASIDE}${Date.now()}`;
   await g.ok(["worktree", "move", END, c.dir, dir]);
   return { dir, files };
 }
