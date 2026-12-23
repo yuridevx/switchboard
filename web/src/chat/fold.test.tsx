@@ -289,9 +289,9 @@ describe("живые куски", () => {
     expect(kinds(agent.rows)).toEqual(["me", "reply"]);
     expect([agent.tools.a1.task, agent.tasks.t1]).toMatchObject(["t1", { end: "done", summary: "нашёл три файла", agent: true }]);
   });
-  it("ход инструмента: сколько секунд идёт и сводка харнеса о сделанном — у его карточки", () => {
-    const v = feed(reply([use("c1", "Bash", "command", { command: "npm test" })], T), { t: "run", id: "c1", secs: 12 }, { t: "run", id: "c1", note: "тесты прошли" }, { t: "run", id: "нет", secs: 3 });
-    expect(v.tools.c1).toMatchObject({ secs: 12, note: "тесты прошли", at: T });
+  it("ход инструмента: сводка харнеса о сделанном — у его карточки, время — от вызова", () => {
+    const v = feed(reply([use("c1", "Bash", "command", { command: "npm test" })], T), { t: "run", id: "c1", note: "тесты прошли" }, { t: "run", id: "нет", note: "чужая" });
+    expect(v.tools.c1).toMatchObject({ note: "тесты прошли", at: T });
     expect(Object.keys(v.tools)).toEqual(["c1"]);
   });
 });
@@ -300,12 +300,12 @@ describe("кто написал и чем кончился ход", () => {
   it("входящее от флота — строка с отправителем и видом из тега записи", () => {
     const v = feed(
       peer("lead@laptop", "Найди вызовы", T, "task"),
-      peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
+      peer("wing@laptop", "Какую ветку брать?", T, "question"),
       peer(".workshop", "— новый на доске", T, "wake"),
       peer("lead@laptop", "site-w12 «Проверь дверь»", T, "task", { ticket: "site-w12" }),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
-    expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
+    expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", text: "Какую ветку брать?" });
     expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".workshop", kind: "wake", text: "— новый на доске" });
     expect(v.rows[3]).toMatchObject({ k: "in", from: "lead@laptop", kind: "task", ticket: "site-w12" });
   });

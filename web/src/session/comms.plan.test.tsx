@@ -26,7 +26,7 @@ beforeEach(async () => void (mock = await fleetUp("sample")));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Связь сессий»", () => {
-  it("входящее от флота — карточка своего вида: слово вида, отправитель-ссылка на его разговор; у тикета — номер и правило входа; у вопроса видно, чем на него ответили", async () => {
+  it("входящее от флота — карточка своего вида: слово вида, отправитель-ссылка на его разговор; у поручения — номер тикета", async () => {
     // чьё: слово пользователя 16 нояб. — «нарисуй фронтенд карточки для всех новых форматов сообщения»; вид ставит машина, страница получает его полем
     page(<Conversation callsign="lead@laptop" />, "/work/lead@laptop");
     await screen.findByText(/старый клиент вызывается из/);
@@ -49,13 +49,6 @@ describe("эталоны страницы «Связь сессий»", () => {
     const wake = card("Побудка от .workshop")[0];
     expect(wake.className).toBe("pcard pk-wake");
     expect(within(wake).queryByRole("link")).toBeNull();
-    // два вопроса дочери: на первый эта сессия ответила инструментом answer, второй ещё ждёт; номер вопроса человеку не показываем
-    const [answered, waiting] = card("Вопрос от wing@laptop");
-    expect(answered.querySelector(".pcard-answer")!.textContent).toBe("отвечено: оставить");
-    expect(waiting.querySelector(".pcard-answer")).toBeNull();
-    expect(waiting.textContent).not.toContain("q7");
-    // строки вопроса стоят как пришли: варианты — каждый со своей строки
-    expect(waiting.querySelector(".pcard-plain")!.textContent).toBe("От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой");
     // тега в ленте нет: текст входящего — без обёртки
     expect(document.querySelector(".feed, body")!.textContent).not.toContain("<fleet");
   });

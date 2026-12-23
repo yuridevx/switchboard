@@ -297,8 +297,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         }
         // конец вызова модели: итоговые токены — последней записи ответа
         if (e.type === "message_delta") records = release(key, e.usage);
-      } else if (m.type === "tool_progress" && m.tool_use_id) live.push({ t: "run", id: m.tool_use_id, secs: m.elapsed_time_seconds });
-      else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
+      } else if (m.type === "tool_use_summary") for (const id of (m.preceding_tool_use_ids ?? []) as string[]) live.push({ t: "run", id, note: String(m.summary ?? "") });
       else if (m.type === "prompt_suggestion") live.push({ t: "hint", text: String(m.suggestion ?? "") });
       else if (m.type === "rate_limit_event") {
         // лимит на подходе — ход работы; об исчерпанном лимите говорит строка журнала
