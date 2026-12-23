@@ -20,7 +20,8 @@ describe("слова отказов", () => {
         else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"|return \{ word: "([a-z_]+)", why/g)) found.add(m[1] ?? m[2] ?? m[3] ?? m[4]);
       }
     };
-    for (const part of ["host/src", "services/src", "platform/src", "protocol/src"]) walk(path.join(root, part));
+    // мок говорит словами флота: своё слово мока на снимке выглядело бы дырой словаря
+    for (const part of ["host/src", "services/src", "platform/src", "protocol/src", "web/src/mock"]) walk(path.join(root, part));
     expect(found.size).toBeGreaterThan(40);
     expect([...found].filter((w) => !SAY[w])).toEqual([]);
     expect(sayWord("offline")).toBe("Машина не на связи");

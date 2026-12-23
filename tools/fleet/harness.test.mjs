@@ -358,14 +358,14 @@ test("внешний мир не дал проверить один шаг: «н
 });
 
 test("отказ базы истории по времени на экране: только он один; сломанный запрос, лежащая и неподключённая база, отказ рядом с ним и пустой список — нет", () => {
-  const slow = "Не загрузилось: analytics.query — Аналитика недоступна: The operation was aborted due to timeout";
+  const slow = "Не загрузилось: расход — Аналитика недоступна: The operation was aborted due to timeout";
   assert.equal(slowHistory([slow]), true);
   assert.equal(slowHistory([slow, "Аналитика недоступна: The operation was aborted due to timeout\nПовторить"]), true); // разрез — своим блоком на экране
   for (const other of [
-    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier",
-    "Не загрузилось: analytics.query — Аналитика недоступна: ClickHouse ответил 502: error code: 502",
-    "Не загрузилось: analytics.query — Аналитика недоступна: аналитика не подключена",
-    "Не загрузилось: people.list — Нет ответа вовремя: The operation was aborted due to timeout",
+    "Не загрузилось: расход — Аналитика недоступна: ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier",
+    "Не загрузилось: расход — Аналитика недоступна: ClickHouse ответил 502: error code: 502",
+    "Не загрузилось: расход — Аналитика недоступна: аналитика не подключена",
+    "Не загрузилось: список людей и проектов — Нет ответа: The operation was aborted due to timeout",
     "Неверный запрос: since\nПовторить",
   ]) {
     assert.equal(slowHistory([other]), false, other);

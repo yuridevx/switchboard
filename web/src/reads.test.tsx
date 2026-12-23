@@ -15,6 +15,7 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
+import type { AskName } from "./lib/asks.ts";
 import * as apiModule from "./api.ts";
 import { useCall, useMyPrefs } from "./common.tsx";
 import type { Mock } from "./mock/fleet.ts";
@@ -86,7 +87,7 @@ describe("кэш чтений слушает кадр «изменилось»",
   // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь проекта называет применённое определение мастерской;
   // папка памяти и адрес сайта из git — запись проекта
   it("чтения памяти, словарь и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — словарь, остальное — нет", async () => {
-    const NAMES = ["memory.book", "memory.text", "work.dictionary", "site.get"];
+    const NAMES = ["memory.book", "memory.text", "work.dictionary", "site.get"] as const;
     const asked: string[] = [];
     const Open = () => (NAMES.forEach((name) => useQuery({ queryKey: [name, "bot"], queryFn: async () => (asked.push(name), name), staleTime: Infinity, retry: false })), null);
     show(<Open />);
@@ -110,9 +111,9 @@ describe("кэш чтений слушает кадр «изменилось»",
 
   // чьё: факт 23 дек. 2026, рабочий флот — открытый список сессий читал доски 65 раз в минуту: любая перемена перечитывала все 14 проектов
   it("мастерская изменилась у одного проекта — перечитаны чтения этого проекта и те, что проекта не называют; у других проектов ничего", async () => {
-    const READS: Array<[string, { project?: string; ticket?: string } | undefined]> = [["board.get", { project: "bot" }], ["board.get", { project: "site" }], ["panel.get", { project: "site" }], ["work.dictionary", { project: "bot" }], ["board.get", { ticket: "site-w1" }], ["workshop.get", undefined], ["people.list", {}]];
+    const READS: Array<[AskName, { project?: string; ticket?: string } | undefined]> = [["board.get", { project: "bot" }], ["board.get", { project: "site" }], ["book.get", { project: "site" }], ["work.dictionary", { project: "bot" }], ["board.get", { ticket: "site-w1" }], ["workshop.get", undefined], ["people.list", {}]];
     const word = ([name, input]: (typeof READS)[number]) => `${name} ${input?.project ?? input?.ticket ?? "—"}`, asked: string[] = [];
-    const Open = () => (READS.forEach((r) => useQuery({ queryKey: r[1] ? r : [r[0]], queryFn: async () => (asked.push(word(r)), 1), staleTime: Infinity, retry: false })), null);
+    const Open = () => (READS.forEach((r) => useQuery({ queryKey: r[1] ? r : [r[0]] as const, queryFn: async () => (asked.push(word(r)), 1), staleTime: Infinity, retry: false })), null);
     show(<Open />);
     await waitFor(() => expect(asked).toHaveLength(READS.length));
     await settled();
