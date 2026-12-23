@@ -1138,6 +1138,26 @@ describe("мастерская: держатель ушёл", () => {
     expect((await ticket(s, id)).lines.filter((l) => l.sys && l.text.startsWith("тикет ")).map((l) => [l.by, l.text])).toEqual([["move-owner@laptop", merged], [HUMAN, closed]]);
   });
 
+  // чьё: замер 22–23 дек. — из 38 ходов по вести «кусок сделан», когда тикет ждал и других, 28 пустых, а тикет не закрыт ни разу
+  it("сделан кусок, а тикет ждёт и другого — хода нет, строка в тикете есть; последний кусок будит и приносит обе; снятый кусок будит сразу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const [one, two, off] = [await post(s, "move-owner@laptop", "Дверь арены"), await post(s, "move-owner@laptop", "Засов арены"), await post(s, "move-owner@laptop", "Звонок арены")];
+    const id = await post(s, "coder@laptop", "Вход на арену");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [one, two, off] });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    const mine = () => wakes(s).filter((x) => x.to === "coder@laptop").flatMap((x) => x.lines);
+    // снят, а не сделан: дело меняется — держатель слышит сразу
+    await s.ask("board.do", { do: "close", ticket: off, outcome: "dropped", line: "звонок не нужен" });
+    expect(mine()).toEqual([expect.stringContaining(`тикет ${off}`)]);
+    await s.ask("board.do", { do: "close", ticket: one, outcome: "done" });
+    expect(mine()).toEqual([]);
+    expect((await ticket(s, id)).lines.map((l) => l.text)).toContainEqual(expect.stringContaining(`тикет ${one} «Дверь арены» закрыт: сделано`));
+    await s.ask("board.do", { do: "close", ticket: two, outcome: "done" });
+    expect(mine()).toEqual([expect.stringContaining(`тикет ${one}`), expect.stringContaining(`тикет ${two}`)]);
+  });
+
   // чьё: находка 11 дек. (прод, сборка 95): кодер сам закрыл тикет, на который ссылался его же другой, — его разбудили строкой о своём действии
   // чьё: решение хозяйки уборки 22 дек. — закрыл человек или хозяйка доски: держатель узнаёт побудкой, как о закрытии службой
   it("взятый тикет закрыл или слил с другим не держатель — ему одна побудка с исходом; закрыл сам — побудки нет", async () => {
