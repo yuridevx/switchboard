@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import { type Broken, type Ctx, goes, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
+import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { askWords, questions } from "./ask.ts";
@@ -149,7 +149,7 @@ export function make(): Module {
       s.sync();
     }
     const words = [
-      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
+      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${why === KILLED ? " То, что заняло память, не повторяй." : ""}`,
       ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос снят вместе с процессом: сама ход не продолжай.", ...(asked ? [`Спрашивала ты:\n${askWords(asked)}\nЧеловек видит этот вопрос и отвечает на него сообщением.`] : []), "Ответа в его сообщении нет, а он ещё нужен — спроси снова."]
         : turn ? ["Продолжи с места, где ход оборвался."] : []),
       ...(turn ? ["Последняя команда могла выполниться или ещё идёт, хотя её результата ты не видела. Сначала проверь это; повторяй, только если она не сработала. Проверить нечем, а повтор опасен — не повторяй, спроси."] : []),

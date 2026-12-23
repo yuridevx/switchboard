@@ -6,6 +6,9 @@ import type { Halt, SessionState } from "@sb/protocol";
  *  хода, — второй сбой подряд. */
 export type Broken = { why: string; turn?: true; works?: number; human?: "stopped" | "asked"; lost?: Array<{ from?: string; text: string }>; moved?: true; told?: true };
 
+/** Чем кончился процесс, убитый сигналом SIGKILL: Host его не снимал, значит, снаружи — на деле почти всегда за память. Одни слова ленте и сессии. */
+export const KILLED = "убит системой, чаще всего кончилась память";
+
 type Rec = { turn?: { stopped?: Pick<Halt, "why"> }; service?: true; ordered?: true; state?: SessionState; tasks?: string[] };
 /** Оборванное — по записи сессии, какой она была в этот миг; works — счёт работ, когда запись его уже не несёт. Ход назван в записи с первым ответом
  *  модели; занята, а работ и приказа нет — он идёт и до ответа: с живой работой и за приказом сессия занята и между ходами. */

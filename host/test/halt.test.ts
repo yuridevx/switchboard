@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type Halt, haltWord, TalkRecord } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { KILLED } from "../src/core/broken.ts";
 import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -78,8 +79,11 @@ describe("прерванный ход", () => {
   });
 
   it("процесс умер — чем кончился, словами", async () => {
-    (await busy()).exit(null, "", "SIGKILL");
-    expect(await said()).toEqual(both({ why: "died", by: ME, text: "код null, сигнал SIGKILL" }));
+    // чьё: приёмка code-front 23 дек. — «код null, сигнал SIGKILL» человеку ничего не говорит, и о смерти говорили две строки ленты; код — в журнале
+    (await busy()).exit(null, "хвост", "SIGKILL");
+    expect(await said()).toEqual(both({ why: "died", by: ME, text: KILLED }));
+    expect(logged("session_exited")).toMatchObject([{ level: "info", exit: "код null, сигнал SIGKILL: хвост" }]);
+    expect(st!.journal().filter((l) => l.callsign === CS && (l.level === "warn" || l.level === "error"))).toEqual([]);
   });
 
   // чьё: приёмка code-triage 23 дек. — такую запись конца договор не принимал, и история её теряла; совместимость — только о живом процессе (page/d-nonstop-fleet)

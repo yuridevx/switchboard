@@ -2,6 +2,7 @@
 // чьё: слово code-chief 23 дек. — «сообщение о смерти процесса идёт тем же путём, каким сессия уже узнаёт о подъёме, одним вводом; называем его, а не
 // шлём второй раз»; закреплённая секция «Новый процесс — по просьбе или после смерти» — «второй сбой подряд — стоп, сессия зовёт человека».
 import { afterEach, describe, expect, it } from "vitest";
+import { KILLED } from "../src/core/broken.ts";
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { type ChatApi, make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
@@ -48,7 +49,7 @@ describe("процесс умер посреди хода", () => {
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     const [news] = texts(next);
-    expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился посреди хода: код null, сигнал SIGKILL/);
+    expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился посреди хода: убит системой, чаще всего кончилась память\. Разговор цел\. То, что заняло память, не повторяй\./);
     expect(news).not.toContain("хвост вывода");
     expect(news).toContain("Продолжи с места");
     expect(news).toContain("могла выполниться или ещё идёт, хотя её результата ты не видела. Сначала проверь это");
@@ -71,7 +72,7 @@ describe("процесс умер посреди хода", () => {
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     await busy(st, next);
-    expect(ends(st)).toMatchObject([{ stop: "interrupted", halt: { why: "died", by: "@laptop", text: expect.stringContaining("SIGKILL") } }]);
+    expect(ends(st)).toMatchObject([{ stop: "interrupted", halt: { why: "died", by: "@laptop", text: KILLED } }]);
     expect(kinds(st)).toMatch(/^in (out )?end in/);
     st.clock.advance(1000);
     expect(st.link.of("session.events").flatMap((f) => f.events as Array<{ t?: string }>).filter((e) => e.t === "task")).toMatchObject([{ id: "bg-1" }, { id: "bg-1", end: "gone" }]);
@@ -123,7 +124,7 @@ describe("процесс умер посреди хода", () => {
     await until(() => s.state === "idle", "свободна");
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
-    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Итога фоновых работ прежнего процесса \(1\) не будет/);
+    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: убит системой[^]*Итога фоновых работ прежнего процесса \(1\) не будет/);
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
