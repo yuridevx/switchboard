@@ -8,7 +8,7 @@ import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
 import { ago, usd } from "../../lib/time.ts";
-import { isPlace, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
+import { hostDown, isPlace, keeperOn, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
 export const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
@@ -75,7 +75,8 @@ const NameLink = ({ onClick, children }: { onClick: () => void; children: ReactN
 function MachineCard({ m }: { m: MachineRow }) {
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
-  const keeper = useCall(keeperState, m.online ? { to: ".keeper@" + m.name } : null);
+  const tended = keeperOn(m), down = hostDown(m);
+  const keeper = useCall(keeperState, tended ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
   const k = keeper.data;
   const scripts = m.kind === "scripts";
@@ -85,16 +86,16 @@ function MachineCard({ m }: { m: MachineRow }) {
         <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
         <NameLink onClick={() => go(`/machine/${m.name}`)}>{m.name}</NameLink>
       </Group>
-      {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>без связи {ago(m.since)}</Text>}
+      {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>{down ? "Host не на связи" : "без связи"} {ago(m.since)}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
-      {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
-      <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
+      {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!tended ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
+      <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!tended ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{osWord(m.os)}</Text>}
       <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
       <Group gap={6} wrap="nowrap">
         {!scripts && <Button size="compact-xs" variant="default" disabled={!m.online} onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
-        <Button size="compact-xs" variant="subtle" onClick={() => go(`/machine/${m.name}`)}>{m.online ? "Подробнее" : "Что известно"}</Button>
+        <Button size="compact-xs" variant="subtle" onClick={() => go(`/machine/${m.name}`)}>{tended ? "Подробнее" : "Что известно"}</Button>
       </Group>
     </div>
   );

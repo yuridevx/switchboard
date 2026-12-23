@@ -1,9 +1,12 @@
 // «Выпуски»: ход раскатки, закрепление пачкой, вид.
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rollState, type Keeper } from "../../lib/roll.ts";
 import { useFleet } from "../../store/fleet.ts";
+import * as apiModule from "../../api.ts";
 import { fleetDown, fleetUp, page } from "../../test-fleet.tsx";
+import { Machine } from "../Machine.tsx";
+import { Machines } from "./Machines.tsx";
 import { bulkPlan, Releases } from "./Releases.tsx";
 
 vi.hoisted(() => {
@@ -27,6 +30,10 @@ describe("ход раскатки", () => {
     expect(rollState(at(411), 412, keeper(411, { host: { state: "installing" } }), built(412))).toMatchObject({ lamp: "busy", word: "обновляется: Keeper ставит 412" });
     expect(rollState(at(412), 412, keeper(412), built(412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
     expect(rollState(at(411), 412, keeper(411, { host: { state: "failed", why: "дважды не запустился" } }), built(412))).toEqual({ lamp: "failed", word: "сбой: Host — дважды не запустился · стоит сборка 411", done: false });
+    // Host упал, а служба машины жива: причину она знает; поднимается; ушла и служба — как без связи
+    const down = { online: false, keeper: true, build: 411 };
+    expect(rollState(down, 412, keeper(411, { host: { state: "failed", why: "дважды не запустился" } }), built(412))).toMatchObject({ lamp: "failed", word: "сбой: Host — дважды не запустился · стоит сборка 411" });
+    expect([rollState(down, 411, keeper(411, { host: { state: "started" } }), built(411)), rollState(down, 411, keeper(411), built(411)), rollState({ ...down, keeper: false }, 411, keeper(411), built(411))].map((x) => [x.lamp, x.word])).toEqual([["busy", "Host поднимается"], ["off", "Host не на связи"], ["off", "без связи — обновится, когда вернётся"]]);
     // служба ещё не спрошена, служба не ответила
     expect([rollState(at(412), 412, undefined, built(412)).word, rollState(at(412), 412, null, built(412)).word]).toEqual(["…", "служба машины не отвечает"]);
   });
@@ -75,5 +82,69 @@ describe("«Выпуски» — экран", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Закрепить машину" }).length).toBeGreaterThan(0));
     expect(localStorage.getItem("sb2.ui.releases.view")).toBe('"builds"');
+  });
+});
+
+// чьё: находка code-keeper 23 дек. (w784) — упал Host, и страница прятала и причину, и кнопку, хотя служба машины жива
+describe("Host упал, служба машины на связи", () => {
+  const WHY = "дважды не запустился: порт занят";
+  /** hub без Host; служба машины: up — жива и называет причину, иначе ушла. */
+  async function drop(up: boolean) {
+    await fleetUp();
+    const real = apiModule.api.call.bind(apiModule.api), asked: Array<[string, unknown]> = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }, input: { to?: string }) => {
+      asked.push([def.name, input]);
+      if (def.name === "part.restart") return {};
+      const r: any = await real(def as never, input as never);
+      return def.name === "keeper.state" && input.to === ".keeper@hub" ? { ...r, host: { ...r.host, state: "failed", why: WHY, pid: undefined }, parts: r.parts.map((p: any) => (p.name === "host" ? { ...p, state: "failed", why: WHY } : p)) } : r;
+    }) as never);
+    const { machines } = useFleet.getState();
+    useFleet.setState({ machines: { ...machines, hub: { ...machines.hub, online: false, keeper: up } } });
+    return asked;
+  }
+  afterEach(() => (vi.restoreAllMocks(), fleetDown()));
+  /** Нажать «Перезапустить Host» и подтвердить: просьба ушла службе машины. */
+  async function restart(button: HTMLElement, asked: Array<[string, unknown]>) {
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("button", { name: "Перезапустить" }));
+    await waitFor(() => expect(asked.filter(([n]) => n === "part.restart").map(([, i]) => i)).toEqual([{ to: ".keeper@hub", part: "host" }]));
+  }
+
+  it("«Выпуски»: причина сбоя и кнопка; ушла и служба машины — ни того, ни другого", async () => {
+    const asked = await drop(true), row = () => screen.getByRole("checkbox", { name: "Выбрать hub" }).closest("tr")!;
+    page(<Releases />);
+    await waitFor(() => expect(row().textContent).toContain(`сбой: Host — ${WHY}`));
+    await restart(within(row()).getByRole("button", { name: "Перезапустить Host" }), asked);
+    fleetDown();
+    vi.restoreAllMocks();
+    await drop(false);
+    page(<Releases />);
+    await waitFor(() => expect(row().textContent).toContain("без связи"));
+    expect(within(row()).queryByRole("button", { name: "Перезапустить Host" })).toBeNull();
+  });
+
+  it("экран машины: причина и кнопка вместо «Поставить заново» — компьютер не погиб; ушла служба — наоборот", async () => {
+    const asked = await drop(true);
+    page(<Machine />, "/machine/hub", "/machine/:name");
+    expect(await screen.findByText(new RegExp(`сбой: ${WHY}`))).toBeTruthy();
+    expect([screen.getByText(/^Host не на связи с/) && true, screen.queryByRole("button", { name: "Поставить заново" })]).toEqual([true, null]);
+    await restart(screen.getByRole("button", { name: "Перезапустить Host" }), asked);
+    fleetDown();
+    vi.restoreAllMocks();
+    const quiet = await drop(false);
+    page(<Machine />, "/machine/hub", "/machine/:name");
+    expect(await screen.findByRole("button", { name: "Поставить заново" })).toBeTruthy();
+    expect([screen.queryByRole("button", { name: "Перезапустить Host" }), quiet.filter(([n]) => n === "keeper.state")]).toEqual([null, []]);
+  });
+
+  it("список машин: причина в строке, а не «без связи»; машина для скриптов без связи Host не ждёт", async () => {
+    await drop(true);
+    const { machines } = useFleet.getState();
+    useFleet.setState({ machines: { ...machines, mac: { ...machines.mac, online: false, keeper: false } } });
+    page(<Machines />);
+    const card = (name: string) => screen.getByText(name).closest(".card")!;
+    await waitFor(() => expect(card("hub").textContent).toContain(`сбой: ${WHY}`));
+    expect([card("hub").textContent.includes("Host не на связи"), card("hub").textContent.includes("без связи"), card("mac").textContent.includes("без связи"), card("mac").textContent.includes("Host")]).toEqual([true, false, true, false]);
+    cleanup();
   });
 });

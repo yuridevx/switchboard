@@ -1,9 +1,9 @@
 // «Флот → Выпуски»: два вида — «По машинам» (что где стоит, выбор галочками и закрепление пачкой, перезапуск Host) и «Сборки»
 // (назначить или откатить флот, закрепить машину); ход раскатки по машинам.
-import { buildsDeploy, buildsList, keeperState, partRestart, type BuildFile, type MachineRow } from "@sb/protocol";
+import { buildsDeploy, buildsList, keeperState, type BuildFile, type MachineRow } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { act, api } from "../../api.ts";
@@ -12,27 +12,28 @@ import { useLocal } from "../../lib/local.ts";
 import { dueOf, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
 import { StackTable } from "../../lib/StackTable.tsx";
-import { useFleet } from "../../store/fleet.ts";
+import { restartHost } from "./restart.ts";
+import { hostDown, keeperOn, useFleet } from "../../store/fleet.ts";
 
 /** Что изменит закрепление пачкой: по каждой выбранной машине — было и станет. build null — снять закрепление, машина вернётся к сборке флота. */
-export function bulkPlan(selected: string[], machines: Array<Pick<MachineRow, "name" | "build" | "online">>, pins: Record<string, number>, stable: number | null, build: number | null) {
+export function bulkPlan(selected: string[], machines: Array<Pick<MachineRow, "name" | "build" | "online" | "keeper">>, pins: Record<string, number>, stable: number | null, build: number | null) {
   return machines
     .filter((m) => selected.includes(m.name))
-    .map((m) => ({ machine: m.name, online: m.online, from: m.build ?? null, to: build ?? stable, pinned: build !== null }))
+    .map((m) => ({ machine: m.name, online: keeperOn(m), from: m.build ?? null, to: build ?? stable, pinned: build !== null }))
     // снимать нечего там, где закрепления нет; закреплять незачем там, где оно уже такое
     .filter((x) => (build === null ? x.machine in pins : pins[x.machine] !== build));
 }
 
-/** Опрос Keeper машин на связи: пока кто-то обновляется — раз в три секунды, иначе раз в пятнадцать. */
+/** Опрос Keeper машин, где он на связи: пока кто-то обновляется — раз в три секунды, иначе раз в пятнадцать. */
 function useKeepers(machines: MachineRow[], fast: boolean) {
-  const states = useQueries({ queries: machines.map((m) => ({ queryKey: ["keeper.state", { to: ".keeper@" + m.name }], queryFn: () => api.call(keeperState, { to: ".keeper@" + m.name }), enabled: m.online, refetchInterval: fast ? 3000 : 15_000, retry: false })) });
+  const states = useQueries({ queries: machines.map((m) => ({ queryKey: ["keeper.state", { to: ".keeper@" + m.name }], queryFn: () => api.call(keeperState, { to: ".keeper@" + m.name }), enabled: keeperOn(m), refetchInterval: fast ? 3000 : 15_000, retry: false })) });
   return Object.fromEntries(machines.map((m, i) => [m.name, states[i]?.data ?? (states[i]?.error ? null : undefined)])) as Record<string, Keeper | null | undefined>;
 }
 
 function Rollout({ build, files, machines, onHide }: { build: number; files?: BuildFile[]; machines: MachineRow[]; onHide: () => void }) {
   const keepers = useKeepers(machines, true);
   const rows = machines.map((m) => ({ m, s: rollState(m, build, keepers[m.name], files) }));
-  const left = rows.filter((r) => !r.s.done && r.m.online).length;
+  const left = rows.filter((r) => !r.s.done && keeperOn(r.m)).length;
   const failed = rows.filter((r) => r.s.lamp === "failed").length;
   return (
     <div className="card" role="status" aria-label="Ход раскатки">
@@ -49,7 +50,6 @@ function Rollout({ build, files, machines, onHide }: { build: number; files?: Bu
 }
 
 export function Releases() {
-  const qc = useQueryClient();
   const go = useNavigate();
   const machines = useFleet((f) => f.machines);
   const admin = useFleet((f) => !!f.you?.admin);
@@ -69,7 +69,7 @@ export function Releases() {
   /** Сборка, на которой машина стоит: назначенная, если она на неё встала, иначе — последняя, чьи части на ней; без связи — сборка её Host. */
   const standsOn = (m: MachineRow) => {
     const due = dueOf(b.data, m.name), k = keepers[m.name];
-    if (!m.online || !k) return m.build;
+    if (!keeperOn(m) || !k) return m.build;
     return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(b.data, n) && rollState(m, n, k, filesOf(b.data, n)).done);
   };
   const send = async (build: number | null, names?: string[]) => {
@@ -91,7 +91,7 @@ export function Releases() {
       body: (
         <>
           <span>Host обновится на {nMachines(touched.length)}; сессии не останавливаются.</span>
-          <Stack gap={2}>{touched.map((m) => <span key={m.name}><span className="mono">{m.name}</span> · {m.build ?? "—"} → {build ?? stable ?? "—"}{m.online ? "" : " · без связи, обновится, когда вернётся"}</span>)}</Stack>
+          <Stack gap={2}>{touched.map((m) => <span key={m.name}><span className="mono">{m.name}</span> · {m.build ?? "—"} → {build ?? stable ?? "—"}{keeperOn(m) ? "" : " · без связи, обновится, когда вернётся"}</span>)}</Stack>
           {kept.length > 0 && <span className="muted">Не меняются, закреплены: {kept.map((m) => `${m.name} на ${pins[m.name]}`).join(", ")}</span>}
         </>
       ),
@@ -114,11 +114,6 @@ export function Releases() {
       onConfirm: () => send(build, plan.map((x) => x.machine)),
     });
   };
-  const restart = (m: MachineRow) => confirmDanger({
-    title: `Перезапустить Host на ${m.name}?`, confirm: "Перезапустить",
-    body: "Keeper остановит Host и запустит его снова на той же сборке. Сессии не останавливаются: их процессы ждут в держателях.",
-    onConfirm: async () => { if (await act(partRestart, { to: ".keeper@" + m.name, part: "host" }, `Host на ${m.name} перезапускается`)) await qc.invalidateQueries({ queryKey: ["keeper.state"] }); },
-  });
   const rolling = roll ? all.filter((m) => (roll.machines ? roll.machines.includes(m.name) : !(m.name in pins))) : [];
   const shown = all.filter((m) => !q || m.name.includes(q.toLowerCase()));
   const recent = builds.slice(0, 3);
@@ -149,7 +144,7 @@ export function Releases() {
             {shown.map((m) => {
               const k = keepers[m.name];
               const target = dueOf(b.data, m.name);
-              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
+              const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : hostDown(m) ? "Host не на связи" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
               return (
                 <Table.Tr key={m.name}>
                   <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
@@ -159,7 +154,7 @@ export function Releases() {
                   <Table.Td data-l="Состояние"><Group gap={6} wrap="nowrap" align="start" justify="flex-end" style={{ justifyContent: "inherit" }}><span className={`lamp ${s.lamp}`} /><Text size="sm" c={s.lamp === "failed" ? "red" : undefined} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.word}</Text></Group></Table.Td>
                   <Table.Td ta="right">
                     <Group gap={6} justify="flex-end" wrap="wrap">
-                      {m.online && m.kind !== "scripts" && mine(m) && <Button size="compact-xs" variant={k?.host.state === "failed" ? "filled" : "subtle"} onClick={() => restart(m)}>Перезапустить Host</Button>}
+                      {(m.online || hostDown(m)) && m.kind !== "scripts" && mine(m) && <Button size="compact-xs" variant={hostDown(m) ? "filled" : "subtle"} onClick={() => restartHost(m)}>Перезапустить Host</Button>}
                       {admin && pins[m.name] !== undefined && <Button size="compact-xs" variant="default" onClick={() => deploy(null, m.name)}>Снять закрепление</Button>}
                     </Group>
                   </Table.Td>
