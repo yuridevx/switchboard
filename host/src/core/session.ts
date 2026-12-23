@@ -1040,12 +1040,13 @@ export class Session {
     return !w.given && !this.run?.handed.has(id);
   }
 
-  /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. */
+  /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. Пока процесс занят приказом Host — сжатием,
+   *  очисткой, — вложения ждут: ушедшее с приказом осталось бы в прежнем контексте, а новому его дали бы второй раз. */
   private available(): [string, Waiting][] {
     // ход кончается, и смена модели уже ждёт его конца: приказ, отданный сейчас, ушёл бы вместе с прежним процессом. Берёт его тот, кто останется
     // после смены, а с ним — и всё, что пришло после приказа
     if (this.rec.after?.op === "move" && isBusy(this.state) && [...this.waiting.values()].some((w) => w.opts?.order)) return [];
-    return [...this.waiting].filter(([id, w]) => (!this.holds.size || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && (w.opts?.priority !== "later" || this.state === "idle"));
+    return [...this.waiting].filter(([id, w]) => (!this.holds.size || id === this.asking) && this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && !(w.opts?.attach && this.rec.ordered && isBusy(this.state)) && (w.opts?.priority !== "later" || this.state === "idle"));
   }
 
   private stepInput(run: Run): Input[] {
@@ -1320,10 +1321,11 @@ export class Session {
       for (const a of given) this.k.log.info("attach", { callsign: this.callsign, name: a.name, message: id, size: a.text.length, seq: this.rec.seq ?? 0 });
       // вид взят: память харнеса с этого сообщения полна
       if (this.rec.view && (w.opts?.attach === HISTORY || w.carry?.some((a) => a.name === HISTORY))) this.rec.view = { after: this.rec.view.after, msg: id };
-      // к служебному ходу присоединилось чьё-то сообщение — ход уже его
-      if (w.rec) this.rec.service = undefined;
+      // к служебному ходу или к приказу присоединилось чьё-то сообщение — ход уже его
+      if (w.rec) this.rec.service = this.rec.ordered = undefined;
       this.save();
       this.waiting.delete(id);
+      this.wake();
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает
       if (!this.rec.turn && !step.ended && !w.opts?.attach) {
         this.resulted = false;
