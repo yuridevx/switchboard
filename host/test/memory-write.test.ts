@@ -683,6 +683,26 @@ describe("гонка правок и остановка", () => {
     on();
   });
 
+  // чьё: совет о выкладке 23 дек. (Neon) — запись конца хода, слившаяся с ждущей, теряла слова о сбое
+  it("запись после инструмента ещё ждёт очереди, ход кончился, запись сорвалась: автор узнаёт, хотя запись одна на двоих", async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    // очередь клона держит запись соседки: её судья ждёт словарь проекта
+    let go!: () => void, held = false;
+    const gate = new Promise<void>((r) => (go = r)), dictionary = st.services.handlers["work.dictionary"]!;
+    st.services.handlers["work.dictionary"] = async (f) => ((held = true), await gate, dictionary(f));
+    await b.turn("запиши");
+    b.edit("site/memory/other.md", record("other", ["ui"], "соседка"));
+    await until(() => held, "запись соседки у судьи");
+    await a.turn("запиши");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await a.end();
+    renameSync(remote, `${remote}.off`);
+    go();
+    await until(() => a.letters().length === 1, "письмо о сбое");
+    expect(a.letters()[0]).toMatch(/сбой связи, а не отказ.*site\/memory\/stand\.md/s);
+    renameSync(`${remote}.off`, remote);
+  });
+
   // чьё: то же слово и слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
   it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("остановили сессию, чья правка не ушла (%s): узнаёт проект, копия на месте; с ушедшей правкой остановка молчит", async (_why, down) => {
     const st = await machine(), a = await open(st, "a"), b = await open(st, "b"), unsent = () => st.services.of("memory.unsent");

@@ -458,9 +458,14 @@ export function make(o: { /** адрес репозитория для git; те
   /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. last — записью конца хода:
    *  следующей эта правка своим ходом не дождётся. */
   function wrote(s: SessionApi, last = false): void {
-    const g = s.store<Given>().get(), turn = s.info.turn?.since;
-    if (g) void inLine(g.repo, () => sent(s, turn, last), { key: `${s.callsign}/${turn}` });
+    const g = s.store<Given>().get(), turn = s.info.turn?.since, key = `${s.callsign}/${turn}`;
+    if (!g) return;
+    // запись конца хода сливается с той, что ещё ждёт очереди: последней становится она
+    if (last) ending.add(key);
+    void inLine(g.repo, () => sent(s, turn, ending.delete(key)), { key });
   }
+  /** Ходы, чей конец уже попросил записи, а она ещё не началась. */
+  const ending = new Set<string>();
   /** Запись, чей сбой — не отказ: сеть, GitHub, git. Правка цела и ждёт в копии; о последней записи хода автор узнаёт — один раз, пока ни одна
    *  не прошла: его ответ сам станет ходом, который отправит её снова. Остановка Host — не сбой: новый Host отправит правку, как встанет на связь. */
   async function sent(s: SessionApi, turn: number | undefined, last: boolean): Promise<void> {
