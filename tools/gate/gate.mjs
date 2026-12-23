@@ -18,6 +18,9 @@
 // Харнес:
 // · Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //   точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// Пользование:
+// · У каждого запроса, который зовёт страница, и у каждой её метки data-use есть строка в таблице «действие → фича»
+//   (protocol/src/contracts/analytics.ts, USES), а у строки с запросом — его вызов на странице: иначе счёт по фичам врёт молча.
 // Машины:
 // · Кадр машине службы шлют одной дорогой — services/src/machine.ts: там адрес её части, предел ожидания и отказ.
 import fs from "node:fs";
@@ -129,6 +132,36 @@ function roads(rel, text) {
   return bad;
 }
 
+/** Таблица «действие → фича» против страницы: чего в таблице нет и что в ней лишнее. */
+const USES = "protocol/src/contracts/analytics.ts";
+function uses(base, read) {
+  if (!fs.existsSync(path.join(base, USES))) return [];
+  const bad = [], keys = new Map(), requests = new Map(), called = new Set();
+  each(USES, read(USES), (n, at) => {
+    if (!ts.isVariableDeclaration(n) || n.name.getText() !== "USES") return;
+    let v = n.initializer;
+    while (!ts.isObjectLiteralExpression(v)) v = v.expression;
+    for (const p of v.properties) keys.set(p.name.text, at(p));
+  });
+  for (const rel of files(base, "protocol/src/contracts", /\.ts$/)) for (const m of read(rel).matchAll(/export const (\w+) = request\("([^"]+)"/g)) requests.set(m[1], m[2]);
+  for (const rel of files(base, "web/src", /\.tsx?$/)) {
+    if (TEST.test(rel) || among(STAND, rel) || /\/test-[^/]+$/.test(rel)) continue;
+    each(rel, read(rel), (n, at) => {
+      if (ts.isImportSpecifier(n) && n.parent.parent.parent.moduleSpecifier.text === "@sb/protocol") {
+        const name = requests.get((n.propertyName ?? n.name).text);
+        if (name) called.add(name);
+        if (name && !keys.has(name)) bad.push(`${at(n)}: запроса ${name} нет в таблице «действие → фича» (${USES}, USES) — назови запись фичи либо null`);
+      }
+      if (ts.isJsxAttribute(n) && n.name.getText() === "data-use") {
+        const key = n.initializer && ts.isStringLiteral(n.initializer) ? n.initializer.text : undefined;
+        if (!key || !keys.has(key)) bad.push(`${at(n)}: метки data-use ${key ?? "не строкой"} нет в таблице «действие → фича» (${USES}, USES)`);
+      }
+    });
+  }
+  for (const [key, at] of keys) if (!/^(screen|open|tap):/.test(key) && !called.has(key.split(":")[0])) bad.push(`${at}: строка ${key} лишняя — страница этого запроса не зовёт`);
+  return bad;
+}
+
 const moduleOf = (rel) => /^[^/]+\/src\/modules\/([^/]+)\//.exec(rel)?.[1] ?? null;
 
 /** Импорты файла пакета pkg; uses — пакеты, объявленные в его зависимостях. */
@@ -165,6 +198,7 @@ function imports(rel, text, pkg, uses) {
 export function check(base = root) {
   const bad = [];
   const read = (rel) => fs.readFileSync(path.join(base, rel), "utf8");
+  bad.push(...uses(base, read));
   for (const rel of files(base, "tools", /\.(ts|mjs)$/)) if (among(LIVE, rel)) bad.push(...waits(rel, read(rel)));
   for (const pkg of PACKAGES) {
     const uses = usesOf(pkg, base);
