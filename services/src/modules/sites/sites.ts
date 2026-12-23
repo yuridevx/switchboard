@@ -213,11 +213,16 @@ async function settle(env: Env, label: string, next: (was?: Site) => Site): Prom
   throw new Refusal("busy", `запись сайта ${label} меняют слишком часто: правка не встала за ${AMEND_TRIES} попыток — повторите`);
 }
 
+const busy = (env: Env, label: string) => new Refusal("taken", `адрес ${label}${env.SITES_HOST} занят другим сайтом`);
+
 /** Адрес имени: есть — прежний, нет — названный либо с секретом. Адрес у имени один: двое просят разом — выдаёт та вставка, что успела, вторая
- *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись. */
+ *  берёт его же. Имя встаёт раньше записи: оборвалось между ними — повтор находит свой адрес и кладёт запись.
+ *  Адрес, выданный другому имени, второй раз не выдаётся, хоть записи под ним ещё нет, — отказ. */
 async function issued(env: Env, fleet: string, name: string, label = `${name}-${secret()}`): Promise<string> {
-  await names(env, fleet).run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", name, label);
-  return (await labelIn(env, fleet, name))!;
+  await names(env, fleet).run("INSERT INTO sites (name, label) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM sites WHERE label = ?2) ON CONFLICT(name) DO NOTHING", name, label);
+  const at = await labelIn(env, fleet, name);
+  if (!at) throw busy(env, label);
+  return at;
 }
 
 /** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
@@ -381,7 +386,7 @@ export const sites: Module = {
       // адрес записей проекта ведёт служба памяти: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято записями памяти проекта: сайту дай другое имя`);
       // занятый адрес не берётся: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
-      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw new Refusal("taken", `адрес ${i.address}${host} занят другим сайтом`);
+      if (i.address && !(await labelIn(ctx.env, ctx.fleet, i.name)) && (await ctx.env.FILES.head(siteKey(i.address)))) throw busy(ctx.env, i.address);
       const project = await projectOf(ctx, i.callsign);
       // страницы сайта — глазами человека: замечания — подсказка автору, их сбой выкладку не останавливает
       const seen = await pageNotes(ctx, i.files).catch((e: Error) => void ctx.log.warn("замечания выкладки не посчитаны", { site: i.name, why: e.message }));
