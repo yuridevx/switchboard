@@ -114,8 +114,8 @@ describe("память сессии: она целиком — вложение�
     const o = optsOf(q);
     // памяти в системном промпте нет: она пришла сообщением
     expect(o.systemPrompt?.append ?? "").not.toContain("порт 8799");
-    // хук «после сжатия» — свой у движка: точек модулей нет
-    expect(Object.keys(o.hooks ?? {})).toEqual(["PostCompact", "PreCompact"]);
+    // хуки о сжатии и о пачке вызовов — свои у движка: точек модулей нет
+    expect(Object.keys(o.hooks ?? {})).toEqual(["PostCompact", "PreCompact", "PostToolBatch"]);
     expect(o.settings).toMatchObject({ autoMemoryEnabled: false });
     expect(o.settings).not.toHaveProperty("autoMemoryDirectory");
 
