@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pageDir } from "./out.mjs";
 import { lines, pins, sdkVersion, sourcePrint } from "./programs.mjs";
 
 /** Опции сборки Host — одни для сборки и для отпечатка. Сборка готовая: JS-часть SDK — внутри файла, версию SDK Host знает из сборки. */
@@ -64,14 +65,14 @@ function keeperPrint(root) {
   return sourcePrint(keeper, names.filter((n) => (n.endsWith(".go") && !n.endsWith("_test.go")) || n === "go.mod" || n === "go.sum"));
 }
 
-/** Отпечаток Worker'а: собранный код и его настройка выкладки; у служб — ещё собранная страница (web/dist), её отдаёт тот же Worker. */
+/** Отпечаток Worker'а: собранный код и его настройка выкладки; у служб — ещё собранная страница, её отдаёт тот же Worker. */
 async function workerDigest(root, part) {
   const h = crypto.createHash("sha256");
   h.update((await bundle(root, part)).text);
   h.update(lines(fs.readFileSync(path.join(root, part, "wrangler.jsonc"), "utf8")));
   if (part === "services") {
-    const dist = path.join(root, "web/dist");
-    if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error("страница не собрана: нет web/dist/index.html");
+    const dist = pageDir(root);
+    if (!fs.existsSync(path.join(dist, "index.html"))) throw new Error(`страница не собрана: нет index.html в ${dist}`);
     for (const name of fs.readdirSync(dist, { recursive: true }).map(String).sort()) {
       const file = path.join(dist, name);
       if (!fs.statSync(file).isFile()) continue;

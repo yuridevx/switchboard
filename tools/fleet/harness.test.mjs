@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, Failed, kit, Refused, Strayed, textOf } from "./harness.mjs";
+import { ALONE, answerOf, Failed, HARNESS, kit, Refused, Strayed, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
@@ -380,6 +380,26 @@ test("«посреди хода» держится: ход стоит на ша�
   assert.equal(during, "busy");
   assert.equal(reply.records.at(-1).kind, "end");
   assert.equal((await s.t.picture).sessions?.["talk-abc123@m1"], undefined); // сессия убрана
+});
+
+// чьё: факт дев-флота 23 дек. (прогон 51329533413) — Codex отпустил вызов раньше конца команды, модель ответила и кончила ход, а проверка убила
+// процесс уже свободной сессии и 210 с ждала вести об оборванном ходе
+test("ход кончился раньше, чем проверка его отпустила: красный сразу и словами об этом, часы не шли; команду Codex модель просят дождаться", async () => {
+  const s = stand(), cs = "mid-abc123@m1";
+  await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "mid" });
+    await t.step("посреди хода", async () => {
+      const hold = await x.hold();
+      await hold.still();
+      s.history[cs].push({ talk: "t-" + cs, seq: s.history[cs].length + 1, at: 0, session: cs, kind: "end", stop: "done", text: "готово" });
+      await hold.release();
+    });
+  }));
+  assert.deepEqual(s.out, [`✗ посреди хода · утверждение · ход ${cs} кончился раньше, чем проверка его отпустила: «готово»`]);
+  assert.equal(s.clock.now(), new FakeClock().now());
+  const step = HARNESS.codex.command("npm test"), text = script(step, step, say("готово"));
+  assert.equal(text.split(step.note).length, 2);
+  assert.deepEqual(parse(text), [tool("exec_command", step.fields), tool("exec_command", step.fields), say("готово")]);
 });
 
 // чьё: факт CI 22 дек. (прогон 51052792458) — двойник модели записал файл раньше, чем Claude Code снял его: откат вернул уже новый текст,

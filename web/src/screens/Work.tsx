@@ -1,6 +1,6 @@
 // «Работа»: сессии деревом — проект, сессия и те, кто под ней. Поиск, свои фильтры; место строки — часть документа сессии, меняют его мышь, палец, меню
 // строки и сами сессии.
-import { aboveOf, asks, type Branch, found, lost, overOf, peopleList, type Place as Spot, projectRemove, projectSet, sessionUpdate, type SessionRow, treeOf, type WsRow } from "@sb/protocol";
+import { aboveOf, asks, type Branch, found, overOf, peopleList, type Place as Spot, projectRemove, projectSet, sessionUpdate, type SessionRow, treeOf, type WsRow } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -13,15 +13,16 @@ import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
+import { type St, stateOf } from "../lib/state.tsx";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { BUILTIN, type Filter, groupsOf, homeOf, isFolder, labelsOf, matches, nameOfRow, NO_PROJECT, rowsOf, STATE_GROUPS } from "../lib/work.ts";
 import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/worklist.ts";
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
-import { machineOfCall, useFleet } from "../store/fleet.ts";
+import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
 import { Peek, usePeek } from "./WorkPeek.tsx";
-import { alike, Lit, Row, type RowActs, saysOf, type St, stateOf, ticketsPath, timeOf } from "./WorkRow.tsx";
+import { alike, Lit, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
 import { Asks, humanOf, useBoards, useView } from "./WorkTop.tsx";
 
 /** Проект списка со своим деревом. */
@@ -245,8 +246,7 @@ export function Work() {
     showHeld();
   }, [prefs.ready]);
 
-  /** Состояние строки: связь с машиной — тоже оно. */
-  const stOf = (s: SessionRow): St => { const m = machines[machineOfCall(s.callsign)]; return stateOf(s, me, m && lost(m) ? "off" : m && !m.online ? "asleep" : undefined); };
+  const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
   const { card, watch } = usePeek(wide), carded = card ? sessions[card.c] : undefined;
 

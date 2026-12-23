@@ -19,7 +19,7 @@ await check(async (t) => {
   const record = `memo-${tag}`;
   const head = `Стенд ${tag}`, yes = `даю да ${tag}`;
   let writer, keeper, sent, file, ticket;
-  const lines = async (s) => (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.filter((l) => l.msg === "memory");
+  const lines = async (s) => (await t.journal({ session: s.callsign })).filter((l) => l.msg === "memory");
   const told = (s, why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () => (await lines(s)).find((l) => l.why === why && fits(l)));
   t.defer("файлы проверки в репозитории коробки", async () => void (await commit(t, REPO, { [`${FOLDER}/memory/${record}.md`]: null }, `уборка ${tag}`)));
 

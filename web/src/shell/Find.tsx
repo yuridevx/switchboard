@@ -4,8 +4,9 @@ import { Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { personWord, useCall, wordOf } from "../common.tsx";
-import { outOf, useFleet } from "../store/fleet.ts";
+import { personWord, useCall } from "../common.tsx";
+import { stIn, wordOf } from "../lib/state.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";
@@ -21,7 +22,7 @@ export function findIn<T extends { label: string; about?: string; words: string[
 
 export function Find() {
   const go = useNavigate();
-  const { sessions, machines } = useFleet();
+  const { sessions, machines, you } = useFleet();
   const projects = useCall(peopleList, {});
   const scheme = useScheme();
   const [q, setQ] = useState("");
@@ -35,7 +36,7 @@ export function Find() {
         const project = names[s.spec.project ?? ""];
         return {
           id: "s:" + s.callsign, label: s.title ?? s.spec.name,
-          about: `${s.callsign} · ${outOf({ machines }, s.callsign) ? "нет связи, последнее известное" : wordOf(s)} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
+          about: `${s.callsign} · ${wordOf(s, stIn({ machines, you }, s))} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
           // находится по папке, проекту и по обращению, которое сессия разбирает (вид и ключ инцидента)
           words: [s.spec.cwd, project ?? "", s.spec.name],
           run: to(`/work/${s.callsign}`),
@@ -53,7 +54,7 @@ export function Find() {
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: scheme.word, words: ["тема"], run: scheme.flip },
     ];
-  }, [sessions, machines, scheme.word, scheme.flip, projects.data, go]);
+  }, [sessions, machines, you, scheme.word, scheme.flip, projects.data, go]);
   const found = findIn(items, q).slice(0, 30);
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (

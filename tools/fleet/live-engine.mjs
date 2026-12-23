@@ -135,7 +135,7 @@ await check(async (t) => {
     const calls = counted(await s.records()).length;
     let seen = 0;
     const lines = await t.wait("строки вызовов в журнале машины", async () => {
-      const got = (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 400 })).lines.filter((l) => l.msg === "call" && (l.status ?? 200) < 400);
+      const got = (await t.journal({ session: s.callsign, limit: 400 })).filter((l) => l.msg === "call" && (l.status ?? 200) < 400);
       seen = got.length;
       return got.length >= calls && got;
     }, () => `строк вызовов ${seen}, записей ответа со счётом ${calls}`);
@@ -181,7 +181,7 @@ await check(async (t) => {
     await t.wait("команды среди работ нет, субагент идёт", async () => { const w = await mine(); return !w.command && w.agent?.id === left.agent.id; });
     await t.must("session.unwatch", { to: s.callsign });
     await t.must("session.stop", { to: s.callsign });
-    const late = (await t.must("machine.journal", { to: `@${machine}`, session: s.callsign, level: "warn", limit: 50 })).lines.find((l) => l.msg === "stop_late");
+    const late = (await t.journal({ session: s.callsign, level: "warn", limit: 50 })).find((l) => l.msg === "stop_late");
     if (late) throw new Failed(`остановка с живым субагентом: ${late.why}`);
     return "прерван, две работы целы · команда снята по номеру · с живым субагентом процесс вышел сам";
   });
@@ -262,7 +262,7 @@ await check(async (t) => {
 
   /** Процессы, которые машина подняла этой сессии после строки журнала at: времена запусков, новые первыми. Без at — последние: ответ несёт не
    *  больше предела строк, и общий счёт на длинном журнале убывал бы. */
-  const launches = async (s, at) => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200, ...(at ? { since: at + 1 } : {}) })).lines.filter((x) => x.msg === "launch").map((x) => x.t);
+  const launches = async (s, at) => (await t.journal({ session: s.callsign, ...(at ? { since: at + 1 } : {}) })).filter((x) => x.msg === "launch").map((x) => x.t);
   /** Процесс сессии убит, как его убила бы ОС. */
   const kill = async (s) => {
     const { serial } = await s.row();
@@ -337,14 +337,17 @@ await check(async (t) => {
     const all = await t.wait("итог субагента", async () => { const rs = await s.records(); return rs.some((r) => r.kind === "tool" && r.id === call.id && String(r.text).includes("final-" + tag)) && rs; });
     const his = all.filter((r) => r.under === call.id);
     if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
-    if (!his.some((r) => r.kind === "out" && r.usage)) throw new Failed("счёта вызовов субагента нет");
-    return `записей субагента ${his.length} · вызовов со счётом ${his.filter((r) => r.kind === "out" && r.usage).length}`;
+    const counts = his.flatMap((r) => (r.kind === "out" && r.usage ? [r.usage.out] : []));
+    if (!counts.length) throw new Failed("счёта вызовов субагента нет");
+    // начало ответа двойник, как и провайдер, называет единицей: такой счёт — не итог вызова
+    if (counts.some((n) => n <= 1)) throw new Failed(`выход вызова субагента — начало ответа, а не итог: ${short(counts)}`);
+    return `записей субагента ${his.length} · выход по вызовам: ${counts.join(", ")}`;
   });
 
   /* ===== точки хода модулей ===== */
   /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод. */
   const memoryLine = (s, why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
-    (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+    (await t.journal({ session: s.callsign })).find((l) => l.msg === "memory" && l.why === why));
   let p;
   await partPoints("Ф23 память проекта у новой сессии: первый ход видит её — строка индекса с записью проекта и строка скила в контексте модели; тот же скил — в меню «/»", async () => {
     p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
@@ -384,7 +387,7 @@ await check(async (t) => {
     // двойник о поручении не решает: отвечает «ок» и на задачу, и на возвращённый ход
     const { id } = await act({ do: "post", to: taker.callsign, title: `Проба поручения ${tag}`, gist: "Ответить на задачу", ready: "ответ на задачу" });
     await back(id, "ход дважды кончился без решения");
-    const bounced = (await t.must("machine.journal", { to: "@" + machine, session: taker.callsign, limit: 200 })).lines.filter((l) => l.msg === "work" && l.kind === "errand");
+    const bounced = (await t.journal({ session: taker.callsign })).filter((l) => l.msg === "work" && l.kind === "errand");
     if (bounced.length !== 1) throw new Failed(`ход возвращён раз: ${bounced.length}, а должен один`);
     await t.wait("ответ на поручение во вводе поручившей", async () => (await giver.records()).some((r) => r.kind === "in" && r.tag?.kind === "result" && r.tag.ticket === id));
     // второй круг: держатель называет срок — ход кончается, поручение у него; его остановили — вернулось с причиной
@@ -400,7 +403,7 @@ await check(async (t) => {
     // человек говорит с сессией — убрать себя она не вправе: вызов останавливает точка «перед инструментом» модуля работы
     const refusal = await p.refusal(H.fleet("session_remove", { to: p.callsign, after_turn: true }));
     if (!refusal.includes("Сессия не убрана")) throw new Failed(`причины запрета нет в итоге вызова: ${short(refusal, 200)}`);
-    await t.wait("строка следа модуля работы", async () => (await t.must("machine.journal", { to: "@" + machine, session: p.callsign, limit: 200 })).lines.find((l) => l.msg === "work" && l.kind === "human"));
+    await t.wait("строка следа модуля работы", async () => (await t.journal({ session: p.callsign })).find((l) => l.msg === "work" && l.kind === "human"));
     if (!(await p.row())) throw new Failed("запрещённый вызов убрал сессию");
     return short(refusal, 80);
   });
@@ -656,11 +659,15 @@ await check(async (t) => {
   });
 
   await partLife("процесс убит посреди хода: новый один, узнаёт об этом одним вводом и доводит ход; разговор цел", async () => {
-    const hold = await l.hold(), [was] = await launches(l), killed = await kill(l);
+    const [was] = await launches(l), hold = await l.hold();
+    await hold.still();
+    const killed = await kill(l);
     let all = [];
-    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("завершился посреди хода")));
+    // раньше вести стоит обычный конец хода — он успел кончиться между сверкой и убийством
+    const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).slice(all.findIndex((r) => r.id === hold.uuid) + 1).find((r) => (r.kind === "in" && r.tag?.kind === "news") || (r.kind === "end" && r.stop === "done")));
+    if (!news.text?.includes("завершился посреди хода")) throw new Failed(`процесс убит не посреди хода: ${short(news)}`);
     // команда хода ждёт ворот: проверит модель, прошла ли она, или запустит снова, решает она — ход кончается и так, и так
-    await hold.release();
+    await hold.open();
     const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
     if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
     if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);

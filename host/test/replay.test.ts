@@ -4,6 +4,7 @@
 // делал хозяин (ввод, прерывание, подключение, ответ на вопрос), и ждёт то, что хозяин получил.
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
+import { realClock } from "../src/core/clock.ts";
 import { claudeEngine } from "../src/core/engine/claude.ts";
 import type { Input, Step, Wire } from "../src/core/engine/engine.ts";
 import { recorded, SCENARIOS, type Scenario } from "../stand/recorded.ts";
@@ -59,7 +60,7 @@ async function replay(name: Scenario): Promise<void> {
         });
       },
       functions: {},
-    }, "0.0.0");
+    }, "0.0.0", realClock);
     const wire = engine.start({
       callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", proxy: "http://127.0.0.1:9", secrets: { "s-00000000-0000-4000-8000-000000000001": "секрет" }, id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
       env: {}, servers: {}, mode: "ask", options: { permissionMode: "default" }, points: {}, input: input.stream(), stepInput: () => [], mark: () => {}, answer: (unit, seq) => void answers.push({ q, unit, seq }), answered: () => false, hold: player.hold as never, sent: () => false, now: () => 0,

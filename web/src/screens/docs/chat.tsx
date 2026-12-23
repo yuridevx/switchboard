@@ -4,19 +4,20 @@ import { isUp, type MemoryDoc, type MemoryPart, message, type SessionRow, siteDb
 import { IconChevronDown } from "@tabler/icons-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { act } from "../../api.ts";
-import { Lamp, useCall } from "../../common.tsx";
-import { lampOf, useFleet } from "../../store/fleet.ts";
+import { useCall } from "../../common.tsx";
+import { stateOf, StateMark } from "../../lib/state.tsx";
+import { linkOf, useFleet } from "../../store/fleet.ts";
 import type { useLog } from "./book.ts";
 import type { Note } from "./shared.tsx";
 
 /** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения, комментарии и весть о закреплённом. */
 export function SessionPick({ value, project, onPick }: { value: string; project: string; onPick: (callsign: string) => void }) {
-  const sessions = useFleet((f) => f.sessions);
+  const sessions = useFleet((f) => f.sessions), machines = useFleet((f) => f.machines), me = useFleet((f) => f.you?.person ?? "");
   const nameOf = (s: SessionRow) => s.title ?? s.spec.name;
   const all = Object.values(sessions).filter((s) => isUp(s.state)).sort((a, b) => a.callsign.localeCompare(b.callsign));
   const mine = all.filter((s) => s.spec.project === project), rest = all.filter((s) => s.spec.project !== project);
   const item = (s: SessionRow) => (
-    <Menu.Item key={s.callsign} data-session={s.callsign} fw={s.callsign === value ? 700 : undefined} leftSection={<Lamp state={lampOf(s)} />} onClick={() => onPick(s.callsign)}>
+    <Menu.Item key={s.callsign} data-session={s.callsign} fw={s.callsign === value ? 700 : undefined} leftSection={<StateMark st={stateOf(s, me, linkOf(machines, s.callsign))} />} onClick={() => onPick(s.callsign)}>
       <span className="tsess-item"><span className="trunc">{nameOf(s)}</span><span className="mono muted trunc">{s.callsign}</span></span>
     </Menu.Item>
   );

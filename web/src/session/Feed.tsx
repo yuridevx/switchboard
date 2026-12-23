@@ -3,7 +3,7 @@
 import { CopyButton, Text } from "@mantine/core";
 import {
   IconChevronRight,
-  IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
+  IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
 import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
@@ -12,19 +12,20 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool, personOf } from "@sb/protocol";
+import { fleetTool, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
-import { Lamp, unableProps, useNow, wordOf } from "../common.tsx";
+import { unableProps, useNow } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
-import { GoneCard } from "./Ask.tsx";
+import { StateMark, stIn, wordOf } from "../lib/state.tsx";
+import { AskedCard } from "./Ask.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 
-import { lampOf, useFleet, useOut } from "../store/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
 
 export { Md };
 
@@ -82,7 +83,6 @@ export function Diff({ before, after }: { before: string; after: string }) {
   );
 }
 
-const ASKED: Record<string, string> = { question: "Вопрос", permission: "Разрешение", plan: "План" };
 
 /** Длинный текст свёрнут до первых строк. */
 const LONG = 900;
@@ -234,12 +234,11 @@ export function EnvAct({ method, id, className = "", children }: { method: "task
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
-  const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useOut(callsign);
+  const s = useFleet((f) => f.sessions[callsign]), st = useFleet((f) => s && stIn(f, s));
   const body = (
     <>
-      {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : wordOf(s)}` : " · сессии уже нет"}</span></span>
+      {st ? <StateMark st={st} /> : <span className="st" />}
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s && st ? ` · ${wordOf(s, st)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
@@ -418,21 +417,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "cmd":
       return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} {r.args}</span>{r.out && <span className="trunc">— {r.out}</span>}</div>;
     case "asked":
-      // отвеченный вопрос остаётся карточкой: что спросили, что выбрано, кто и когда ответил
-      return (
-        <div className="askcard answered" role="group" aria-label="Отвеченный вопрос">
-          <Text size="xs" fw={600}>{ASKED[r.kind] ?? "Вопрос"}{r.title && r.kind !== "plan" ? ` · ${r.title}` : ""}</Text>
-          {r.qs.map((q, i) => (
-            <div key={i} className="ask-q">
-              <div className="asked-q"><Md text={q.question} /></div>
-              <div className="asked-opts">{q.options.map((o) => <span key={o} className="asked-opt" aria-current={q.chosen.includes(o) ? "true" : undefined}>{q.chosen.includes(o) && <IconCheck size={13} />}{o}</span>)}</div>
-            </div>
-          ))}
-          <div className="ask-seen">ответил {r.who}{r.at ? ` · ${r.at}` : ""}</div>
-        </div>
-      );
-    case "gone":
-      return <GoneCard ask={r.ask} at={r.at} open={env.gone === r.ask.id} />;
+      return <AskedCard ask={r.ask} got={r.got} at={r.at} open={env.gone === r.ask.id} />;
     case "sys":
     case "line":
       return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;

@@ -320,10 +320,11 @@ describe("живые куски", () => {
     const mark = (answer: string): Ev => ({ kind: "mark", what: "answer", id: "q1", asked: { q, answer }, at: T });
     for (const before of [[], [mark("cancelled")]]) {
       const v = feed(say("Выложи", T), reply([use("q1", "AskUserQuestion", "ask", {}), text("Уточню ветку")], T), ...before, mark("gone"));
-      expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "gone"]);
+      expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "asked"]);
       expect(v.rows[2]).toMatchObject({ ask: { id: "q1", text: "Какую ветку?" } });
+      expect(v.rows[2]).not.toHaveProperty("got");
       expect([toolState(v.tools.q1, undefined, false), v.tools.q1.answer]).toEqual(["stopped", undefined]);
-      expect(focused(v).map((r) => r.k)).toEqual(["me", "reply", "reply", "gone"]);
+      expect(focused(v).map((r) => r.k)).toEqual(["me", "reply", "reply", "asked"]);
     }
     expect(feed(say("Выложи", T), mark("cancelled")).rows[1]).toMatchObject({ k: "line", text: "вопрос снят" });
   });

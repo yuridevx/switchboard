@@ -9,7 +9,7 @@ const eat = tool("Bash", { command: `node -e "const a=[];for(let i=0;i<${TAKE / 
 
 await check(async (t) => {
   const near = await t.session({ name: "near" }), greedy = await t.session({ name: "greedy", ram: RAM });
-  const launches = async (s) => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 200 })).lines.filter((l) => l.msg === "launch").length;
+  const launches = async (s) => (await t.journal({ session: s.callsign })).filter((l) => l.msg === "launch").length;
   const eaten = async () => {
     const { end, records } = await greedy.turn(turn(eat, say("готово")));
     if (end.stop !== "done") throw new Failed(`ход кончился — ${end.stop} ${end.why ?? ""}`);
