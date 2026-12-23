@@ -123,7 +123,12 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       const live = new Set(sessions.map((s) => s.serial));
       for (const serial of all.keys()) if (!live.has(serial)) all.delete(serial);
       for (const s of sessions) {
-        if (all.has(s.serial)) continue;
+        const own = all.get(s.serial);
+        if (own) {
+          // час последнего ответа Host мог узнать раньше нас: прежняя сборка Host прислала снимок без него, а новая — с ним
+          if (own.account && own.account === s.seat?.account) own.touched = Math.max(own.touched ?? 0, s.seat.touched ?? 0);
+          continue;
+        }
         // сессия ждала сброса у прежнего экземпляра посредника: ждёт и у этого — до того же часа; посадит её лестница (turned)
         if (s.wait !== undefined) all.set(s.serial, { at: o.now(), ...s.seat, waiting: true, ...(s.wait ? { wait: s.wait } : {}) });
         else if (s.seat) all.set(s.serial, { ...s.seat });
