@@ -178,7 +178,10 @@ describe("остановленная сессия", () => {
     const proc = await busy();
     proc.exit(0, "", null, true);
     await stopped();
-    expect(row()).toMatchObject({ state: "stopped", halt: { why: "system", by: ME } });
-    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME }]);
+    // чьё: проба 23 дек. на дев-флоте — сессия говорила «компьютер выключается», а её ход рядом «процесс умер»
+    const halt: Halt = { why: "system", by: ME };
+    expect(row()).toMatchObject({ state: "stopped", halt });
+    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME, why: haltWord(halt), exit: "код 0" }]);
+    expect(await said()).toEqual(both(halt));
   });
 });

@@ -58,6 +58,9 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, rounds INTEGER NOT NULL, PRIMARY KEY (n, name))",
   // пауза мастерской проекта: строка есть — пауза; кто и когда поставил
   "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
+  // срок стоящей паузы: до какого часа, что тогда сделают (text) и кого разбудить: who — номер сессии или адрес человека. Час прошёл — строка
+  // остаётся: пауза стоит дольше обещанного. Паузу сняли — строки нет
+  "CREATE TABLE IF NOT EXISTS pauseterm (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, text TEXT NOT NULL, who TEXT NOT NULL)",
 ];
 export const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 /** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
