@@ -91,6 +91,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
   // подменяет Host на всех машинах флота — идёт до всех; на живой флот сборку доводит CI
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
+  ["правило замены", "live-rule.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["связь сессий", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
   // свой позывной и правила после сжатия называет только модель, которая понимает прочитанное
   ["связь сессий: правила после сжатия", "live-comms.ts", [fleet, device, machine], { SB2_PART: "mind" }, "флот", QUIET, ["mind"]],
