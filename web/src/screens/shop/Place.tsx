@@ -71,7 +71,7 @@ export function RecordPage({ f, page, at, s, w, home, title }: { f?: Feat; /** �
     <div className="rec">
       <nav className="rec-up"><Link to={home}>{title}</Link>{at && <><IconChevronRight size={14} /><Link to={`${home}/at/${at.path}`}>{at.title}</Link></>}</nav>
       <div className="rec-two">
-        {!f || f.drawn ? <iframe ref={ref} className="rec-page" src={`/whole/${id}.html`} title={f?.title ?? "Направление"} style={{ height: h }} /> : <div className="rec-bare"><h1>{f.title}</h1><p>{f.about}</p></div>}
+        {!f || f.drawn ? <iframe ref={ref} className="rec-page" src={`/whole/${id}.html`} title={f?.title ?? "Направление"} style={{ height: h }} onLoad={(e) => e.currentTarget.contentDocument?.documentElement.classList.add("framed")} /> : <div className="rec-bare"><h1>{f.title}</h1><p>{f.about}</p></div>}
         {f && <aside>
           {f.use && <section><h3>Кто пользуется</h3><ul className="rec-use">{f.use.people.map((p) => <li key={p.who}><b>{p.who}</b><span>{p.n.toLocaleString("ru")} · {count(p.days, "день", "дня", "дней")} из 30{p.phone > 0 && " · и с телефона"}</span></li>)}{!uses(f) && <li>никто за 30 дней</li>}{f.use.refused > 0 && <li className="bad">{count(f.use.refused, "отказ", "отказа", "отказов")}</li>}{f.use.again > 0 && <li className="bad">{count(f.use.again, "раз", "раза", "раз")} нажали снова</li>}{f.use.slow > 0 && <li className="bad">{count(f.use.slow, "раз", "раза", "раз")} ждали дольше 3 секунд</li>}</ul></section>}
           {open.length > 0 && <section><h3>Что делается</h3>{open.slice(0, 6).map((x) => <Mini key={x.t.id} x={x} s={s} />)}</section>}
