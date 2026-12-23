@@ -3,7 +3,7 @@ import { ACTION_WORD, type Ask, CallError, type SessionRow } from "@sb/protocol"
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { UNDO_MS, usePending } from "../common.tsx";
+import { UNDO_MS, usePending, wordOf } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { groupOf, lampOf, useFleet, waitsYou } from "../store/fleet.ts";
 import { AskCard, typed } from "./Ask.tsx";
@@ -204,7 +204,7 @@ describe("процесс умер, пока ждал ответа человек
     expect([...gone().querySelectorAll("li b")].map((x) => x.textContent)).toEqual(row(C).ask!.options!.map((o) => o.label));
     // лента, открытая заново, встаёт на него так же, как на живой вопрос
     expect(gone().dataset.open).toBe("");
-    expect([row(C).state, lampOf(row(C)), groupOf(row(C), me), waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "waiting", "wait", true]);
+    expect([row(C).state, lampOf(row(C)), wordOf(row(C)), groupOf(row(C), me), waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "waiting", "ждёт ответа", "wait", true]);
     const box = screen.getByLabelText("Сообщение сессии");
     fireEvent.change(box, { target: { value: "main" } });
     fireEvent.keyDown(box, { key: "Enter" });
