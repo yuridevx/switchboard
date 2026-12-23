@@ -81,13 +81,14 @@ describe("кадр «изменилось» у страниц", () => {
     const fromFleet = [{ type: "changed", from: ".fleet" }];
     const lamp = async (addr: string) => ((await ask(fleet, yuri, { type: "passes" })).result as { passes: PassRow[] }).passes.find((p) => p.addr === addr)!.online;
 
+    const page = { type: "changed", from: ".fleet", what: "presence" };
     const a = await entered(fleet, anya);
-    expect(await changes(y)).toEqual(fromFleet);
+    expect(await changes(y)).toEqual([page]);
     expect(await changes(a)).toEqual([]); // вошедшая только что получила снимок
     expect(await lamp("pult" + ANYA)).toBe(true);
     // закрылась без отзыва пропуска
     a.ws.close(1000, "bye");
-    expect(await y.next(isChanged)).toEqual(fromFleet[0]);
+    expect(await y.next(isChanged)).toEqual(page);
     expect(await lamp("pult" + ANYA)).toBe(false);
 
     const h = await host(fleet, "laptop", laptop);

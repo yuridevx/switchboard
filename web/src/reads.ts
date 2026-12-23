@@ -1,7 +1,7 @@
 // Кэш чтений страницы: копии ответов флота. У копий один хозяин — этот файл: он узнаёт, что копия устарела.
 // Хозяин записей сказал «изменилось» (кадр changed) — устарели чтения его модуля; снимок картины пришёл повторно —
 // связь рвалась, кадры могли пройти мимо — устарели все чтения договора. Открытые чтения перечитываются сами, обычным запросом.
-import { contract, type Frame, type RequestDef, serviceOf } from "@sb/protocol";
+import { changedWhat, contract, type Frame, type RequestDef, serviceOf } from "@sb/protocol";
 import { type Query, QueryClient } from "@tanstack/react-query";
 
 export const reads = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, refetchOnWindowFocus: false } } });
@@ -17,6 +17,8 @@ const stale = (predicate: (q: Query) => boolean): void => void reads.cancelQueri
 export function staleBy(f: Frame, again: boolean): void {
   if (f.type === "changed") {
     const module = serviceOf(f.from);
-    if (module) stale((q) => { const d = defOf(q); return !!d && (d.owner === module || !!d.uses?.includes(module)); });
+    // присутствие — не записи: чтения других модулей, собранные из записей флота, прежние
+    const used = f.what !== changedWhat("presence");
+    if (module) stale((q) => { const d = defOf(q); return !!d && (d.owner === module || (used && !!d.uses?.includes(module))); });
   } else if (f.type === "roster" && again) stale((q) => !!defOf(q));
 }
