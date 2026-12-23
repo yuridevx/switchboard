@@ -190,6 +190,8 @@ export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), term: WsTerm.optional(), root: z.string().optional(), behind: z.number().optional(), stands: z.number().optional(), round: z.number().optional(),
   asker: z.string().optional(), passes: z.number().optional(), pieces: WsPieces.optional(), road: WsRoad.optional(),
+  /** номера кусков дела: тикеты из его ссылок. Сами куски — строками рядом: открытые — на досках, закрытые — в done */
+  parts: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание или срок — «ждёт» (wait), взят он или нет; иначе взят —
@@ -203,7 +205,7 @@ export const standsNow = (t: Pick<WsRow, "stands">, row?: Pick<SessionRow, "stat
 export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()) });
 export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
-export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
+export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()), /** закрытые за последние дни и куски открытых дел: moved — когда закрыт, holder — кем */ done: z.array(WsRow).optional() });
 export type WsBoard = z.infer<typeof WsBoard>;
 /** Ждёт ли открытый тикет человека: он на доске человека, и держит его не сессия — взятый ею, как и поручение, её дело. */
 export const forHuman = (board: Pick<WsBoard, "owner">, t: { holder?: string | null }): boolean => board.owner === HUMAN && (!t.holder || kindOf(t.holder) === "person");

@@ -13,6 +13,7 @@ import { memoryMock } from "./memory.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
 import { hireMock } from "./hire.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
+import { type Real, realMock } from "./real.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
@@ -37,7 +38,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { /** настоящие мастерские, снятые с флота */ real?: Real; now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -1191,6 +1192,8 @@ export function createMock(o: MockOptions = {}) {
     if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
     return DICTIONARIES[f.project!] ?? { kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS };
   };
+
+  if (o.real) realMock(o.real, { H, machines, sessions, projects, ME, changed, now });
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
   const call = async (f: Frame): Promise<Reply> => {

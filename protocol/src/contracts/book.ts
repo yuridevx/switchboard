@@ -27,6 +27,8 @@ export const BookNumber = z.object({
   name: z.string(), title: z.string(), owner: z.string(), goal: z.string(), every: z.string(), board: z.string().optional(), main: z.boolean().optional(),
   value: z.number().optional(), at: z.number().optional(), out: z.boolean().optional(),
   silent: z.object({ at: z.number(), why: z.string() }).optional(), ticket: z.string().optional(), holder: z.string().optional(),
+  /** как число менялось: [когда, значение], старые первыми */
+  points: z.array(z.tuple([z.number(), z.number()])).optional(),
 });
 export type BookNumber = z.infer<typeof BookNumber>;
 

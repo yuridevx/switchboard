@@ -2,4 +2,6 @@
 // (main.tsx); тестам — их настройка (test-mock.ts).
 import type { createMock } from "./mock/fleet.ts";
 
-export const given: { createMock?: typeof createMock } = {};
+import type { Real } from "./mock/real.ts";
+
+export const given: { createMock?: typeof createMock; /** снимок настоящих мастерских — прототип «Мастерской» */ real?: Real } = {};

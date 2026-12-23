@@ -38,8 +38,8 @@ import { theme } from "./theme.ts";
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
 const Docs = lazyScreen(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
-const Workshop = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
-const WorkshopTicket = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
+const Workshop = lazyScreen(() => import("./screens/shop/Shop.tsx").then((m) => ({ default: m.Workshop })));
+const WorkshopTicket = lazyScreen(() => import("./screens/shop/Ticket.tsx").then((m) => ({ default: m.WorkshopTicket })));
 const Fleet = lazyScreen(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazyScreen(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
 const Observe = lazyScreen(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
@@ -111,5 +111,13 @@ const start = () => createRoot(document.getElementById("root")!, rootErrors(repo
 );
 
 // Адрес флота не назван — страница живёт на моке: он и речь по сценарию грузятся отдельными кусками, вход ждёт их. На настоящем флоте вход рисуется сразу.
-if (isMock) void Promise.all([import("./mock/fleet.ts"), import("./mock/speech.ts")]).then(([{ createMock }, { scriptedSpeech }]) => (Object.assign(given, { createMock }), giveSpeech(scriptedSpeech()), start()));
+const REAL = import.meta.env.VITE_REAL || new URLSearchParams(location.search).get("real") !== null;
+/** Прототип живёт в часе снимка: сроки и «сколько прошло» стоят такими, какими были на флоте. */
+function clockAt(at: number) {
+  const D = Date, off = D.now() - at;
+  const shifted = class extends D { constructor(...a: unknown[]) { if (a.length) super(...(a as [number])); else super(D.now() - off); } static now() { return D.now() - off; } };
+  globalThis.Date = shifted as DateConstructor;
+}
+const real = async () => { if (!REAL) return; const r = await fetch("real.json"); given.real = await r.json(); clockAt(given.real!.at); };
+if (isMock) void real().then(() => Promise.all([import("./mock/fleet.ts"), import("./mock/speech.ts")]).then(([{ createMock }, { scriptedSpeech }]) => (Object.assign(given, { createMock }), giveSpeech(scriptedSpeech()), start())));
 else start();
