@@ -37,9 +37,11 @@ export function memoryPlace(id: string, cwd: string): string {
   return target;
 }
 
-/** Убрать память разговора: его файл и разговоры субагентов в памяти любой рабочей папки, история правок файлов и окружение. */
+/** Убрать память разговора: его файл и разговоры субагентов в памяти любой рабочей папки, история правок файлов и окружение. Удаляется только то,
+ *  что есть: папок памяти на машине сотни, и просьба удалить на каждую ждала бы общей очереди файловых операций (dev-win, 23 дек. 2026: 81 с). */
 export async function memoryDrop(id: string): Promise<void> {
-  for (const path of [...projectDirs().flatMap((dir) => talkIn(dir, id)), join(claudeDir(), "file-history", id), join(claudeDir(), "session-env", id)]) await rm(path, { recursive: true, force: true });
+  const paths = [...projectDirs().flatMap((dir) => talkIn(dir, id)), join(claudeDir(), "file-history", id), join(claudeDir(), "session-env", id)];
+  for (const path of paths.filter((p) => existsSync(p))) await rm(path, { recursive: true, force: true });
 }
 
 /** Срок, после которого Claude Code сам стирает разговоры: 100 лет. Без ключа харнес стирает разговоры старше 30 дней. */

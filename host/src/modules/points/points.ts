@@ -304,7 +304,7 @@ export function make(): Module {
   }
   /** Память харнеса из точки — на диск; ответ — номер разговора, под которым она встала. */
   async function lay(got: Got, dir: string, key: string | undefined): Promise<string> {
-    const memory = host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
+    const memory = await host.memory.place(got.session.sid, dir, await download(got.files.filter(isMemory)), key);
     writeFiles(memory.root, memory.files);
     return memory.id;
   }

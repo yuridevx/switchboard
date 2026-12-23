@@ -267,7 +267,7 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed;
+  readonly memory: { /** kids — и память субагентов, отдельных разговоров */ of(s: SessionApi, kids?: boolean): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Promise<Placed>;
     /** положить память и открыть на ней сессию: пока идёт work, память убранных сессий с диска не удаляется */
     laid<T>(work: () => Promise<T>): Promise<T>;
     /** последние слова убранной сессии — в архив: разговор называет talk либо позывной. Архив не принял — отказ: подъём из более ранней точки стёр бы их */

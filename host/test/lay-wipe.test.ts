@@ -157,6 +157,33 @@ describe.each(["claude", "agy", "codex"] as const)("открытие из арх
   });
 });
 
+// чьё: находка code-tests, 23 дек. 2026, dev-win — копия не открылась, пока стиралась память другой сессии; слово code-chief — «открытие вправе ждать
+// только стирание тех файлов, которые ему самому нужны, чужое держать его не должно вовсе»
+it.each(["claude", "agy", "codex"] as const)("удаляется память другой сессии: копия живой соседки открывается сразу, и само удаление доходит до конца · %s", async (h) => {
+  const x = await scene(h), { s: near } = await st!.open("near", HARNESS[h].doc), file = HARNESS[h].lay(st!, near.rec.sessionId);
+  near.record({ kind: "in", from: PULT, text: "привет" });
+  near.record({ kind: "end", stop: "done" });
+  await x.remove();
+  await until(() => x.drop.held, "удаление началось");
+  const opened = st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "near@laptop" } }, PULT);
+  expect((await opened).result).toEqual({ callsign: "copy@laptop" });
+  expect(existsSync(x.file)).toBe(true);
+  x.drop.open();
+  await wiped(x.id);
+  expect([existsSync(x.file), existsSync(file)]).toEqual([false, true]);
+});
+
+it("удаляется память другой сессии: подъём из точки архива её не ждёт", async () => {
+  const x = await scene("claude"), id = "99999999-2222-4333-8444-555555555555", got = st!.services.handlers["points.get"]!;
+  st!.services.handlers["points.get"] = (f: any) => { const g = got(f) as any; return { ...g, session: { ...g.session, sid: id }, files: g.files.map((y: any) => ({ ...y, path: y.path.replace(x.id, id) })) }; };
+  await x.remove();
+  await until(() => x.drop.held, "удаление началось");
+  expect((await x.open()).result).toEqual({ callsign: "back@laptop" });
+  expect(existsSync(x.file)).toBe(true);
+  x.drop.open();
+  await wiped(x.id);
+});
+
 it("удаление не кончилось за предел: открытие — отказ timeout словами, сессии нет", async () => {
   const x = await scene("codex");
   await x.remove();
@@ -164,7 +191,7 @@ it("удаление не кончилось за предел: открытие
   const opened = x.open();
   await x.turns();
   st!.clock.advance(10_000);
-  expect(await opened).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("память убранной сессии ещё удаляется") });
+  expect(await opened).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("память этого разговора ещё удаляется") });
   expect(st!.kernel.sessions.has("back@laptop")).toBe(false);
   x.drop.open();
 });

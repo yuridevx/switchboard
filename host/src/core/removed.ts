@@ -14,9 +14,9 @@ export class Removed {
   private owing = true;
   private cleaning = false;
   private stay = new Map<string, string>();
-  /** сколько сессий открывается на памяти с диска; идущее удаление памяти. Разом они не идут: копия Codex стоит на файлах исходного разговора */
+  /** сколько сессий открывается на памяти с диска: пока они есть, новое удаление не начинается; wiping — идущее: чей разговор и когда кончится */
   private laying = 0;
-  private wiping: Promise<unknown> | undefined;
+  private wiping: { id: string; done: Promise<unknown> } | undefined;
   private readonly k: Kernel;
 
   constructor(k: Kernel) {
@@ -24,15 +24,22 @@ export class Removed {
   }
 
   /** Открытие на памяти с диска — от её файлов до записи сессии, которая их называет: удаление памяти убранных сессий в это время не
-   *  начинается, начатое — дожидается. */
+   *  начинается. Начатое открытие не держит — ждать его надо, только когда удаляют тот же разговор (free). */
   async laid<T>(work: () => Promise<T>): Promise<T> {
     this.laying++;
     try {
-      if (this.wiping) await within(this.wiping, READ_MS, `память убранной сессии ещё удаляется с диска — ${READ_MS / 1000} с ожидания вышли, откройте снова`, this.k.clock);
       return await work();
     } finally {
       this.laying--;
     }
+  }
+
+  /** Файлы разговора id свободны: удаление, которое их сейчас уносит, дождались. paths — что кладут на диск вместе с ним: копия Codex везёт и файлы
+   *  разговора, на котором стоит. */
+  async free(id: string, paths: Iterable<string> = []): Promise<void> {
+    const w = this.wiping;
+    if (!w || !(w.id === id || [...paths].some((p) => p.includes(w.id)))) return;
+    await within(w.done, READ_MS, `память этого разговора ещё удаляется с диска — ${READ_MS / 1000} с ожидания вышли, откройте снова`, this.k.clock);
   }
 
   /** Сессию убрали: её строки и разговоры харнеса, которые она вела, — в запись убранной. Разговор на машине стоит в одной записи. */
@@ -124,7 +131,7 @@ export class Removed {
     // пока архив отвечал, на этой памяти могли начать открывать
     if (busy()) return undefined;
     const drop = this.k.engine({ key }).memory.drop(id);
-    this.wiping = drop.catch(() => {}).finally(() => (this.wiping = undefined));
+    this.wiping = { id, done: drop.catch(() => {}).finally(() => (this.wiping = undefined)) };
     return await drop;
   }
 
