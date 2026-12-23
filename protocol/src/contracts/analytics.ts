@@ -55,7 +55,8 @@ export const logQuery = request("log.query", {
  *  null — действия человека нет: страница шлёт запрос сама. */
 type Use = string | null | { page: string; again?: true; long?: true };
 /** Действие → запись фичи: таблица одна, и имена в ней — закрытый список: содержания имя не несёт. Ключ — запрос страницы, где нужно точнее —
- *  с полем или методом после двоеточия; действия без запроса: screen — открытый раздел, open — форма, после которой ждут действия,
+ *  с полем или методом после двоеточия; действия без запроса: screen — открытый раздел, где есть
+ *  своя запись — с вкладкой; open — форма, после которой ждут действия,
  *  tap — нажатие. Имя берёт первая подошедшая строка: точные стоят выше общей. Строка есть у каждого запроса, который зовёт страница, и
  *  у каждой её метки data-use — держит гейт (tools/gate). */
 export const USES = {
@@ -84,6 +85,10 @@ export const USES = {
   // без запроса
   "screen:work": "work-list", "screen:workshop": "workshop-screen", "screen:docs": "docs-screen", "screen:archive": "archive", "screen:spend": "spend", "screen:fleet": "accounts",
   "screen:machine": "machines", "screen:observe": "health", "screen:settings": "prefs", "screen:find": "find", "screen:keys": "page-shell",
+  "screen:workshop:boards": "boards", "screen:workshop:panel": "roles", "screen:workshop:book": "book", "screen:workshop:setup": "workshop-def",
+  "screen:fleet:plan": "plan", "screen:fleet:history": "account-choice", "screen:fleet:machines": "machines", "screen:fleet:releases": "deploy",
+  "screen:observe:ledger": "ledger", "screen:observe:machine": "machine-journal",
+  "screen:settings:people": "people", "screen:settings:passes": "people", "screen:settings:alerts": "push", "screen:settings:proxy": "rewrite", "screen:settings:fleet": "alerts", "screen:settings:github": "github",
   "open:new": "session-open", "open:model": "model-switch", "open:effort": "session-values", "open:persist": "persist", "open:rewind": "rewind",
   "tap:filter": "work-list", "tap:focus": "talk-feed", "tap:export": "talk-feed", "tap:voice": "voice", "tap:panel": "session-values", "tap:push": "push",
   // страница шлёт сама

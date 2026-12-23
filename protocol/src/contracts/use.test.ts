@@ -44,7 +44,7 @@ describe("действие → фича", () => {
 
   it("use.add берёт только действия без запроса: ни своего слова, ни имени запроса через него не передать", () => {
     const ok = (action: string) => useAdd.input.safeParse({ rows: [{ action, at: 1 }] }).success;
-    expect([ok("screen:docs"), ok("open:model"), ok("tap:focus")]).toEqual([true, true, true]);
+    expect([ok("screen:docs"), ok("screen:fleet:plan"), ok("open:model"), ok("tap:focus")]).toEqual([true, true, true, true]);
     expect([ok("message"), ok("session.update:model"), ok("screen:/work/секрет"), ok("")]).toEqual([false, false, false, false]);
   });
 });
