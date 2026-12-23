@@ -141,16 +141,11 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
           {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
         </button>
       )}
-      <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} sub={<>
+      <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Mark mark={mark} /><Held project={s.spec.project ?? ""} stuck={stuck} holds={holds} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} pin={pin && <ActionIcon size="xs" variant="subtle" className={`pinbtn${pin === "on" ? " on" : ""}`} title={pin === "on" ? "Открепить" : "Закрепить"} aria-label={pin === "on" ? "Открепить" : "Закрепить"} onClick={(e) => (e.stopPropagation(), on.pin(c))}>
+        {pin === "on" ? <IconPinFilled size={13} /> : <IconPin size={13} />}
+      </ActionIcon>} sub={<>
         {owner && <> <span className="chip">{owner}</span></>}
       </>} />
-      {pin && (
-        <Tooltip label={pin === "on" ? "Открепить" : "Закрепить"}>
-          <ActionIcon size="xs" variant="subtle" className={`pinbtn${pin === "on" ? " on" : ""}`} aria-label={pin === "on" ? "Открепить" : "Закрепить"} onClick={() => on.pin(c)}>
-            {pin === "on" ? <IconPinFilled size={13} /> : <IconPin size={13} />}
-          </ActionIcon>
-        </Tooltip>
-      )}
     </div>
   );
 }, alike);
@@ -290,7 +285,7 @@ export function Work() {
   // с новыми действиями на каждый кадр рисовалась бы заново каждая строка: наружу идёт один объект, нынешнее он берёт из latest
   const acts = {
     open, pin: (c: string) => void pin(c), fold: toggle, grab: (c: string, e: PointerEvent) => drag.onPointerDown(c)(e), go: (to: string) => void go(to), order: () => setOrderProjects(true), rename: (id: string, name: string) => setRename({ id, name }),
-    pick: (c: string) => { still.current = c !== callsign; open(c); }, back: () => void go("/work"), filter: setFilterId, first: () => void (flat[0] && open(flat[0])),
+    filter: (id: string) => (setPast(false), setFilterId(id)), pick: (c: string) => { still.current = c !== callsign; open(c); }, back: () => void go("/work"), first: () => void (flat[0] && open(flat[0])),
   };
   const latest = useRef(acts);
   latest.current = acts;

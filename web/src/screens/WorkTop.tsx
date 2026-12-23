@@ -53,7 +53,7 @@ export function Held({ project, stuck = [], holds = [] }: { project: string; stu
 }
 /** Вопросы человеку с досок проекта — числом в его шапке: один открывает его, несколько — доски. */
 export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
-  <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}>? {tickets.length}</Link>;
+  <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}><IconTicket size={13} />{tickets.length}</Link>;
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };
