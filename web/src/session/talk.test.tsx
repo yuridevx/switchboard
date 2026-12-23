@@ -654,7 +654,7 @@ describe("история отказала", () => {
     downWhile(() => down);
     const plain = stub;
     // записей 21…23 машина уже не помнит
-    stub = (name, input, real) => (name === "session.watch" && input.after === 20 ? Promise.resolve({ seq: 23, gap: true }) : plain(name, input, real));
+    stub = (name, input, real) => (name === "session.watch" && input.after === 20 ? real().then(() => ({ seq: 23, gap: true })) : plain(name, input, real));
     let cut = false, back = () => {};
     const open = mock.transport.open.bind(mock.transport);
     vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
@@ -696,6 +696,27 @@ describe("история отказала", () => {
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 23)));
   });
 
+  // чьё: условие хозяйки страницы 23 дек. (w1136) — чтение истории висит до полуминуты, и всё это время живая лента не должна молчать
+  it("история молчит, а связь моргнула — подписка идёт сразу, и новые записи встают, не дожидаясь истории", async () => {
+    await grow(20);
+    let first = true, go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    stub = (name, _input, real) => (name !== "session.history" ? real() : first ? ((first = false), Promise.reject(new Error(DOWN))) : held.then(real));
+    const back = reopened();
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await news(21);
+    expect(asked("session.history")).toHaveLength(2);
+    await back();
+    expect(asked("session.watch")).toHaveLength(2);
+    await news(22);
+    expect(places(result.current.events)).toEqual([21, 22]);
+    expect(result.current.error).toMatchObject({ message: DOWN });
+    await act(() => ask(Promise.resolve(go())));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
+    expect(result.current.error).toBeNull();
+  });
+
   it("«Повторить» у слов отказа читает прошлое; пока его нет, «начало разговора» лента не говорит", async () => {
     await grow(12);
     let down = true;
@@ -734,14 +755,15 @@ describe("история отказала", () => {
   });
 
   // чьё: факт — чтение w743: второй разрыв во время перечитывания оставил дыру 12…14 без слов. Случай здесь — любой порядок: машина, история и
-  // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно
-  it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; всё починилось — лента целая, свои сообщения по разу", async () => {
+  // связь отвечают, отстают, рвутся и забывают вперемешку, порядок задаёт зерно. История молчит сколько угодно — живой ленты это не держит (w1136)
+  it("слов отказа нет — значит, места записей идут подряд, при любом порядке ответов и обрывов; слова стоят — новая запись видна сразу; всё починилось — лента целая, свои сообщения по разу", async () => {
     for (let seed = 1; seed <= 300; seed++) {
       let x = seed;
       const pick = (n: number) => ((x = (x * 48271) % 2147483647), x % n);
-      let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, up = true, on = false;
+      let recs: TalkRecord[] = [], told = 0, kept = 0, down = pick(2) === 0, mute = false, up = true, on = false;
       const link: { onFrame?: (f: any) => void; onState?: (s: any) => void } = {};
-      const pend: Array<() => void> = [], steps: string[] = [];
+      let pend: Array<{ from: string; go: () => void }> = [];
+      const steps: string[] = [], wait = (from: string, go: () => void) => void pend.push({ from, go });
       const add = (id = `r${recs.length}`) => {
         const seq = recs.length + 1, r = { ...(seated([say("весть", seq)], C, seq - 1) as TalkRecord[])[0], id } as TalkRecord;
         recs = [...recs, r];
@@ -752,12 +774,12 @@ describe("история отказала", () => {
       vi.spyOn(mock.transport, "open").mockImplementation(((_role: string, o: any) => (Object.assign(link, o), { close() {} })) as never);
       stub = (name, input) => new Promise((ok, no) => {
         const seq = recs.length, all = recs.filter((r) => r.seq <= told && r.seq > (input.after ?? 0));
-        if (name === "session.history") pend.push(down ? () => no(new Error(DOWN)) : () => ok({ talk: "t", records: all, cut: false }));
+        if (name === "session.history") wait(name, down ? () => no(new Error(DOWN)) : () => ok({ talk: "t", records: all, cut: false }));
         else if (name === "session.watch") {
           if (up) on = true;
           const r = input.after === undefined ? { seq } : input.after < kept ? { seq, gap: true } : { seq, events: recs.slice(input.after) };
-          pend.push(up ? () => ok(r) : () => no(new Error("нет связи")));
-        } else if (name === "message") pend.push(() => (ok({ uuid: `m${seq}` }), add(`m${seq}`)));
+          wait(name, up ? () => ok(r) : () => no(new Error("нет связи")));
+        } else if (name === "message") wait(name, () => (ok({ uuid: `m${seq}` }), add(`m${seq}`)));
         else ok({});
       });
       const { result, unmount } = renderHook(() => useTalk(C));
@@ -767,10 +789,21 @@ describe("история отказала", () => {
         await act(async () => (go(), void (await vi.advanceTimersByTimeAsync(0))));
         if (!result.current.error) expect(whole(), `зерно ${seed}: ${steps.join(" · ")} → ${places(result.current.events)}`).toBe(true);
       };
-      const answer = () => step("ответ", () => pend.splice(pick(pend.length || 1), 1)[0]?.());
+      const answer = () => step("ответ", () => {
+        const able = pend.filter((x) => !mute || x.from !== "session.history"), one = able[pick(able.length || 1)];
+        pend = pend.filter((x) => x !== one);
+        one?.go();
+      });
+      const news = async () => {
+        await step("запись", () => add());
+        // зритель у машины есть, подписка не идёт, о прошлом сказано словами — запись уже в ленте
+        if (result.current.error && up && on && !pend.some((x) => x.from === "session.watch")) expect(places(result.current.events).at(-1), `зерно ${seed}: ${steps.join(" · ")}`).toBe(recs.length);
+      };
       const back = () => step("связь", () => up || ((up = true), link.onState!("open")));
       const moves = [
-        () => step("запись", () => add()), answer, answer, answer, back,
+        news, answer, answer, answer, back,
+        () => step("история молчит или заговорила", () => void (mute = !mute)),
+        () => step("связь моргнула", () => { if (up) (on = false, link.onState!("closed"), link.onState!("open")); }),
         () => step("обрыв", () => void (up = on = false)),
         () => step("история догнала", () => void (told = Math.min(recs.length, told + 1 + pick(5)))),
         () => step("история лежит или встала", () => void (down = !down)),
@@ -780,11 +813,11 @@ describe("история отказала", () => {
       ];
       await step("открыта", () => link.onState!("open"));
       for (let i = 0; i < 16; i++) await moves[pick(moves.length)]();
-      down = false;
+      down = mute = false;
       await back();
       for (let n = 0; n < 3; n++) {
         while (pend.length) (await answer(), (told = recs.length));
-        await step("запись", () => add());
+        await news();
       }
       while (pend.length) (told = recs.length, await answer());
       const end = `зерно ${seed}: ${steps.join(" · ")}`;
