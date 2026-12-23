@@ -63,7 +63,8 @@ const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: 
 /** Счёт и карта — по всем сессиям проекта, а не по фильтру. Клетка — сессия, порядок по позывному: у каждой своё место, занятость его не меняет. */
 export function Sum({ project, rows, hands, me, open, count, map, onPick }: { project: string; rows: SessionRow[]; hands: Map<string, Hands>; me: string; open?: string; count: boolean; map: boolean; onPick: (c: string) => void }) {
   const cells = [...rows].sort((a, b) => a.callsign.localeCompare(b.callsign)).map((s) => ({ s, cell: cellOf(s, me, hands.get(s.callsign)) }));
-  const n = (c: Cell) => cells.filter((x) => x.cell === c).length;
+  // держит тикет, но не занята — тоже свободна: тикет — знак на её строке
+  const n = (c: Cell) => cells.filter((x) => x.cell === c || (c === "free" && x.cell === "holds")).length;
   return (
     <div className="psum" data-project={project}>
       {count && <div className="pcount">{COUNT.map(([c, word]) => n(c) > 0 && <span key={c}><i data-cell={c} />{word} <b>{n(c)}</b></span>)}</div>}
