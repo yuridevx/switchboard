@@ -186,9 +186,9 @@ type holder struct {
 	comings int           // сколько раз приходил хозяин
 	done    bool          // хозяин подтвердил выход
 	over    chan struct{} // закрыт вместе с done
-	// killed — дерево снято держателем; ended — процесс вышел
-	killed, ended bool
-	osSignal      chan struct{} // закрыт: сигнал остановки ОС получен
+	// killed — дерево снято держателем; asked — выйти просили: хозяин закрыл ввод или ОС останавливается; ended — процесс вышел
+	killed, asked, ended bool
+	osSignal             chan struct{} // закрыт: сигнал остановки ОС получен
 }
 
 // Run — держатель до выхода; возврат — код выхода программы держателя.
@@ -320,10 +320,13 @@ func (h *holder) serve() error {
 	code, by := wait()
 	h.mu.Lock()
 	h.ended = true
-	killed := h.killed
+	// программа сессии умерла сама: её команды никому не принадлежат — итога их не увидит никто, и рядом встанет новый процесс. У части машины
+	// потомки отпущены: держатели сессий её переживают
+	died := !h.asked && !h.killed && !h.spec.detach
+	whole := h.killed || died
 	h.mu.Unlock()
-	left := h.tree.End(killed) // процесс вышел — снятое не держит трубы вывода; оставшиеся сосчитаны
-	h.unlock()                 // замок свободен раньше кадра выхода: следующий запуск не ждёт, пока этот держатель дождётся хозяина
+	left := h.tree.End(whole) // процесс вышел — снятое не держит трубы вывода; оставшиеся сосчитаны
+	h.unlock()                // замок свободен раньше кадра выхода: следующий запуск не ждёт, пока этот держатель дождётся хозяина
 	alone := make(chan struct{})
 	go h.lonely(alone)
 	go func() {
@@ -334,7 +337,7 @@ func (h *holder) serve() error {
 		h.exit = &x
 		h.cond.Broadcast()
 		h.mu.Unlock()
-		h.line("note", "held_exit", "code", x.Code, "signal", x.Signal, "left", x.Left)
+		h.line("note", "held_exit", "code", x.Code, "signal", x.Signal, "left", x.Left, "died", died)
 	}()
 	select {
 	case <-h.over:
@@ -497,6 +500,7 @@ func (h *holder) signals(sig chan os.Signal) {
 		once.Do(func() { close(h.osSignal) }) // первым делом: процесс мог получить тот же сигнал и уже выходит
 		h.line("note", "hold_signal", "signal", s.String())
 		h.mu.Lock()
+		h.asked = true
 		h.queue = append(h.queue, nil)
 		h.cond.Broadcast()
 		h.mu.Unlock()
@@ -789,6 +793,7 @@ func (h *holder) take(c *owner, t byte, b []byte) string {
 			close(h.over)
 		}
 	case wire.WireHoldFrameClose:
+		h.asked = true
 		h.queue = append(h.queue, nil)
 	case wire.WireHoldFrameKill:
 		h.kill()

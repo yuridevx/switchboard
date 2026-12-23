@@ -86,7 +86,8 @@ export const OpenMark = z.object({
 });
 /** Очистка: харнес начал свой разговор заново, разговор флота тот же. */
 export const ClearMark = z.object({ ...Mark, what: z.literal("clear") });
-/** Итог вопроса человеку: id — номер вопроса; by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос. */
+/** Итог вопроса человеку: id — номер вопроса; by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос,
+ *  «gone» — процесс умер, не дождавшись ответа: отвечают сообщением. */
 export const AnswerMark = z.object({
   ...Mark, what: z.literal("answer"), id: z.string(), by: z.string().optional(),
   asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }),

@@ -61,6 +61,7 @@ const journal = { place: place === BOX ? `коробка ${process.platform === 
 const t00 = Date.now();
 const table = [];
 let failed = 0, okAll = 0, badAll = 0, strayedAll = 0;
+const tags = []; // метки всех проверок: они стоят в именах заведённого ими
 const fell = []; // метки красных проверок: по ним собираются следы
 const reds = []; // шаги красных проверок: счёт по словам причины — в итог
 const unproven = [...absent]; // непроверенные проверки: название и причина
@@ -70,6 +71,7 @@ for (const x of absent) table.push(`| ${MARK[UNPROVEN]} | ${x.title} | — | —
 async function check([title, file, args, env, , laneOf]) {
   // название, дорожку, метку и файл для шагов проверке называет список: проверка на входе check (harness.mjs) отдаёт шаги строками журнала
   const tag = newTag();
+  tags.push(tag);
   const own = path.join(os.tmpdir(), `sb2-steps-${process.pid}-${tag}.jsonl`);
   const r = await run(file, args, { ...env, SB2_CHECK: title, SB2_LANE: laneOf, SB2_TAG: tag, SB2_STEPS: own });
   const told = fs.existsSync(own) ? readSteps(fs.readFileSync(own, "utf8")) : [];
@@ -103,6 +105,8 @@ async function check([title, file, args, env, , laneOf]) {
 }
 /** Сколько ядер у машины проверок: спрашивается у неё самой. */
 let cores;
+/** Пропуска, которые проверки завели и не отозвали: в имени — метка проверки. */
+let unrevoked;
 // проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
 // проверки, поэтому её ставит запуск списка, до первой проверки; повтор ничего не меняет
 {
@@ -117,6 +121,7 @@ let cores;
     if (!(n > 0)) throw new Error(`ядра машины ${machine}: ответ «${r.out}»`);
     return n;
   };
+  unrevoked = async () => (await must("passes")).passes.filter((p) => tags.some((tag) => p.addr.includes(tag))).map((p) => p.addr.replace(/~.*/, ""));
   // второй проект — для сессий, чужих первому: без ресурса проекта сессия на аккаунт не встанет
   for (const [project, name] of [[LIVE_PROJECT, "Живые проверки"], [LIVE_PROJECT_OTHER, "Живые проверки: чужие"]]) {
     await must("project.set", { project, name, members: [] });
@@ -143,6 +148,8 @@ const crowd = (name, width = Infinity) => { const rest = lane(name); return Prom
 const HEAVY_WIDTH = lane(HEAVY).length ? await cores() : 0;
 await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY)), crowd(WAITING)]);
 
+// чьё: на дев-флоте с 10 по 20 нояб. 2026 проверки оставили 379 пропусков устройств — каждый открывал флот
+const kept = await unrevoked(), open = kept.length ? `✗ не отозвано пропусков проверок: ${kept.length} — ${kept.slice(0, 10).join(", ")}` : "";
 const tight = load();
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length + absent.length - failed - unproven.length} из ${LIST.length + absent.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
@@ -150,11 +157,11 @@ const why = reds.length ? `красных шагов ${reds.length}: ${causes(re
 const missed = missing(unproven);
 // зелёные шаги, в которых модель поступила по-своему: свойства флота они не проверили
 const strayed = strayedAll ? `из зелёных шагов не проверено ${strayedAll}: поступок модели` : "";
-console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed ? "" : "живой флот прошёл весь список", missed, strayed, why].filter(Boolean).join(" · ")}\n${tight}`);
+console.log(`\n${[total, failed ? `проверок со сбоями: ${failed}` : missed || open ? "" : "живой флот прошёл весь список", open, missed, strayed, why].filter(Boolean).join(" · ")}\n${tight}`);
 if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живой список::${missed}`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, strayed, why, tight].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, open, missed && `**${missed}**`, strayed, why, tight].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
 // выход — концом скрипта: process.exit обрывает итог, который ещё не ушёл в канал журнала CI
-process.exitCode = failed ? 1 : 0;
+process.exitCode = failed || open ? 1 : 0;

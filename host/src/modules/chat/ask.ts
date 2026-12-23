@@ -41,13 +41,22 @@ function answersOf(id: string, qs: Q[], given: unknown): Record<string, string> 
 
 const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
 
-/** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро */
-type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void };
+/** Вопрос словами: всё, о чём спросили, и варианты. */
+export function askWords(ask: Ask): string {
+  const qs = ask.kind === "question" ? (((ask.input as { questions?: Q[] } | undefined)?.questions ?? []).map((q) => ({ text: q.question ?? "", options: (q.options ?? []).map((o) => o.label ?? "") }))) : [];
+  return (qs.length ? qs : [{ text: ask.text, options: (ask.options ?? []).map((o) => o.label) }]).map(({ text, options }) => `— ${text}${options.length ? ` Варианты: ${options.join(" · ")}` : ""}`).join("\n");
+}
+
+/** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро; asked — вопрос, который ждёт ответа, в раздел сессии: процесс умрёт —
+ *  вопрос останется. Снял его сигнал — раздел не тронут: так же он снимается и смертью процесса */
+type Feed = { viewers(cs: string): string[]; asked(s: SessionApi, ask: Ask | undefined): void; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void };
 
 export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed) {
   const open = new Map<string, Map<string, Pending>>();
   const closed = new Map<string, Set<string>>();
   const of = (cs: string) => open.get(cs) ?? open.set(cs, new Map()).get(cs)!;
+  /** Первый ждущий вопрос сессии. */
+  const first = (cs: string): Ask | null => open.get(cs)?.values().next().value?.ask ?? null;
   const done = (cs: string) => closed.get(cs) ?? closed.set(cs, new Set()).get(cs)!;
 
   /** Владелец этой машины: машина его у себя не хранит — спрашивает флот, когда нужно. */
@@ -90,6 +99,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         s.sync();
       };
       const abort = () => {
+        // вопрос уже снят вместе с процессом
+        if (!of(cs).has(ask.id)) return resolve(cancelled);
         close();
         // ход снял вопрос — отметка без отвечавшего
         feed.answered(s, { id: ask.id, asked: { q: ask, answer: "cancelled" } });
@@ -101,6 +112,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         settle(answer, by, via) {
           const result = answered(answer, by);
           close();
+          feed.asked(s, first(cs) ?? undefined);
           host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
           // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
           // отметка несёт сам вопрос: из него страница собирает карточку ответа
@@ -108,6 +120,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
           resolve(result);
         },
       });
+      feed.asked(s, first(cs) ?? undefined);
       s.sync();
       void call(s, ask, qs).catch((e: unknown) => host().log.warn("ask_call", { callsign: cs, ask: ask.id, why: (e as Error).message }));
     });
@@ -153,12 +166,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
   }
 
   return {
-    /** Первый ждущий вопрос сессии — в строку. */
-    first: (cs: string): Ask | null => open.get(cs)?.values().next().value?.ask ?? null,
-    /** Новый процесс сессии: прежние вопросы и отметки ответов не про него. */
-    reset(cs: string): void {
-      closed.delete(cs);
-    },
+    first,
+    /** Процесс сессии сменился или её больше нет: прежние вопросы и отметки ответов не про неё. */
     forget(cs: string): void {
       open.delete(cs);
       closed.delete(cs);

@@ -115,6 +115,36 @@ function Form({ ask, send }: { ask: Ask; send: Send }) {
   );
 }
 
+/** Заголовок карточки: вид вопроса и имя, которое дала сессия. У плана заголовок — имя инструмента, а не слово человеку. */
+const headOf = (ask: Ask) => (ask.title && ask.kind !== "plan" && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind]);
+
+/** Вопрос, которого не дождался умерший процесс: о чём спросили и из чего выбирать — текстом, нажимать здесь нечего.
+ *  open — сессия нового хода ещё не начала: ответ сообщением придёт ей вместе с этим вопросом. */
+export function GoneCard({ ask, at, open }: { ask: Ask; at: string; open: boolean }) {
+  return (
+    <div className={`askcard${open ? "" : " answered"}`} data-ask={ask.id} data-open={open ? "" : undefined} role="group" aria-label={headOf(ask)}>
+      <Text size="xs" fw={600}>{headOf(ask)}</Text>
+      {ask.kind === "permission" ? <div className="ask-in"><Permission ask={ask} /></div> : ask.kind !== "question" ? <Md text={ask.text} /> : questionsOf(ask).map((q, i) => (
+        <div key={i} className="ask-q">
+          <Md text={q.question} />
+          {q.options.length > 0 && <ul className="gone-opts">{q.options.map((o) => <li key={o.label}><b>{o.label}</b>{o.about && ` — ${o.about}`}</li>)}</ul>}
+        </div>
+      ))}
+      <Text size="sm">Процесс сессии перезапустился{open && " — ответьте сообщением"}</Text>
+      {at && <div className="ask-seen">{at}</div>}
+    </div>
+  );
+}
+
+/** На что просят разрешения: команда или правка, пояснение и путь. */
+const Permission = ({ ask }: { ask: Ask }) => (
+  <>
+    <pre>{ask.text}</pre>
+    {ask.notes && <Text size="sm">{ask.notes}</Text>}
+    {ask.blocked && <Text size="sm">Путь: <span className="mono">{ask.blocked}</span></Text>}
+  </>
+);
+
 export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
   const [whole, setWhole] = useState(false);
   const key = "ask:" + ask.id;
@@ -125,8 +155,7 @@ export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
     // не дошёл — карточка снова на месте вместе с набранным, и человек знает, что ответа не было
     if (await act(answer, { to: callsign, ask: ask.id, answer: value }, undefined, (e) => !!notifications.show({ title: "Ответ не ушёл", message: sayError(e), color: "red", autoClose: 15_000 }))) forget(ask.id);
   } });
-  // у плана заголовок — имя инструмента, а не слово человеку
-  const head = ask.title && ask.kind !== "plan" && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind];
+  const head = headOf(ask);
   if (sent) return <div className="askcard" data-ask={ask.id}><Text size="sm" className="muted">{sent.replace(/^[^:]*: /, "")} — уходит сессии</Text></div>;
   if (ask.kind === "question") return <Questions ask={ask} send={send} head={head} seen={seen} />;
   return (
@@ -134,9 +163,7 @@ export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
       <Text size="xs" fw={600}>{head}</Text>
       {ask.kind === "permission" ? (
         <div className="ask-in">
-          <pre>{ask.text}</pre>
-          {ask.notes && <Text size="sm">{ask.notes}</Text>}
-          {ask.blocked && <Text size="sm">Путь: <span className="mono">{ask.blocked}</span></Text>}
+          <Permission ask={ask} />
           {ask.rule && <Text size="sm">«Разрешать всегда» запомнит: <span className="mono">{ask.rule}</span></Text>}
           {ask.input != null && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "Скрыть ввод" : "Весь ввод"}</button>}
           {whole && <pre>{JSON.stringify(ask.input, null, 2)}</pre>}

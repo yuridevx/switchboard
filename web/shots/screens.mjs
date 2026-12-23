@@ -17,6 +17,9 @@ const archiveAfter = (frames) => async (p) => {
 /** Запись памяти в своей рамке показала секции. */
 const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-part]:visible").first().waitFor());
 
+/** Процесс сессии умирает с вопросом человеку. */
+const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
+
 /** имя, путь, действия после загрузки, только широкий (wide) или только узкий (narrow). Действие получает страницу и quiet — дождаться, пока
  *  экран затихнет (take.mjs): времени здесь не ждут; ответ «hover» — указатель остаётся, где стоит. Не вышло — ошибка: она встанет в замечания снимка. */
 export const SCREENS = [
@@ -35,6 +38,12 @@ export const SCREENS = [
   ["session-permission", "/work/deploy@server"],
   ["session-plan", "/work/api@server"],
   ["session-form", "/work/forms@anya-pc"],
+  // процесс умер, пока ждал ответа: вопрос остаётся в ленте и в списке, нажимать нечего
+  ["session-gone", "/work/site-tests@laptop", dies("site-tests@laptop")],
+  ["session-gone-many", "/work/survey@laptop", dies("survey@laptop")],
+  ["session-gone-permission", "/work/deploy@server", dies("deploy@server")],
+  ["session-gone-focus", "/work/site-tests@laptop", async (p) => { await dies("site-tests@laptop")(p); await p.getByRole("button", { name: "Фокус" }).click(); }, "wide"],
+  ["work-gone", "/work", async (p) => { await p.evaluate(() => window.__mock.die("site-tests@laptop")); await p.locator('[data-call="site-tests@laptop"]').first().scrollIntoViewIfNeeded(); }],
   ["session-failed", "/work/hotfix@laptop"],
   ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator("button.tool").first().click())],
   ["session-name", "/work/site@laptop", async (p) => void (await p.getByTitle("Назвать сессию").first().click()), "wide"],

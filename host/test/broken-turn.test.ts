@@ -2,7 +2,8 @@
 // чьё: слово code-chief 23 дек. — «сообщение о смерти процесса идёт тем же путём, каким сессия уже узнаёт о подъёме, одним вводом; называем его, а не
 // шлём второй раз»; закреплённая секция «Новый процесс — по просьбе или после смерти» — «второй сбой подряд — стоп, сессия зовёт человека».
 import { afterEach, describe, expect, it } from "vitest";
-import { make as chat } from "../src/modules/chat/chat.ts";
+import type { HostApi, Module } from "../src/core/contract.ts";
+import { type ChatApi, make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let stands: Stand[] = [];
@@ -22,10 +23,10 @@ async function busy(st: Stand, proc: FakeProc): Promise<void> {
   proc.send({ type: "assistant", uuid: `11111111-1111-4111-8111-11111111111${st.holders.spawns.length}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
   await until(() => !!st.kernel.sessions.get(CS)!.rec.turn, "ход идёт");
 }
-async function working(holders = new FakeHolders()): Promise<Stand> {
+async function working(holders = new FakeHolders(), from = BOSS): Promise<Stand> {
   const st = keep(await stand({ holders, modules: [chat()] }));
   const { proc } = await st.open("site");
-  await tell(st, "задача", BOSS);
+  await tell(st, "задача", from);
   await until(() => proc.inputs.length === 1, "задача у процесса");
   await busy(st, proc);
   return st;
@@ -33,7 +34,7 @@ async function working(holders = new FakeHolders()): Promise<Stand> {
 /** Процесс убит; новый готов. */
 async function killed(st: Stand): Promise<FakeProc> {
   const was = st.proc(CS), s = st.kernel.sessions.get(CS)!;
-  was.exit(null, "", "SIGKILL");
+  was.exit(null, "хвост вывода", "SIGKILL");
   await until(() => st.proc(CS) !== was && s.state !== "starting" && s.state !== "busy", "новый процесс готов");
   return st.proc(CS);
 }
@@ -48,8 +49,9 @@ describe("процесс умер посреди хода", () => {
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     const [news] = texts(next);
     expect(news).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился посреди хода: код null, сигнал SIGKILL/);
+    expect(news).not.toContain("хвост вывода");
     expect(news).toContain("Продолжи с места");
-    expect(news).toContain("могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять");
+    expect(news).toContain("могла выполниться или ещё идёт, хотя её результата ты не видела. Сначала проверь это");
     expect(news).toContain(`— ${PULT}: и логи посмотри`);
     expect(news).not.toContain("задача");
     expect(dropped(st)).toEqual([[PULT, "и логи посмотри"]]);
@@ -57,6 +59,47 @@ describe("процесс умер посреди хода", () => {
     await until(() => st.kernel.sessions.get(CS)!.state === "idle", "ход кончен");
     expect(st.kernel.sessions.get(CS)!.rec.broken).toBeUndefined();
     expect(next.inputs).toHaveLength(1);
+  });
+
+  // чьё: тикет pmx6r0757-w865 — «процесс умер, итога у команды не будет, а лента показывает „идёт 5 ч“»
+  it("у оборванного хода есть конец — раньше вести и один; зрителю названо, что фоновых работ больше нет; остановка и перезагрузка — так же", async () => {
+    const st = await working(), s = st.kernel.sessions.get(CS)!;
+    const ends = (x: Stand) => x.talk().filter((r) => r.kind === "end"), kinds = (x: Stand) => x.talk().map((r) => r.kind).join(" ");
+    expect(await st.request("session.watch", { to: CS }, PULT)).toMatchObject({ ok: true });
+    st.proc(CS).send({ type: "system", subtype: "task_started", task_id: "bg-1", description: "жду CI" });
+    await until(() => !!s.rec.tasks, "работа идёт");
+    const next = await killed(st);
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await busy(st, next);
+    expect(ends(st)).toMatchObject([{ stop: "interrupted", why: expect.stringContaining("SIGKILL") }]);
+    expect(kinds(st)).toMatch(/^in (out )?end in/);
+    st.clock.advance(1000);
+    expect(st.link.of("session.events").flatMap((f) => f.events as Array<{ t?: string }>).filter((e) => e.t === "task")).toMatchObject([{ id: "bg-1" }, { id: "bg-1", end: "gone" }]);
+    // новый ход тоже оборван — компьютером
+    await st.settle(CS);
+    await st.holders.reboot();
+    const again = keep(await crashed(st, { modules: [chat()] }));
+    await until(() => again.holders.procs.has(CS) && again.proc(CS).inputs.length === 1, "весть после перезагрузки");
+    await busy(again, again.proc(CS));
+    expect(ends(again)).toHaveLength(2);
+    // остановка, на которую процесс не ответил концом хода
+    const stopping = again.request("session.stop", { to: CS }, PULT);
+    again.proc(CS).exit(0);
+    await stopping;
+    expect(ends(again)).toHaveLength(3);
+  });
+
+  // чьё: приёмка w865 — по концу хода память проекта узнаёт, по чьему слову он шёл: у конца от ядра ход ещё назван
+  it("модуль, услышав конец оборванного хода, знает слово человека, по которому ход шёл", async () => {
+    const heard: unknown[] = [];
+    let host: HostApi;
+    const ear: Module = { name: "ear", start: (h) => void (host = h), on: { record: (s, r) => void (r.kind === "end" && heard.push(host.module<ChatApi>("host-chat")!.word(s.callsign))) } };
+    const st = keep(await stand({ modules: [chat(), ear] })), { proc } = await st.open("site");
+    await tell(st, "поправь закреплённое");
+    await until(() => proc.inputs.length === 1, "задача у процесса");
+    await busy(st, proc);
+    await killed(st);
+    expect(heard).toMatchObject([{ who: PULT, words: "поправь закреплённое" }]);
   });
 
   it("умер у свободной сессии, ничего не унеся, — говорить не о чем", async () => {
@@ -77,7 +120,7 @@ describe("процесс умер посреди хода", () => {
     await until(() => s.state === "idle", "свободна");
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
-    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Фоновые работы прежнего процесса \(1\) остановлены, итога не будет/);
+    expect(texts(next)[0]).toMatch(/^<fleet from="@laptop" kind="news">\nТвой прежний процесс завершился: код null[^]*Итога фоновых работ прежнего процесса \(1\) не будет/);
     expect(texts(next)[0]).not.toContain("Продолжи");
   });
 
@@ -121,6 +164,35 @@ describe("процесс умер посреди хода", () => {
     await until(() => third.inputs.length === 1, "сообщение у процесса");
     expect(texts(third)[0]).toContain(says);
     expect(texts(third)[0]).toContain("продолжай");
+  });
+
+  // чьё: слово code-chief 23 дек. — «второй раз не зовём, но по первому уведомлению он должен найти то, ради чего пришёл»; ответ — обычным вводом
+  it.each(["процесс умер", "процесс умер, SDK снял вопрос сигналом", "компьютер погиб"])("вопрос человеку переживает процесс (%s): стоит в строке и в ленте, ответ сообщением приходит с его текстом, новый ход его снимает", async (how) => {
+    let st = await working(undefined, PULT);
+    const input = { questions: [{ question: "Дальше?", options: [{ label: "Да" }, { label: "Нет" }] }, { question: "Когда?", options: [{ label: "Сейчас" }] }] };
+    const row = () => st.kernel.sessions.get(CS)!.row(), marks = () => st.talk().filter((r) => r.kind === "mark" && r.what === "answer" && r.asked.answer === "gone");
+    st.proc(CS).send({ ...running, state: "requires_action" });
+    void st.proc(CS).ask("AskUserQuestion", input, "q-1").catch(() => {});
+    await until(() => row().state === "waiting" && !!row().ask, "вопрос у человека");
+    expect(row().ask).not.toHaveProperty("gone");
+    await st.settle(CS);
+    if (how.includes("сигналом")) st.proc(CS).abortAsk("q-1"), await until(() => !row().ask, "сигнал дошёл");
+    if (how === "компьютер погиб") {
+      await st.holders.reboot();
+      st = keep(await crashed(st, { modules: [chat()] }));
+      await until(() => st.kernel.sessions.get(CS)?.state === "idle", "сессия поднята");
+    } else await killed(st);
+    await st.settle(CS);
+    expect(row()).toMatchObject({ state: "idle", ask: { id: "q-1", kind: "question", gone: true, input } });
+    expect(marks()).toMatchObject([{ id: "q-1", asked: { q: { id: "q-1" }, answer: "gone" } }]);
+    expect(await st.request("answer", { to: CS, ask: "q-1", answer: "Да" }, PULT)).toMatchObject({ ok: false, error: "unknown_question", why: expect.stringContaining("ответьте сообщением") });
+    await tell(st, "да, сейчас");
+    const next = st.proc(CS);
+    await until(() => next.inputs.length === 1, "ответ у процесса");
+    for (const words of ["— Дальше? Варианты: Да · Нет", "— Когда? Варианты: Сейчас", "да, сейчас"]) expect(texts(next)[0]).toContain(words);
+    await busy(st, next);
+    await until(() => !row().ask, "вопрос снят");
+    expect(marks()).toHaveLength(1);
   });
 
   it("новый умер, не кончив хода, — второй сбой подряд: сессия стоит с причиной, третьего процесса нет", async () => {

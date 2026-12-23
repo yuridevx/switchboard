@@ -577,6 +577,18 @@ describe("открытие из точки архива", () => {
     expect(st.holders.agys.size).toBe(0);
   });
 
+  // чьё: тикет pmx6r0757-w863 — место отпустили насовсем: возвращать сессию некому, и машину заново не ставят
+  it("перенос с машины, которой во флоте больше нет: отпустить никого не просят, здесь встаёт копия последней точки", async () => {
+    const store = await blobs(), asked: string[] = [];
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: "~/docs" }, text: `${JSON.stringify(user("u1", "привет"))}\n` });
+    for (const type of ["points.save", "session.remove", "session.start"]) st.services.handlers[type] = () => (asked.push(type), {});
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 7 }, files, gone: true });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
+    expect(asked).toEqual([]);
+    expect(st.kernel.sessions.get("docs@laptop")!.rec.serial).not.toBe(MOVED);
+  });
+
   // устав: «система ловит, агент чинит» — без запасных режимов; дизайн «Gemini во флоте», сценарий «памяти харнеса нет»
   it("у разговора нет точек — отказ no_memory; прежнюю машину не просили отпустить сессию", async () => {
     st = await stand({ modules: [chat(), points()] });
