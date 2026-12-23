@@ -240,7 +240,7 @@ export const workshopPause = request("workshop.pause", {
 });
 
 export const boardGet = request("board.get", {
-  owner: "workshop", target: "service", reads: true,
+  owner: "workshop", target: "service", atHand: true, reads: true,
   tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, term — срок, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет целиком; pieces — счёт тикетов из links. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
