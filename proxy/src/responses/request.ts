@@ -68,7 +68,7 @@ function toolResultOutput(block: Json): string | Json[] {
   return parts;
 }
 
-type State = { messageEffort: string | null; droppedTools: string[]; author: string };
+type State = { messageEffort: string | null; droppedTools: string[]; unknown: string[]; author: string };
 
 function convertMessages(messages: Json[] | undefined, state: State): Json[] {
   const input: Json[] = [];
@@ -76,6 +76,7 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
     if (m.output_config?.effort) state.messageEffort = m.output_config.effort;
     const blocks: Json[] = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? []);
     if (m.role === "system") {
+      state.unknown.push(...blocks.flatMap((b) => (b.type === "text" ? [] : [String(b.type)])));
       const text = textOf(blocks);
       if (text) input.push({ type: "message", role: "developer", content: text });
       continue;
@@ -89,6 +90,8 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
       if (parts.length) input.push({ type: "message", role: "user", content: parts });
       continue;
     }
+    // модель уже отвечала после вставки: о ней сказал тот вызов, в котором она пришла
+    state.unknown = [];
     for (const b of blocks) {
       switch (b.type) {
         case "thinking":
@@ -206,6 +209,8 @@ export type Turn = {
   showThinking: boolean;
   stopSequences: string[];
   droppedTools: string[];
+  /** виды новых вставок системного сообщения, которых перевод не знает */
+  unknown: string[];
   /** кто даёт рассуждение: идёт в его подпись */
   author: string;
 };
@@ -213,7 +218,7 @@ export type Turn = {
 /** Модель — как её назвал claude: какими моделями идёт ключ, говорит env ключа флота, карты моделей нет. author — кто даёт рассуждение,
  *  «провайдер/модель»: оно возвращается только ему. */
 export function toResponses(req: Json, author = ""): { body: Json; ctx: Turn } {
-  const state: State = { messageEffort: null, droppedTools: [], author };
+  const state: State = { messageEffort: null, droppedTools: [], unknown: [], author };
   const input = convertMessages(req.messages, state);
   const tools = convertTools(req.tools, state, loadedToolNames(req.messages));
   // строка учёта Claude Code в system — дело клиента
@@ -253,6 +258,7 @@ export function toResponses(req: Json, author = ""): { body: Json; ctx: Turn } {
       showThinking,
       stopSequences: ((req.stop_sequences ?? []) as unknown[]).filter((s): s is string => typeof s === "string" && s.length > 0),
       droppedTools: state.droppedTools,
+      unknown: state.unknown,
       author,
     },
   };

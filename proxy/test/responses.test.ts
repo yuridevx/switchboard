@@ -249,7 +249,7 @@ async function wire(provider: Provider, creds: Partial<Creds> = {}, timer = cloc
     void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), timer).then((r) => said.push(r));
   });
   const call = (anth: Json = {}) => fetch(`${front}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...ASK, ...anth }) });
-  return { hits, said, call };
+  return { hits, said, gaps, call };
 }
 /** Поток Anthropic как объекты. */
 const parse = (text: string): Json[] =>
@@ -455,5 +455,18 @@ describe("блок, которого перевод не знает", () => {
       { type: "message", role: "assistant", content: "Солнечно." },
       { type: "message", role: "user", content: [{ type: "input_text", text: `[web_search_tool_result] ${JSON.stringify(found)}` }, { type: "input_text", text: "спасибо" }] },
     ]);
+  });
+
+  // чьё: тикет pmx6r0757-w856 — вставка, которую перевод отбросил, видна в журнале видом, без содержимого; история едет в каждом вызове, строка — нет
+  it("вставка системного сообщения, которой перевод не знает: строка журнала с её видом — в том вызове, где она пришла; текст рядом доходит", async () => {
+    const add = { type: "tool_addition", tool: { type: "tool_definition", definition: { name: "ReadNotifications", description: "описание" } } };
+    const w = await wire(stream(textReply("ок")));
+    const talk: Json[] = [...ASK.messages, { role: "system", content: [{ type: "text", text: "к сведению" }, add, add] }];
+    await (await w.call({ messages: talk })).json();
+    expect(w.gaps).toEqual(["вставки, которых перевод не знает, у OAI: tool_addition — модель их не увидела"]);
+    expect((w.hits[0]!.body.input as Json[]).at(-1)).toEqual({ type: "message", role: "developer", content: "к сведению" });
+    // модель ответила, разговор пошёл дальше: вставка едет в истории, новой строки нет
+    await (await w.call({ messages: [...talk, { role: "assistant", content: "понятно" }, { role: "user", content: "дальше" }] })).json();
+    expect([w.hits.length, w.gaps.length]).toEqual([2, 1]);
   });
 });
