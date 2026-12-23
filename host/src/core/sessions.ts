@@ -131,7 +131,8 @@ export function coreModule(k: Kernel): CoreModule {
       // вид, который источник ещё не взял, в его памяти не стоит
       const same = k.engine(doc).harness === src.harness && !unseen(rec);
       const kept = same && cut !== undefined ? await keptUpto(src, cut) : undefined;
-      const own = same && (cut === undefined || kept !== undefined);
+      // целиком копируется только память, которая есть: у источника без единого хода и у пропавших файлов её нет. Место в памяти уже ищут в ней самой
+      const own = same && (cut === undefined ? await src.remembers() : kept !== undefined);
       const copy = await k.open(doc, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         ...(own ? { memory: { id: rec.sessionId, copy: true, ...(kept ? { upto: kept } : {}) } } : {}),
