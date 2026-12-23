@@ -35,8 +35,7 @@ export function TicketRow({ x, now }: { x: Item; now: number }) {
   return (
     <Link to={ticketPath(x.t.id)} className={`tr ${x.fate}`} data-ticket={x.t.id}>
       <i className={`tmk ${x.fate}`} />
-      <span className="tr-name clamp1">{x.t.title}</span>
-      <span className="tr-why clamp1">{reason(x, now)}</span>
+      <span className="tr-text"><span className="tr-name clamp1">{x.t.title}</span><span className="tr-why clamp1">{reason(x, now)}</span></span>
       <Who holder={x.t.holder} />
       <span className="tr-when">{x.fate === "done" || x.fate === "cut" ? `${long(x.at!, now)} назад` : x.at !== undefined ? dueWord(x.at, now) : x.fate === "work" ? long(x.t.moved, now) : ""}</span>
     </Link>

@@ -23,7 +23,7 @@ export function Say({ id, hint, auto }: { id: string; hint: string; auto?: boole
 export function You({ list, now, home }: { list: Item[]; now: number; home: string }) {
   const [open, set] = useState<string>();
   return (
-    <section className="you" aria-label="Ждёт вас">
+    <section className="asks" aria-label="Ждёт вас">
       <h2>Ждёт вас<b>{list.length}</b></h2>
       <div className="you-row">
         {list.slice(0, 3).map((x) => (

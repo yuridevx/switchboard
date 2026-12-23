@@ -48,6 +48,8 @@ const Spend = lazyScreen(() => import("./screens/Spend.tsx").then((m) => ({ defa
 // пока кусок сборки грузится, экран занят: знак aria-busy у области экрана
 const late = (el: React.ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
+// прототип на снимке флота: открывается сразу на «Мастерской»
+const REAL = import.meta.env.VITE_REAL || new URLSearchParams(location.search).get("real") !== null;
 const opened = openFromQuery(location.search, location.hash);
 if (opened) history.replaceState(null, "", location.pathname + opened.search + opened.hash);
 
@@ -55,7 +57,7 @@ const router = createHashRouter([
   {
     path: "/", element: <Shell />,
     children: [
-      { index: true, element: <Navigate to="/work" replace /> },
+      { index: true, element: <Navigate to={REAL ? "/workshop" : "/work"} replace /> },
       { path: "work/:callsign?", element: <Work /> },
       { path: "workshop/:project?/:tab?", element: late(<Workshop />) },
       { path: "workshop/:project/t/:id", element: late(<WorkshopTicket />) },
@@ -111,7 +113,6 @@ const start = () => createRoot(document.getElementById("root")!, rootErrors(repo
 );
 
 // Адрес флота не назван — страница живёт на моке: он и речь по сценарию грузятся отдельными кусками, вход ждёт их. На настоящем флоте вход рисуется сразу.
-const REAL = import.meta.env.VITE_REAL || new URLSearchParams(location.search).get("real") !== null;
 /** Прототип живёт в часе снимка: сроки и «сколько прошло» стоят такими, какими были на флоте. */
 function clockAt(at: number) {
   const D = Date, off = D.now() - at;

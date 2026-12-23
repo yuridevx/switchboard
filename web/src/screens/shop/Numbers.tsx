@@ -32,18 +32,21 @@ function Bad({ n, s, main }: { n: BookNumber; s: Shop; main?: boolean }) {
   );
 }
 
+/** Цель «не меньше нуля» у счёта выполнена всегда: числом её не повторяют. */
+const idle = (n: BookNumber) => /^[≥>]/.test(n.goal.replace(/^>=/, "≥")) && bound(n) === 0;
+
 export function Numbers({ numbers, now, s, def }: { numbers: BookNumber[]; now: number; s: Shop; def: WorkshopDef }) {
   if (!numbers.length) return <p className="bd-none">Чисел нет</p>;
   const main = numbers.find((n) => n.main), rest = numbers.filter((n) => n !== main), dumb = rest.filter((n) => n.value === undefined || late(n, now)), live = rest.filter((n) => !dumb.includes(n));
-  const bad = live.filter((n) => n.out).sort((a, b) => worse(b) - worse(a)), good = live.filter((n) => !n.out), busy = bad.filter((n) => n.holder).length, idle = bad.filter((n) => n.ticket && !n.holder).length;
+  const bad = live.filter((n) => n.out).sort((a, b) => worse(b) - worse(a)), good = live.filter((n) => !n.out), busy = bad.filter((n) => n.holder).length, none = bad.filter((n) => n.ticket && !n.holder).length;
   return (
     <div className="nm">
       <header className="nm-head">
         <div className="nm-bar" role="img" aria-label={`вне цели ${bad.length}, в цели ${good.length}, молчат ${dumb.length}`}><i className="bad" style={{ flex: bad.length }} /><i className="good" style={{ flex: good.length }} /><i style={{ flex: dumb.length }} /></div>
-        <p><b className="off">{bad.length}</b> вне цели <span>{[busy && `чинят ${busy}`, idle && `тикет никто не взял ${idle}`, bad.length - busy - idle > 0 && `без тикета ${bad.length - busy - idle}`].filter(Boolean).join(" · ")}</span><b className="ok">{good.length}</b> в цели{dumb.length > 0 && <><b>{dumb.length}</b> молчат</>}</p>
+        <p><span className="nm-n"><b className="off">{bad.length}</b> вне цели</span><span className="nm-more">{[busy && `чинят ${busy}`, none && `тикет никто не взял ${none}`, bad.length - busy - none > 0 && `без тикета ${bad.length - busy - none}`].filter(Boolean).join(" · ")}</span><span className="nm-n"><b className="ok">{good.length}</b> в цели</span>{dumb.length > 0 && <span className="nm-n"><b>{dumb.length}</b> молчат</span>}</p>
       </header>
       {(main || bad.length > 0) && <div className="nm-grid">{main && <Bad n={main} s={s} main />}{bad.map((n) => <Bad key={n.name} n={n} s={s} />)}</div>}
-      {good.length > 0 && <section><h3>В цели <b>{good.length}</b></h3><div className="nm-list">{good.map((n) => <div key={n.name} title={`${n.title}\n${def.roles[n.owner]?.title ?? n.owner}`}><span className="clamp1">{n.title}</span><Spark n={n} w={70} h={18} /><b>{valueWord(n)}</b><small>{goalWord(n)}</small></div>)}</div></section>}
+      {good.length > 0 && <section><h3>В цели <b>{good.length}</b></h3><div className="nm-list">{good.map((n) => <div key={n.name} title={`${n.title}\n${def.roles[n.owner]?.title ?? n.owner}`}><span className="clamp1">{n.title}</span><Spark n={n} w={70} h={18} /><b>{valueWord(n)}</b><small>{!idle(n) && goalWord(n)}</small></div>)}</div></section>}
       {dumb.length > 0 && <section><h3>Мера молчит <b>{dumb.length}</b></h3><div className="nm-list dumb">{dumb.map((n) => <div key={n.name} title={n.silent?.why}><span className="clamp1">{n.title}</span><small>{n.value === undefined ? "снимка ещё нет" : `было ${valueWord(n)}${n.at ? `, ${ago(n.at, now)}` : ""}`}</small></div>)}</div></section>}
     </div>
   );

@@ -36,7 +36,7 @@ function Chain({ t, me, s, checks }: { t: WsTicket; me: Item; s: Shop; checks: R
   return (
     <div className="ch" aria-label="Цепочка">
       {waits.length > 0 && <><div className="ch-col"><h3>ждёт</h3>{waits}</div><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /></>}
-      <div className="ch-col mid"><h3>это дело</h3><span className={`ch-node me ${me.fate}`}><i className={`tmk ${me.fate}`} /><span className="clamp2">{t.title}</span></span></div>
+      <div className="ch-col mid"><h3>это дело</h3><span className={`ch-node self ${me.fate}`}><i className={`tmk ${me.fate}`} /><span className="clamp2">{t.title}</span></span></div>
       {after.length > 0 && <><IconArrowRight className="ch-arrow" size={20} stroke={1.6} /><div className="ch-col"><h3>за ним ждут {all}</h3>{after.slice(0, 5).map((x) => <Node key={x.t.id} x={x} />)}{all > 5 && <small>и ещё {all - Math.min(5, after.length)}</small>}</div></>}
     </div>
   );
@@ -67,20 +67,20 @@ export function WorkshopTicket() {
           </div>
           {spoken && t.state !== "closed" && <blockquote>{spoken.text}<cite>{nameOf(spoken.by)}, {long(spoken.at, s.now)}</cite></blockquote>}
           {t.state === "closed" && t.fact && <blockquote>{t.fact}</blockquote>}
-          {human && <div className="tk-say"><Say id={t.id} hint={t.term ? `Возразить — иначе ${dueWord(t.term.at, s.now)}: ${t.term.or}` : "Ответить"} /></div>}
           {links.length > 0 && <div className="tk-links">{links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer"><IconExternalLink size={15} stroke={1.8} />{u.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>)}</div>}
           {t.state !== "closed" && <Chain t={t} me={me} s={s} checks={def.checks} />}
           {parts.length > 0 && (
             <section>
-              <h3>{left.length ? <><b>{done.length}</b> из {done.length + left.length} частей сделано</> : <><b>{done.length}</b> {count(done.length, "часть", "части", "частей").split(" ")[1]}, все сделаны</>}</h3>
+              <h3>{left.length ? <><b>{done.length}</b> из {done.length + left.length} частей сделано</> : done.length === 1 ? "Часть сделана" : <>Все <b>{done.length}</b> {count(done.length, "часть", "части", "частей").split(" ")[1]} сделаны</>}</h3>
               {[...left, ...done.reverse(), ...parts.filter((x) => x.fate === "cut")].map((x) => <TicketRow key={x.t.id} x={x} now={s.now} />)}
             </section>
           )}
           {(t.gist || t.ready) && <div className="tk-what">{t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}{t.ready && <section><h3>Готово, когда</h3><p>{t.ready}</p></section>}</div>}
-          <section>
+          {human && <div className="tk-say"><Say id={t.id} hint={t.term ? `Возразить — иначе ${dueWord(t.term.at, s.now)}: ${t.term.or}` : "Ответить"} /></div>}
+          {shown.length > 0 && <section>
             <h3>Как шло</h3>
             <ol className="tk-lines">{byDay(shown, (l) => l.at).map(([d, lines]) => <Fragment key={d}><li className="day">{d}</li>{lines.map((l, i) => <li key={i} className={l.sys || l.by.startsWith(".") ? "sys" : l.by.startsWith("~") ? "you" : undefined}><time>{hhmm(l.at)}</time><span>{!l.by.startsWith(".") && <b>{nameOf(l.by)}</b>} {l.text}</span></li>)}</Fragment>)}</ol>
-          </section>
+          </section>}
           {t.machine && <details className="tk-machine"><summary>Для машин</summary><pre>{t.machine}</pre></details>}
           {!human && t.state !== "closed" && <div className="tk-say foot"><Say id={t.id} hint={t.holder ? `Сказать ${nameOf(t.holder)} об этом деле` : "Сказать об этом деле"} /></div>}
         </div>
