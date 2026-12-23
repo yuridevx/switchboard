@@ -378,8 +378,6 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const link = new FakeLink();
   const services = new FakeServices();
   const proxy = o.proxy ?? new FakeProxy();
-  /** сколько сообщений ввода процесса уже взяли его ходы */
-  let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
   holders.now = () => clock.now();
   const exits: number[] = [];
@@ -461,18 +459,17 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       await until(() => marks.delete(id), `метка ввода ${callsign}`);
     },
     async turn(callsign, events = [], result = "готово") {
-      const taken = (turns ??= new WeakMap<object, number>());
       const p = holders.procs.get(callsign)!;
       const s = kernel.sessions.get(callsign)!;
       // формы сообщений хода — из записи настоящего движка (сценарий tool)
       const state = (to: string) => p.play("tool", (m) => m.subtype === "session_state_changed" && m.state === to);
       state("running");
       await until(() => s.state === "busy", `${callsign} busy`);
-      for (const e of events) p.send(e);
-      // как настоящий SDK: итог хода называет номера сообщений, которые ход взял, — всё принятое процессом с прошлого хода
-      const from = taken.get(p) ?? 0;
-      taken.set(p, p.inputs.length);
-      const uuids = p.inputs.slice(from).map((i) => i.uuid).filter((u): u is string => typeof u === "string");
+      // как настоящий SDK: взятые сообщения называет первый ответ хода (sdk.d.ts, user_message_uuids) и его итог — итог и те, что пришли по ходу
+      const took = p.take();
+      const first = events.find((e) => e.type === "assistant" && !e.parent_tool_use_id);
+      for (const e of events) p.send(e === first ? { ...took, ...e } : e);
+      const more = p.take(), uuids = [...(took.user_message_uuids ?? []), ...(more.user_message_uuids ?? [])];
       p.play("tool", (m) => m.type === "result", { result, ...(uuids.length ? { user_message_uuids: uuids } : {}) });
       state("idle");
       await until(() => s.state === "idle", `${callsign} idle`);

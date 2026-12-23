@@ -144,16 +144,18 @@ export function wordOf(r: TalkRecord): { who: string; words: string; id?: string
 /** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; разговор, сессию и харнес
  *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
 export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness"] as const;
-/** Запись для модели: запись разговора без служебных полей. Запись узнаётся по виду (kind, seq, talk); что не запись — возвращается как есть. */
-export function forModel(v: Record<string, unknown>): Record<string, unknown> {
+/** Запись для модели: запись разговора без служебных полей; запись, где кроме счёта ничего нет, — не для неё. Запись узнаётся по виду (kind, seq, talk);
+ *  что не запись — возвращается как есть. */
+export function forModel(v: Record<string, unknown>): Record<string, unknown> | undefined {
   if (typeof v.kind !== "string" || typeof v.seq !== "number" || typeof v.talk !== "string") return v;
+  if (v.kind === "out" && Array.isArray(v.parts) && !v.parts.length) return undefined;
   return Object.fromEntries(Object.entries(v).filter(([k]) => !(RECORD_SERVICE as readonly string[]).includes(k)));
 }
 
 /** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
 type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
 /** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер;
- *  запись, которую движок держит до конца ответа, несёт уже их. */
+ *  запись, которую держала прежняя сборка, несёт уже их. */
 export type EnginePic = { name: string; data: string };
 export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics"> & { pics?: Array<EnginePic | NonNullable<ToolRecord["pics"]>[number]> });
 

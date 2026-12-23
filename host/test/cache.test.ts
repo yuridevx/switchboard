@@ -340,7 +340,7 @@ describe("счёт ответов субагента Claude", () => {
     onDisk(s.rec.sessionId, [kept("m1", null, usage(5)), kept("m1", "tool_use", usage(223, 114)), { type: "user", message: { content: "я".repeat(400_000) } }, kept("m2", "end_turn", usage(412, 0))]);
     await st.turn(CS, [...WORK, answer(40_000)]);
     const base = { in: 2, cached: 0, written: 33_473 };
-    expect(outs()).toEqual([undefined, { ...base, out: 223, think: 114 }, { ...base, out: 412, think: 0 }]);
+    expect(outs()).toEqual([undefined, undefined, { ...base, out: 223, think: 114 }, undefined, { ...base, out: 412, think: 0 }]);
     expect(st.talk().findLast((r) => r.kind === "out" && !r.under)).toMatchObject({ usage: { in: 2, cached: READ(40_000), written: 6400 } });
     expect(journal("subagent_usage")).toEqual([]);
   });
@@ -348,7 +348,7 @@ describe("счёт ответов субагента Claude", () => {
   it.each([
     ["вызов оборван: итога в файле нет", [kept("m1", null, usage(5)), kept("m2", null, usage(5))]],
     ["файла нет", undefined],
-  ])("%s — запись ответа без счёта, начало ответа за итог не выдаётся; строка журнала одна", async (_name, rows) => {
+  ])("%s — счёта нет, начало ответа за итог не выдаётся; строка журнала одна", async (_name, rows) => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     if (rows) onDisk(s.rec.sessionId, rows);
