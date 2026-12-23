@@ -2,7 +2,7 @@
 // настоящее ядро, модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс Codex у поддельного держателя
 // (stand/codex.ts): формы его запросов и уведомлений — записи пробы на настоящем Codex 0.177.4. Источник свойства — над каждым эталоном.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,6 +140,19 @@ describe("движок Codex", () => {
     const config = readFileSync(join(st!.home, "codex", "config.toml"), "utf8");
     expect(config).toContain("check_for_update_on_startup = false");
     expect(config).not.toContain(s.rec.serial);
+  });
+
+  // чьё: находка 23 дек. 2026, dev-win — файл входа переписывал каждый запуск, Windows не дала подменить его под соседним Codex: EPERM, смена
+  // модели на Codex не вышла; слово code-chief — «общий файл входа лучше не переписывать, если он не изменился»
+  it("второй запуск Codex файл входа не переписывает: секрет тот же — файл тот же, хотя час другой", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const file = join(st!.home, "codex", "auth.json"), was = statSync(file, { bigint: true });
+    st!.clock.advance(3_600_000);
+    await st!.open("near", CHATGPT);
+    expect(st!.codex("near@laptop").of("thread/start")).toHaveLength(1);
+    const now = statSync(file, { bigint: true });
+    expect([now.ino, now.mtimeNs]).toEqual([was.ino, was.mtimeNs]);
   });
 
   // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт — протокол Codex 0.177.4: элемент imageView несёт только id и path
