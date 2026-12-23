@@ -215,6 +215,9 @@ describe("смена на лету", () => {
     expect(st!.kernel.sessions.get(CS)!.launched).toBe("attach");
     expect(snapped()).toEqual({ key: "orca", model: "glm-5.3", protocol: "anthropic", window: 200_000 });
     expect(st!.services.of("keys.models")).toHaveLength(0);
+    // чьё: код — окружение процесса и после подмены то, с каким он поднят: прежней модели ждать нечего, новая ждёт
+    expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
   });
 
   // эталон 24 — устав: «у всех операций должен быть лимит» (слово пользователя 2 нояб.); правка слепого архитектора

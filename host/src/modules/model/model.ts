@@ -436,8 +436,8 @@ export function make(): Module {
         else if (r.kind === "in") squeezed.delete(s.callsign);
       },
       state(s, state: SessionState, was: SessionState) {
-        // процесс поднят: с каким окружением — в запись сессии.
-        if (was === "starting" && takesMessages(state)) {
+        // процесс поднят: с каким окружением — в запись сессии. Пережил подмену Host — окружение у него прежнее, и запись о нём уже есть
+        if (was === "starting" && takesMessages(state) && s.info.launch !== "attach") {
           const pair = known(s);
           if (pair) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
         }
