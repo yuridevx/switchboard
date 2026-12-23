@@ -406,8 +406,8 @@ describe("ключи флота: свойства и сессии", () => {
     expect(lines().map((r) => [r.account, r.kind, JSON.parse(r.data)])).toEqual([
       ["claude/a@example.com", "seven_day", { used: 0.4, resets: T + 9, at: T }], ["claude/a@example.com", "five_hour", { used: 0.1, at: T }],
     ]);
-    // другая машина сообщила те же числа позже — строк не прибавилось
-    await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.4, resets: T + 9, at: T + 1000 }, { name: "five_hour", used: 0.1, at: T + 1000 }] }, "klaptop");
+    // другая машина сообщила те же числа позже, час сброса дрогнул на три секунды — строк не прибавилось
+    await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.4, resets: T + 3009, at: T + 1000 }, { name: "five_hour", used: 0.1, at: T + 1000 }] }, "klaptop");
     expect(lines()).toHaveLength(2);
     // число недели изменилось — одна новая строка с новым числом
     await s.ask("keys.limits", { name: "claude/a@example.com", limits: [{ name: "seven_day", used: 0.5, resets: T + 9, at: T + 2000 }, { name: "five_hour", used: 0.1, at: T + 2000 }] }, "klaptop");
