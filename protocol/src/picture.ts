@@ -1,5 +1,5 @@
 // Картина флота из кадров соединения page: один разбор кадров roster и roster.delta — для страницы и для обвязки живых проверок.
-import type { Frame } from "./frame.ts";
+import { type Frame, machineOf } from "./frame.ts";
 import { roster, rosterDelta, type MachineRow } from "./contracts/fleet.ts";
 import type { SessionRow } from "./contracts/session.ts";
 
@@ -29,7 +29,11 @@ export function applyFrame(p: Picture, f: Frame): Applied {
   if (!r.success) return refuse(p, f, r.error.issues[0]);
   const machines = { ...p.machines }, sessions = { ...p.sessions };
   for (const m of r.data.machines ?? []) machines[m.name] = m;
-  for (const name of r.data.gone ?? []) delete machines[name];
+  // машина убрана — и сессии её с ней: отдельных строк о них платформа не шлёт
+  for (const name of r.data.gone ?? []) {
+    delete machines[name];
+    for (const callsign of Object.keys(sessions)) if (machineOf(callsign) === name) delete sessions[callsign];
+  }
   for (const { callsign, row } of r.data.sessions ?? []) {
     if (row === null) delete sessions[callsign];
     else sessions[callsign] = row; // строка идёт целиком и заменяет прежнюю
