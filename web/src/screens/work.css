@@ -1,7 +1,7 @@
 /* «Работа»: дерево сессий. Одна сессия — одна строка одной высоты; у всех значков одна величина и своя клетка: сменился рисунок — место и размер те же */
 .pane.list > .dragbox, .peek, .here { --rh: 30px; --step: 15px; }
 .pane.list > .dragbox { padding-bottom: 40px; }
-.cl .ic svg, .cl .inf, .cl .chev svg, .cl .handle svg, .proj > .grp :is(.asks, .grp-acts) svg { flex: none; display: block; width: var(--ic); height: var(--ic); }
+.cl .ic svg, .cl .inf, .cl .chev svg, .cl .handle svg, .proj > .grp :is(.asks, .grp-acts, .ic) svg { flex: none; display: block; width: var(--ic); height: var(--ic); }
 .ic { flex: none; width: var(--ic); height: var(--ic); display: grid; place-items: center; }
 .beyond { display: block; padding: 10px 18px; font-size: 13px; }
 /* «Вид списка»: полоса выключателей над списком */
