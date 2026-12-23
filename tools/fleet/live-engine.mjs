@@ -260,8 +260,9 @@ await check(async (t) => {
     return `вопросы ${yes.ask.kind}, адресат ${yes.ask.to}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
-  /** Сколько процессов поднимала машина этой сессии. */
-  const launches = async (s) => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.filter((x) => x.msg === "launch").length;
+  /** Процессы, которые машина подняла этой сессии после строки журнала at: времена запусков, новые первыми. Без at — последние: ответ несёт не
+   *  больше предела строк, и общий счёт на длинном журнале убывал бы. */
+  const launches = async (s, at) => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200, ...(at ? { since: at + 1 } : {}) })).lines.filter((x) => x.msg === "launch").map((x) => x.t);
   /** Процесс сессии убит, как его убила бы ОС. */
   const kill = async (s) => {
     const { serial } = await s.row();
@@ -278,8 +279,8 @@ await check(async (t) => {
     const h = await t.session({ name: "eng-held", mode: "ask" }), file = `held-${tag}.txt`;
     await h.send(script(H.asks(`${h.cwd}/${file}`, "ок " + tag), say("сделано")));
     await t.wait("вопрос в строке сессии", async () => (await h.row())?.ask);
-    const was = await launches(h), killed = await kill(h);
-    await t.wait("новый процесс готов", async () => (await launches(h)) === was + 1 && (await h.row())?.state === "idle");
+    const [was] = await launches(h), killed = await kill(h);
+    await t.wait("новый процесс готов", async () => (await launches(h, was)).length === 1 && (await h.row())?.state === "idle");
     const { end } = await h.turn(script(say("жива")));
     const news = (await h.records()).filter((r) => r.kind === "in" && r.tag?.kind === "news").length;
     if (end.stop !== "done" || news) throw new Failed(`следующий ход: ${short(end)}; ходов, начатых вестью: ${news}`);
@@ -655,13 +656,15 @@ await check(async (t) => {
   });
 
   await partLife("процесс убит посреди хода: новый один, узнаёт об этом одним вводом и доводит ход; разговор цел", async () => {
-    const hold = await l.hold(), was = await launches(l), killed = await kill(l);
+    const hold = await l.hold(), [was] = await launches(l), killed = await kill(l);
     let all = [];
     const news = await t.wait("весть о смерти процесса взята в ход", async () => (all = await l.records()).find((r) => r.kind === "in" && r.tag?.kind === "news" && r.text.includes("завершился посреди хода")));
-    const end = await t.wait("ход, начатый вестью, кончен", async () => (all = await l.records()).find((r) => r.kind === "end" && r.seq > news.seq));
+    // команда хода ждёт ворот: проверит модель, прошла ли она, или запустит снова, решает она — ход кончается и так, и так
+    const { end } = await hold.release();
+    all = await l.records();
     if (end.stop !== "done") throw new Failed(`ход после смерти процесса: ${short(end)}`);
     if (!all.some((r) => r.kind === "in" && r.id === hold.uuid) || all.some((r, i) => r.seq !== i + 1)) throw new Failed(`записи: ${all.map((r) => r.kind).join(" ")}`);
-    const born = (await launches(l)) - was;
+    const born = (await launches(l, was)).length;
     if (born !== 1) throw new Failed(`новых процессов: ${born}`);
     await l.idle();
     return `${killed} · весть на месте ${news.seq}, конец хода ${end.seq}`;
