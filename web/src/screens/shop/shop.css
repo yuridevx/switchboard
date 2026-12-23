@@ -180,3 +180,5 @@
 .sh-ask { font-size: 14px; color: var(--muted); padding: 5px 9px; border-radius: 8px; white-space: nowrap; } .shop .sh-ask:hover { background: var(--surface-2); color: var(--mantine-color-text); }
 
 .nw { margin-top: 6px; } .nw h2 { margin-bottom: 8px; } .nw .fcs { grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); } .nw-more { margin-top: 10px; font-size: 14px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+
+.rr-key { display: inline-flex; align-items: center; gap: 4px; color: inherit; } .rr-key:hover { color: var(--mantine-color-text); } .lg-say { margin: 0 0 6px; font-size: 13px; color: var(--muted); } .lg { display: grid; grid-template-columns: 9px 1fr; gap: 10px; align-items: end; min-height: 25px; font-size: 14px; line-height: 20px; } .lg .ft { align-self: end; margin-bottom: 3px; }

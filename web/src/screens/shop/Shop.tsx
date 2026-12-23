@@ -65,7 +65,7 @@ function Screen({ project, tab, at, page, projects }: { project: string; tab: st
   const [q] = useSearchParams(), place = usePlace(`${tab} ${at ?? ""} ${page ?? ""} ${q.get("b") ?? ""} ${q.has("new")}`), here = w?.places.find((p) => p.path === at), feat = w?.feats.find((f) => f.id === page), name = projects.find((p) => p.id === project)?.name ?? project, pause = () => void act(workshopPause, { project, on: !paused });
   return (
     <div className="scroll" {...place}>
-      <Peek s={s}>
+      <Peek s={s} w={w}>
         <div className="page shop">
           <header className={`sh-head${paused ? " paused" : ""}`}>
             <Menu position="bottom-start" offset={4} width={300}>

@@ -1,6 +1,8 @@
 // Роадмап: одна сетка на дела, доски и сессии. Слева от «сейчас» — сделанное, кусок за куском: в проде и ещё нет; справа — оставшееся по дням, раньше
 // которых оно не кончится; в последнем столбце — то, у чего часа нет. Прямоугольник — тикет, цвет — что с ним; янтарное — только стоит или ждёт человека.
+import { Popover } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
+import { IconInfoCircle } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
@@ -58,7 +60,16 @@ function Row({ l, s, most, home, whole, near, area }: { l: Line; s: Shop; near: 
 }
 
 /** Что в области есть: фича — столбик, высота — как часто ею пользуются люди; пустой — никто, низкий — считать нечего; красный — спотыкаются. Работа над фичами — правее, цветом. */
-export const Tiles = ({ feats, w }: { feats: Feat[]; w: Whole }) => <span className="fts" aria-label={count(feats.length, ...w.unit)}>{[...feats].sort((a, b) => uses(b) - uses(a) || Number(!!b.use) - Number(!!a.use)).map((f) => <i key={f.id} className={`ft ${f.use ? `l${levelOf(f)}` : "un"}${trips(f) ? " trip" : ""}`} data-feat={f.id} title={f.title} />)}</span>;
+export const Tiles = ({ feats, w }: { feats: Feat[]; w: Whole }) => <span className="fts" aria-label={count(feats.length, ...w.unit)}>{[...feats].sort((a, b) => uses(b) - uses(a) || Number(!!b.use) - Number(!!a.use)).map((f) => <i key={f.id} className={`ft ${f.use ? `l${levelOf(f)}` : "un"}${trips(f) ? " trip" : ""}`} data-feat={f.id} />)}</span>;
+
+const LEGEND = [["l4", "пользуются каждый день"], ["l1", "редко"], ["l0", "за месяц никто"], ["un", "людям не видна: не считаем"], ["l3 trip", "спотыкаются: отказы и повторы"]] as const;
+/** Что значит столбик — по нажатию на слова над ними. */
+const Legend = () => (
+  <Popover position="bottom-start" shadow="md" width={290}>
+    <Popover.Target><button type="button" className="rr-key">чем пользуются<IconInfoCircle size={13} stroke={1.7} /></button></Popover.Target>
+    <Popover.Dropdown><p className="lg-say">Столбик — одна фича</p>{LEGEND.map(([c, t]) => <span key={c} className="lg"><i className={`ft ${c}`} />{t}</span>)}</Popover.Dropdown>
+  </Popover>
+);
 
 /** Роадмап по областям: слева — что есть, посередине — что делается, справа — куда идём. Порядок строк постоянный: место запоминают глазами. */
 export function Areas({ s, w, home }: { s: Shop; w: Whole; home: string }) {
@@ -66,7 +77,7 @@ export function Areas({ s, w, home }: { s: Shop; w: Whole; home: string }) {
   const most = Math.max(1, ...[all, rest, ...lines.map((x) => x.l)].map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
-      <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is"><Link to={`${home}/page/system`}>что есть</Link>{w.feats.some((f) => f.use) && <span>чем пользуются</span>}</span>} when="куда идём" />
+      <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is"><Link to={`${home}/page/system`}>что есть</Link>{w.feats.some((f) => f.use) && <Legend />}</span>} when="куда идём" />
       <Row l={all} s={s} near={near} most={most} home={home} whole />
       {lines.map(({ p, l }) => <Row key={p.path} l={l} s={s} near={near} most={most} home={home} whole area={{ at: p, feats: w.feats.filter((f) => f.place === p.path), w }} />)}
       {rest.open.length > 0 && <Row l={rest} s={s} near={near} most={most} home={home} whole area={{ feats: [], w }} />}
