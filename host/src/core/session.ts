@@ -81,11 +81,11 @@ type Ev = (
 ) & { no?: (e: Refusal) => void; yes?: () => void };
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "stuck" | "late";
-/** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
 /** Причина перезапуска «после хода»: его попросили. */
 const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
 /** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host, версия движка и сама просьба о перезапуске. */
 export const WAITS = { build: "build", sdk: "sdk", restart: "restart", harness: "harness" } as const;
+/** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
 const ANY = { start: "want", stop: "want", remove: "want", edit: "edit", defer: "defer", stuck: "stuck", late: "late" } as const;
 /** пока процесс есть */
 const PROC = { state: "named", ended: "ended", exit: "exited" } as const;
@@ -179,7 +179,6 @@ export class Session {
   private wake = () => {};
   /** как поднят нынешний процесс; у поднимающегося — как его поднимают: названо до события «стартует» */
   launched: Launch | undefined;
-  /** сколько раз модуль просил перезапуск: документ вступит в силу после хода */
   /** в последнем ходе модель ответила: только такой ход двигает «закончила … назад», непрочитанное и зов человека */
   get answered(): boolean {
     return !!this.rec.answered;
@@ -355,7 +354,7 @@ export class Session {
 
   /** Строка изменилась — кадр session.state. Не ушёл — уйдёт снимком при открытии соединения. */
   sync(): void {
-    if (this.k.sessions.get(this.callsign) !== this) return;
+    if (!this.listed) return;
     const r = this.row();
     const text = JSON.stringify(r);
     if (text === this.sent) return;
@@ -422,9 +421,7 @@ export class Session {
       else {
         rec.remove = ev.by;
         // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
-        rec.after = undefined;
-        this.events.disarm("after");
-        this.events.disarm("calm");
+        this.unafter();
       }
       this.save();
       if (run) this.lower(run, "stopping");
@@ -676,8 +673,7 @@ export class Session {
         const a = rec.after;
         if (!a) return;
         k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
-        this.events.disarm("calm");
-        rec.after = undefined;
+        this.unafter();
         this.save();
         this.pause("move", false);
         return this.sync();
@@ -837,7 +833,7 @@ export class Session {
       this.setState("stopped");
       this.k.log.info("stop", { callsign: this.callsign, stop: true });
     }
-    if (this.rec.remove !== undefined && this.k.sessions.get(this.callsign) === this) this.k.forget(this);
+    if (this.rec.remove !== undefined && this.listed) this.k.forget(this);
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
@@ -909,14 +905,19 @@ export class Session {
     if (a && this.free) this.fire(a);
   }
 
+  /** Операции «после хода» больше нет — с ней и её пределов. */
+  private unafter(): void {
+    this.rec.after = undefined;
+    this.events.disarm("after");
+    this.events.disarm("calm");
+  }
+
   private fire(a: After): void {
     // идёт откат: прерванный им ход — ещё не тишина, а новый процесс снял бы его посреди возврата файлов. Отпустит ввод — операция сработает
     if (this.holds.has("rewind")) return;
     // с этого места ввод — новой модели: и сообщения, и приказы
     if (a.op === "move" && this.moves(a.patch)) this.pause("move", true);
-    this.rec.after = undefined;
-    this.events.disarm("after");
-    this.events.disarm("calm");
+    this.unafter();
     this.events.disarm("brief");
     this.save();
     this.sync();
@@ -1361,7 +1362,7 @@ export class Session {
   async remove(by = ""): Promise<void> {
     this.events.post({ t: "remove", by });
     await this.events.when(() => !this.run, MOVE_MS);
-    if (this.k.sessions.get(this.callsign) === this) throw new Error(`${this.callsign}: не убрана — ${this.rec.error ?? `процесс не снят за ${MOVE_MS / 1000} с`}`);
+    if (this.listed) throw new Error(`${this.callsign}: не убрана — ${this.rec.error ?? `процесс не снят за ${MOVE_MS / 1000} с`}`);
     await this.gone;
   }
 
@@ -1408,9 +1409,7 @@ export class Session {
   stay(): void {
     this.edit(() => {
       if (this.rec.after?.op !== "remove" || this.rec.after.by !== this.callsign) return;
-      this.rec.after = undefined;
-      this.events.disarm("after");
-      this.events.disarm("calm");
+      this.unafter();
     });
   }
 
@@ -1596,7 +1595,7 @@ export class Session {
       ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
     } : {};
     const full = { ...r, ...own, ...kept, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
-    this.k.talk.append(full, this.k.sessions.get(this.callsign) === this ? rec : undefined);
+    this.k.talk.append(full, this.listed ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
