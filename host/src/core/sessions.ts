@@ -271,12 +271,10 @@ export function coreModule(k: Kernel): CoreModule {
         if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
         throw e;
       }));
-      const noFiles = (r: Restored) => ("no" in r ? new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.no}`) : undefined);
-      // показ не отказывает из-за файлов: разговор откатить можно и без них — причина уходит в ответ
+      // из-за файлов не отказывают ни показ, ни откат: разговор откатить можно и без них — причина уходит в ответ и в отметку отката
       const probe = upto && files ? await back(true) : undefined;
-      if (probe && !dry && noFiles(probe)) throw noFiles(probe)!;
-      const changed = probe && !("no" in probe) ? probe : undefined;
-      const out = { gone, ...(text ? { text } : {}), ...(probe && "no" in probe ? { nofiles: probe.no } : {}), ...(changed ? { files: changed.files.map((f) => tildePath(f)), plus: changed.plus, minus: changed.minus } : {}) };
+      const changed = probe && !("no" in probe) ? probe : undefined, nofiles = probe && "no" in probe ? probe.no : undefined;
+      const out = { gone, ...(text ? { text } : {}), ...(nofiles !== undefined ? { nofiles } : {}), ...(changed ? { files: changed.files.map((f) => tildePath(f)), plus: changed.plus, minus: changed.minus } : {}) };
       if (dry) return out;
       const cutTalk = async () => {
         // перед первым сообщением разговора ничего нет: откат к нему — та же очистка
@@ -290,7 +288,7 @@ export function coreModule(k: Kernel): CoreModule {
         } catch (e) {
           throw new Refusal("open_failed", `session.rewind ${to}: ${(e as Error).message}`);
         }
-        const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : ""}`;
+        const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : nofiles !== undefined ? ` · файлы не возвращены: ${nofiles}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto, ctx.from, words);
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
@@ -302,8 +300,9 @@ export function coreModule(k: Kernel): CoreModule {
       try {
         if (!(await s.halt())) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
         if (changed) {
+          // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
           const r = await back(false);
-          if (noFiles(r)) throw noFiles(r)!;
+          if ("no" in r) throw new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.no}`);
         }
         return await cutTalk();
       } finally {
