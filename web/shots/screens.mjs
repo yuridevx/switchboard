@@ -15,7 +15,7 @@ const archiveAfter = (frames) => async (p) => {
 };
 
 /** Запись памяти в своей рамке показала секции. */
-const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-part]:visible").first().waitFor());
+const inRecord = (frame) => async (p) => void (await p.frameLocator(`iframe[name="${frame}"]`).locator("section[data-block]:visible").first().waitFor());
 
 /** Процесс сессии умирает с вопросом человеку. */
 const dies = (c) => async (p) => { await p.locator("[data-ask]").first().waitFor(); await p.evaluate((x) => window.__mock.die(x), c); await p.getByText("ответьте сообщением").waitFor(); };
@@ -286,7 +286,12 @@ export const SCREENS = [
   // «Документы»: структура, запись памяти с ждущей секцией, разбор ждущих, отказ памяти словами
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
-  ["docs-wait", "/docs/sb/page/wait", inRecord("sb-card")],
+  // комментарий к строке секции: режим включает клавиша C в пульте, место выбирают на странице записи
+  ["docs-comment", "/docs/sb/page/d-memory", async (p) => { await inRecord("sb-doc")(p); await p.keyboard.press("c"); const rec = p.frameLocator('iframe[name="sb-doc"]'); await rec.locator("main section li").first().click(); await rec.locator(".sb-pop textarea").fill("короче, одной строкой"); }],
+  ["docs-log", "/docs/sb/page/log", async (p) => void (await p.locator(".jrow").first().waitFor())],
+  ["docs-place", "/docs/sb/at/services"],
+  // телефон: раздел открывается записями
+  ["docs-phone", "/docs", async (p) => void (await p.locator(".drow").first().waitFor()), "narrow"],
   ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
   ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],

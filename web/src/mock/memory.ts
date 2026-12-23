@@ -1,19 +1,17 @@
-// Мок флота — память проекта в git: записи папки проекта и общей папки флота, их секции со знаком и история коммитов.
-// Отвечает на запросы экрана о памяти проекта (memory.*): реестр, журнал, поиск, «что получит сессия» и слово человека.
-// Слово меняет состояние: «да» делает ждущую секцию закреплённой новым коммитом от имени человека, и служба говорит страницам
-// «изменилось» — экран перечитывает реестр. Страницу записи (web/public/mock-site/record.html) мок рисует из той же записи:
-// части она несёт в своей разметке, поэтому после слова свежей её делает перезагрузка. Файл записи текстом — text().
+// Мок флота — память проекта в git: записи папки проекта и общей папки флота, их секции и история коммитов.
+// Отвечает на запросы экрана о памяти проекта (memory.*): реестр, журнал, поиск и «что получит сессия». Страницу записи
+// (web/public/mock-site/record.html) мок рисует из той же записи. Файл записи текстом — text().
 // Папка в git есть у проекта, чья запись называет repo; у остальных — отказ no_memory_dir.
 // Записи двух больших проектов стоят на полке docs.ts: она отдаёт их в той же форме, здесь они встают за своими.
-import { type LogEntry, type LogWhat, type MemoryDoc, type MemoryPart, Refusal, type Say, under } from "@sb/protocol";
+import { type LogEntry, type MemoryDoc, Refusal, under } from "@sb/protocol";
 import { done, reply, say as told, text } from "./convo.ts";
 import type { Shelf } from "./docs.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
-/** Секция со знаком: ask — ждёт слова (🟡), fixed — закреплена (🔒). pic — рисунок секции, lines — её короткие строки. */
-type Section = { name: string; title: string; /** work — рабочая: знака нет, в реестр частью не идёт */ state: "ask" | "fixed" | "work"; held?: MemoryPart["held"]; pic?: string; lines: string[]; by: string; at: number; words?: string; commit: string };
-type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** закреплена целиком: кто и когда */ whole?: { by: string; at: number }; work: string; sections: Section[]; commits: string[]; at: number };
+/** Секция: pic — рисунок, lines — короткие строки. */
+type Section = { name: string; title: string; pic?: string; lines: string[] };
+type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; work: string; sections: Section[]; commits: string[]; at: number };
 type Repo = { records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -42,15 +40,11 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
     if (down || !Object.values(c.machines).some((m) => m.online && m.kind !== "scripts")) throw new Refusal("offline", "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
     return (repos[p.id] ??= { records: [], log: [] });
   };
-  const partId = (r: Record_, s: Section) => `${r.name}#${s.name}`;
-  const logged = (g: Repo, r: Record_, e: { at: number; who: string; what: LogWhat; text: string; section?: Section; words?: string; commit: string }) =>
-    void g.log.push({ id: `${e.commit}:${r.name}${e.section ? `#${e.section.name}` : ""}:${e.what}`, at: e.at, doc: r.name, ...(e.section ? { part: partId(r, e.section) } : {}), who: e.who, what: e.what, text: e.text, ...(e.words ? { words: e.words } : {}), ...(e.who.includes("@") ? { session: e.who } : {}), ...(r.shared ? { shared: true } : {}) });
-  /** Запись в ветку — коммит: кто, что положил и какие секции со знаком в ней стоят. */
-  const put = (g: Repo, by: string, at: number, why: string, r: Omit<Record_, "commits" | "at" | "sections"> & { sections: Array<Omit<Section, "by" | "at" | "commit"> & { by?: string; at?: number }> }) => {
-    const commit = sha(), rec: Record_ = { ...r, commits: [commit], at, sections: r.sections.map((s) => ({ ...s, by: s.by ?? by, at: s.at ?? at, commit })) };
-    g.records.push(rec);
-    logged(g, rec, { at, who: by, what: "drew", text: why, commit });
-    for (const s of rec.sections) logged(g, rec, { at: s.at, who: s.by, what: s.state === "ask" ? "offer" : "yes", text: s.title, section: s, commit, ...(s.words ? { words: s.words } : {}) });
+  /** Запись в ветку — коммит: кто и что положил. */
+  const put = (g: Repo, by: string, at: number, why: string, r: Omit<Record_, "commits" | "at">) => {
+    const commit = sha();
+    g.records.push({ ...r, commits: [commit], at });
+    g.log.push({ id: `${commit}:${r.name}:drew`, at, doc: r.name, who: by, what: "drew", text: why, session: by, ...(r.shared ? { shared: true } : {}) });
   };
 
   /* ===== Папка проекта Switchboard: проект переносят в git — часть текста уже записями, остальное — документами ===== */
@@ -62,79 +56,68 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
         name: "d-memory", place: "", kind: "design", about: "Текст проекта — папка в git: записи, скилы и сайты", tags: ["проект"],
         work: "Память читает и пишет машина из своего клона; служба своих копий текста не держит.\n\nПодробности переноса — в записи [Перенос проекта](page/move-plan).",
         sections: [
-          { name: "one-home", title: "У текста проекта один дом — папка в git", state: "fixed", held: "code", words: "да, только git", lines: ["Запись — файл в папке проекта.", "Страница и текст для сессии — из одного файла."],
+          { name: "one-home", title: "У текста проекта один дом — папка в git", lines: ["Запись — файл в папке проекта.", "Страница и текст для сессии — из одного файла."],
             pic: chain([["запись .md в git", "Сессия пишет файл записи в свою рабочую копию и отправляет коммит в ветку."], ["страница", "Служба читает файл из git в момент запроса и рисует страницу: копии нет."], ["сессия", "Сессия получает память сообщением: целиком в начале разговора, дальше — разницу."]]) },
-          { name: "word-is-commit", title: "«Да» человека — коммит от его имени", state: "ask", lines: ["Слово с телефона меняет знак секции.", "Кто и что сказал — в сообщении коммита."],
-            pic: chain([["«Да» на карточке", "Человек говорит «Да» секции на странице или карточке разбора."], ["машина проекта", "Машина меняет знак секции 🟡 → 🔒 в файле записи и делает коммит от имени человека."], ["ветка памяти", "Коммит уходит в ветку; сессии проекта получают разницу на следующем шаге."]]) },
-          { name: "no-copies", title: "Служба не хранит копий текста", state: "ask", lines: ["Реестр и журнал читает машина из клона.", "История записи — журнал коммитов."],
+          { name: "word-is-commit", title: "Комментарий человека доходит до сессии", lines: ["Человек пишет у любого места страницы.", "Сессия правит запись новым коммитом."],
+            pic: chain([["комментарий у места", "Человек пишет комментарий у элемента страницы."], ["рабочая сессия", "Сессия получает его сообщением: запись, место и слова."], ["ветка памяти", "Правка уходит коммитом; остальные сессии проекта получают разницу на следующем шаге."]]) },
+          { name: "no-copies", title: "Служба не хранит копий текста", lines: ["Реестр и журнал читает машина из клона.", "История записи — журнал коммитов."],
             pic: chain([["экран", "Экран спрашивает реестр проекта у службы памяти."], ["служба", "Служба сверяет участие в проекте и выбирает машину на связи; своих записей о тексте у неё нет."], ["клон на машине", "Машина читает нынешнюю ветку своего клона и отвечает."]]) },
         ],
+      });
+      put(g, "lead@server", T - 20 * HOUR, "направление проекта", {
+        name: "direction", place: "", kind: "rules", about: "Куда идёт проект и на чём он стоит: пожелания владельца", tags: [], work: "",
+        sections: [{ name: "where", title: "Куда идём", lines: ["Один человек ведёт десятки сессий с телефона.", "Страница показывает, настраивает разговор."] }, { name: "taste", title: "Как решаем", lines: ["Простое раньше полного.", "Убрать раньше, чем добавить."] }],
       });
       put(g, who, T - 2 * DAY, "порядок переноса", {
         name: "move-plan", place: "", kind: "design", about: "Перенос проекта в git: по записям, прежнее удаляется последним", tags: ["проект"],
         work: "Переносят агенты: документ становится записью, прежний документ убирается после сверки.",
         sections: [
-          { name: "by-records", title: "Проект переносят по записям", state: "ask", lines: ["Экран показывает оба источника одним списком.", "Удаление прежнего — последним шагом."],
+          { name: "by-records", title: "Проект переносят по записям", lines: ["Экран показывает оба источника одним списком.", "Удаление прежнего — последним шагом."],
             pic: chain([["документ", "Документ прежнего реестра: живёт, пока его не перенесли."], ["запись в git", "Агент переносит текст записью в папку проекта."], ["прежнее убрано", "После сверки прежний документ убирается: источник остаётся один."]]) },
         ],
       });
       put(g, "arch@laptop", T - 30 * HOUR, "правило места «Службы»", {
-        name: "services-rules", place: "services", kind: "rules", about: "Закреплённое о службах: состояние, записи, файлы", tags: ["проект"], work: "",
-        sections: [{ name: "stateless", title: "Worker служб не держит состояния между запросами", state: "fixed", words: "закрепи", lines: ["Записи — у объекта модуля.", "Файлы — в хранилище файлов."] }],
+        name: "services-rules", place: "services", kind: "rules", about: "Как устроены службы: состояние, записи, файлы", tags: ["проект"], work: "",
+        sections: [{ name: "stateless", title: "Worker служб не держит состояния между запросами", lines: ["Записи — у объекта модуля.", "Файлы — в хранилище файлов."] }],
       });
       put(g, "arch@laptop", T - 5 * DAY, "общее правило флота", {
         name: "fleet-writing", place: "", kind: "rules", about: "Как писать записи: коротко, рисунком, с причиной", tags: [], shared: true, work: "Правило общей папки флота: действует во всех проектах.",
-        sections: [{ name: "picture-first", title: "Секция на слово — рисунок и короткие строки", state: "fixed", lines: ["Человек читает с телефона.", "Длинный текст — в рабочей части."] }],
+        sections: [{ name: "picture-first", title: "Секция — рисунок и короткие строки", lines: ["Человек читает с телефона.", "Длинный текст — в рабочей части."] }],
       });
       // сессия проекта назвала записи адресами: адрес в ленте открывает запись на экране «Документы»
       if (c.sessions["arch@laptop"]) c.emit("arch@laptop", [
         told("Перенеси дизайн памяти и план переноса в git.", T - 3 * DAY + HOUR),
-        reply([text("Перенёс записями в папку проекта: дизайн — page/d-memory, порядок переноса — page/move-plan. В дизайне две секции ждут вашего слова.")], T - 3 * DAY + HOUR + 40_000),
+        reply([text("Перенёс записями в папку проекта: дизайн — page/d-memory, порядок переноса — page/move-plan.")], T - 3 * DAY + HOUR + 40_000),
         done(T - 3 * DAY + HOUR + 41_000, 41_000),
       ]);
     }
   }
 
-  const EMPTY: Shelf = { docs: [], parts: [], refs: [], log: [], md: () => undefined, say: () => {} };
+  const EMPTY: Shelf = { docs: [], sects: [], refs: [], log: [], md: () => undefined };
   /** Полка проекта без имён, занятых его записями здесь: по имени отвечает одна запись. */
   const rest = (project: unknown): Shelf => {
     const g = repo(project), s = o.shelf(String(project)) ?? EMPTY, busy = new Set(g.records.map((r) => r.name)), free = (x: string) => !busy.has(x);
-    return { ...s, docs: s.docs.filter((d) => free(d.id)), parts: s.parts.filter((p) => free(p.doc)), refs: s.refs.filter((r) => free(r.from)), log: s.log.filter((e) => free(e.doc)) };
+    return { ...s, docs: s.docs.filter((d) => free(d.id)), sects: s.sects.filter((x) => free(x.doc)), refs: s.refs.filter((r) => free(r.from)), log: s.log.filter((e) => free(e.doc)) };
   };
-  const find = (g: Repo, name: string, shared?: boolean) => g.records.find((r) => r.name === name && !!r.shared === !!shared);
   /** Файл записи текстом — то, что читает сессия. */
   const md = (r: Record_) => [
-    `---\nname: ${r.name}\ndescription: ${r.about}\ntype: ${r.kind}\ntags: [${r.tags.join(", ")}]${r.whole ? "\nfixed: whole" : ""}\n---`,
+    `---\nname: ${r.name}\ndescription: ${r.about}\ntype: ${r.kind}\ntags: [${r.tags.join(", ")}]\n---`,
     ...(r.work ? [r.work] : []),
-    ...r.sections.map((s) => `## ${s.state === "ask" ? "🟡 " : s.state === "fixed" ? "🔒 " : ""}${s.title} {#${s.name}}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
+    ...r.sections.map((s) => `## ${s.title} {#${s.name}}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
   ].join("\n\n") + "\n";
   const docOf = (r: Record_): MemoryDoc => ({
-    id: r.name, place: r.place, kind: r.kind, title: r.name, about: r.about, tags: r.tags, state: !r.whole && r.sections.some((s) => s.state === "ask") ? "ask" : "ok",
+    id: r.name, place: r.place, kind: r.kind, title: r.name === "direction" ? "Направление" : r.name, about: r.about, tags: r.tags, state: "ok",
     // у настоящего сайта записей адрес страницы — «место/имя.html»; в прототипе страницу рисует образец по имени записи
     page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.shared ? { shared: true } : {}),
   });
-  const partOf = (r: Record_, s: Section): MemoryPart => ({
-    id: partId(r, s), name: s.name, doc: r.name, place: r.place, title: s.title, text: [s.title, ...s.lines].join("\n"), state: s.state === "ask" ? "ask" : s.held ? "ok" : "none", ...(s.held ? { held: s.held } : {}),
-    src: { who: s.by, at: s.at, ...(s.words ? { words: s.words } : {}), ...(s.by.includes("@") ? { session: s.by } : {}) }, ...(r.shared ? { shared: true } : {}),
-  });
-
-  /** Части записи для реестра и страницы: закреплённая целиком — одна часть с именем записи; иначе — её секции со знаком. */
-  const partsOf = (r: Record_): MemoryPart[] => (r.whole
-    ? [{ id: r.name, name: "", doc: r.name, place: r.place, title: r.name, text: [r.name, r.work, ...r.sections.flatMap((s) => [s.title, ...s.lines])].filter(Boolean).join("\n"), state: "none", whole: true, src: { who: r.whole.by, at: r.whole.at }, ...(r.shared ? { shared: true } : {}) }]
-    : r.sections.filter((s) => s.state !== "work").map((s) => partOf(r, s)));
-
-  // страница записи в рамке спрашивает свою запись: заголовок, секции со знаком и рабочий текст — мок рисует её из того же, что отдаёт реестр
+  // страница записи в рамке спрашивает свою запись: заголовок, секции и рабочий текст — мок рисует её из того же, что отдаёт реестр
   if (typeof window !== "undefined")
     window.addEventListener("message", (e) => {
       const m = e.data as { sbAsk?: number; site?: string; record?: string } | null;
       if (m?.sbAsk == null || !m.record || !m.site) return;
       const r = repos[m.site]?.records.find((x) => x.name === m.record && !x.shared) ?? repos[m.site]?.records.find((x) => x.name === m.record);
       (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...(r ? {
-        title: r.name, about: r.about,
-        // рабочие секции — рабочий текст страницы; запись, закреплённая целиком, — один блок с её именем
-        work: [r.work, ...(r.whole ? [] : r.sections.filter((s) => s.state === "work").map((s) => `${s.title}: ${s.lines.join(" ")}`))].filter(Boolean).join("\n\n"),
-        sections: r.whole ? [{ id: r.name, title: r.name, state: "ok", pic: "", lines: r.sections.flatMap((s) => [s.title, ...s.lines]) }]
-          : r.sections.filter((s) => s.state !== "work").map((s) => ({ id: s.name, title: s.title, state: s.state === "ask" ? "ask" : "ok", pic: s.pic ?? "", lines: s.lines })),
+        title: docOf(r).title, about: r.about, work: r.work, sections: r.sections.map((s) => ({ id: s.name, title: s.title, pic: s.pic ?? "", lines: s.lines })),
       } : {}) }, "*");
     });
 
@@ -151,7 +134,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       "memory.book": (f) => {
         const g = repo(f.project), more = rest(f.project);
         return {
-          agreed: 0, docs: [...g.records.map(docOf), ...more.docs], parts: [...g.records.flatMap(partsOf), ...more.parts],
+          agreed: 0, docs: [...g.records.map(docOf), ...more.docs], parts: [],
           refs: [...g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))), ...more.refs],
         };
       },
@@ -173,52 +156,13 @@ export function memoryMock(c: MockCtx, o: { down?: boolean; /** записи б�
       },
       "memory.text": (f) => {
         const g = repo(f.project), tags = Array.isArray(f.tags) ? (f.tags as string[]) : [], more = rest(f.project);
-        // закреплённое — дословно: общей папки флота и корня проекта — всем, остальных записей — по тегам сессии; дальше индекс
-        const held = g.records.filter((r) => r.shared || r.place === "" || !tags.length || r.tags.some((t) => tags.includes(t)));
-        const fixed = held.flatMap((r) => r.sections.filter((s) => s.state === "fixed").map((s) => `### ${s.title} (запись ${r.name})\n${s.lines.map((l) => `- ${l}`).join("\n")}`));
-        // записи полки: без тегов — корня проекта, с тегами — и своих
+        // дословно: общей папки флота и корня проекта — всем, остальных записей — по тегам сессии; дальше индекс
+        const own = g.records.filter((r) => r.shared || r.place === "" || !tags.length || r.tags.some((t) => tags.includes(t)));
         const shelf = new Set(more.docs.filter((d) => d.place === "" || d.tags?.some((t) => tags.includes(t))).map((d) => d.id));
-        fixed.push(...more.parts.filter((p) => p.state !== "ask" && !p.whole && shelf.has(p.doc)).map((p) => `### ${p.title} (запись ${p.doc})${p.text !== p.title ? `\n${p.text}` : ""}`));
+        const rules = [...own.flatMap((r) => r.sections.map((s) => `### ${s.title} (запись ${r.name})\n${s.lines.map((l) => `- ${l}`).join("\n")}`)), ...more.sects.filter((x) => shelf.has(x.doc)).map((x) => `### ${x.text} (запись ${x.doc})`)];
         return {
-          text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Закреплено\n\n${fixed.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).concat(more.docs.map((d) => `- [${d.title}](page/${d.id}) — ${d.about ?? ""}`)).join("\n")}`].join("\n\n"),
+          text: ["# Память проекта", "Память проекта — папка в git: записи лежат файлами в твоей рабочей копии, читай и правь их как файлы.", `## Правила\n\n${rules.join("\n\n")}`, `## Индекс\n${g.records.map((r) => `- [${r.name}](page/${r.name}) — ${r.about}`).concat(more.docs.map((d) => `- [${d.title}](page/${d.id}) — ${d.about ?? ""}`)).join("\n")}`].join("\n\n"),
         };
-      },
-      "memory.say": (f) => {
-        const g = repo(f.project), all = f.says as Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }>, more = rest(f.project);
-        const onShelf = (x: { record: string; shared?: boolean }) => !x.shared && more.docs.some((d) => d.id === x.record);
-        const far = all.filter(onShelf), says = all.filter((x) => !onShelf(x));
-        if (far.length) more.say(far.map((x) => ({ ...(x.section === undefined ? { doc: x.record } : { part: x.section }), word: x.word })));
-        if (!says.length) return { commit: sha() };
-        // сначала сверка всех слов, потом запись: один вызов — один коммит или ни одного
-        const todo = says.map((one) => {
-          const r = find(g, one.record, one.shared);
-          if (!r) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
-          if (one.whole) {
-            if ((one.word === "yes") === !!r.whole) throw new Refusal("no_part", `запись ${one.record} ${one.word === "yes" ? "уже закреплена целиком" : "не закреплена целиком: отпускать нечего"}`);
-            return { r, told: [] as Section[], word: one.word, whole: true };
-          }
-          // «да» — ждущей секции; «снять» — ждущей (её нет в записи) или закреплённой (она снова рабочая); без секции — все ждущие
-          const told = r.sections.filter((s) => (one.section === undefined ? s.state === "ask" : s.name === one.section && (s.state === "ask" || (s.state === "fixed" && one.word === "drop"))));
-          if (!told.length) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
-          return { r, told, word: one.word, whole: false };
-        });
-        const commit = sha(), at = c.now(), who = c.ME;
-        for (const { r, told, word, whole } of todo) {
-          if (whole) {
-            logged(g, r, { at, who, what: word === "yes" ? "yes" : "drop", text: r.name, commit, words: `целиком — ${word === "yes" ? "да" : "снять"}: запись ${r.name}` });
-            if (word === "yes") r.whole = { by: who, at }; else delete r.whole;
-          }
-          for (const s of told) {
-            logged(g, r, { at, who, what: word === "yes" ? "yes" : "drop", text: s.title, section: s, commit, words: `${word === "yes" ? "да" : "снять"}: запись ${r.name}, «${s.title}»` });
-            if (word === "yes") Object.assign(s, { state: "fixed", by: who, at, commit });
-            else if (s.state === "fixed") Object.assign(s, { state: "work", held: undefined });
-            else r.sections = r.sections.filter((x) => x !== s);
-          }
-          if (r.commits.at(-1) !== commit) r.commits.push(commit);
-          r.at = at;
-        }
-        c.changed("memory");
-        return { commit };
       },
     },
   };
