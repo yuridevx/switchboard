@@ -193,10 +193,9 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         const lap = stopwatch();
         const r = await call(env, exec, handlers, deps, f, { key, as, origin });
         if (!r.ok && r.error === "bad_key") throw new Unauthorized(r.why ?? "bad_key");
-        // вызов прошёл — пропуск сверил вход служб; отказ мог случиться и до сверки: клиенту с номером сессии пропуск сверяется здесь —
-        // отказ по старой схеме инструмента и есть случай, когда ему нужно «список изменился»
-        if (r.ok) known = true;
-        else if (req.headers.get(SESSION)) await checked();
+        // пропуск сверил вход служб — раньше схемы и исполнения: и отказ по старой схеме инструмента несёт «список изменился». Не дождались —
+        // сверки могло и не быть
+        known ||= r.error !== "timeout";
         const content = r.ok ? toolContent(r.result, def, f, room) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
