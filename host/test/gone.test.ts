@@ -112,6 +112,49 @@ describe("память разговора ушедшей сессии", () => {
     expect(files.filter(existsSync)).toEqual([]);
   });
 
+  // чьё: слово code-chief, 23 дек. — «исходную сессию убрали, память стёрта, копия поднялась новым процессом со всем прошлым»; факт: копия Codex
+  // стоит на файлах исходного разговора, копия Claude до своего первого хода — тоже
+  it.each([["claude", {}], ["agy", { key: "gemini", model: "gemini-4-neon-low" }], ["codex", { key: "chatgpt", model: "gpt-6-luna" }]] as const)("эталон «копия переживает исходную» · %s: исходную убрали, проход удаления прошёл — копия поднята новым процессом со всем прошлым", async (h, doc) => {
+    let bin = CODEX_BIN;
+    const st = keep(await stand({ modules: modules(), codex: () => bin })), copy = "copy@laptop", word = "ГРУША";
+    const { s } = await st.open("site", doc), { s: near } = await st.open("near", doc);
+    /** Ход сессии: сообщение взято, модель ответила. */
+    const turn = async (cs: string, text: string) => {
+      const ends = () => st.talk().filter((r) => r.kind === "end" && r.session === cs).length, was = ends();
+      expect((await st.request("message", { to: cs, text }, PULT)).ok).toBe(true);
+      if (h === "claude") return void (await st.settle(cs), await st.turn(cs));
+      const p = h === "codex" ? st.codex(cs) : st.agy(cs);
+      await until(() => p.busy, "ход начат");
+      p.say("ок");
+      p.end();
+      await until(() => ends() > was, "ход кончился");
+    };
+    const at = (id: string) => (h === "agy" ? st.agy(CS).conversation(id) : join(memoryDir(st.dir), `${id}.jsonl`));
+    await turn(CS, word);
+    await turn("near@laptop", "сосед");
+    // память Claude и Antigravity пишет сама программа: у поддельной она — файл со словом
+    if (h !== "codex") writeFileSync(put(at(s.rec.sessionId)), word);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    await until(() => st.kernel.sessions.get(copy)?.state === "idle", "копия свободна");
+    if (h !== "claude") await turn(copy, "дальше");
+    // команду delete программы codex изображает Node
+    put(join(st.home, "codex", "delete.js"));
+    writeFileSync(join(st.home, "codex", "delete.js"), `const fs = require("fs"); for (const f of fs.readdirSync("sessions", { recursive: true })) if (f.includes(process.argv[3])) fs.rmSync("sessions/" + f)`);
+    bin = process.execPath;
+    const last = near.rec.sessionId;
+    for (const to of [CS, "near@laptop"]) expect((await st.request("session.remove", { to }, PULT)).ok).toBe(true);
+    // соседняя убрана после исходной: дошли до неё — исходную проход уже миновал
+    await wiped(st, last);
+    bin = CODEX_BIN;
+    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? [] : {}) });
+    expect((await st.request("session.stop", { to: copy }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: copy }, PULT)).ok).toBe(true);
+    await until(() => st.kernel.sessions.get(copy)?.state === "idle", "копия поднята новым процессом");
+    const past = h === "codex" ? JSON.stringify(st.codex(copy).mem(st.codex(copy).sid))
+      : readFileSync(h === "agy" ? st.agy(copy).conversation(st.agy(copy).sid) : at((st.sdk.last(copy)!.options as { resume: string }).resume), "utf8");
+    expect(past).toContain(word);
+  });
+
   it("эталон «agy» · с разговором уходят разговоры его субагентов; чужой разговор цел", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s } = await st.open("site", { key: "gemini", model: "gemini-4-neon-low" });
