@@ -1,6 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
+  changedWhat,
   contract, fail, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
@@ -469,8 +470,12 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** «Изменилось» от самого объекта флота: его записи (люди, проекты, пропуска) или присутствие (страница вошла или ушла, машина сменила связь). */
-  private changed(except?: WebSocket): void {
-    this.tell({ type: "changed", from: ".fleet" }, except);
+  private changed(): void {
+    this.tell({ type: "changed", from: ".fleet" });
+  }
+  /** Страница вошла или вышла: записи флота прежние. */
+  private presence(ws: WebSocket): void {
+    this.tell({ type: "changed", from: ".fleet", what: changedWhat("presence") }, ws);
   }
 
   /** Изменение от объекта машины. Снимок заменяет строки машины; изменение строки сливается; обрыв — «нет связи», строки остаются.
@@ -576,12 +581,12 @@ export class FleetObject extends DurableObject<Env> {
     const machines = this.machines().filter((m) => reach.has(m.name));
     const sessions = this.rowsOn((m) => reach.has(m));
     send(ws, { type: "roster", you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
-    this.changed(ws);
+    this.presence(ws);
     log.info("страница вошла", { fleet, from: who.addr });
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    if (cardOf(ws).role === "page") this.changed(ws);
+    if (cardOf(ws).role === "page") this.presence(ws);
     closeBack(ws, code, reason);
   }
 }
