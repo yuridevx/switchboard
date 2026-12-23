@@ -1,7 +1,7 @@
 // Программа git процессом: у каждого вызова предел времени и сигнал остановки. По сигналу идущая команда доходит до конца и
 // отвечает своим результатом, следующая не начинается: убитый git оставляет свои замки (index.lock), и копия после этого не
-// пишет и не получает. Убивается только команда, не ответившая в предел, — вместе с потомками (транспорт, хуки), ответ после их
-// конца. Самопочинки нет: сбой — отказ словами с выводом git; чужой замок назван, но не убирается.
+// пишет и не получает. Убивается только команда, не ответившая в предел, — вместе с потомками (транспорт, хуки); её ответ — отказ, как
+// только вышла сама git: потомок, ушедший в свою группу, держит вывод открытым и после неё. Самопочинки нет: сбой — отказ словами с выводом git; чужой замок назван, но не убирается.
 import { spawn } from "node:child_process";
 
 export type Ran = { code: number; /** вывод и ошибки текстом — для слов отказа и разбора */ out: string; /** вывод байтами */ raw: Buffer };
@@ -44,16 +44,25 @@ export function runner(o: { cwd: string; env: Record<string, string>; limit: num
         detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       });
       const out: Buffer[] = [], err: Buffer[] = [];
-      const kill = () => child.pid !== undefined && killTree(child.pid);
+      const over = () => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        fail(new GitError(op, `не ответил за ${o.limit / 1000} с`));
+      };
+      const kill = () => {
+        if (child.pid !== undefined) killTree(child.pid);
+        if (child.exitCode !== null || child.signalCode !== null) over();
+      };
       late.addEventListener("abort", kill, { once: true });
       child.stdout.on("data", (b: Buffer) => out.push(b));
       child.stderr.on("data", (b: Buffer) => err.push(b));
       child.stdin.on("error", () => {});
       child.stdin.end(input ?? "");
       child.on("error", (e) => fail(new GitError(op, e.message)));
+      child.on("exit", () => late.aborted && over());
       child.on("close", (code) => {
         late.removeEventListener("abort", kill);
-        if (late.aborted) return fail(new GitError(op, `не ответил за ${o.limit / 1000} с`));
+        if (late.aborted) return;
         const raw = Buffer.concat(out);
         done({ code: code ?? 1, raw, out: `${raw.toString("utf8")}${Buffer.concat(err).toString("utf8")}` });
       });

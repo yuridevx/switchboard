@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, type Note, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, undoes, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, Held, isReady, isUp, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
@@ -180,7 +180,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** Окружение команды git с токеном репозитория владелец/имя: заголовок входа — настройкой из окружения, не аргументом. */
   async function auth(repo: string): Promise<Record<string, string>> {
     let t = tokens.get(repo);
-    if (!t || host.clock.now() >= t.expires - CALL_MS) tokens.set(repo, (t = await host.call(githubToken, { repo })));
+    if (!t || host.clock.now() >= t.expires - CALL_MS) tokens.set(repo, (t = await within(host.call(githubToken, { repo }), READ_MS, `служба не дала вход в ${repo} в предел`, host.clock)));
     return {
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
@@ -226,6 +226,9 @@ export function make(o: { /** адрес репозитория для git; те
     return at;
   }
 
+  /** Проекту — о правке, которая в ветку не ушла. Ответа очередь клона не ждёт. */
+  const tellUnsent = (o: InputOf<typeof memoryUnsent>) => void host.call(memoryUnsent, o).catch((e: unknown) => host.log.warn("memory", { callsign: o.by, word: (e as Refusal).word ?? "error", why: `о неотправленной правке памяти проект не узнал — ${(e as Error).message}` }));
+
   /** Убрать копию с диска. Правка, которая в ветку не ушла, остаётся: копия отложена рядом, путь — в журнале и событием проекту: автора, который
    *  её отправил бы, уже нет. Клона нет — убирается папка.
    *  fresh — копию завёл этот же вклад в запуск и не довёл. */
@@ -234,7 +237,7 @@ export function make(o: { /** адрес репозитория для git; те
     const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir: c.dir }, host.signal, { fresh }) : await rm(c.dir, { recursive: true, force: true });
     if (aside) {
       host.log.error("memory", { callsign: by, word: "unsent", why: `копия памяти не убрана: в ней правка, которая в ветку не ушла, — ${aside.files.join(", ")}`, dir: aside.dir });
-      void host.call(memoryUnsent, { project: c.project, by, ...aside }).catch((e: unknown) => host.log.warn("memory", { callsign: by, word: (e as Refusal).word ?? "error", why: `о неотправленной правке памяти проект не узнал — ${(e as Error).message}` }));
+      tellUnsent({ project: c.project, by, ...aside });
     } else host.log.info("memory", { why: "copy_removed", dir: c.dir });
   });
 
@@ -488,8 +491,8 @@ export function make(o: { /** адрес репозитория для git; те
       await sent(s, undefined, false);
       const files = existsSync(dirOf(s)) ? await waiting({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal) : [];
       if (!files.length || isUp(s.state) || host.session(s.callsign)?.serial !== s.serial) return;
-      await host.call(memoryUnsent, { project: s.spec.project!, by: s.callsign, dir: dirOf(s), files, stands: true });
-    }).catch(warn(s, "о неотправленной правке остановленной сессии проект не узнал"));
+      tellUnsent({ project: s.spec.project!, by: s.callsign, dir: dirOf(s), files, stands: true });
+    }).catch(warn(s, "неотправленная правка остановленной сессии не найдена"));
   }
   async function save(s: SessionApi, turn: number | undefined): Promise<void> {
     const g = s.store<Given>().get();

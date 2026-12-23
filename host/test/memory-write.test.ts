@@ -677,6 +677,8 @@ describe("гонка правок и остановка", () => {
   // чьё: то же слово и слово code-chief 23 дек. — «правка, лежащая на диске без адресата, — та же потеря, только позже»
   it.each([["ветка недоступна", true], ["судья отказал", false]] as const)("остановили сессию, чья правка не ушла (%s): узнаёт проект, копия на месте; с ушедшей правкой остановка молчит", async (_why, down) => {
     const st = await machine(), a = await open(st, "a"), b = await open(st, "b"), unsent = () => st.services.of("memory.unsent");
+    // служба молчит: очередь клона её ответа не ждёт — запись после запуска уходит (чьё: чтение совета 23 дек., pmx6r0757-w952)
+    st.services.handlers["memory.unsent"] = () => new Promise(() => {});
     await a.turn("запиши");
     if (down) renameSync(remote, `${remote}.off`);
     a.edit("site/memory/stand.md", down ? record("stand", ["ui"], "Стенд на машине s1.") : "без шапки");
