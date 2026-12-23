@@ -310,9 +310,9 @@ const MARKS = /^(<{7}|>{7})( |$)/m;
 /** Слова автору о несведённом: в одних файлах метки, другие одна сторона убрала или переименовала, а другая поправила — git оставил их с правкой.
  *  rest — остальные правки копии: они идут одной записью с этими и ждут вместе с ними. */
 async function apart(g: Run, tree: string, files: string[], rest: string[]): Promise<{ marked: boolean; why: string }> {
-  const got = await blobs(g, files.map((f) => `${tree}:${f}`)), marked = files.filter((_, i) => MARKS.test(got[i] ?? "")), gone = files.filter((f, i) => got[i] !== undefined && !marked.includes(f));
+  const got = await blobs(g, files.map((f) => `${tree}:${f}`)), marked = files.filter((_, i) => MARKS.test(got[i] ?? "")), gone = files.filter((f, i) => got[i] !== undefined && !marked.includes(f)), old = files.filter((_, i) => got[i] === undefined);
   return { marked: marked.length > 0, why: `правки не свелись — ${[
-    ...(gone.length ? [`запись убрана одной стороной и поправлена другой: ${gone.join(", ")}. Файл оставлен в копии с правкой: удаление в силе — убери его, иначе он уйдёт в ветку со следующей записью`] : []),
+    ...(gone.length ? [`запись убрана одной стороной и поправлена другой: ${gone.join(", ")}${old.length ? ` (прежнее имя ${old.join(", ")}: из новых имён оставь одно)` : ""}. Файл оставлен в копии с правкой: удаление в силе — убери его, иначе он уйдёт в ветку со следующей записью`] : []),
     ...(marked.length ? [`в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${marked.join(", ")}. Открой файл, оставь один текст из двух и убери метки: до этого из копии не уйдёт ни одна правка`] : []),
     ...(rest.length ? [`вместе с этим ждут остальные правки копии: ${rest.join(", ")}`] : []),
   ].join("; ")}` };

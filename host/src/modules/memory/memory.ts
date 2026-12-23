@@ -416,19 +416,22 @@ export function make(o: { /** адрес репозитория для git; те
     return all;
   }
 
-  /** Свежие правки других авторов, которые запись отменяет целиком, — замечаниями: чужая правка встаёт в копию под сессией, и файл, записанный из
-   *  прежнего текста, стёр бы её молча. Отказа нет: чаще отмена — решение. */
+  /** Свежие правки других авторов, которые запись отменила целиком или убрала вместе с файлом, — замечаниями: чужая правка встаёт в копию под
+   *  сессией, и файл, записанный из прежнего текста, стёр бы её молча. Отказа нет: чаще отмена — решение. */
   async function undone(c: Copy, w: Writing): Promise<Note[]> {
-    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === undefined || now === e.text ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
+    const files = new Map(w.folders.flatMap((f) => f.was.flatMap((e) => { const now = f.now.find((x) => x.path === e.path)?.text; return now === e.text ? [] : [[inRoot(f.root, e.path), { base: e.text, now }] as const]; })));
     if (!files.size) return [];
     const edits = (await history(c, [...files.keys()], { since: host.clock.now() - FRESH_MS }, host.signal)).filter((x) => x.name !== c.author.name)
       .flatMap((x) => x.files.map(({ path }) => ({ path, by: x.name, commit: x.commit })));
     const got = await textsAt(c, edits.flatMap((e) => [`${e.commit}^:${e.path}`, `${e.commit}:${e.path}`]), host.signal);
-    return edits.flatMap(({ path, by, commit }, i): Note[] => {
-      const was = got[2 * i], text = got[2 * i + 1], at = files.get(path)!;
-      return was !== undefined && text !== undefined && undoes({ was, text }, at.base, at.now)
-        ? [{ sign: "отмена", path, text: `запись целиком отменила свежую правку ${by} (${commit.slice(0, 8)}). Писала по прежнему тексту файла — верни её правку; отменила намеренно — делать ничего не нужно` }] : [];
+    const lost = new Map<string, string[]>();
+    edits.forEach(({ path, by, commit }, i) => {
+      const was = got[2 * i], text = got[2 * i + 1], { base, now } = files.get(path)!;
+      if (text !== undefined && (now === undefined || (was !== undefined && undoes({ was, text }, base, now)))) lost.set(path, [...(lost.get(path) ?? []), `${by} (${commit.slice(0, 8)})`]);
     });
+    return [...lost].map(([path, by]) => ({ sign: "отмена", path, text: files.get(path)!.now === undefined
+      ? `файл убран вместе со свежей правкой: ${by.join(", ")}. Не знала о ней — верни файл; убрала намеренно — делать ничего не нужно`
+      : `запись целиком отменила свежую правку: ${by.join(", ")}. Писала по прежнему тексту файла — верни чужие строки; отменила намеренно — делать ничего не нужно` }));
   }
 
   /** Что запись положила — для сигнала службе: изменённые пути от корня репозитория, положенные записи (имя и вид из шапки) и сайты
@@ -494,14 +497,10 @@ export function make(o: { /** адрес репозитория для git; те
     // сон не довели: снятая к нему правка устарела
     if (g.unsent) s.store<Given>().set({ ...g, unsent: undefined });
     const t0 = host.clock.now(), word = wordOf(g, turn), cost: Cost = { git: 0 }, c = await copyOf(s, g, cost);
-    let put: Put = { paths: [], records: [], sites: [] };
+    let put: Put = { paths: [], records: [], sites: [] }, wrote: Writing = { folders: [] };
     const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
-      judge: async (w) => {
-        put = putOf(w, g);
-        const v = await judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word);
-        return v.ok ? { ...v, notes: [...v.notes, ...(await undone(c, w))] } : v;
-      },
+      judge: (w) => ((put = putOf((wrote = w), g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
       signal: host.signal, ...(g.held && g.held.word === word?.words ? { held: g.held.tree } : {}),
     }));
     const set = (p: Partial<Given>) => void s.store<Given>().update((cur) => cur && { ...cur, ...p });
@@ -521,24 +520,25 @@ export function make(o: { /** адрес репозитория для git; те
     if (r.state === "refused") {
       // метки всё ещё в файлах — сессии уже сказано
       if (!r.verdict.ok && r.verdict.refusal.word === "conflict" && g.torn === MARKED) return;
-      const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь; остальное уйдёт следующей записью.`;
+      const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь (файла в ветке уже нет — убери его); остальное уйдёт следующей записью.`;
       answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
       // чужие правки, которых копия не взяла посреди шага: следующего сигнала о ветке они не ждут
       return told(s);
     }
-    const v = r.verdict as Passed;
     set(settled);
-    const notes = v.notes.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
     // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
     // восстановлении связи. В ответе — адреса тронутых сайтов: автору они идут строкой вместе с замечаниями; без замечаний — когда
     // адрес выдан впервые или не выдан (сообщение будит свободную сессию: прежний адрес на каждый коммит сайта ей не повторяется)
     const sites = put.sites.map((name) => ({ name, ...(existsSync(join(dirOf(s), g.roots.at(-1)!, "sites", name)) ? {} : { gone: true }) }));
-    void within(tellService(r, { repo: g.repo, project: s.spec.project!, by: s.callsign, ...(word ? { word } : {}), paths: put.paths, records: put.records, sites }), CALL_MS, "служба не ответила на сигнал о коммите в предел", host.clock)
-      .then((got) => got.sites, (e: unknown) => (warn(s, "служба не узнала о новом коммите памяти")(e), []))
-      .then((given) => {
-        if (!notes && !given.some((x) => x.fresh || x.why)) return;
-        answer(s, [notes || `Запись памяти принята (${r.commit.slice(0, 8)}).`, ...given.map((x) => (x.url ? `сайт ${x.name}: ${x.url}` : `сайт ${x.name}: адреса нет — ${x.why}`))].join("\n"));
-      });
+    const given = within(tellService(r, { repo: g.repo, project: s.spec.project!, by: s.callsign, ...(word ? { word } : {}), paths: put.paths, records: put.records, sites }), CALL_MS, "служба не ответила на сигнал о коммите в предел", host.clock)
+      .then((got) => got.sites, (e: unknown) => (warn(s, "служба не узнала о новом коммите памяти")(e), []));
+    // после отправки: ни сбой, ни время этого счёта записи не держат
+    const all = [...(r.verdict as Passed).notes, ...(await undone(c, wrote).catch((e: unknown) => (warn(s, "отменённые правки не сосчитаны")(e), [])))];
+    const notes = all.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${all.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
+    void given.then((got) => {
+      if (!notes && !got.some((x) => x.fresh || x.why)) return;
+      answer(s, [notes || `Запись памяти принята (${r.commit.slice(0, 8)}).`, ...got.map((x) => (x.url ? `сайт ${x.name}: ${x.url}` : `сайт ${x.name}: адреса нет — ${x.why}`))].join("\n"));
+    });
   }
 
   /** Запись разговора: вызов, который мог изменить копию (команда оболочки; правка файла в папке копии), — после его результата

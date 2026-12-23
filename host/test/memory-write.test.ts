@@ -430,7 +430,7 @@ describe("гонка правок и остановка", () => {
     a.edit(FILE, `${old}\n## Тест\nпорт 1\n`);
     await written(a, "sent");
     await until(() => a.letters().length === 1, "замечание у автора");
-    expect(a.letters()[0]).toContain(`- отмена · ${FILE}: запись целиком отменила свежую правку ${b.cs} (${theirs.slice(0, 8)})`);
+    expect(a.letters()[0]).toContain(`- отмена · ${FILE}: запись целиком отменила свежую правку: ${b.cs} (${theirs.slice(0, 8)}).`);
     a.edit(FILE, `${PORTS.replace("порт 443", "порт 8443")}\n## Тест\nпорт 1\n`);
     await written(a, "sent", 2);
     await until(() => b.told("changed").length === 2, "b получила обе");
@@ -438,6 +438,18 @@ describe("гонка правок и остановка", () => {
     await written(b, "sent", 2);
     await desk.settle(b.cs);
     expect(b.letters()).toHaveLength(0);
+    // удаление записи со свежей чужой правкой
+    const MORE = "site/memory/more.md";
+    for (const n of [1, 2]) {
+      b.edit(MORE, record("more", ["ui"], `Правка ${n}.`));
+      await written(b, "sent", 2 + n);
+    }
+    await until(() => existsSync(join(a.dir, MORE)) && readFileSync(join(a.dir, MORE), "utf8").includes("Правка 2."), "запись в копии a");
+    await a.turn("прибери");
+    rmSync(join(a.dir, MORE));
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await until(() => a.letters().length === 2, "замечание об удалении");
+    expect(a.letters()[1]).toMatch(/- отмена · site\/memory\/more\.md: файл убран вместе со свежей правкой: b@desk \(\w{8}\), b@desk \(\w{8}\)\./);
   });
 
   // чьё: тикет pmx6r0757-w877 — письмо о споре предлагает оставить файл; оставленный и правка другой записи рядом не уходили никогда
