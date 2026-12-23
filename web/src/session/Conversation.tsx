@@ -62,8 +62,8 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
   const ModeIcon = MODE_ICON[mode];
   // уровни модели сессии: параметром (Claude, Codex) или моделями одной линии (Antigravity); уровней нет — значения «Усилие» нет
   // уровень линии — смена модели; effort, оставшийся у документа сессии линии, снимается тем же запросом: у линии его машина не примет
-  const { models, levels, at } = useEfforts(s.spec.key, s.spec.model, s.spec.effort);
-  const effort = levels.findIndex((l) => l.level === at) + 1;
+  const { models, levels, at, usual } = useEfforts(s.spec.key, s.spec.model, s.spec.effort), runs = at ?? usual;
+  const effort = levels.findIndex((l) => l.level === runs) + 1;
   // теги проекта у сессии: только те, что есть в словаре устава
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
   const tagsWord = tags.length ? tags.map((x) => d.tags.find((t) => t.name === x)?.title ?? x).join(" + ") : "нет";
@@ -76,7 +76,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { q: string } }) {
       <ModelPicker value={s.spec} className={valClass(!!s.answers)} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
+      {levels.length > 0 && <Chip label="Усилие" word={runs ? effortWord(runs) : "как у модели"} value={runs} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}

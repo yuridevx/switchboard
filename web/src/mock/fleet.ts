@@ -386,7 +386,7 @@ export function createMock(o: MockOptions = {}) {
       ["claude-sonnet-5-5-low", "Claude Sonnet 5.5", "low"], ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5", "medium"], ["claude-sonnet-5-5-high", "Claude Sonnet 5.5", "high"],
     ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level, ...(level === "high" ? { main: true } : {}) } })) },
     // каталог Codex: уровни — supported_reasoning_levels модели
-    [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"] }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5) }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4) }] },
+    [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"], effortDefault: "low" }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT, effortDefault: "low" }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5), effortDefault: "medium" }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4), effortDefault: "medium" }] },
     // каталог Claude: уровни — capabilities.effort модели (живой каталог 21 дек.)
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", 5, 1_000_000], ["claude-fable-5-1", "Fable 5.1", 5, 1_000_000], ["claude-fable-5", "Fable 5", 5, 1_000_000],
