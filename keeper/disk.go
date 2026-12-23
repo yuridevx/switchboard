@@ -163,7 +163,7 @@ func (k *Keeper) askLink(what, sha string) (string, error) {
 	var res struct {
 		URL string `json:"url"`
 	}
-	err := k.post(ctx, map[string]any{"type": "builds.link", "id": "r" + newID(), "trace": "t" + newID(), "sha256": sha}, &r)
+	err := k.post(ctx, map[string]any{"type": "builds.link", "sha256": sha}, &r)
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		err = fmt.Errorf("не ответил за %v", k.o.PlanWait)
