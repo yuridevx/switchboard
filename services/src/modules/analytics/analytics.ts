@@ -4,7 +4,7 @@ import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite,
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
-import { countUse, daysOf, type Deed } from "./use.ts";
+import { countUse, daysOf, type Deed, since } from "./use.ts";
 
 const NAME = "analytics";
 /** Записи модуля: цены моделей флота одной записью. История — в ClickHouse, ей эти записи не нужны. */
@@ -295,7 +295,7 @@ export const analytics: Module = {
 
     /** Строки служб лежат в истории под пустой машиной, файлом «services» и местом-временем: отбор идёт по ключу таблицы, а не по всему журналу. */
     handle(useGet, async (i, ctx) => {
-      const now = Date.now(), from = now - (i.days ?? 30) * 86_400_000, word = (k: string) => `JSONExtractString(data, '${k}')`;
+      const now = Date.now(), from = since(i.days ?? 30, now), word = (k: string) => `JSONExtractString(data, '${k}')`;
       const rows = await rowsOf(ctx.env, ctx.fetch, LOG, `SELECT toUnixTimestamp64Milli(at) AS t, ${word("use")} AS u, ${word("from")} AS f, ${word("hand")} AS h, ${word("word")} AS w, ${word("to")} AS o,
           JSONExtractBool(data, 'ok') AS k, JSONExtractUInt(data, 'ms') AS m
         FROM ${LOG} FINAL WHERE fleet = {fleet:String} AND machine = '' AND file = 'services' AND pos >= {from:UInt64} AND u != ''`, { fleet: ctx.fleet, from: String(from) });

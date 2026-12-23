@@ -4,7 +4,7 @@ import { env as bound } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UseKey } from "@sb/protocol";
 import { stand } from "../../test/stand.ts";
-import { countUse, daysOf, type Deed } from "./analytics/use.ts";
+import { countUse, daysOf, type Deed, since } from "./analytics/use.ts";
 
 const NOW = Date.UTC(2026, 11, 23, 12), S = 1000, MIN = 60 * S, DAY = 86_400_000, ME = "~yuri@example.com", ANYA = "~anya@example.com";
 const did = (ago: number, use: UseKey, more: Partial<Deed> = {}): Deed => ({ at: NOW - ago, person: ME, use, phone: false, ok: true, word: "", ms: 100, to: "site@laptop", ...more });
@@ -20,6 +20,13 @@ describe("счёт по фичам", () => {
     expect(r.stuckAt).toBeUndefined();
     expect(row("fork")).toMatchObject({ sign: "none", people: [], ...none });
     expect([daysOf([], NOW), daysOf([did(MIN, "message")], NOW), daysOf([did(3 * DAY + MIN, "message")], NOW)]).toEqual([0, 1, 4]);
+  });
+
+  // чьё: чтение счёта страницей 23 дек. — вчера в 23:50 и сегодня в 00:10 давало «2 дня из 1»
+  it("дней у человека не больше, чем дней данных, а тех — не больше спрошенного: сутки одни у всех трёх", () => {
+    const midnight = Date.UTC(2026, 11, 23), now = midnight + 20 * MIN, deeds = [did(0, "message", { at: midnight - 10 * MIN }), did(0, "message", { at: midnight + 10 * MIN })];
+    expect([countUse(deeds, now).find((r) => r.page === "talk-input")!.people[0]!.days, daysOf(deeds, now)]).toEqual([2, 2]);
+    for (const at of [midnight, now, midnight + DAY - 1]) expect([since(1, at), daysOf([did(0, "message", { at: since(30, at) })], at)]).toEqual([midnight, 30]);
   });
 
   it("запинки: отказ, то же снова за полминуты, ожидание дольше трёх секунд, открыл и ушёл", () => {
@@ -125,7 +132,7 @@ describe("use.add и use.get", () => {
     expect(await seen("kanya1")).toEqual(["~anya@example.com"]);
     expect(await seen("kolegm", "a@oleg-mac")).toEqual(["~oleg@example.com"]);
     expect(asked[0]!.get("query")).toMatch(/machine = '' AND file = 'services' AND pos >= \{from:UInt64\}/);
-    expect(Math.abs(Number(asked[0]!.get("param_from")) - (Date.now() - 7 * 86_400_000))).toBeLessThan(60_000);
+    expect(Number(asked[0]!.get("param_from"))).toBe(since(7, Date.now()));
     expect((await s.ask("use.get", {}))).toMatchObject({ ok: true, result: { of: 1 } });
   });
 });
