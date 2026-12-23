@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
-import { type Broken, type Ctx, goes, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
+import { type Broken, type Ctx, goes, type HostApi, KILLED, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { askWords, questions } from "./ask.ts";
@@ -32,7 +32,7 @@ type Running = Extract<Live, { t: "task" }>;
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
-type Attrs = Omit<Tag, "kind">;
+type Attrs = Omit<Tag, "kind" | "cut">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
@@ -149,14 +149,14 @@ export function make(): Module {
       s.sync();
     }
     const words = [
-      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
+      moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${why === KILLED ? " То, что заняло память, не повторяй." : ""}`,
       ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос снят вместе с процессом: сама ход не продолжай.", ...(asked ? [`Спрашивала ты:\n${askWords(asked)}\nЧеловек видит этот вопрос и отвечает на него сообщением.`] : []), "Ответа в его сообщении нет, а он ещё нужен — спроси снова."]
         : turn ? ["Продолжи с места, где ход оборвался."] : []),
       ...(turn ? ["Последняя команда могла выполниться или ещё идёт, хотя её результата ты не видела. Сначала проверь это; повторяй, только если она не сработала. Проверить нечем, а повтор опасен — не повторяй, спроси."] : []),
       ...(works ? [`Итога фоновых работ прежнего процесса (${works}) не будет: ещё нужны — проверь, идут ли они и что успели, и только потом запускай снова.`] : []),
       ...(lost.length ? ["Эти сообщения отданы прежнему процессу; прочла ли ты их, неизвестно:", ...lost.map((m) => `— ${m.from ?? "без отправителя"}: ${m.text}`)] : []),
     ].join("\n");
-    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news" } });
+    if (goes(b) && !s.info.queue) s.input(envelope(from, "news", words), { uuid: randomUUID(), from, words, tag: { kind: "news", ...(moved === "asked" ? {} : { cut: true as const }) } });
     else s.input(words, { attach: "revived", uuid: randomUUID() });
   }
 
@@ -183,7 +183,7 @@ export function make(): Module {
     // харнес посреди хода их не взял: позовёт следующий ход, который подведёт итог. Побудкой от имени машины пишет только режим; прочие её
     // сообщения (память, сервер инструментов) ответа не заменяют
     const goes = s.spec.persist !== undefined || s.queue().some((q) => q.t === "queue" && q.from === `@${host.machine}` && q.tag?.kind === "wake");
-    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), ...(result ? { result } : {}) });
+    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), result: result || undefined });
     if (!goes) done(s, result);
     // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
     // имя снято из документа — заголовок снова отсюда
@@ -350,13 +350,20 @@ export function make(): Module {
       },
 
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
-      "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
+      "session.now"({ to, text }: { to: string; text: string }) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();
         return { at, ...(text.length > NOW_LONG ? { note: `длинно: ${text.length} знаков — панель работы читает человек, уложись в ${NOW_LONG}` } : {}) };
+      },
+
+      /** Сессия кончает ход тем же шагом: кончит его движок. Человек, чьё слово взято в этот ход, ждёт ответа словами. */
+      "turn.end"({ to }: { to: string }) {
+        const can = session(to).info.turnEnd;
+        if (can !== true) throw new Refusal("not_supported", can);
+        if (word(to)) throw new Refusal("human_waits", "в этом ходе есть слово человека: ответь ему словами");
+        return {};
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {

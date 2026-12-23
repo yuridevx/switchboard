@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { filled, headAt, outside, parse, PUZZLE } from "../fleet/turn.mjs";
+import { filled, headAt, outside, parse, PUZZLE, TURN_END } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -108,7 +108,9 @@ export function answer(body) {
     if (!names.includes(step.tool) && names.includes(SEARCH) && !searched) return call(SEARCH, { query: `select:${step.tool}`, max_results: 1 });
     // номер поручения — в теге входящего, которым пришёл этот сценарий
     const errand = /<fleet[^>]* ticket="([^"]+)"/.exec(textOf(msgs[at]))?.[1];
-    return call(step.tool, errand ? filled(step.fields, errand) : step.fields);
+    const own = call(step.tool, errand ? filled(step.fields, errand) : step.fields);
+    // последний шаг хода: слова и оба вызова — одним ответом
+    return "last" in step ? { ...own, content: [{ type: "text", text: step.last }, ...own.content, ...call(TURN_END, {}).content] } : own;
   }
   const toolUses = made.flatMap(uses);
   const said = step.say
@@ -392,7 +394,7 @@ function chatgpt(req, res, url, raw, log) {
     // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
     return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
   }
-  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, default_reasoning_level: "low", supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
   if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
     const body = JSON.parse(raw);

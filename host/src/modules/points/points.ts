@@ -245,6 +245,8 @@ export function make(): Module {
 
   /** Последняя точка убранной сессии: из её строк и файлов на диске. Архив уже несёт всю её память — новая не пишется. */
   async function kept({ serial, root, files, rows }: Left): Promise<void> {
+    // памяти на диске нет: дописывать нечего, а пустая точка встала бы поверх последней с памятью
+    if (!files.length) return;
     await queue.get(serial)?.catch(() => {});
     const session = rows.session as CoreRow, store = host.memory.left<Mark>(serial), tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
     try {
@@ -399,7 +401,7 @@ export function make(): Module {
     if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     // не берёт её копия и тогда, когда прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
     // до места точки даст запуск — из разговора, который называет отметка «открыт». Откат на месте ведёт тот же харнес — та же сессия
-    const foreign = !here && other(got, given), rows = await rowsOf(got);
+    const foreign = !here && other(got, given), rows = await rowsOf(got), upto = rows?.session.upto;
     const bare = !here && (beside || foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory));
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
     if ((bare && !got.point.talk) || (here && !got.files.some(isMemory))) throw new Refusal("no_memory", `памяти разговора в точке нет: ${got.session.callsign} к её часу ещё не отвечала`);
@@ -410,7 +412,7 @@ export function make(): Module {
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
     if (here) {
-      await here.start(memory);
+      await here.start({ id: memory!, upto });
       here.mark({ what: "open", way: "memory", by: ctx.from, ...(place.upto !== undefined ? { upto: place.upto } : {}), text: `Откат к точке${got.point.label ? ` «${got.point.label}»` : ""}` });
       ctx.log.info("raise", { callsign: here.callsign, sid, point: got.point.point, why: "откат на месте" });
       return { callsign: here.callsign };
@@ -425,7 +427,7 @@ export function make(): Module {
       by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
-        : { memory: { id: memory!, copy: !same }, opened: { way: "memory" as const, ...place } }),
+        : { memory: { id: memory!, copy: !same, upto }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;

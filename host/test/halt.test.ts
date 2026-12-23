@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type Halt, haltWord, TalkRecord } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { KILLED } from "../src/core/broken.ts";
 import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -17,15 +18,16 @@ const CS = "site@laptop", PULT = "pult~yuri@example.com", BOSS = "boss@desk", ME
 const session = () => st!.kernel.sessions.get(CS)!;
 const logged = (msg: string) => st!.journal().filter((l) => l.msg === msg);
 const running = { type: "system", subtype: "session_state_changed", state: "running" };
-/** Ход человека идёт. */
-async function busy(): Promise<FakeProc> {
+/** Ход человека идёт. before — что сделать со стендом до открытия сессии. */
+async function busy(before?: (x: Stand) => void): Promise<FakeProc> {
   st = await stand({ modules: [chat()] });
+  before?.(st);
   const { proc } = await st.open("site", {}, PULT);
   await st.request("message", { to: CS, text: "задача" }, PULT);
   await until(() => proc.inputs.length === 1, "задача у процесса");
   proc.send(running);
   proc.send({ type: "assistant", uuid: "11111111-1111-4111-8111-111111111111", user_message_uuids: [proc.inputs[0]!.uuid], message: { id: "m-1", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-  await until(() => !!session().rec.turn, "ход идёт");
+  await until(() => !!session().rec.turn?.since, "ход идёт");
   return proc;
 }
 /** Процесс снял ход сам. Прерванный по просьбе поддельный процесс кончает сам, как Claude. */
@@ -78,8 +80,33 @@ describe("прерванный ход", () => {
   });
 
   it("процесс умер — чем кончился, словами", async () => {
-    (await busy()).exit(null, "", "SIGKILL");
-    expect(await said()).toEqual(both({ why: "died", by: ME, text: "код null, сигнал SIGKILL" }));
+    // чьё: приёмка code-front 23 дек. — «код null, сигнал SIGKILL» человеку ничего не говорит, и о смерти говорили две строки ленты; код — в журнале
+    (await busy()).exit(null, "хвост", "SIGKILL");
+    expect(await said()).toEqual(both({ why: "died", by: ME, text: KILLED }));
+    expect(logged("session_exited")).toMatchObject([{ level: "info", exit: "код null, сигнал SIGKILL: хвост" }]);
+    expect(st!.journal().filter((l) => l.callsign === CS && (l.level === "warn" || l.level === "error"))).toEqual([]);
+  });
+
+  // чьё: приёмка code-triage 23 дек. (w1009) — SIGKILL шлёт и сам Host, и тогда слова о памяти — неправда: ни человеку, ни сессии
+  it("поток сообщений процесса сломался, и снял его Host: так и сказано, о памяти — ни слова", async () => {
+    let tear = (_: Error) => {};
+    const broken = new Promise<never>((_, no) => (tear = no));
+    broken.catch(() => {});
+    const was = await busy((x) => {
+      const engine = (x.kernel as any).engines.claude, start = engine.start.bind(engine);
+      engine.start = (o: object) => {
+        const wire = start(o), steps = wire.steps[Symbol.asyncIterator]();
+        engine.start = start;
+        return Object.assign(Object.create(wire), { steps: { [Symbol.asyncIterator]: () => ({ next: () => Promise.race([broken, steps.next()]) }) } });
+      };
+    });
+    tear(new Error("строка не разобрана"));
+    const text = "снят машиной: поток его сообщений сломался: строка не разобрана";
+    expect(await said()).toEqual(both({ why: "died", by: ME, text }));
+    expect(logged("session_exited")).toMatchObject([{ exit: expect.stringContaining("SIGKILL") }]);
+    await until(() => st!.proc(CS) !== was && st!.proc(CS)?.inputs.length === 1, "весть у нового процесса");
+    const news = JSON.stringify(st!.proc(CS).inputs[0]);
+    expect([news.includes(text), news.includes("память")]).toEqual([true, false]);
   });
 
   // чьё: приёмка code-triage 23 дек. — такую запись конца договор не принимал, и история её теряла; совместимость — только о живом процессе (page/d-nonstop-fleet)
@@ -112,7 +139,7 @@ describe("прерванный ход", () => {
     await until(() => next.inputs.length > 0, "ввод у нового процесса");
     next.send(running);
     next.send({ type: "assistant", uuid: "22222222-2222-4222-8222-222222222222", user_message_uuids: [next.inputs.at(-1)!.uuid], message: { id: "m-2", role: "assistant", content: [{ type: "text", text: "делаю" }] } });
-    await until(() => !!session().rec.turn, "новый ход идёт");
+    await until(() => !!session().rec.turn?.since, "новый ход идёт");
     aborted(next);
     await until(() => logged("turn_stop").length > 0, "прерывание в журнале");
     expect(logged("turn_stop").at(-1)).toMatchObject({ word: "harness", by: ME });
@@ -151,7 +178,10 @@ describe("остановленная сессия", () => {
     const proc = await busy();
     proc.exit(0, "", null, true);
     await stopped();
-    expect(row()).toMatchObject({ state: "stopped", halt: { why: "system", by: ME } });
-    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME }]);
+    // чьё: проба 23 дек. на дев-флоте — сессия говорила «компьютер выключается», а её ход рядом «процесс умер»
+    const halt: Halt = { why: "system", by: ME };
+    expect(row()).toMatchObject({ state: "stopped", halt });
+    expect(logged("session_os_stop")).toMatchObject([{ stop: true, word: "system", by: ME, why: haltWord(halt), exit: "код 0" }]);
+    expect(await said()).toEqual(both(halt));
   });
 });

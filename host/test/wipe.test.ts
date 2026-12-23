@@ -3,7 +3,7 @@
 // чьё: слово пользователя 22 дек. — «Удалять с диска»; проба совета прода 66, 23 дек. — архив отказал последней точке, а память стёрта, и поднять
 // сессию нечем; условие vizmem-lead — архив отказал, файлы на месте, сессия поднимается со всем прошлым.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -236,6 +236,17 @@ describe.each(ALL)("память убранной сессии и архив · 
     await remove(f, st, near.callsign);
     await gone(st, id);
     expect(f.saved.filter((p) => p.sid === id)).toHaveLength(1);
+  });
+
+  // чьё: сведение pmx6r0757-w942 и w1155 — пустая точка вставала бы поверх последней с памятью, и подъём шёл бы без неё
+  it("файлов памяти на диске уже нет, а архив к уходу не отвечал: последней остаётся точка с памятью", async () => {
+    const f = new Fleet(), { st, id, file } = await open(f), good = f.saved.at(-1).point;
+    f.answer = "отказывает";
+    rmSync(file);
+    await remove(f, st);
+    f.answer = "принимает";
+    await st.kernel.removed.settled({ id });
+    expect([f.saved.filter((p) => p.sid === id).at(-1).point, st.kernel.disk.removedAll()]).toEqual([good, []]);
   });
 
   it("последняя точка уже несёт всю память: удаление ничего не дописывает", async () => {

@@ -5,7 +5,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
-import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
+import { exact } from "./workshop/wake.ts";
+import { act, ANYA, apply, as, busy, DEF, github, hook, HUMAN, MIN, notes, nudges, NUMBERED, phones, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS, YURI } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { alike, FILE, movedAt, outside, serviceLine, storedDef, storedKnock } from "../../test/workshop.ts";
 
@@ -63,8 +64,9 @@ describe("мастерская: работники ролей", () => {
     named("кодер: лучи и удары босс");
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [], notes: [{ sign: "имя", text: expect.stringContaining("coder-2 — «моё дело»") }] } });
     expect(updates()).toEqual(["coder@laptop", "coder-2@laptop"].map((to) => [to, ".workshop", { title: "кодер: лучи и удары босс" }]));
+    // чьё: тикет pmx6r0757-w1092 — применение, опередившее отправку правки, видно только по тому, что определение прежнее
     const again = await apply(s);
-    expect([updates(), notes(again)]).toEqual([[], undefined]);
+    expect([updates(), notes(again)]).toEqual([[], [{ sign: "повтор", text: expect.stringContaining("повтори workshop_apply") }]]);
     // имя, данное отдельно, стоит, пока роль не назовут заново
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, spec: { ...r.spec, title: "разбор замера" } } : r));
     await apply(s);
@@ -367,6 +369,50 @@ describe("мастерская: будильники роли", () => {
     expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
     const text = wakes(s).flatMap((x) => x.lines).join("\n");
     expect(text.split("проверь замер").length - 1).toBe(1);
+  });
+
+  // чьё: тикет pmx6r0757-w1091 — 23 дек. забытая пауза стояла полчаса зря, и заметил её владелец
+  it("пауза со сроком: в час поставившая разбужена один раз, накопленное ждёт, пауза стоит; повтор меняет час, снятие убирает; без срока сессии — отказ, человеку — можно", async () => {
+    const { s } = await shop(), t0 = Date.now(), who = "coder@laptop";
+    const pause = (fields: Record<string, unknown>) => as(s, who, "workshop.pause", { project: "site", ...fields }), standing = async () => ((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused;
+    await apply(s);
+    const mine = await post(s, "move-owner@laptop", "Дверь арены");
+    await act(s, who, { do: "take", ticket: mine });
+    expect(await pause({ on: true })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("паузе нужен срок") });
+    expect(await standing()).toBe(false);
+    expect(await pause({ on: true, in: "1h", or: "сниму" })).toMatchObject({ ok: true, result: { paused: true, till: expect.any(Number) } });
+    expect(await pause({ on: true, in: "2h", or: "сниму, когда выложено" })).toMatchObject({ ok: true });
+    await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 61 * MIN);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), t0 + 121 * MIN);
+    expect(wakes(s)).toEqual([{ to: who, lines: [expect.stringContaining("час твоей паузы мастерской проекта site пришёл: сниму, когда выложено")] }]);
+    expect(await standing()).toBe(true);
+    await fire(s.env, s.fleet, outside(s), t0 + 5 * 60 * MIN);
+    expect(wakes(s)).toEqual([]);
+    // снятая пауза своего часа не ждёт
+    await pause({ on: true, in: "1h", or: "сниму" });
+    await pause({ on: false });
+    expect(wakes(s).flatMap((x) => x.lines).join("\n")).toContain("повторилось у ворот");
+    expect(await s.ask("workshop.pause", { project: "site", on: true })).toMatchObject({ ok: true, result: { paused: true } });
+    await fire(s.env, s.fleet, outside(s), t0 + 7 * 60 * MIN);
+    expect(wakes(s)).toEqual([]);
+  });
+
+  it("час паузы пришёл, а поставившей уже нет — слышат люди мастерской; паузу со сроком ставил человек — слышит он", async () => {
+    const { s } = await shop({ ...DEF, call: ["~anya@example.com"] }), t0 = Date.now();
+    await phones(s);
+    await apply(s);
+    await as(s, "coder@laptop", "workshop.pause", { project: "site", on: true, in: "1h", or: "сниму после выкладки" });
+    s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
+    s.seen.net.length = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 61 * MIN);
+    expect(notes(s)).toEqual([[ANYA, expect.stringContaining("сниму после выкладки")]]);
+    await s.ask("workshop.pause", { project: "site", on: true, in: "1h", or: "включить обратно" });
+    s.seen.net.length = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 130 * MIN);
+    expect(notes(s)).toEqual([[YURI, expect.stringContaining("Вы собирались: включить обратно")]]);
   });
 
   it("пауза встала посреди такта: начатый такт побудок не доделывает, несказанное говорит снятие", async () => {
@@ -1579,6 +1625,73 @@ describe("мастерская: роль называет семейство м�
     expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
     expect(models(s, "role.wake")).toEqual([[expect.stringMatching(/^coder/), "claude-opus-5-6"]]);
     expect(asked(s)).toBe(2);
+  });
+
+  // чьё: просьба ведущей проекта 23 дек. — новый Claude Code пускает Opus 5.6 на среднем усилии, уровень должна называть роль, а не рука
+  describe("усилие — полем роли", () => {
+    const LEVELS = ["low", "medium", "high"];
+    /** Роли на семействе opus, у кодера — уровень effort; каталог называет уровни моделей ids. */
+    async function leveled(effort: string | undefined, ids: string[]) {
+      const got = await family("opus", { ids: [] }), { s, repo } = got, net = s.state.net;
+      const can = Object.fromEntries(LEVELS.map((l) => [l, { supported: true }]));
+      s.state.net = (url, init) => (url.startsWith(CATALOG) ? Response.json({ data: ids.map((id) => ({ id, capabilities: { effort: { supported: true, ...can, max: { supported: false } } } })) }) : net(url, init));
+      const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, object> };
+      repo.files[FILE] = JSON.stringify({ ...def, roles: { ...def.roles, coder: { ...def.roles.coder, ...(effort ? { effort } : {}) } } });
+      return got;
+    }
+    const worker = (o: object) => WORKERS.map((r) => ({ ...r, spec: { ...r.spec, key: "claude", model: "claude-opus-5-5", ...o } }));
+    const updates = (s: Stand) => sent(s, "session.update").map((f) => [f.to, (f as unknown as { patch: unknown }).patch]);
+
+    it("новый работник открыт с уровнем роли; роль без уровня — без него; уровня у модели нет — определение не принято, отказ называет её уровни", async () => {
+      const { s, repo } = await leveled("high", ["claude-opus-5-5"]);
+      expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+      expect(sent(s, "session.open").map((f) => [f.spec?.name, f.spec?.effort])).toEqual([["coder", "high"], ["coder-2", "high"], ["move-owner", undefined]]);
+      repo.files[FILE] = repo.files[FILE]!.replace('"high"', '"max"');
+      const r = await apply(s);
+      expect(r).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.effort: у claude-opus-5-5 уровни: low, medium, high — max нет") });
+    });
+
+    it("живому уровень ставится перед побудкой, вторая побудка правки не несёт; роль без уровня вписанное рукой не трогает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5"]);
+      await apply(s);
+      s.state.sessions = worker({ effort: "low" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      const [to] = updates(s).map((x) => x[0]);
+      expect(updates(s)).toEqual([[to, { effort: "high" }]]);
+      expect(s.seen.delivered.filter((f) => f.type === "session.update" || f.type === "role.wake").map((f) => f.type)).toEqual(["session.update", "role.wake"]);
+      s.state.sessions = worker({ effort: "high" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" });
+      expect([updates(s), sent(s, "role.wake").length]).toEqual([[], 1]);
+      s.state.sessions = worker({ effort: "low" });
+      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" });
+      expect(updates(s)).toEqual([]);
+    });
+
+    it("работник ещё на прежней модели — эта побудка меняет модель, уровень встаёт следующей; отказ машины побудке не мешает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5", "claude-opus-5-6"]);
+      await apply(s);
+      s.state.sessions = worker({});
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      expect([updates(s), models(s, "role.wake").map((m) => m[1])]).toEqual([[], ["claude-opus-5-6"]]);
+      s.state.sessions = worker({ model: "claude-opus-5-6" });
+      const answer = s.state.answer;
+      s.state.answer = (f) => (f.type === "session.update" ? fail(f.id!, "bad_effort", "уровня нет") : answer(f));
+      s.seen.delivered.length = 0;
+      expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" })).toMatchObject({ ok: true });
+      expect([updates(s).length, sent(s, "role.wake").length]).toEqual([1, 1]);
+    });
+
+    it("у линии Antigravity уровень — модель линии: параметра в документе нет; уровня у линии нет — отказ", async () => {
+      const list = ["high", "low"].map((level) => ({ id: `gemini-4-neon-${level}`, line: { name: "Neon", level } }));
+      const role = (r: object) => exact({ models: new Map([["gemini", Promise.resolve(list)]]) } as never, { key: "gemini", model: "neon", ...r });
+      expect(await role({ effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "max" })).toMatchObject({ bad: "effort", why: expect.stringContaining("high, low — max нет") });
+      expect(await role({ effort: "max" })).toMatchObject({ bad: "model", why: expect.stringContaining("с уровнем max") });
+    });
   });
 
   it("6 · каталог не ответил: определение принято, работники роли-семейства не открыты с причиной, живого побудка будит без документа; роль с точным именем версии каталога не ждёт", async () => {

@@ -9,11 +9,12 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках, ждущее событие или слова соседа в тикете работника.
-import { bySerial, CALL_MS, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { bySerial, CALL_MS, effortPick, effortsOf, errFields, kindOf, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, shopPath, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
-import { cut, history, idOf, LINE, NAME, ours, parse, paused, type Shop, taken, tookLine } from "./base.ts";
+import { sendTo } from "../reach/contract.ts";
+import { cut, history, idOf, LINE, NAME, ours, parse, paused, peopleOf, type Shop, taken, tookLine } from "./base.ts";
 
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
 const NEWS_MAX = 20;
@@ -27,10 +28,12 @@ let CATALOG: Catalog = async () => { throw new Refusal("catalog_failed", "кат
 export const catalogBy = (run: Catalog): void => void (CATALOG = run);
 /** Точное имя модели роли — оно встаёт в документ работника. Имя с числами версии — точное: роль держит эту версию, каталог не нужен.
  *  Слова без чисел — семейство: его последняя модель по каталогу провайдера роли, правилом договора. why — точного имени нет: каталог не
- *  ответил; bad — каталог ответил, а слова негодны: им не подошла ни одна модель или подошли модели разных семейств. */
-type Exact = { model: string } | { why: string; bad?: true };
-export async function exact(sh: Shop, r: Pick<RoleDef, "key" | "model">): Promise<Exact> {
-  if (modelVersion(r.model).length) return { model: r.model };
+ *  ответил; bad — каталог ответил, а слова негодны: им не подошла ни одна модель или подошли модели разных семейств — либо такого уровня у модели нет.
+ *  effort — уровень роли параметром; у линии Antigravity уровень — сама модель, и параметра нет. */
+type Exact = { model: string; effort: string | undefined } | { why: string; bad?: "model" | "effort" };
+export async function exact(sh: Shop, r: Pick<RoleDef, "key" | "model" | "effort">): Promise<Exact> {
+  const whole = modelVersion(r.model).length > 0;
+  if (whole && !r.effort) return { model: r.model, effort: undefined };
   let list: Model[];
   try {
     list = await (sh.models.get(r.key) ?? sh.models.set(r.key, CATALOG(sh.env, sh.w, sh.fleet, r.key)).get(r.key)!);
@@ -38,14 +41,24 @@ export async function exact(sh: Shop, r: Pick<RoleDef, "key" | "model">): Promis
     // любой сбой каталога — отказ словом или обрыв ответа провайдера: побудка, которая уже взяла строки работника, из-за него не теряется
     return { why: `каталог ${r.key} не ответил — ${say(e)}` };
   }
-  // имя модели без чисел версии называют целиком: оно выигрывает у слов
   const named = list.filter((m) => m.id === r.model);
-  const found = latestModels((named.length ? named : list.filter((m) => modelFits(r.model, m.id))).map((m) => ({ key: r.key, model: m.id })));
+  if (whole) return leveled(list, r.model, r);
+  // имя модели без чисел версии называют целиком: оно выигрывает у слов; среди моделей линии уровень роли выбирает одну
+  const fits = named.length ? named : list.filter((m) => modelFits(r.model, m.id) && (!r.effort || !m.line || m.line.level === r.effort));
+  const found = latestModels(fits.map((m) => ({ key: r.key, model: m.id })));
   // одна версия семейства записана в каталоге дважды (имя и оно же с датой выпуска) — это одна модель: берётся короткое имя,
   // а из имён равной длины — с поздней датой
-  if (found.length && new Set(found.map((o) => modelFamily(o.model))).size === 1) return { model: found.map((o) => o.model).sort((a, b) => a.length - b.length || (b < a ? -1 : b > a ? 1 : 0))[0]! };
-  if (!found.length) return { why: `словам «${r.model}» в каталоге ${r.key} не подошла ни одна модель`, bad: true };
-  return { why: `словам «${r.model}» в каталоге ${r.key} подошли модели разных семейств: ${found.map((o) => o.model).join(", ")} — уточните слова`, bad: true };
+  if (found.length && new Set(found.map((o) => modelFamily(o.model))).size === 1) return leveled(list, found.map((o) => o.model).sort((a, b) => a.length - b.length || (b < a ? -1 : b > a ? 1 : 0))[0]!, r);
+  if (!found.length) return { why: `словам «${r.model}»${r.effort ? ` с уровнем ${r.effort}` : ""} в каталоге ${r.key} не подошла ни одна модель`, bad: "model" };
+  return { why: `словам «${r.model}» в каталоге ${r.key} подошли модели разных семейств: ${found.map((o) => o.model).join(", ")} — уточните слова`, bad: "model" };
+}
+/** Модель роли с её уровнем — правилом договора (effortPick); чужой уровень — отказ с уровнями модели. */
+function leveled(list: Model[], model: string, r: Pick<RoleDef, "key" | "effort">): Exact {
+  if (!r.effort) return { model, effort: undefined };
+  const at = effortPick(list, model, r.effort);
+  if (at) return { model, effort: undefined, ...at };
+  const levels = effortsOf(list, model).map((l) => l.level);
+  return { why: levels.length ? `у ${model} уровни: ${levels.join(", ")} — ${r.effort} нет` : list.some((m) => m.id === model) ? `у ${model} уровней усилия нет` : `модели ${model} в каталоге ${r.key} нет`, bad: "effort" };
 }
 
 /* ===== Кого будят ===== */
@@ -193,7 +206,13 @@ async function wake(sh: Shop, me: Worker, source: string, boards: boolean, aside
   // побудка уходит без документа: живой работник будится как есть, причина — в журнале
   const name = sessionName(to), x = me.r && !me.taken ? await exact(sh, me.r) : undefined;
   if (x && "why" in x) sh.w.log.warn("побудка без документа роли: точного имени её модели нет", { ...at, why: x.why });
-  const spec = x && "model" in x ? { spec: openSpec(name, sh.project, { ...me.r!, model: x.model }) } : {};
+  const spec = x && "model" in x ? { spec: openSpec(name, sh.project, { ...me.r!, ...x }) } : {};
+  // уровень держит роль, как и модель: документ на побудке Host сверяет только с моделью, поэтому уровень живому ставит своя правка — до побудки, чтобы
+  // ход шёл уже на нём. Работник ещё на другой модели — уровень встанет следующей побудкой, когда модель сменится. Отказ побудке не мешает
+  if (x && "model" in x && x.effort && me.row?.spec.key === me.r!.key && me.row.spec.model === x.model && me.row.spec.effort !== x.effort) {
+    const set = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "session.update", to, patch: { effort: x.effort } });
+    if (!set.ok) sh.w.log.warn("уровень усилия роли работнику не поставлен", { ...at, why: set.why });
+  }
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(to)}`, name, ...spec, text });
   await sh.d.batch(r.ok ? [...n.done, ...aside.marks] : n.undo);
   if (!r.ok) sh.w.log.warn("сессия не разбужена", { ...at, why: r.why });
@@ -246,6 +265,23 @@ export async function resumed(sh: Shop): Promise<void> {
     const me = workerOf(sh, row);
     if (me && alive(me)) await wake(sh, me, "resume", false);
   }
+}
+
+/** Срок паузы: час, что тогда сделают и кого разбудить — номер сессии или адрес человека. */
+export type PauseTerm = { at: number; text: string; who: string };
+/** Час паузы пришёл — мимо самой паузы: поставившей сессии одно слово её машине, накопленное ждёт снятия. Её нет, она стоит или машина не
+ *  взяла — людям мастерской; паузу ставил человек — ему. */
+export async function pauseDue(sh: Shop, o: PauseTerm): Promise<void> {
+  const human = kindOf(o.who) === "person", row = human ? undefined : bySerial(await sh.sessions(), o.who);
+  if (row && alive({ callsign: row.callsign, row })) {
+    const text = `— час твоей паузы мастерской проекта ${sh.project} пришёл: ${o.text}. Пауза стоит, без тебя её не снимут. Кончила — workshop_pause {on: false}; нужна ещё — workshop_pause {on: true, in, or}`;
+    const r = await ask(sh.w, sh.fleet, sh.trace, WORKSHOP, { type: "role.wake", to: `@${machineOf(row.callsign)}`, name: sessionName(row.callsign), text });
+    await history(sh, { msg: "wake", kind: r.ok ? "pause" : "failed", who: row.callsign, text: r.ok ? text : r.why, data: { worker: row.callsign, source: "pause", lines: 1 } });
+    if (r.ok) return;
+  }
+  for (const to of human ? [o.who] : await peopleOf(sh))
+    await sendTo({ env: sh.env, fleet: sh.fleet, platform: sh.w.platform, fetch: sh.w.fetch, log: sh.w.log }, { to, title: "Мастерская стоит на паузе", text: `${human ? "Вы собирались" : `Поставила ${row?.callsign ?? "сессия, которой уже нет"}, её не разбудить. Собиралась`}: ${o.text}`, kind: "alert", subject: `pause/${sh.project}`, path: shopPath(sh.project), force: true })
+      .catch((e: unknown) => sh.w.log.warn("человеку о паузе не сказано", { module: NAME, fleet: sh.fleet, project: sh.project, to, ...errFields(e) }));
 }
 
 /** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. serial — её постоянный номер:

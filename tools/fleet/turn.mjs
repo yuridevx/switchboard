@@ -32,6 +32,10 @@ export const tool = (name, fields = {}) => ({ tool: name, fields });
 /** Шаг: ответить текстом. after — чего дождаться перед ответом: «придёт уведомление о конце фоновой команды». Ответ заканчивает ход. */
 export const say = (text, after) => ({ say: text, ...(after ? { after } : {}) });
 
+/** Последний шаг хода: слова, вызов и рядом turn_end — так сессия Claude кончает ход без ещё одного обращения к модели. */
+export const last = (text, step) => ({ ...step, last: text });
+export const TURN_END = "mcp__fleet__turn_end";
+
 /** Метка проверки — то, что сверка ищет в тексте, прошедшем через модель: только латиница, цифры, дефис и знаки пути файла («/» и «.»:
  *  заголовок блока контекста — путь его файла). Кириллическое слово настоящая модель
  *  отдаёт и транслитом («slovo-…» на просьбу «слово-…»). Негодная метка — ошибка проверки при сборке шага, до хода. */
@@ -45,12 +49,12 @@ export const said = (text, m) => String(text).toLowerCase().includes(mark(m).toL
 /** Текст просьбы по шагам. */
 export function turn(...steps) {
   if (steps.some((s) => /[\r\n]/.test(s.say ?? ""))) throw new Error("ответ шага — одной строкой");
-  const lines = steps.map((s, i) => `${i + 1}. ${"tool" in s ? `Вызови инструмент ${s.tool} с полями: ${JSON.stringify(s.fields)}` : `${s.after ? `Когда ${s.after}, ответь` : "Ответь"} текстом: ${s.say}`}`);
+  const lines = steps.map((s, i) => `${i + 1}. ${"last" in s ? `Напиши: ${s.last} — и тем же шагом вызови ${TURN_END} и инструмент ${s.tool} с полями: ${JSON.stringify(s.fields)}` : "tool" in s ? `Вызови инструмент ${s.tool} с полями: ${JSON.stringify(s.fields)}` : `${s.after ? `Когда ${s.after}, ответь` : "Ответь"} текстом: ${s.say}`}`);
   const text = steps.map((s) => s.say ?? "").join("\n");
   return [HEAD, ...NOTES.filter(([re]) => re.test(text)).map(([, note]) => note), ...(steps.some(errands) ? [ERRAND] : []), ...(steps.some(inner) ? [INNER] : []), ...new Set(steps.flatMap((s) => s.note ?? [])), ...lines].join("\n");
 }
 
-const STEP = /^\d+\. (?:Вызови инструмент (\S+) с полями: (.*)|(?:Когда [^,]+, ответь|Ответь) текстом: (.*))$/;
+const STEP = /^\d+\. (?:Вызови инструмент (\S+) с полями: (.*)|(?:Когда [^,]+, ответь|Ответь) текстом: (.*)|Напиши: (.*) — и тем же шагом вызови \S+ и инструмент (\S+) с полями: (.*))$/;
 /** Где в тексте начинается его сценарий: первый заголовок, стоящий с начала строки. Заголовки прошлых ходов во вложенной истории стоят за подписью
  *  говорившего — это прошлое, а не просьба. С начала строки нет ни одного — первый заголовок. */
 export function headAt(text) {
@@ -68,11 +72,12 @@ export function parse(text) {
   const steps = [];
   for (const line of text.slice(at + HEAD.length).split("\n")) {
     const m = STEP.exec(line.trim());
-    if (m?.[1]) {
+    const name = m?.[1] ?? m?.[5];
+    if (name) {
       // сценарий пересказан в одну строку (запрос названия сессии у Claude Code 2.1.348): шаги слиты, поля — не JSON. Это не ход по сценарию
       let fields;
-      try { fields = JSON.parse(m[2]); } catch { return null; }
-      steps.push(tool(m[1], fields));
+      try { fields = JSON.parse(m[2] ?? m[6]); } catch { return null; }
+      steps.push(m[1] ? tool(name, fields) : last(m[4], tool(name, fields)));
     } else if (m) steps.push(say(m[3]));
     else if (steps.length) break;
   }

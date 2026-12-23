@@ -35,13 +35,15 @@ describe("связь с людьми: веб-пуш", () => {
     expect(new TextDecoder().decode(init!.body as Uint8Array)).not.toContain("ветку");
   });
 
-  it("человек на связи — запрос принят, уведомление не ушло; force — ушло", async () => {
+  // чьё: тикет pmx6r0757-w1135 — из 24 сообщений сессий людям на устройство ушло 5: страница открыта почти всегда
+  it("страница человека открыта: зов машины — запрос принят, уведомление не ушло; message сессии — ушло", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     s.state.online.add("~anya@example.com");
     expect(await s.ask("reach.send", NOTE, "klaptop")).toMatchObject({ ok: true, result: { online: true, devices: [] } });
     expect(s.seen.net).toHaveLength(0);
-    expect((await s.ask("reach.send", { ...NOTE, force: true }, "klaptop")).result).toMatchObject({ online: true, devices: [expect.any(String)] });
+    expect(await s.ask("message", { to: NOTE.to, text: "Показ готов" }, "klaptop", "site@laptop")).toMatchObject({ ok: true, result: { online: true, devices: [expect.any(String)] } });
+    expect(s.seen.net).toHaveLength(1);
   });
 
   it("служба пушей ответила «подписки нет»: только что записанное устройство остаётся, старше минуты — убрано; чужому человеку пуш не идёт", async () => {
@@ -200,6 +202,20 @@ describe("связь с людьми: Telegram", () => {
     s.seen.net.length = 0;
     expect((await s.ask("reach.send", { to: "~anya@example.com", title: "Нужен доступ", text: "какой адрес стенда?" }, "klaptop", "site@laptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(calls(s)[0]).toEqual(["createForumTopic", { chat_id: 500, name: "site@laptop" }]);
+  });
+
+  // чьё: дизайн «Единый API» (23 дек. 2026) — человеку пишут тем же message
+  it("message человеку доходит в Telegram: заголовок — имя сессии, а нет его — позывной", async () => {
+    const s = await withBot();
+    await link(s, { id: 500 }, 9);
+    const row = (title?: string) => [{ callsign: "site@laptop", state: "idle" as const, since: 1, by: "~yuri@example.com", spec: { name: "site", cwd: "/w" }, ...(title ? { title } : {}) }];
+    for (const [title, head] of [["Шапка сайта", "Шапка сайта"], [undefined, "site@laptop"]] as const) {
+      s.state.sessions = row(title);
+      s.seen.net.length = 0;
+      expect((await s.ask("message", { to: "~anya@example.com", text: "какой адрес стенда?" }, "klaptop", "site@laptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
+      const text = String(calls(s).find(([m]) => m === "sendMessage")![1].text);
+      expect([text.includes(head), text.includes("какой адрес стенда?")], text).toEqual([true, true]);
+    }
   });
 
   it("код привязки делает чат устройством; уведомление идёт в тему сессии; ответ из темы уходит сессии кадром message", async () => {
