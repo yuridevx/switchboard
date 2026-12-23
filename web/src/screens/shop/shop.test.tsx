@@ -46,6 +46,17 @@ describe("каркас", () => {
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
+  // чьё: page/d-shop, 23 дек. — у владельца 17 проектов: те, где идёт работа, стояли под пустыми, за краем экрана
+  it("в меню проекты с тикетами — первыми, пустые под ними; внутри порядок прежний", async () => {
+    let ids: string[] = [];
+    served((def, r) => (def === "people.list" ? (ids = r.projects.map((p: any) => p.name), r) : r));
+    seat("coder-2");
+    open("/workshop/arena");
+    fireEvent.click(await screen.findByRole("button", { name: "Проект" }));
+    await waitFor(() => expect(text(".sh-pick .mantine-Menu-itemLabel > span")[0]).toBe("Арена"));
+    expect(text(".sh-pick .mantine-Menu-itemLabel > span")).toEqual(["Арена", ...ids.filter((x) => x !== "Арена")]);
+    expect(all(".sh-pick:not([data-bare])").length).toBe(1);
+  });
   // чьё: слово владельца 15 дек. — пауза мастерской
   it("«Пауза» ставит и снимает паузу; шапка говорит о ней после ответа службы", async () => {
     open("/workshop/arena/setup");

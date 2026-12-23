@@ -36,14 +36,15 @@ export function Workshop() {
   return <Screen key={project} project={project} tab={tab ?? ""} projects={projects} />;
 }
 
-/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. Доски читает та же общая копия, что у списка «Работы». */
+const tickets = (boards: WsBoard[] = []) => boards.some((b) => b.tickets.length > 0);
+/** Меню проектов — они же одним взглядом: идёт, стоит и за чем, сколько ждёт вас. С тикетами на досках — первыми, остальные под ними. Доски читает та же общая копия, что у списка «Работы». */
 function Projects({ projects, project, tab, word }: { projects: Project[]; project: string; tab: string; /** слово открытого проекта — то же, что в шапке */ word?: Verdict }) {
-  const boards = useProjectBoards(projects);
-  return <>{projects.map((p) => (p.id === project ? <Pick key={p.id} p={p} tab={tab} on boards={boards.get(p.id)} word={word} /> : <Other key={p.id} p={p} tab={tab} boards={boards.get(p.id)} />))}</>;
+  const boards = useProjectBoards(projects), busy = (p: Project) => tickets(boards.get(p.id)), order = [...projects.filter(busy), ...projects.filter((p) => !busy(p))];
+  return <>{order.map((p) => (p.id === project ? <Pick key={p.id} p={p} tab={tab} on boards={boards.get(p.id)} word={word} /> : <Other key={p.id} p={p} tab={tab} boards={boards.get(p.id)} />))}</>;
 }
 function Pick({ p, tab, on, boards, word }: { p: Project; tab: string; on?: boolean; boards?: WsBoard[]; word?: Verdict }) {
   const go = useNavigate(), asks = humanOf(boards).length;
-  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
+  return <Menu.Item onClick={() => go(shopPath(p.id, tab))} className="sh-pick" data-on={on} data-bare={!tickets(boards) || undefined}><span>{p.name}</span>{word && <small className={word.tone}>{word.word}</small>}{asks > 0 && <b title="ждут вас">{asks}</b>}</Menu.Item>;
 }
 /** Слово о соседнем проекте — по его доскам и сессиям: определение и пауза его не прочитаны. */
 function Other({ p, tab, boards = NONE }: { p: Project; tab: string; boards?: WsBoard[] }) {
