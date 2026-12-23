@@ -201,6 +201,70 @@ describe("запись сессии уходит в ветку и приходи
   });
 });
 
+// чьё: тикет pmx6r0757-w878 (опыт code-4, 23 дек.): строку сессии заменили, и её автор об этом не узнавал — строка индекса прежняя, разницы нет
+describe("автор узнаёт, что его строку заменили", () => {
+  /** Что сессия получила со следующим сообщением, строками «Твои строки …»; ответ — и текст целиком. */
+  async function next(st: Stand, a: Seat) {
+    const had = st.proc(a.cs).inputs.length;
+    expect((await st.request("message", { to: a.cs, text: "что нового?" }, PULT)).ok).toBe(true);
+    await until(() => st.proc(a.cs).inputs.length > had, "сообщение у автора");
+    const c = st.proc(a.cs).inputs[had]!.message.content;
+    return (typeof c === "string" ? c : (c as Array<{ text: string }>).map((x) => x.text).join("\n")).split("\n").filter((l) => l.startsWith("- Твои строки"));
+  }
+  const two = async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    await a.turn("запиши порт");
+    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
+    await written(a, "sent");
+    await a.end();
+    await until(() => b.told("changed", { at: tip() }).length === 1, "правка у второй");
+    return { st, a, b, mine: tip() };
+  };
+
+  it("другая сессия заменила её строку по свежему тексту: заметка — вместе со следующим сообщением, с прежним и новым текстом и именем; хода и письма нет", async () => {
+    const { st, a, b, mine } = await two(), had = st.proc(a.cs).inputs.length;
+    await b.turn("поправь порт");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    await st.settle(a.cs);
+    expect([st.proc(a.cs).inputs.length, a.s.state, a.letters().length]).toEqual([had, "idle", 0]);
+    expect(await next(st, a)).toEqual([`- Твои строки заменены (файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443». Прежний текст целиком: git show ${mine.slice(0, 8)}:site/memory/ports.md`]);
+    // заметка одна: следующее сообщение её не повторяет
+    await st.turn(a.cs);
+    expect(await next(st, a)).toEqual([]);
+  });
+
+  it("спор за одну строку: вторая получила обе стороны и оставила свою — первой пришла та же заметка", async () => {
+    const st = await machine(), a = await open(st, "a"), b = await open(st, "b");
+    // сигнал о коммите первой ко второй не дошёл: правки встречаются при отправке
+    const pushed = st.services.handlers["memory.pushed"]!;
+    st.services.handlers["memory.pushed"] = () => ({ sites: [] });
+    await a.turn("запиши порт");
+    a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
+    await written(a, "sent");
+    await a.end();
+    st.services.handlers["memory.pushed"] = pushed;
+    await b.turn("поправь порт");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "conflict");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "замена у автора");
+    expect(await next(st, a)).toEqual([expect.stringContaining(`(файл site/memory/ports.md, ${b.cs}): было «порт 8443», стало «порт 9443».`)]);
+    expect(await next(st, b)).toEqual([]);
+  });
+
+  it("заменены строки третьей стороны, а своя строка цела — заметки нет", async () => {
+    const { st, a, b } = await two();
+    await b.turn("поправь запись");
+    b.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443").replace("## Прод", "## Боевой флот"));
+    await written(b, "sent");
+    await until(() => a.told("changed", { at: tip() }).length === 1, "правка у автора");
+    expect(await next(st, a)).toEqual([]);
+  });
+});
+
 describe("судья записи: кто вправе писать и слово человека", () => {
   // чьё: слово владельца 16 дек. — «доступ к памяти всем моделям по матчу из конфига вайтлиста мастерской»; дизайн «Семейство модели», эталон 4.
   // Здесь же — запись с видом из словаря мастерской принята

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, put as putFiles, said, texts, type Writing, readCopy, receive, removeCopy, unsent, waiting, write, replaced } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -665,4 +665,31 @@ describe("устройство записи: копия своих коммит�
     expect(await say("порт 3")).toMatchObject({ state: "conflict", why: expect.stringContaining(NOTE) });
     expect(remoteFile(NOTE)).toContain("порт 2");
   });
+});
+
+// чьё: тикет pmx6r0757-w878 (23 дек.) — сессии называют её строки, которых больше нет: кто заменил и что было
+it("чьи строки ушли между коммитами: автор, прежний и новый текст, кто менял; переставленная строка, чужая папка и переименованный файл не в счёт", async () => {
+  const at = (who: string, change: () => void) => {
+    change();
+    sh(seed, "add", "-A");
+    sh(seed, "commit", "-q", "-m", who, `--author=${who} <${who}@test>`);
+    return sh(seed, "rev-parse", "HEAD");
+  };
+  const seed = join(root, "seed2"), file = (path: string, text: string) => writeFileSync(join(seed, path), text);
+  sh(root, "clone", "-q", remote, seed);
+  const from = at("x", () => file(NOTE, record("ports", "## Стенд\nпорт 1\nпорт 2\n\n## Прод\nпорт 443\n")));
+  const moved = at("y", () => {
+    file(NOTE, record("ports", "## Стенд\nпорт 2\nпорт 9\n\n## Прод\nпорт 80\n"));
+    file("other/memory/rule.md", record("rule", "новое правило\n"));
+    sh(seed, "mv", "sbdev/memory/rule.md", "sbdev/memory/renamed.md");
+  });
+  const r = { ...a, clone: seed };
+  expect(await replaced(r, [""], from, moved)).toEqual([
+    { author: "x", path: NOTE, was: ["порт 1"], now: [], by: ["y"] },
+    { author: "seed", path: NOTE, was: ["порт 443"], now: ["порт 80"], by: ["y"] },
+  ]);
+  expect(await replaced(r, ["sbdev"], from, moved)).toEqual([]);
+  // файл убран целиком: его строки ушли, взамен ничего
+  const gone = at("z", () => rmSync(join(seed, "sbdev/memory/renamed.md")));
+  expect(await replaced(r, ["sbdev"], moved, gone)).toEqual([{ author: "seed", path: "sbdev/memory/renamed.md", was: expect.arrayContaining(["правило sbdev"]), now: [], by: ["z"] }]);
 });

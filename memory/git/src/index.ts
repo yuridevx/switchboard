@@ -211,6 +211,56 @@ export async function changed(r: Repo, roots: string[], from: string, to: string
   return roots.map((root, i) => ({ root, was: was[i]!, now: now[i]! }));
 }
 
+/** Строки одного автора в одном файле, которых между двумя коммитами не стало: was — они, now — что встало на их место (пусто — строки просто
+ *  убраны), by — кто менял файл за это время. path — путь репозитория. */
+export type Replaced = { author: string; path: string; was: string[]; now: string[]; by: string[] };
+/** Чьи строки ушли из файлов папок между двумя коммитами. Автора называет git blame прежнего коммита. Строка, которая в файле осталась на другом
+ *  месте, не ушла; переименованный файл — тот же файл. */
+export async function replaced(r: Repo, roots: string[], from: string, to: string, signal?: AbortSignal): Promise<Replaced[]> {
+  const g = git(r, r.clone, signal), plain = ["-c", "core.quotePath=false"];
+  // куски разницы без соседних строк: «@@ -место,сколько +…», за ним убранные и новые строки
+  const files = (await g.ok([...plain, "diff", "-U0", "-M", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", END, from, to, ...only(roots)])).out.split(/^diff --git /m).slice(1).flatMap((f) => {
+    const path = /^--- a\/(.*?)\t?$/m.exec(f)?.[1], next = /^\+\+\+ b\/(.*?)\t?$/m.exec(f)?.[1];
+    const hunks = f.split(/^(?=@@ -)/m).slice(1).flatMap((h) => {
+      const [, at, n = "1"] = /^@@ -(\d+)(?:,(\d+))? /.exec(h)!, lines = h.split("\n").slice(1);
+      return n === "0" ? [] : [{ at: Number(at), was: lines.filter((l) => l[0] === "-").map((l) => l.slice(1)), now: lines.filter((l) => l[0] === "+").map((l) => l.slice(1)) }];
+    });
+    return path && hunks.length && roots.some((root) => under(root, [path]).some(kept)) ? [{ path, next, hunks }] : [];
+  });
+  if (!files.length) return [];
+  // кто менял каждый файл за это время: «автор\0путь\0…» на коммит
+  const by = new Map<string, Set<string>>();
+  for (const c of (await g.ok(["log", "--format=%x01%an", "--name-only", "--no-renames", "-z", END, `${from}..${to}`, "--", ...files.map((f) => f.path)])).out.split("\x01").slice(1)) {
+    const [author, ...paths] = c.split("\0").map((x) => x.trim()).filter(Boolean) as [string, ...string[]];
+    for (const p of paths) (by.get(p) ?? by.set(p, new Set()).get(p)!).add(author);
+  }
+  const texts = await blobs(g, files.map((f) => `${to}:${f.next ?? f.path}`)), out: Replaced[] = [];
+  for (const [i, { path, hunks }] of files.entries()) {
+    const stays = new Set((texts[i] ?? "").split("\n").map((l) => l.trim()));
+    // порядок строк ответа — порядок кусков: «хэш было стало …», поля коммита (при первой его строке) и «<TAB>строка»
+    const authors = new Map<string, string>(), whose: string[] = [];
+    let commit = "";
+    for (const l of (await g.ok(["blame", "--porcelain", ...hunks.map((h) => `-L${h.at},+${h.was.length}`), from, "--", path])).out.split("\n")) {
+      const head = /^([0-9a-f]{40,64}) \d+ \d+/.exec(l);
+      if (head) commit = head[1]!;
+      else if (l.startsWith("author ")) authors.set(commit, l.slice(7));
+      else if (l[0] === "\t") whose.push(authors.get(commit)!);
+    }
+    const mine = new Map<string, { was: string[]; now: string[] }>();
+    let n = 0;
+    for (const h of hunks) {
+      const gone = h.was.map((line) => ({ line, author: whose[n++]! })).filter(({ line }) => line.trim() && !stays.has(line.trim()));
+      for (const author of new Set(gone.map((x) => x.author))) {
+        const had = mine.get(author) ?? mine.set(author, { was: [], now: [] }).get(author)!;
+        had.was.push(...gone.flatMap((x) => (x.author === author ? [x.line] : [])));
+        had.now.push(...h.now.filter((l) => l.trim()));
+      }
+    }
+    for (const [author, x] of mine) out.push({ author, path, ...x, by: [...(by.get(path) ?? [])] });
+  }
+  return out;
+}
+
 /** Папки в записи: состояния на двух коммитах и все изменённые между ними пути. */
 export async function judged(g: Run, roots: string[], base: string, head: string): Promise<Judged[]> {
   // строки: «знак\0путь\0»; без поиска переименований — убранный и новый файл названы оба
