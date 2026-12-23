@@ -22,7 +22,7 @@ export type ProjectProps = {
 export const ProjectHead = memo(function ProjectHead({ id, word, on, shows, root, st, says, time, stuck, holds, sts, jam, shut, asks, selected, target, found, menu, fixed }: ProjectProps) {
   const c = root?.callsign, press = () => (c ? on.open(c) : found === undefined && on.fold(id)), Chevron = shut ? IconChevronRight : IconChevronDown, tickets = asks.length ? asks : [...(stuck ?? []), ...(holds ?? [])];
   return (
-    <div className={`grp cl${selected ? " sel" : ""}${target ? " target" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined} {...(found === undefined ? { "data-drag-id": id, "data-drag-group": id, "data-drag-whole": "" } : {})}
+    <div className={`grp cl${selected ? " sel" : ""}${target ? " target" : ""}`} role="button" tabIndex={0} data-call={c} aria-current={selected || undefined} data-drag-into={found === undefined ? id : undefined}
       onPointerDown={!fixed && found === undefined ? (e) => on.lift(id, e) : undefined} onClick={press} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && press()}>
       {sts.length > 0 && found === undefined ? <button type="button" className="chev" aria-expanded={!shut} aria-label={`${shut ? "Раскрыть" : "Свернуть"}: ${word}`} onClick={(e) => (e.stopPropagation(), on.fold(id))}><Chevron /></button> : <span className="chev" />}
       {st && <StateMark st={st} />}
