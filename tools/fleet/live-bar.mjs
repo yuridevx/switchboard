@@ -22,7 +22,9 @@ await check(async (t) => {
     // с адреса раздела, которого у неё нет, страница уводит на другой
     const at = decodeURIComponent(await page.evaluate(() => location.hash.slice(1)));
     if (at !== r && !at.startsWith(r + "/")) throw new Failed(`раздела нет: страница увела на ${at}`);
-    const bad = [...(await page.locator(".banner.bad").allInnerTexts()), ...(await page.locator(".hole", { has: page.getByRole("button", { name: "Повторить" }) }).allInnerTexts())];
+    // где базы истории нет вовсе (коробка Windows), разрез так и говорит: это её устройство, а не отказ
+    const unplugged = (s) => t.lacks("clickhouse") && /Аналитика недоступна: аналитика не подключена/.test(s);
+    const bad = [...(await page.locator(".banner.bad").allInnerTexts()), ...(await page.locator(".hole", { has: page.getByRole("button", { name: "Повторить" }) }).allInnerTexts())].filter((s) => !unplugged(s));
     if (!bad.length) return "отказов чтения 0";
     const words = `отказов чтения ${bad.length} · ${bad.join(" | ").replace(/\s+/g, " ").slice(0, 400)}`;
     throw slowHistory(bad) ? new Unproven(words, "история: ClickHouse не ответил за предел") : new Failed(words);
