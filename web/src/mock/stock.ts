@@ -37,7 +37,7 @@ function stockBoards(T: number): WsBoard[] {
     const { by, ...rest } = o;
     return { id: `${STOCK_PROJECT}-w${n++}`, board, title, state: by ? "taken" : "free", since: T - age * HOUR, moved: T - Math.min(age, 5) * HOUR, ...(by ? { holder: `stock-${by}${AT}` } : {}), ...rest };
   };
-  const board = (name: string, title: string, owner: string, tickets: WsRow[]): WsBoard => ({ name, title, about: "", owner, tickets, closed: { done: 31, dropped: 4 } });
+  const board = (name: string, title: string, owner: string, tickets: WsRow[]): WsBoard => ({ name, title, about: title, owner, tickets, closed: { done: 31, dropped: 4 } });
   return [
     board("human", "Ждёт вас", HUMAN, [t("human", "Закрыть старые ворота на время ремонта?", 9)]),
     board("work", "Зал", "lead", [
