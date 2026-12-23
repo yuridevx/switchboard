@@ -1,10 +1,9 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
-import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
+import { type Api, CallError, type CallReply, callSession, createApi, type Frame, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, sayWord, type SdkMethod, sessionCall } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { given } from "./given.ts";
 import { kvSet } from "./lib/kv.ts";
 import { kept } from "./lib/local.ts";
-import { sayWord } from "./lib/words.ts";
 import type { Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
 
@@ -81,7 +80,7 @@ export async function acceptInvite(invite: string): Promise<void> {
   connect();
 }
 
-/** Слова отказов — человеку: словарь один, в lib/words.ts. */
+/** Слова отказов — человеку: таблица договора. */
 export { sayWord };
 /** До флота запрос не дошёл или ответ потерялся: отказал не вход, а связь этой страницы — ответа частей в нём нет. */
 const cutOff = (e: unknown): boolean => e instanceof CallError && e.word === "offline" && !e.spans;

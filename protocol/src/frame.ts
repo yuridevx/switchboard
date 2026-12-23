@@ -1,4 +1,5 @@
 // Конверт кадра, адреса, пропуск, пределы и слова отказа. Имён запросов модулей не знает.
+import type { Known, RefusalWord } from "./refusals.ts";
 
 /** Отрезок пути запроса: какая часть сколько работала. Каждая часть на обратном пути дописывает свой. */
 export type Span = { part: string; ms: number };
@@ -78,16 +79,16 @@ export const CLOSE_WORDS = {
   bye: { stop: false },
   /** клиент не дождался pong и закрыл соединение */
   ping: { stop: false },
-} as const;
+} as const satisfies Partial<Record<RefusalWord | "bye" | "ping", { stop: boolean }>>;
 export type CloseWord = keyof typeof CLOSE_WORDS;
 /** Слова закрытия, после которых не переподключаются. */
 export const STOP_WORDS = (Object.keys(CLOSE_WORDS) as CloseWord[]).filter((w) => CLOSE_WORDS[w].stop);
 
 /** Отказ словом: бросается в обработчике, вход превращает его в reply. */
-export class Refusal extends Error {
+export class Refusal<W extends string = string> extends Error {
   word: string;
   why?: string;
-  constructor(word: string, why?: string) {
+  constructor(word: Known<W>, why?: string) {
     super(why ? `${word}: ${why}` : word);
     this.word = word;
     this.why = why;
@@ -98,7 +99,7 @@ export class Refusal extends Error {
 export const say = (e: unknown): string => (e as Refusal).why ?? (e as Error).message ?? String(e);
 
 export const ok = (id: string, result?: unknown): Reply => (result === undefined ? { type: "reply", id, ok: true } : { type: "reply", id, ok: true, result });
-export const fail = (id: string, error: string, why?: string): Reply => (why ? { type: "reply", id, ok: false, error, why } : { type: "reply", id, ok: false, error });
+export const fail = <W extends string>(id: string, error: Known<W>, why?: string): Reply => (why ? { type: "reply", id, ok: false, error, why } : { type: "reply", id, ok: false, error });
 export const isReply = (f: Frame): f is Reply => f.type === "reply" && typeof f.id === "string" && typeof f.ok === "boolean";
 
 /** Разбор текста кадра; не кадр — null. */
