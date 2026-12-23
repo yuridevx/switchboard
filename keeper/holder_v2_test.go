@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -352,6 +353,40 @@ func TestUnitOfFailedWriteGoesToNextOwnerInOrder(t *testing.T) {
 	out, _ := second.read("три\n")
 	if greet.Acked != 0 || out != one+two+"три\n" || !reflect.DeepEqual(second.seqs, []int64{1, 2, 3}) {
 		t.Fatalf("новому хозяину: приветствие %+v, вывод %d байт номерами %v", greet, len(out), second.seqs)
+	}
+}
+
+// Почему хозяина больше нет — строка журнала: он ушёл сам, ему отказано, запись ему не ушла за срок; вытесненного называет held_replaced.
+// чьё: факт — прод, 22 дек. 2026: держатель закрыл соединение живого Host, и по журналу причину было не узнать.
+func TestHolderSaysWhyOwnerLeft(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=cat", "KEEPER_TEST_WRITE_WAIT=50ms", "KEEPER_TEST_SAID=http://127.0.0.1:1/said")
+	// причина записана раньше, чем соединение закрыто: конец соединения у хозяина — сигнал, что строка уже есть
+	o, _ := attachHeld(t, h)
+	o.c.(*net.TCPConn).CloseWrite()
+	io.Copy(io.Discard, o.c)
+	o, _ = attachHeld(t, h)
+	putUnit(o.c, wire.WireHoldFrameInput, 2, []byte("мимо\n"))
+	refused(t, o.c)
+	// хозяин не читает: 30 МиБ в буферы соединения не помещаются, запись стоит до срока. Строки мелкие: тот же срок и у чтения начатого кадра,
+	// большой кадр на медленной машине за него не дошёл бы
+	o, _ = attachHeld(t, h)
+	defer o.c.Close()
+	line := strings.Repeat("1", 64<<10-1) + "\n"
+	for range 30 << 20 / len(line) {
+		o.input(line)
+	}
+	for putUnit(o.c, wire.WireHoldFrameAck, 0, nil) == nil {
+	}
+	var got []string
+	for _, r := range records(home) {
+		if r["msg"] == "held_left" {
+			got = append(got, fmt.Sprint(r["why"]))
+		}
+	}
+	if len(got) != 3 || !strings.HasPrefix(got[0], "чтение: ") || got[1] != "отказ: bad_seq" || !strings.HasPrefix(got[2], "запись: ") || !strings.Contains(got[2], "timeout") {
+		t.Fatalf("причины ухода хозяина: %q", got)
 	}
 }
 
