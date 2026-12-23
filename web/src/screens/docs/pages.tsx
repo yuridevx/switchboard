@@ -106,7 +106,7 @@ export function TagPage({ tag }: { tag: string }) {
 /* ===== Список: сохранённый отбор по частям документов ===== */
 
 /** Что попадает в список: части документов места списка и ниже — по состоянию и виду документа. */
-export const listOf = (t: DocsCtx, spec: ListSpec, row: MemoryDoc) => t.said
+export const listOf = (t: Pick<DocsCtx, "said" | "rows">, spec: ListSpec, row: MemoryDoc) => t.said
   .filter((s) => under(row.place, s.place) && (!spec.state || spec.state.includes(s.state)) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
   .sort((a, b) => a.place.localeCompare(b.place) || byPart(a, b));
 

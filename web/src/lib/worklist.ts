@@ -41,10 +41,12 @@ const happened = (was: Pose, now: Pose) => was.s.state !== now.s.state || was.s.
 /** Строку двигает то, что случилось с сессией, а не то, что вы её открыли. Открытая сейчас стоит на месте в любом случае; после ухода с неё — пока с
  *  ней ничего не случилось. Открытая из складки после ухода возвращается в складку. */
 export function holding(poses: Map<string, Pose>, now: (c: string) => Pose | undefined, open: string | undefined, me: string): Map<string, Pose> {
-  return new Map([...poses].filter(([c, was]) => { const n = now(c); return n && (c === open || (!folded(cellOf(was.s, me, was.hands)) && !happened(was, n))); }));
+  const held = [...poses].filter(([c, was]) => { const n = now(c); return n && (c === open || (!folded(cellOf(was.s, me, was.hands)) && !happened(was, n))); });
+  // никто не ушёл — прежняя карта: списку пересобираться не с чего
+  return held.length === poses.size ? poses : new Map(held);
 }
 /** Картина, в которой сессии с удержанным местом стоят прежними: по ней идёт порядок, рисуются они нынешними. */
-export function posed(p: Picture, held: Map<string, Pose>): Picture {
+export function posed<P extends Pick<Picture, "sessions">>(p: P, held: Map<string, Pose>): P {
   const sessions = { ...p.sessions };
   for (const [c, { s: { state, ask, unread, last, background, rest } }] of held) sessions[c] = { ...sessions[c], state, ask, unread, last, background, rest };
   return { ...p, sessions };
@@ -65,7 +67,7 @@ export function toggled(closed: string[], id: string, self = false): string[] {
   return isShut(closed, id, self) === self ? [...rest, self ? "+" + id : id] : rest;
 }
 
-type O = { id: string; picture: Picture; cell: (s: SessionRow) => Cell; pins: string[]; closed: string[]; open?: string; /** дочерние под родителем */ nested: boolean; /** папки по словам позывного */ spaced: boolean };
+type O = { id: string; cell: (s: SessionRow) => Cell; pins: string[]; closed: string[]; open?: string; /** дочерние под родителем */ nested: boolean; /** папки по словам позывного */ spaced: boolean };
 /** Раскладка одной группы списка. rows — её сессии в порядке человека; внутри одного рода он и остаётся. В ответе только видимое: под свёрнутым — ничего.
  *  Открытая сессия видна всегда: под какой бы складкой или папкой она ни лежала, раскладка поднимает её на вид. */
 export function layoutOf(rows: SessionRow[], o: O): Layout {
@@ -73,7 +75,7 @@ export function layoutOf(rows: SessionRow[], o: O): Layout {
   return !here || got.secs.some((x) => x.rows.some((r) => r.s === here || r.folded?.includes(here))) ? got : laid(rows, o, here);
 }
 function laid(rows: SessionRow[], o: O, here?: SessionRow): Layout {
-  const tree = (list: SessionRow[]) => treeOf(o.picture, list, o.nested, o.closed);
+  const tree = (list: SessionRow[]) => treeOf(list, o.nested, o.closed);
   const secs: Sec[] = [], pinned = rows.filter((s) => o.pins.includes(s.callsign)), rest = rows.filter((s) => !pinned.includes(s));
   const start = o.spaced ? spacesOf(blocks(tree(rest)), (b) => b[0].s.callsign).head : "";
   const live = rest.filter((s) => !folded(o.cell(s))), waiting = rest.filter((s) => o.cell(s) === "holds");

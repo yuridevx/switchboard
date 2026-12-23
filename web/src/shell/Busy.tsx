@@ -26,6 +26,6 @@ export function Screen({ children }: { children: ReactNode }) {
   useIsFetching();
   useLoading((s) => s.n);
   const [quiet, setQuiet] = useState<string | null>(null);
-  useEffect(() => setQuiet(qc.isFetching() === 0 && useLoading.getState().n === 0 ? at : null));
+  useEffect(() => setQuiet(qc.isFetching() === 0 && useLoading.getState().n === 0 ? at : null)); // eslint-disable-line react-hooks/exhaustive-deps -- тишину смотрят после каждого показа области
   return <div className="screen" aria-busy={quiet !== at}>{children}</div>;
 }

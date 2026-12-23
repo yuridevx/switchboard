@@ -89,7 +89,7 @@ function useHits(box: RefObject<HTMLElement | null>, q: string, ready: unknown) 
       (record ?? ranges[0]?.startContainer.parentElement)?.scrollIntoView({ block: "center" });
     }, 250);
     return () => (clearTimeout(timer), void reg?.delete("hit"));
-  }, [q, ready]);
+  }, [box, q, ready]);
 }
 
 /** Лента с точками: точка стоит на своём месте в разговоре — за последней строкой записи с местом не дальше места точки.

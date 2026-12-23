@@ -4,11 +4,11 @@ import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedC
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
-import { memo, type PointerEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
-import { confirmDanger, Lamp as LampOf, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, Lamp as LampOf, NONE, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
@@ -205,7 +205,7 @@ export function Work() {
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
-  const picture = useFleet(), me = picture.you?.person ?? "";
+  const picture = useFleet(), { sessions, you } = picture, me = picture.you?.person ?? "";
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
   // вид, выбранный фильтр и свёрнутые проекты помнит это устройство; фильтры, закрепление и порядок — настройки человека
@@ -233,9 +233,9 @@ export function Work() {
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const { pins, toggle: pin } = usePins("pins");
-  const order = (prefs.values.order as string[] | undefined) ?? [];
-  const custom = (prefs.values.filters as Filter[] | undefined) ?? [];
-  const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
+  const order = (prefs.values.order as string[] | undefined) ?? NONE;
+  const custom = (prefs.values.filters as Filter[] | undefined) ?? NONE;
+  const projectOrder = (prefs.values.projects as string[] | undefined) ?? NONE;
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
@@ -246,29 +246,28 @@ export function Work() {
   const poses = useRef(new Map<string, Pose>()), whole = useRef(false);
   const now = (c: string): Pose | undefined => { const s = picture.sessions[c]; return s && { s, hands: hands.get(c) }; };
   const seen = callsign ? now(callsign) : undefined;
-  if (seen && !poses.current.has(seen.s.callsign)) poses.current.set(seen.s.callsign, seen);
-  if (ready && !whole.current) { whole.current = true; for (const [c, was] of poses.current) poses.current.set(c, { ...was, hands: hands.get(c) }); }
-  const stays = poses.current = holding(poses.current, now, callsign, me), key = [...stays.keys()].join();
-  const placed = useMemo(() => posed(picture, stays), [picture.sessions, picture.you, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (seen && !poses.current.has(seen.s.callsign)) poses.current = new Map(poses.current).set(seen.s.callsign, seen);
+  if (ready && !whole.current) { whole.current = true; poses.current = new Map([...poses.current].map(([c, was]) => [c, { ...was, hands: hands.get(c) }])); }
+  const stays = poses.current = holding(poses.current, now, callsign, me);
+  const placed = useMemo(() => posed({ sessions, you }, stays), [sessions, you, stays]);
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
-  const all = useMemo(() => rowsOf(placed, BUILTIN[1], pins, order), [placed, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(placed, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const names = people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name]));
-  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => rowsOf(placed, BUILTIN[1], pins, order), [placed, pins, order]);
+  const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(placed, filter, pins, order)), [asked, all, placed, filter, pins, order]);
+  const names = useMemo(() => people.data && Object.fromEntries(people.data.projects.map((p) => [p.id, p.name])), [people.data]);
+  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder, names, groupBy]);
   // найденное идёт одним списком: без проектов, машин, складок, папок и отступов
-  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", quiet: true, secs: [{ level: -1, rows: treeOf(placed, rows, false) }] }] : groups.map((g) => {
-    const shut = isShut(closed, g.project), cell = (s: SessionRow) => cellOf(s, me, (stays.get(s.callsign) ?? now(s.callsign))?.hands);
-    return { id: g.project, name: g.name, rows: g.rows, shut, ...(shut ? { start: "", quiet: true, secs: [] } : layoutOf(g.rows, { id: g.project, picture: placed, cell, pins, closed, open: callsign, nested, spaced: spaced && groupBy === "project" })) };
-  })), [groups, hands, spaced, nested, closed.join(), pins.join(), asked, callsign, me]); // eslint-disable-line react-hooks/exhaustive-deps
+  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", quiet: true, secs: [{ level: -1, rows: treeOf(rows, false) }] }] : groups.map((g) => {
+    const shut = isShut(closed, g.project), cell = (s: SessionRow) => cellOf(s, me, (stays.get(s.callsign) ?? { hands: hands.get(s.callsign) }).hands);
+    return { id: g.project, name: g.name, rows: g.rows, shut, ...(shut ? { start: "", quiet: true, secs: [] } : layoutOf(g.rows, { id: g.project, cell, pins, closed, open: callsign, nested, spaced: spaced && groupBy === "project" })) };
+  })), [asked, rows, groups, groupBy, stays, hands, spaced, nested, closed, pins, callsign, me]);
   const shown = blocks.flatMap((b) => b.secs.flatMap((x) => x.rows));
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
   const open = (c: string) => void go(`/work/${c}`);
   // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
-  useEffect(() => {
-    if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
-  }, [callsign, picture.sessions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const known = callsign && sessions[callsign] ? callsign : undefined;
+  useEffect(() => { if (known && known !== last) setLast(known); }, [known, last, setLast]);
   const pick = picture.you && wide && !callsign && view === "list" ? pickOpen(picture.sessions, flat, me, last) : undefined;
   useEffect(() => {
     if (!pick) return;
@@ -285,16 +284,17 @@ export function Work() {
   useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => setFinding(true), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
   const still = useRef(false);
+  const showHeld = useEffectEvent(() => { if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" }); });
   useEffect(() => {
     // открыли клеткой карты: человек смотрит на карту, список под ней не уезжает
     if (still.current) return void (still.current = false);
-    if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    showHeld();
   }, [held, callsign]);
   // порядок проектов приходит после картины: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
   useEffect(() => {
     box.current?.scrollTo?.({ top: 0 });
-    if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
-  }, [projectOrder.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+    showHeld();
+  }, [projectOrder]);
 
   const drag = useRowDrag({
     box,

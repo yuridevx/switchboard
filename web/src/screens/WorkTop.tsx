@@ -4,6 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
+import { useSame } from "../common.tsx";
 import { ago, resetWord } from "../lib/time.ts";
 import { askWord, phaseWord } from "../lib/work.ts";
 import { type Cell, cellOf, type Hands, handsOf } from "../lib/worklist.ts";
@@ -13,9 +14,10 @@ import "./work.css";
 
 /** Доски проектов, чьи сессии в картине: они есть у каждого, а проекта без сессий на «Работе» нет. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
-  const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = (projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id);
+  const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = useSame((projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id));
   const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }), retry: false })) });
-  const boards = useMemo(() => new Map(shops.map((p, i) => [p, got[i].data?.boards ?? []])), [shops.join(), got.map((x) => x.dataUpdatedAt).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const read = useSame(got.map((x) => x.data));
+  const boards = useMemo(() => new Map(shops.map((p, i) => [p, read[i]?.boards ?? []])), [shops, read]);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   return { boards, hands, ready: !!projects && got.every((x) => !x.isPending) };
 }

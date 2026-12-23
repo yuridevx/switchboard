@@ -108,14 +108,14 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
-  }, [row.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [row.id]);
   useEffect(() => {
     if (!url) return;
     bind(tell);
     return () => bind(null);
-  }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [url, bind]);
   // страница узнаёт, что закреплённое или связи изменились
-  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]);
 
   const k = t.kinds.find((x) => x.name === row.kind), i = among?.indexOf(row.id) ?? -1;
   const mine = t.said.filter((s) => s.doc === row.id);
@@ -165,6 +165,6 @@ export function usePage() {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, []);
+  }, [tell]);
   return { bind, tell };
 }

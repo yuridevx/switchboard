@@ -102,11 +102,11 @@ function DocCard({ v }: { v: MemoryDoc }) {
 
 /** Место: что закреплено в его документах, сами документы и то, что лежит внутри. */
 export function Place({ at }: { at: string }) {
-  const t = useDocs(), rank = useRank();
+  const t = useDocs(), { rows, many } = t, rank = useRank();
   const [kindPick, setKind] = useLocal("docs.kind", "");
   const [tag, setTag] = useState("");
   // документы, которых сотни: плиткой и списком, сначала те, что требуют внимания
-  const things = useMemo(() => t.rows.filter((r) => t.many(r.kind)).sort((a, b) => byState(a, b) || a.title.localeCompare(b.title, "ru")), [t.rows, t.kinds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const things = useMemo(() => rows.filter((r) => many(r.kind)).sort((a, b) => byState(a, b) || a.title.localeCompare(b.title, "ru")), [rows, many]);
   const below = things.filter((e) => under(at, e.place));
   const present = t.kinds.filter((k) => below.some((e) => e.kind === k.name));
   const kind = (present.find((k) => k.name === kindPick) ?? present[0])?.name ?? "";
