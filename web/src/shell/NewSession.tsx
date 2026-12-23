@@ -1,11 +1,11 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
-// Недавние места — пары «машина + папка»; папку можно создать.
-import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+// Недавние папки — где уже работают сессии машины; своего списка мест у формы нет. Папку можно создать.
+import { CallError, CLAUDE, effortCarry, effortPick, githubApp, grantOf, harnessOf, hireGet, hireOrder, hireRelease, isAccount, keysList, keysRoute, KIND_WORD, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, personOf, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { act, sayError, sayWord } from "../api.ts";
-import { MODES, useCall, useMyPrefs, usePins, useShown } from "../common.tsx";
+import { MODES, useCall, usePins, useShown } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
 import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
@@ -22,9 +22,11 @@ export function sortMachines(list: MachineRow[], me?: string): MachineRow[] {
   return [...list].sort((a, b) => Number(b.online) - Number(a.online) || Number(b.owner === me) - Number(a.owner === me) || a.name.localeCompare(b.name));
 }
 
-export type Place = { machine: string; cwd: string };
-/** Недавние места: новое — в начало, без повторов, не больше восьми. */
-export const pushPlace = (list: Place[], p: Place): Place[] => [p, ...list.filter((x) => x.machine !== p.machine || x.cwd !== p.cwd)].slice(0, 8);
+/** Сессии, которые открыл сам человек, новые раньше: где открывал в прошлый раз, там предлагаем и теперь. */
+const openedBy = (sessions: Record<string, SessionRow>, me?: string) => Object.values(sessions).filter((s) => !!me && personOf(s.by) === me).sort((a, b) => b.since - a.since);
+/** Папки машины на выбор: где человек открывал сам — первыми. alive — папки сессий, которые есть на диске: это знает только машина. */
+export const foldersFor = (alive: string[], sessions: Record<string, SessionRow>, machine: string, me?: string): string[] =>
+  [...new Set([...openedBy(sessions, me).filter((s) => s.callsign.endsWith("@" + machine) && alive.includes(s.spec.cwd)).map((s) => s.spec.cwd), ...alive])].slice(0, 8);
 
 /** Сессии машины, последние раньше. */
 const lately = (sessions: Record<string, SessionRow>, machine: string) => Object.values(sessions).filter((s) => s.callsign.endsWith("@" + machine)).sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since));
@@ -104,13 +106,10 @@ export function NewForm() {
   const machineRows = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
   const me = useFleet((f) => f.you?.person), admin = useFleet((f) => !!f.you?.admin);
-  const prefs = useMyPrefs(), { pins } = usePins(PINS);
-  // машины, которой во флоте больше нет, среди недавних мест нет
-  const places = ((prefs.values.places as Place[] | undefined) ?? []).filter((p) => machineRows[p.machine]);
+  const { pins } = usePins(PINS);
   const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => holdsSessions(m) && !isPlace(m)), me), [machineRows, me]);
-  const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [form, setForm] = useState<Form>(() => ({
-    machine: preset.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "", cwd: preset.cwd ?? (!preset.machine && firstPlace ? firstPlace.cwd : ""),
+    machine: preset.machine ?? openedBy(sessions, me).map((s) => machines.find((m) => m.online && s.callsign.endsWith("@" + m.name))).find(Boolean)?.name ?? machines.find((m) => m.online)?.name ?? "", cwd: preset.cwd ?? "",
     seat: null, size: null, repo: "", name: "", prompt: "", tags: [], chosen: null, effort: null, mode: "all", term: null, fast: false, thinking: true, style: "", number: false, project: preset.project, under: preset.under, ...was,
   })), set = (some: Partial<Form>) => (setRefused(null), setForm((f) => ({ ...f, ...some })));
   // seat — отдельное место: заказ без имени на одну работу. Компьютера ещё нет — папок спросить не у кого, код приходит из репозитория
@@ -136,10 +135,8 @@ export function NewForm() {
   const project = picked !== undefined ? picked : projectFor((people.data?.projects ?? []).map((p) => p.id), mates, machine, seat ? "" : cwd);
   // стоять можно под любой сессией того же проекта
   const tops = Object.values(sessions).filter((s) => (s.spec.project ?? null) === (project || null)), top = tops.some((s) => s.callsign === under) ? under : null;
-  const newest = dirs.data?.recent?.[0];
+  const recent = foldersFor(dirs.data?.recent ?? [], mates, machine, me), newest = recent[0];
   useEffect(() => { if (!cwd && newest) setForm((f) => ({ ...f, cwd: newest })); }, [newest, cwd]);
-  const here = places.filter((p) => p.machine === machine).map((p) => p.cwd);
-  const recent = [...new Set([...here, ...(dirs.data?.recent ?? [])])].slice(0, 8);
   // подпапки, имя которых начинается с набранного; папки с таким именем нет — её можно создать
   const sub = (inside.data?.dirs ?? []).filter((d) => d.toLowerCase().startsWith(leaf.toLowerCase()) && d !== leaf).slice(0, 8);
   const missing = !!leaf && !!inside.data && inside.data.path === parent && !inside.data.dirs.includes(leaf);
@@ -197,7 +194,6 @@ export function NewForm() {
     if (!callsign && driver) await act(hireRelease, { name: at });
     setBusy(asked.current = false);
     if (callsign) {
-      if (r && !driver) void prefs.save("places", pushPlace(places, { machine, cwd }));
       go(`/work/${callsign}`, { replace: true, state: { form: { ...form, project } } });
     }
   };
@@ -207,11 +203,6 @@ export function NewForm() {
         onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       <Textarea autosize minRows={2} maxRows={8} placeholder="Что сделать" aria-label="Первое сообщение" value={prompt} onChange={(e) => set({ prompt: e.currentTarget.value })}
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
-      {places.length > 0 && (
-        <Group gap={6} aria-label="Недавние места">
-          {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" {...NARROW} checked={!seat && p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => home(p.machine, p.cwd)}><span className="mono trunc" style={{ display: "block" }}>{p.machine} · {p.cwd}</span></Chip>)}
-        </Group>
-      )}
       <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? set({ seat: v.slice(1), size: null }) : home(v, "")}>
         <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" {...NARROW} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
         {!!hire.data?.drivers.length && (
@@ -228,14 +219,14 @@ export function NewForm() {
           {sizes.length > 1 && <Select label="Размер" style={{ flex: "1 1 220px" }} allowDeselect={false} value={size ?? sizes[0][0]} onChange={(size) => set({ size })} data={sizes.map(([name, x]) => ({ value: name, label: `${name} · ${x.cpu} ${plural(x.cpu, "ядро", "ядра", "ядер")}, ${x.ram} ГБ · ${priceWord(x.price)}` }))} />}
         </Group>
       ) : <>
-      <Chip.Group value={cwd} onChange={(v) => set({ cwd: v })}>
-        <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline" {...NARROW}><span className="mono trunc" style={{ display: "block" }}>{d}</span></Chip>)}</Group>
-      </Chip.Group>
       <Group gap="sm" align="end" wrap="nowrap">
         <TextInput label="Папка" className="mono" style={{ flex: 2 }} value={cwd} onChange={(e) => set({ cwd: e.currentTarget.value })}
           error={!inside.error ? undefined : inside.error instanceof CallError && inside.error.word === "not_found" ? `Папки ${parent} нет на ${here0}` : sayError(inside.error)}
           onKeyDown={(e) => { const to = e.key === "Tab" && !e.shiftKey ? tabInto(parent, leaf, inside.data?.dirs ?? []) : null; if (to) (e.preventDefault(), set({ cwd: to })); }} />
       </Group>
+      <Chip.Group value={cwd} onChange={(v) => set({ cwd: v })}>
+        <Group gap={6} aria-label="Недавние папки">{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline" {...NARROW}><span className="mono trunc" style={{ display: "block" }}>{d}</span></Chip>)}</Group>
+      </Chip.Group>
       {parent && !leaf && inside.data && inside.data.path === parent && !inside.data.dirs.length && <Text size="xs" className="muted">В папке {parent} подпапок нет</Text>}
       {sub.length > 0 && (
         <Group gap={6} aria-label="Подпапки">

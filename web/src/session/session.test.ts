@@ -1,12 +1,12 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { nameOf, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { foldersFor, nameOf, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
@@ -244,9 +244,11 @@ describe("новая сессия", () => {
     const m = (name: string, online: boolean, owner: string): MachineRow => ({ name, online, owner, since: 1 });
     expect(sortMachines([m("base2", false, "~me@x.y"), m("anya-pc", true, "~anya@x.y"), m("server", true, "~me@x.y")], "~me@x.y").map((x) => x.name)).toEqual(["server", "anya-pc", "base2"]);
   });
-  it("недавние места — пары «машина + папка» без повторов", () => {
-    const a = { machine: "laptop", cwd: "~/p/site" }, b = { machine: "server", cwd: "~/p/site" };
-    expect(pushPlace([a, b], b)).toEqual([b, a]);
+  // чьё: дев-флот 23 дек. — форма ставила первой папку, которую уже убрали, и «Открыть» кончалось отказом
+  it("папки на выбор: где человек открывал сам, новые раньше; убранной с диска нет, повторов нет", () => {
+    const row = (callsign: string, by: string, since: number, cwd: string) => [callsign, { callsign, by, since, spec: { cwd } } as SessionRow] as const, me = "~me@x.y";
+    const rows = Object.fromEntries([row("a@server", me, 1, "~/p/site"), row("b@server", me, 3, "/tmp/gone"), row("c@server", me, 2, "~/p/docs"), row("d@laptop", me, 4, "~/p/bot"), row("e@server", "a@server", 5, "~/p/infra")]);
+    expect(foldersFor(["~/p/bot", "~/p/infra", "~/p/site", "~/p/docs"], rows, "server", me)).toEqual(["~/p/docs", "~/p/site", "~/p/bot", "~/p/infra"]);
   });
 });
 

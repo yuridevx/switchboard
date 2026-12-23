@@ -15,7 +15,7 @@ import { READ_MS, Refusal } from "@sb/protocol";
 import { world } from "./memory-world.ts";
 
 // настоящий git, а сколько раз ветка сравнена — счётом вызовов
-vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
+vi.mock("@memory/git", async (load) => { const real = await load<typeof git>(); return { ...real, changed: vi.fn(real.changed), branch: vi.fn(real.branch), history: vi.fn(real.history), clone: vi.fn(real.clone), receive: vi.fn(real.receive), fetch: vi.fn(real.fetch), addCopy: vi.fn(real.addCopy) }; });
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -365,36 +365,22 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
   });
 
-  /** Открытый экран «Документы»: n разных чтений ветки разом; done — сколько из них отвечено. */
-  const screen = (n: number) => {
-    const got = { done: 0, all: Promise.resolve() };
-    got.all = Promise.all(Array.from({ length: n }, async (_, k) => {
-      expect(await st!.request("memory.log", { to: "@laptop", project: "site", place: `p${k}` }, ".memory")).toMatchObject({ ok: true });
-      got.done++;
-    })).then(() => {});
-    return got;
-  };
-
   // чьё: факт 23 дек. 2026, дев-флот — экран прислал два десятка чтений ветки по 1–2 с, десять открытий стояли за ними до 32 с и не уложились
   // в предел вклада в запуск («compose не вернулся за 12 с»)
-  it("десятки чтений экрана в очереди — открытие сессии впереди них: ждёт только идущее; чтения отвечены все", async () => {
+  it("чтение экрана идёт и не кончается — открытие сессии и правка другой его не ждут; кончилось — отвечено", async () => {
     await fleet();
-    await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    const reads = screen(24);
-    await until(() => reads.done >= 1, "экран читает ветку");
-    // у открытия в очереди два действия: получение ветки и копия; на каждое — не больше одного идущего чтения впереди. Счёт — до шага копии:
-    // свою папку запуск читает уже мимо очереди, и чтения экрана законно идут рядом
-    const { addCopy } = await vi.importActual<typeof git>("@memory/git");
-    const answered = () => st!.journal().filter((l) => l.msg === "request" && l.type === "memory.log").length;
-    const from = answered();
-    let ahead = -1;
-    vi.mocked(git.addCopy).mockImplementationOnce((...a) => { ahead = answered() - from; return addCopy(...a); });
+    await open(CLAUDE);
+    const { history } = await vi.importActual<typeof git>("@memory/git");
+    let free = () => {};
+    const gate = new Promise<void>((done) => (free = done)), reading = new Promise<void>((begun) => vi.mocked(git.history).mockImplementationOnce(async (...a) => (begun(), await gate, history(...a))));
+    const book = st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    await reading;
     await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    expect(ahead).toBeGreaterThan(-1);
-    expect(ahead).toBeLessThanOrEqual(2);
-    await reads.all;
-    expect(reads.done).toBe(24);
-    expect(answered()).toBe(24);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === tip, "правка дошла мимо чтения");
+    free();
+    expect(await book).toMatchObject({ ok: true });
   });
 
   // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
@@ -451,7 +437,7 @@ describe("после сжатия и когда ветка ушла вперёд
     push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
     changed();
     await until(() => told("changed").length >= 1, "раздача началась");
-    await screen(1).all;
+    expect(await st!.request("memory.log", { to: "@laptop", project: "site" }, ".memory")).toMatchObject({ ok: true });
     expect(told("changed").length).toBeLessThan(names.length);
     await until(() => told("changed").length === names.length, "раздача дошла до всех копий");
   });
@@ -481,7 +467,7 @@ describe("после сжатия и когда ветка ушла вперёд
     rmSync(trace);
   });
 
-  it("первое получение ветки упало, получение второго сигнала прошло: ждущая раздача берёт последнее — копия на последнем коммите, строки «правки ветки не получены» нет", async () => {
+  it("первое получение ветки упало, получение второго сигнала прошло: копия на последнем коммите, о сбое одна строка", async () => {
     await fleet();
     // вход в git спрашивается у служб на каждое получение: первое получение теста ждёт ответа, который придёт отказом
     let asked = 0, gate: Promise<never> | undefined, fail = (_: Error) => {};
@@ -496,11 +482,11 @@ describe("после сжатия и когда ветка ушла вперёд
     changed();
     fail(new Error("службы не ответили"));
     await until(() => givenTo() === tip, "копия на последнем коммите");
-    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([]);
+    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual(["правки ветки не получены — module_failed: службы не ответили"]);
   });
 
   // чьё: код — отказ получения ветки слышат все, кто его ждёт: экран — ответом, раздача — строкой журнала
-  it("получение ветки отказало: каждое чтение экрана отвечает его словами, раздача пишет их одной строкой на сессию; ветка ответила — работа идёт", async () => {
+  it("получение ветки отказало: каждое чтение экрана отвечает его словами, раздача пишет их одной строкой на получение, сколько бы сессий ни ждало; ветка ответила — работа идёт", async () => {
     await fleet();
     await open(CLAUDE);
     const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
@@ -516,7 +502,42 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(await book()).toMatchObject({ ok: true, result: { docs: expect.arrayContaining([expect.objectContaining({ id: "stand" })]) } });
     changed();
     await until(() => givenTo() === tip, "копия на последнем коммите");
-    expect(warned()).toEqual([[CS, "no_net", "правки ветки не получены — no_net: ветка не отвечает"]]);
+    // сигналов было два: второй мог застать первое получение ещё не начатым
+    expect([...new Set(warned().map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify([undefined, "no_net", "правки ветки не получены — no_net: ветка не отвечает"])]);
+    expect(warned().length).toBeLessThanOrEqual(2);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — три сессии ждали одного получения и давали три строки о его сбое
+  it("сессий три, получение упало один раз — строка о сбое одна; следующий сигнал доводит правку", async () => {
+    await fleet();
+    await open(CLAUDE);
+    for (const name of ["two", "three"]) await st!.open(name, { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    vi.mocked(git.fetch).mockRejectedValueOnce(new Refusal("no_net", "ветка не отвечает"));
+    changed();
+    const warned = () => st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why);
+    await until(() => warned().length > 0, "раздача назвала отказ");
+    changed();
+    await until(() => givenTo() === tip, "копия на последнем коммите");
+    expect(warned()).toEqual(["правки ветки не получены — no_net: ветка не отвечает"]);
+  });
+
+  // чьё: приёмка code-trim 23 дек. (pmx6r0757-w1108) — текст записи был от одного коммита, а номер от следующего
+  it("ветка ушла посреди чтения экрана: ответ весь об одном коммите", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const { branch } = await vi.importActual<typeof git>("@memory/git");
+    const was = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => givenTo() === was, "первая правка");
+    vi.mocked(git.branch).mockImplementationOnce(async (...a) => {
+      const got = await branch(...a), next = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s2.") });
+      changed();
+      await until(() => givenTo() === next, "правка дошла посреди чтения");
+      return got;
+    });
+    const r = await st!.request("memory.book", { to: "@laptop", project: "site" }, ".memory");
+    expect((r.result as { docs: { id: string; hash: string }[] }).docs.find((d) => d.id === "stand")).toMatchObject({ hash: was, rev: 1 });
   });
 
   it("остановка Host: раздача, ждавшая в очереди клона, отпадает молча — строки «правки ветки не получены» в журнале нет", async () => {
