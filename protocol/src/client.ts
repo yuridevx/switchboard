@@ -8,7 +8,7 @@ export interface Transport {
   /** запрос: кадр с id → ответ. as — от имени какой своей сессии просит машина: вход служб судит и доставляет от неё */
   call(f: Frame, as?: string): Promise<Reply>;
   /** соединение: role page — картина флота; watch — лента сессий машины */
-  /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); onPause — сколько мс до следующей попытки подключиться */
+  /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); у closed — что решил сам клиент: open — сокет не открылся, ping — замолчал; onPause — сколько мс до следующей попытки подключиться */
   open(role: "page" | "watch", opts: { machine?: string; onFrame: (f: Frame) => void; onState?: (s: LinkState, why?: string) => void; onPause?: (ms: number) => void }): Link;
 }
 
@@ -16,6 +16,8 @@ export type LinkState = "connecting" | "open" | "closed" | "stopped";
 export interface Link {
   /** кадр в открытое соединение; соединения нет — кадр не уходит, ответ false: что с ним делать, решает вызывающий */
   send(f: Frame): boolean;
+  /** проверить сейчас: стоит — спросить ping, ждёт паузы — подключиться. Повод знает хозяин: сеть вернулась, компьютер проснулся */
+  wake?(): void;
   close(): void;
 }
 
@@ -70,10 +72,29 @@ export function socketLink(o: {
     if (ping) clearInterval(ping);
     ping = null;
   };
-  // обрыв: соединение отпущено, «нет связи», новое — после паузы
-  const lost = () => {
+  /** Соединение мёртвое, закрытия от сети не будет: отпустить и подключиться снова. */
+  const drop = (s: SocketLike, why: string) => {
+    ws = null;
+    s.close(4000, why);
+    lost(why);
+  };
+  /** Такт соединения. Пока сокет открывается — предел открытия: сеть, замолчавшая посреди подключения, закрытия не пришлёт, второй такт без него —
+   *  обрыв. Открыт — живость: за прошлый такт pong не пришёл — до relay наши пакеты не доходят. */
+  const beat = (s: SocketLike) => {
+    let waits = 0;
     stopPing();
-    o.onState?.("closed");
+    ping = setInterval(() => {
+      if (s.readyState === 0) return void (++waits === 2 && drop(s, "open"));
+      // соединение уже закрывается: слать некуда — дальше работает событие close
+      if (s.readyState !== 1) return;
+      if (heard) return void ((heard = false), s.send("ping"));
+      drop(s, "ping");
+    }, PING_MS);
+  };
+  // обрыв: соединение отпущено, «нет связи», новое — после паузы
+  const lost = (why?: string) => {
+    stopPing();
+    o.onState?.("closed", why);
     const pause = Math.min(30_000, 500 * 2 ** tries++) * (0.5 + Math.random());
     o.onPause?.(pause);
     timer = setTimeout(() => connect(), pause);
@@ -85,19 +106,11 @@ export function socketLink(o: {
     const s = (ws = new WS(o.url));
     /** вход ответил кадром: соединение принято. Открытый сокет — ещё нет: hello может быть не разобран, отклонён или ждать ответа флота */
     let accepted = false;
+    beat(s);
     s.addEventListener("open", () => {
       s.send(JSON.stringify(o.hello));
       heard = true;
-      stopPing();
-      ping = setInterval(() => {
-        // соединение уже закрывается: слать некуда — дальше работает событие close
-        if (s.readyState !== 1) return;
-        if (heard) return void ((heard = false), s.send("ping"));
-        // за PING_MS не пришёл pong: до relay наши пакеты не доходят — закрытия от сети не будет
-        ws = null;
-        s.close(4000, "ping");
-        lost();
-      }, PING_MS);
+      beat(s);
     });
     s.addEventListener("message", (e: { data: unknown }) => {
       // живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
@@ -133,6 +146,18 @@ export function socketLink(o: {
       if (!ws || ws.readyState !== 1) return false;
       ws.send(JSON.stringify(f));
       return true;
+    },
+    wake() {
+      if (closed) return;
+      if (!ws) {
+        if (timer) clearTimeout(timer);
+        tries = 0;
+        return connect();
+      }
+      if (ws.readyState !== 1) return;
+      heard = false;
+      ws.send("ping");
+      beat(ws);
     },
     close() {
       closed = true;
