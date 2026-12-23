@@ -176,18 +176,13 @@ describe("машина читает память проекта из клона"
     const refused = expect(slow).rejects.toMatchObject({ word: "bad_pattern" });
     await st.clock.due(2_000);
     await refused;
-    expect((await ask(st, "memory.grep", { pattern: "синий", mode: "docs" })).found).toEqual([{ doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "синий" })).found).toEqual([{ doc: "plan" }]);
   });
 
-  it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
+  it("поиск по тексту записей: записи, где есть совпавшая строка, — папки проекта и общей; регистр не важен; негодный шаблон — отказ словом", async () => {
     const st = await machine();
-    const lines = await ask(st, "memory.grep", { pattern: "ПОРТ 44|синий|только ci" });
-    expect(lines.found).toEqual([
-      { doc: "queue", place: "", title: "Запись queue", hits: 1, lines: [[7, "На флот выкладывает только CI."]], shared: true },
-      { doc: "ports", place: "", title: "Запись ports", hits: 1, lines: [[15, "порт 443"]] },
-      { doc: "plan", place: "ui", title: "Запись plan", hits: 1, lines: [[10, "синий"]] },
-    ]);
-    expect((await ask(st, "memory.grep", { pattern: "порт", mode: "docs" })).found).toEqual([{ doc: "ports", place: "", title: "Запись ports", hits: 6 }, { doc: "plan", place: "ui", title: "Запись plan", hits: 1 }]);
+    expect((await ask(st, "memory.grep", { pattern: "ПОРТ 44|^синий$|только ci" })).found).toEqual([{ doc: "queue", shared: true }, { doc: "ports" }, { doc: "plan" }]);
+    expect((await ask(st, "memory.grep", { pattern: "порт" })).found).toEqual([{ doc: "ports" }, { doc: "plan" }]);
     await expect(ask(st, "memory.grep", { pattern: "(" })).rejects.toMatchObject({ word: "bad_pattern" });
   });
 

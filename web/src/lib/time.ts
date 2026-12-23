@@ -52,9 +52,7 @@ export const kilo = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace("
 /** Число со словом в нужной форме — одна функция на всю страницу. */
 export const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`;
 export const nPoints = (n: number) => count(n, "точка", "точки", "точек");
-export const nTools = (n: number) => count(n, "инструмент", "инструмента", "инструментов");
 export const nActions = (n: number) => count(n, "действие", "действия", "действий");
-export const nDays = (n: number) => count(n, "день", "дня", "дней");
 export const nMachines = (n: number) => count(n, "машина", "машины", "машин");
 export const nSessions = (n: number) => count(n, "сессия", "сессии", "сессий");
 
@@ -75,8 +73,5 @@ export function byDay<T>(list: T[], at: (x: T) => number, now = Date.now()): Arr
   }
   return out;
 }
-export const nFiles = (n: number) => count(n, "файл", "файла", "файлов");
-export const nDevices = (n: number) => count(n, "устройство", "устройства", "устройств");
-export const nRules = (n: number) => count(n, "правило", "правила", "правил");
 /** Байты словами. */
 export const bytesWord = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1).replace(".", ",")} МБ` : n >= 1024 ? `${Math.round(n / 1024)} КБ` : `${n} Б`);
