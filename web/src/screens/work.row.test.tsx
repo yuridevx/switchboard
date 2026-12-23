@@ -107,7 +107,7 @@ describe("строка", () => {
   });
   // чьё: решение дизайна 23 дек. — папка есть сессия, которую ни разу не запускали: не идёт, и хода не было
   it("папка — та, которую не запускали, и пустая тоже; остановленная рабочая с нижними остаётся остановленной: знак, модель и время при ней", () => {
-    const never = one({ state: "stopped", last: undefined }), worked = one({ state: "stopped" });
+    const never = one({ state: "stopped", last: undefined, fresh: true }), worked = one({ state: "stopped" });
     const kind = () => [at(".st")!.getAttribute("aria-label"), !!at(".modelmark"), at(".tm")!.textContent];
     for (const more of [{}, { under: ["idle" as const] }]) { draw(more, never); expect(kind()).toEqual(["папка", false, ""]); }
     for (const more of [{}, { under: ["idle" as const] }]) { draw(more, worked); expect(kind()).toEqual(["остановлена", true, "3м"]); }

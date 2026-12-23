@@ -89,9 +89,10 @@ describe("порядок строк", () => {
     expect(order(rows())).toEqual(["old", "put", "new"]);
     for (const o of [{ state: "busy" }, { state: "failed" }, { state: "waiting", ask: { id: "q", kind: "question", text: "?", at: 1, to: ME } }, { unread: [ME], last: 99 }] as Array<Partial<SessionRow>>) expect(order(rows(o))).toEqual(["old", "put", "new"]);
   });
-  it("папка — сессия, которую ни разу не запускали; остановленная рабочая, упавшая и запущенная — не папки", () => {
-    const never = { last: undefined };
-    expect([row("a", 1, { state: "stopped", ...never }), row("b", 1, { state: "stopped" }), row("c", 1, { state: "failed", ...never }), row("d", 1, { state: "idle", ...never })].map(isFolder)).toEqual([true, false, false, false]);
+  // чьё: 🔒 «Папка — сессия, которую не запускали»: остановленная рабочая папкой не становится — и та, чей первый ход прервали
+  it("папка — сессия, у которой процесса не было: так говорит машина; прерванная на первом ходе, упавшая и запущенная — не папки", () => {
+    const fresh = { last: undefined, fresh: true as const };
+    expect([row("a", 1, { state: "stopped", ...fresh }), row("b", 1, { state: "stopped", last: undefined }), row("c", 1, { state: "failed", ...fresh }), row("d", 1, { state: "starting", ...fresh })].map(isFolder)).toEqual([true, false, false, false]);
   });
 });
 

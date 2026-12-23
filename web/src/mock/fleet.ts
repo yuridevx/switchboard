@@ -193,7 +193,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));
   // ветки фермы: верхняя — сессия или папка (сессия, которую не запускали)
   const under = (names: RegExp, over: string, title?: string) => {
-    const top = sessions[`${over}@server`] ?? add(row(`${over}@server`, "stopped", "farm", { title, cwd: "~/projects/poe2", last: undefined }));
+    const top = sessions[`${over}@server`] ?? add(row(`${over}@server`, "stopped", "farm", { title, cwd: "~/projects/poe2", last: undefined, fresh: true }));
     for (const s of Object.values(sessions)) if (s !== top && !s.spec.under && names.test(s.callsign)) s.spec.under = top.serial;
   };
   under(/^poe2-judge-boss-neon/, "poe2-judge-boss"); under(/^poe2-judge-(town|path|build)-/, "poe2-judge-pairs", "Судьи парами"); under(/^poe2-judge-/, "poe2-judges", "Судьи");
@@ -790,7 +790,7 @@ export function createMock(o: MockOptions = {}) {
       hasMode(f.spec.key, f.spec.mode);
       // как Host: час последней работы встаёт с концом первого хода; открытая остановленной — запись без процесса
       const title = f.spec.title ?? (f.prompt ? String(f.prompt).slice(0, 60) : undefined);
-      sessions[c] = { callsign: c, serial: nextSerial(), state: f.stopped ? "stopped" : "starting", spec: { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}), name }, by: MY_ADDR, since: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(title ? { title } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: f.stopped ? "stopped" : "starting", ...(f.stopped ? { fresh: true as const } : {}), spec: { mode: "all", ...f.spec, ...(f.place ? spotOf(f.place, f.spec.project) : {}), name }, by: MY_ADDR, since: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(title ? { title } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       if (f.stopped) return { callsign: c };
       setTimeout(() => {
@@ -859,7 +859,7 @@ export function createMock(o: MockOptions = {}) {
       return { now: [...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: slow };
     },
     "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
       if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
