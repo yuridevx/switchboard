@@ -176,6 +176,9 @@ describe("смена на лету", () => {
     expect(swaps(q)).toEqual(["qwen-3.5-coder[1m]"]);
     expect(journal("model_switch").at(-1)).toMatchObject({ how: "waits" });
     expect([st!.sdk.queries.length, s.rec.after, [...(s.rec.waits ?? [])].sort()]).toEqual([queries, undefined, ["key", "model"]]);
+    // ту же новую назвали ещё раз: процесс на прежнем окружении — всё ещё ждёт
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect(s.rec.waits).toEqual(["model", "key"]);
     // вернули прежнюю: процесс поднят с её окружением, ждать нечего — и строка сессии так и говорит
     expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
     expect([st!.sdk.queries.length, s.rec.waits]).toEqual([queries, undefined]);
@@ -190,6 +193,12 @@ describe("смена на лету", () => {
     expect(await update({ key: "enved", model: "m1" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     await s.restart("pult~yuri@example.com");
     expect(launched().env.PROVIDER_REGION).toBe("eu");
+    // пару назвали целиком, а вернули одной моделью — не ждут ни модель, ни провайдер
+    expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true });
+    await s.restart("pult~yuri@example.com");
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect(await update({ model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(s.rec.waits).toBeUndefined();
   });
 
   // эталон 9 — устав: после перезапуска Host модуль поднимает своё из хранилища
