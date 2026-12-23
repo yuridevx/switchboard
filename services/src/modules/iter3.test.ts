@@ -125,7 +125,7 @@ describe("наблюдение: числа Host", () => {
   });
 
   // чьё: замер 23 дек. (tools/cost/cloudflare.mjs) — открытое «Наблюдение» читало весь недельный ряд, половину всех строк базы флота
-  it("сводка здоровья читает последнюю строку каждой машины, а не ряд: неделя чисел вызова не удорожает; машины — по имени, без чисел — нет", async () => {
+  it("сводка здоровья читает последнюю строку каждой машины, а не ряд: неделя чисел и сутки отказов вызова не удорожают; машины — по имени, без чисел — нет", async () => {
     const s = stand(), t = Date.now(), d = records(s.env, s.fleet, "obs", []);
     for (const as of ["klaptop", "kolegm"]) await s.ask("obs.metrics", metrics(t, { queue: 3 }), as);
     const health = async () => {
@@ -140,6 +140,9 @@ describe("наблюдение: числа Host", () => {
     const few = await health();
     expect(few.hosts).toEqual([["laptop", 3, t], ["oleg-mac", 3, t]]);
     await d.run("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO hosts (machine, at, data) SELECT m.value, ? - i * 60000, '{}' FROM n, json_each('[\"laptop\",\"oleg-mac\"]') m", t);
+    expect(await health()).toEqual(few);
+    // сутки обычных отказов ради нескольких строк «ошибка на месте» не читаются
+    await d.run("WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO refused (trace, at, type, src) SELECT 't', ? - 7200000 - i, 'message', 'laptop' FROM n", t);
     expect(await health()).toEqual(few);
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
