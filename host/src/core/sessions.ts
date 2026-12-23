@@ -1,13 +1,14 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { aboveOf, atBefore, atLast, boardDo, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, inTurn, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
-import { type Ctx, type Module, type OpenAsk, ownKid, type SessionApi, shared, unseen } from "./contract.ts";
+import { type Ctx, type Module, ownKid, type SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { unkeyed } from "./keyish.ts";
 import { moveWords, OpenFailed, quiet, type Session } from "./session.ts";
-import type { After } from "./store.ts";
+import type { Ask } from "./raise.ts";
+import { type After, unseen } from "./store.ts";
 type Move = NonNullable<After["move"]>;
 
 /** Ключи документа, которых живой процесс не берёт: они для людей, а папка — только новому. */
@@ -98,9 +99,6 @@ export function coreModule(k: Kernel): CoreModule {
     return { under: top?.serial, at: next ? atBefore(peers, next) : atLast(peers, k.clock.now()) };
   }
 
-  /** Документ, который берёт копия живой сессии: имя и заголовок тоже остаются у источника. */
-  const copied = ({ name: _name, title: _title, ...same }: Spec) => shared(same);
-
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
   function inLine<T>(callsign: string, work: () => Promise<T>): Promise<T> {
@@ -171,13 +169,14 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Открыть разговор с прошлым. Источник — сессия этой машины, точка не названа: копия. Её память — копия памяти харнеса источника, когда харнес
    *  тот же и до места копии она полна; иначе копия начинает свой разговор харнеса, и прошлое даёт ей запуск видом. Прошлое из точки берёт
-   *  поставщик — модуль, который держит память харнеса снимками: он кладёт её на место и открывает сессию. Памяти нет — отказ словом. */
-  async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: Omit<OpenAsk, "source" | "spec">, ctx: Ctx): Promise<{ callsign: string }> {
+   *  архив (raise.ts). Памяти нет — отказ словом. */
+  async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: Ask, ctx: Ctx): Promise<{ callsign: string }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
     if (src) {
       if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
-      const { rec } = src, doc = { ...copied(rec.spec), ...spec, name: spec.name ?? rec.spec.name };
+      // имя и заголовок остаются у источника
+      const { rec } = src, { title: _title, ...whole } = rec.spec, doc = k.raise.docOf(whole, spec, rec.spec.name);
       // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
       // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
       const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.talk.at(rec.talk, since) : undefined;
@@ -187,18 +186,15 @@ export function coreModule(k: Kernel): CoreModule {
       const kept = same && cut !== undefined ? await keptUpto(src, cut) : undefined;
       // целиком копируется только память, которая есть: у источника без единого хода и у пропавших файлов её нет. Место в памяти уже ищут в ней самой
       const own = same && (cut === undefined ? await src.remembers() : kept !== undefined);
-      const copy = await k.open(doc, {
-        by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.opener ? { opener: o.opener } : {}),
-        ...(own ? { memory: { id: rec.sessionId, copy: true, upto: kept ?? rec.upto } } : {}),
+      const copy = await k.raise.open(doc, {
+        ...(own ? { memory: { id: rec.sessionId, copy: true, upto: kept ?? rec.upto } } : {}), way: "own", was: src.harness,
         // место копии в разговоре источника; не названо — его последняя запись: её читают перед самым запуском, который и копирует память.
         // У разговора без счёта записей места нет: лента читает его весь
-        opened: { way: own ? "own" : "history", ...(k.engine(doc).harness === src.harness ? {} : { was: src.harness }), ...(rec.seq === 0 ? {} : { from: rec.talk }), ...(cut !== undefined ? { upto: cut } : { at: () => rec.seq }) },
-      });
+        place: { ...(rec.seq === 0 ? {} : { from: rec.talk }), ...(cut !== undefined ? { upto: cut } : { at: () => rec.seq }) },
+      }, { ...o, number: o.number ?? !spec.name }, ctx);
       return { callsign: copy.callsign };
     }
-    const m = k.sole("source");
-    if (!m) throw new Refusal("no_memory", "памяти этого разговора на машине нет, а модуля, который взял бы её из архива, в этом Host нет");
-    return m.source!({ source: ask, spec, ...o }, ctx);
+    return k.raise.from(ask, spec, o, ctx);
   }
 
   /** Правка документа сессии. Порядок: проверка у хозяев ключей → запись документа одной строкой → согласие хозяев (applied) → и только после
@@ -394,7 +390,7 @@ export function coreModule(k: Kernel): CoreModule {
       let opened: { callsign: string };
       try {
         opened = source
-          ? await openFrom(source, child, { mkdir, number, title, ...(place ? { placed: true } : {}), ...ask }, ctx)
+          ? await openFrom(source, child, { mkdir, number, title, ...ask }, ctx)
           : { callsign: (await k.open(child as Spec, { by: ctx.from, title, mkdir, number, ...(stopped ? { stopped } : {}), ...ask })).callsign };
       } catch (e) {
         if (!(e instanceof OpenFailed)) throw e;
@@ -419,6 +415,8 @@ export function coreModule(k: Kernel): CoreModule {
       const ticket = prompt ? await give(prompt).catch((e: unknown) => fell("задача не доставлена", e)) : undefined;
       return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
+
+    "points.save": ({ to, ...o }: InputOf<typeof pointsSave>, ctx) => k.raise.save(session(to), o, ctx.from),
 
     "session.update"({ to, patch, place, ...input }: { to: string; patch: SpecEdit; place?: Place }, ctx) {
       const s = session(to);

@@ -10,13 +10,13 @@ import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, hold
 import { current, cutOf, goes, HIDDEN, KILLED, loneAfter, twice, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
-import { type InputOpts, type Module, type SessionApi, unseen } from "./contract.ts";
+import { type InputOpts, type Module, type SessionApi } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import { Events } from "./events.ts";
 import { type Exit, type Group, type Hold, LOCKED } from "./holders.ts";
 import { Inputs } from "./inputs.ts";
 import type { Kernel } from "./kernel.ts";
-import { type After, begun, type CoreRecord, type Old, recordOf, type Task, type Turn, uncarried, type Waiting } from "./store.ts";
+import { type After, begun, type CoreRecord, type Old, recordOf, type Task, type Turn, uncarried, type Waiting, unseen } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -291,14 +291,11 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, openerSerial, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, cwd, by, openerSerial, ...(self.past ? { past: self.past } : {}), ...(self.rec.seq ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, turnEnd: self.engine.able.turnEnd, ...(turn?.service ? { service: true as const } : {}), ...(begun(turn) ? { turn } : {}), ...(self.rec.broken ? { broken: self.rec.broken } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.remove?.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
-        halt: (h) => self.halt(h),
-        stop: (h) => quiet(self.stop(h)),
-        start: (moving) => quiet(self.start(m.name, moving)),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
         sync: () => self.sync(),
         retitle: (title) => {

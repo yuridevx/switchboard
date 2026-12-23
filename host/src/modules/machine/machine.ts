@@ -234,7 +234,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (b.unread) throw new Error(b.unread);
         // отправлено всё — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
         host.talk.drop(new Date(host.clock.now() - TALK_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10));
-        host.memory.clean();
+        host.clean();
         if (!again) break;
         again = false;
       }

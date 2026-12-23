@@ -272,7 +272,7 @@ describe("папка и то, что меняют рядом", () => {
     const { holders } = st;
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
     await until(() => !st.kernel.sessions.get(CS), "прежняя убрана");
-    const [again] = await st.kernel.seat([{ rows, cwd, memory, moved: true }] as Parameters<typeof st.kernel.seat>[0]);
+    const [again] = await st.kernel.seat([{ rows, cwd, memory, moved: true, by: PULT, text: "", point: "p1" }] as Parameters<typeof st.kernel.seat>[0]);
     expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
     await until(() => again!.state === "idle" && holders.spawns.at(-1)!.cwd === cwd, "поднята");
     expect(opened()).toEqual([how, memory]);
