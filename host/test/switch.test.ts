@@ -177,6 +177,13 @@ describe("смена на лету", () => {
     expect(swaps(q)).toEqual(["qwen-3.5-coder[1m]"]);
     expect(journal("model_switch").at(-1)).toMatchObject({ how: "waits" });
     expect([st!.sdk.queries.length, s.rec.after, [...(s.rec.waits ?? [])].sort()]).toEqual([queries, undefined, ["key", "model"]]);
+    // ту же новую назвали ещё раз: процесс на прежнем окружении — всё ещё ждёт
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect(s.rec.waits).toEqual(["model", "key"]);
+    // вернули прежнюю: процесс поднят с её окружением, ждать нечего — и строка сессии так и говорит
+    expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
+    expect([st!.sdk.queries.length, s.rec.waits]).toEqual([queries, undefined]);
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     // новый процесс — по просьбе: предел окна пары документа встаёт с ним, ждать больше нечего
     await s.restart("pult~yuri@example.com");
     expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model, launched().resume, s.rec.waits]).toEqual(["256000", "qwen-3.5-coder[1m]", s.rec.sessionId, undefined]);
@@ -187,6 +194,12 @@ describe("смена на лету", () => {
     expect(await update({ key: "enved", model: "m1" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     await s.restart("pult~yuri@example.com");
     expect(launched().env.PROVIDER_REGION).toBe("eu");
+    // пару назвали целиком, а вернули одной моделью — не ждут ни модель, ни провайдер
+    expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true });
+    await s.restart("pult~yuri@example.com");
+    expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect(await update({ model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(s.rec.waits).toBeUndefined();
   });
 
   // эталон 9 — устав: после перезапуска Host модуль поднимает своё из хранилища
@@ -202,6 +215,9 @@ describe("смена на лету", () => {
     expect(st!.kernel.sessions.get(CS)!.launched).toBe("attach");
     expect(snapped()).toEqual({ key: "orca", model: "glm-5.3", protocol: "anthropic", window: 200_000 });
     expect(st!.services.of("keys.models")).toHaveLength(0);
+    // чьё: код — окружение процесса и после подмены то, с каким он поднят: прежней модели ждать нечего, новая ждёт
+    expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
   });
 
   // эталон 24 — устав: «у всех операций должен быть лимит» (слово пользователя 2 нояб.); правка слепого архитектора
@@ -306,7 +322,7 @@ describe("смена на меньшее окно", () => {
     if (order.startsWith("перезапуск")) expect(await restart()).toMatchObject({ ok: true });
     expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
     if (order.startsWith("смена")) expect(await restart()).toMatchObject({ ok: true });
-    await until(() => s.rec.after?.op === "move" && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
+    await until(() => !!s.rec.after?.move && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
     expect([row().later, row().next]).toEqual([["restart"], { key: "claude", model: HAIKU }]);
     await st!.turn(CS, []);
     await until(() => compacts() === 1, "/compact во вводе");

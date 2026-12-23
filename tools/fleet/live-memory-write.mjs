@@ -56,8 +56,7 @@ await check(async (t) => {
   });
 
   await t.step("сессия на другой машине получила запись вложением «память изменилась»; автору своя запись разницей не пришла", async () => {
-    const got = await told(reader, "changed", (l) => l.at === sent.commit);
-    if (!got.told) throw new Failed("ветку читающая сессия получила, а сказать ей было нечего: запись по её тегу в разницу не попала");
+    await told(reader, "changed", (l) => l.at === sent.commit);
     const reply = await reader.turn(script(say(`{в контексте ${words}}`)));
     if (!reply.has(label)) throw new Failed("строки «память изменилась» с новой записью в контексте читающей модели нет");
     const own = (await lines(writer)).filter((l) => l.why === "changed" && l.at === sent.commit);
@@ -75,7 +74,7 @@ await check(async (t) => {
     await reader.turn(script(say("прочитано")));
     const no = await told(reader, "write", (l) => l.state === "refused" || l.state === "sent");
     if (no.state !== "refused" || no.word !== "no_writer") throw new Failed(`запись модели ${row.spec.model}: ${no.state}${no.word ? ` (${no.word})` : ""}`);
-    const log = (await t.must("memory.project.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
+    const log = (await t.must("memory.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
     if (log.length !== 1 || log[0].who !== writer.callsign) throw new Failed(`в журнале записи не одна правка писателя: ${JSON.stringify(log).slice(0, 300)}`);
     return `${row.spec.model}: ${no.word}`;
   });

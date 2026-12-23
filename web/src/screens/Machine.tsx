@@ -16,7 +16,7 @@ import { nameOfRow } from "../lib/work.ts";
 import { byUrgency, hostDown, keeperOn, linkOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AddMachine, hostWord, keeperWord, KIND_WORD, osWord } from "./fleet/Machines.tsx";
 import { restartHost } from "./fleet/restart.ts";
-import { Row, saysOf, timeOf } from "./WorkRow.tsx";
+import { Row, RowList, saysOf, timeOf } from "./WorkRow.tsx";
 import { JournalLines } from "../lib/JournalLines.tsx";
 
 /** Сессии машины — строками списка «Работы» без дерева. Карточки по наведению здесь нет: имя из позывного и чья сессия стоят в строке; машина — сам экран. */
@@ -69,11 +69,11 @@ export function Machine() {
           {m.online && !scripts && <HostNow machine={m.name} />}
           {!scripts && <div className="card" style={{ gridColumn: "1 / -1", padding: "14px 0 6px" }}>
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
-            <div className="here">{here.map((s) => {
+            <RowList>{here.map((s) => {
               const st = stateOf(s, me, linkOf({ [name]: m }, s.callsign));
               return <Row key={s.callsign} s={s} st={st} label={nameOfRow(s)} depth={0} says={[s.archiveError && "не сохранилась в архив", saysOf(s, st)].filter(Boolean).join(" · ")} time={timeOf(s, st)} shows={SHOWS} on={{ open: (c) => go(`/work/${c}`), fold: still, grab: still, menu: still }}
                 tag={[s.spec.name, ownerOf(s, me)].filter(Boolean).join(" · ")} />;
-            })}</div>
+            })}</RowList>
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
           </div>}
           <div className="card">

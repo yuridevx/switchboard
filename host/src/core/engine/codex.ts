@@ -19,7 +19,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
+import { AGY_HOOK, ANSWER_BUDGET, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
@@ -82,11 +82,14 @@ function loginOf(secret: string): string {
   return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: FAR });
 }
 
+/** Предел ответа инструмента у Codex, байт: 10 000 токенов по 4 байта вместе с его обёрткой, остальное он вырезает из середины (коробка, 23 дек. 2026,
+ *  Codex 0.179.0: «truncated output (original token count: 21518)», до модели дошло 40 155 байт). */
+const ANSWER_BYTES = 39_000;
 /** Серверы инструментов в форме настроек Codex: по HTTP — адрес и заголовки; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(servers).flatMap(([name, v]): [string, unknown][] => {
     const s = v as { url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
-    if (s.url) return [[name, { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) }]];
+    if (s.url) return [[name, { url: s.url, http_headers: { ...s.headers, [ANSWER_BUDGET]: String(ANSWER_BYTES) } }]];
     if (s.command) return [[name, { command: s.command, args: s.args ?? [], ...(s.env ? { env: s.env } : {}) }]];
     return [];
   }));
@@ -162,6 +165,7 @@ const ABLE: Able = {
     commands: "у Codex списка команд нет: его команды — запросы протокола",
     status: "сводки состояния Codex в app-server не отдаёт: расход и окно — действием «занятость контекста»",
   },
+  turnEnd: "кончить ход вместе с последним вызовом Codex не умеет: ход кончают слова модели",
   tunes: { mode: true, effort: true, fast: "у Codex нет настройки fast", style: "у Codex нет настройки style", thinking: "у Codex нет настройки thinking: глубину рассуждения задаёт effort" },
 };
 /** Режим разрешений словами Codex. «Разрешено всё» — без вопросов о действиях, но с формами серверов инструментов: never глушит и их. Иначе
@@ -172,7 +176,7 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
-type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
+type Kept = { v: 1; turn: string | null; runs?: string[]; /** из них — в фоне */ back?: string[]; last?: string; said?: true; head?: string; /** номер запроса, которым начат ход: отказ на него приходит и новому Host */ prompt?: string; /** субагенты: тред, вызов, под которым идут его записи, модель и начатые им вызовы без итога */ subs?: Array<{ thread: string; call: string; model?: string; runs: string[] }> };
 /** Субагент: вызов, которым он запущен, и модель; части его ответа, ещё не ставшие записью; его последнее слово и начатые вызовы без итога. */
 type Sub = { call: string; model?: string; parts: OutPart[]; last: string; runs: Set<string>; /** счёт его треда на последнем вызове */ counted?: number };
 
@@ -350,13 +354,13 @@ export function codexEngine(a: CodexOpts): Engine {
           line("прерывание хода не принято", e);
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(reply.last ? { last: reply.last } : {}), ...(reply.said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()], back: [...running].filter(([, r]) => r.bg).map(([id]) => id) } : {}), ...(reply.last ? { last: reply.last } : {}), ...(reply.said ? { said: true as const } : {}), ...(head ? { head } : {}), ...(conn.prompt() ? { prompt: conn.prompt() } : {}), ...(subs.size ? { subs: [...subs].map(([thread, s]) => ({ thread, call: s.call, ...(s.model ? { model: s.model } : {}), runs: [...s.runs] })) } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
-        conn.dropAsks();
         const step = reply.end(interrupted ? "interrupted" : stop, why ?? "Codex остановил ход с ошибкой");
         turnId = undefined;
         head = undefined;
+        conn.turned();
         conn.emit({ ...step, keep: keep() });
         interrupted = false;
         busy = false;
@@ -365,18 +369,12 @@ export function codexEngine(a: CodexOpts): Engine {
         for (const id of [...called]) if (!running.has(id)) called.delete(id);
         streamed.clear();
         patches.clear();
-        conn.nudge();
       }
 
       const conn = connect(hold, "codex", o, {
         busy: () => busy,
         edge: () => (reply.empty && ![...subs.values()].some((x) => x.parts.length) ? {} : undefined),
-        // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
-        // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
-        gone() {
-          if (busy && interrupted) finish("interrupted");
-          if (subs.size) conn.emit({ live: [...subs.keys()].map((id) => ({ t: "task", id, end: "gone" })) }), subs.clear();
-        },
+        words: () => reply.out(),
         note(method, p) {
           if (p?.threadId !== undefined && p.threadId !== sid) {
             const sub = subs.get(p.threadId);
@@ -478,14 +476,21 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           throw new Error(`${method}: Host этого не умеет`);
         },
-        orphan: () => {},
+        prompt: kept?.v === 1 && busy ? kept.prompt : undefined,
+        done: (r) => {
+          turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
+          conn.nudge();
+          stop();
+        },
+        fail: (why) => finish("error", why),
       });
 
       /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. */
       async function give(m: Input): Promise<void> {
         const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
         // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
-        if (m.attach && !busy) return void (pending.push(...words), conn.emit({ taken: [m.id] }));
+        const aside = () => (pending.push(...words), conn.emit({ taken: [m.id] }));
+        if (m.attach && !busy) return aside();
         const input = m.attach ? words : [...pending.splice(0), ...words];
         // пустой ввод — не ход
         if (!input.length) return conn.emit({ taken: [m.id] });
@@ -499,19 +504,14 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
           if (!(await conn.until(() => !busy))) return;
+          // ход успел кончиться, а вложения не взял
+          if (m.attach) return aside();
         }
         busy = true;
         head = m.id;
-        conn.emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
         // пересказ рассуждения Codex отдаёт только по просьбе: по умолчанию у всех моделей каталога его нет
-        conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
-          done: (r) => {
-            turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
-            conn.nudge();
-            stop();
-          },
-          fail: (e) => finish("error", e.message),
-        }, m.id);
+        conn.turn("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, m.id);
+        conn.emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
       }
 
       const ask = (method: string, params: Record<string, unknown>) => conn.call(method, params, limit);
@@ -539,8 +539,8 @@ export function codexEngine(a: CodexOpts): Engine {
       function compact(m: Input): void {
         busy = true;
         head = m.id;
+        conn.turn("thread/compact/start", { threadId: sid }, m.id);
         conn.emit({ taken: [m.id], state: "busy", keep: keep() });
-        conn.now("thread/compact/start", { threadId: sid }, { done: () => {}, fail: (e) => finish("error", e.message) }, m.id);
       }
 
       const opened = (async (): Promise<boolean> => {

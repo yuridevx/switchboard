@@ -23,8 +23,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
-import { fleetEnv, local, pass } from "../dev.mjs";
+import { applyFrame, contract, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
+import { fleetEnv, fleetName, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
@@ -56,6 +56,9 @@ export const LIVE_PROJECT_OTHER = "live-other";
  *  не ноль: букву рядом с русским словом модель пишет русской — «слово-fff40д» вместо fff40d (дев-флот 23 дек. 2026). */
 export const newTag = () => String(crypto.randomInt(100_000, 1_000_000));
 
+/** Объявлен ли инструмент флота модели сразу: отметка договора. */
+const atHand = (name) => contract.tools().some((d) => d.atHand && d.name.replaceAll(".", "_") === name);
+
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
@@ -83,7 +86,9 @@ export const HARNESS = {
     write: (path, content) => tool("write_file", { Path: path, Content: content, Overwrite: true }),
     read: (path) => tool("read_file", { Path: path }),
     search: (query) => tool("search_web", { query }),
-    fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
+    // не отмеченный «под рукой» agy зовёт одним своим инструментом; as — каким вызов стоит в записи разговора
+    fleet: (name, fields) => atHand(name) ? tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" })
+      : { ...tool("call_mcp_tool", { ServerName: "fleet", ToolName: name, Arguments: fields }), as: { tool: `mcp_fleet_${name}`, fields } },
     asks: (path, content) => HARNESS.agy.write(path, content),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
@@ -172,10 +177,12 @@ export class Failed extends AssertionError {
  *  флота: шаг зелёный с заметкой «не проверено» и её поступком, итог списка такие шаги считает. За двойником — красный, как всякое утверждение. */
 export class Strayed extends Failed {}
 /** Внешний мир не дал проверить один шаг: what — чего не дали, словом и подробностью («история: ClickHouse не ответил»). Шаг «не проверен», проверка идёт
- *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный. */
+ *  дальше — остальное она обязана пройти; список зовёт такую проверку непроверенной и предупреждает (verdict, steps.mjs). В коробке этот мир свой — красный;
+ *  real — часть мира, которая и в коробке настоящая: ядро ОС. */
 export class Unproven extends Failed {
-  constructor(words, what) {
+  constructor(words, what, { real = false } = {}) {
     super(words);
+    this.real = real;
     this.cause = `${ENVIRONMENT} (${what})`;
   }
 }
@@ -401,7 +408,7 @@ export function kit(o) {
       let open;
       const note = await Promise.resolve(fn()).catch((e) => {
         // модель — двойник только в коробке
-        if (!(e instanceof Strayed || e instanceof Unproven) || (o.lacks ?? lacks)("mind")) throw e;
+        if (!(e instanceof Strayed || e instanceof Unproven) || ((o.lacks ?? lacks)("mind") && !e.real)) throw e;
         open = e instanceof Strayed ? { strayed: e.message.slice(0, 300) } : { unproven: true, cause: e.cause, why: e.message.slice(0, 300) };
         return `не проверено: ${open.cause ? `${open.cause} · ` : ""}${e.message}`;
       });
@@ -593,27 +600,27 @@ export function kit(o) {
        *  (кончает ход, зовёт другое, задаёт вопрос человеку), её не касается. Ход останавливает сама обвязка — остановкой сессии,
        *  она годна и свободной, и занятой, и ждущей ответа; затем сессия поднята и свободна, как после обычного хода. */
       async refusal(step) {
-        const uuid = await send(script(step, say("отказано")));
-        const res = await wait(`запись результата ${step.tool} у ${cs}`, async () => {
+        const uuid = await send(script(step, say("отказано"))), name = (step.as ?? step).tool;
+        const res = await wait(`запись результата ${name} у ${cs}`, async () => {
           seen = `строка сессии — ${(await row())?.state ?? "нет"}`;
           const all = await records();
           const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
           if (at < 0) return void (seen += ", сообщения среди записей ещё нет");
           const after = all.slice(at + 1);
-          const call = callsOf(after, step.tool)[0];
+          const call = callsOf(after, name)[0];
           const got = call && resultOf(after, call.id);
           if (got) return got;
           // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
           const end = after.find((r) => r.kind === "end");
           if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
-          if (end) throw new Failed(`ход ${cs} кончился без вызова ${step.tool}`);
+          if (end) throw new Failed(`ход ${cs} кончился без вызова ${name}`);
           seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
         }, () => seen);
         await must("session.stop", { to: cs });
         await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
         await must("session.start", { to: cs });
         await s.idle();
-        if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        if (!res.error) throw new Failed(`${name} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
       ended, after, alive,
@@ -850,7 +857,7 @@ export function kit(o) {
 /** Вход проверки: node tools/fleet/live-x.mjs <флот> <устройство> <машина> [вторая машина].
  *  Название, дорожку, метку и файл журнала шагов называет список (live.mjs): SB2_CHECK, SB2_LANE, SB2_TAG, SB2_STEPS. */
 export async function check(body, more = {}) {
-  const [fleet = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2);
+  const [named = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2), fleet = fleetName(named);
   const key = pass(fleet, device);
   const file = path.basename(process.argv[1] ?? "check").replace(/^live-|\.(mjs|ts)$/g, "");
   const steps = process.env.SB2_STEPS;

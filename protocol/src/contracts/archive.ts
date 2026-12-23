@@ -48,7 +48,7 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Архив сессий: у каждой — последняя сохранённая точка, новые первыми. machine — только эта машина; sid, talk или serial — записи с этим номером памяти, разговором флота или постоянным номером сессии (у сессии их бывает несколько); since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
+  tool: "Архив сессий: у каждой — последняя сохранённая точка, новые первыми. machine — только эта машина; sid, talk или serial — записи с этим номером памяти, разговором флота или постоянным номером сессии (у сессии их бывает несколько); since — не старше этого времени. cut: true — вошло не всё: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true, long: { list: "sessions" },
   input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), serial: Serial.optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ sessions: z.array(ArchSession), cut: z.boolean() }),
 });

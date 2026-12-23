@@ -1,13 +1,13 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, kindOf, NAME_FITS, type Note, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, termMs, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { file, fleetRepos } from "../github/contract.ts";
-import { applied, db, history, NAME, ours, paused, placeIn, said, saved, shop, shopOf, taken } from "./base.ts";
+import { applied, db, history, NAME, ours, paused, placeIn, said, saved, sessionsOf, shop, shopOf, taken } from "./base.ts";
 import { crew, release } from "./hands.ts";
 import { MEASURES } from "./measures.ts";
-import { scheduled } from "./rounds.ts";
+import { pauseOver, pauseTill, scheduled } from "./rounds.ts";
 import { boxesFor, exact, resumed } from "./wake.ts";
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
@@ -115,11 +115,11 @@ export const defineHandlers: Bound[] = [
     const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
     const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
     const def = check(got.text, project, open, { machines, members });
-    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны — определение
-    // не принято; каталог не ответил — определение принято, работника откроет его первая побудка
+    // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны или такого уровня усилия
+    // у модели нет — определение не принято; каталог не ответил — определение принято, работника откроет его первая побудка
     const sh = shopOf(p, def);
     const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(sh, r)] as const)));
-    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
+    const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.${x.bad}: ${x.why}`] : []));
     if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
     const home = { repo: from.repo, folder: folder?.folder ?? "", commit: got.commit };
     const persist = def.persist === undefined ? undefined : await named(ctx, home, "persist", def.persist);
@@ -156,19 +156,36 @@ export const defineHandlers: Bound[] = [
     }
     if (left.size)
       await release(shopOf(p, def, sessions), left);
+    const renamed: string[] = [];
     for (const { callsign, role, r } of want) {
-      if (have.has(callsign)) continue;
+      if (have.has(callsign)) {
+        // роль назвали заново — так же зовутся все её работники; имя, данное работнику отдельно, заменено и названо в ответе
+        const old = was?.def.roles[role]?.title, own = sessions.find((s) => s.callsign === callsign)!.spec.title;
+        if (old === r.title || own === r.title) continue;
+        const got = await toMachine({ type: "session.update", to: callsign, patch: { title: r.title } });
+        if (!got.ok) failed.push({ worker: callsign, why: `имя роли не дошло: ${got.why}` });
+        else if (own && own !== old) renamed.push(`${sessionName(callsign)} — «${own}»`);
+        continue;
+      }
       const why = taken(project, sessions, callsign);
       if (why) { failed.push({ worker: callsign, why }); continue; }
       const x = exacts.get(role)!;
       if (!("model" in x)) { failed.push({ worker: callsign, why: x.why }); continue; }
-      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, model: x.model }) });
+      const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, ...x }) });
       if (got.ok) opened.push(callsign);
       else failed.push({ worker: callsign, why: got.why });
     }
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
     ctx.after(said(p));
-    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed };
+    const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);
+    // правку сессии отправляет её машина, и применение могло её опередить: видно это по определению, которое слово в слово прежнее
+    const same = was?.row.json === JSON.stringify(def);
+    const notes: Note[] = [
+      ...(same ? [{ sign: "повтор" as const, text: `определение то же, что уже применено (коммит ${got.commit.slice(0, 7)}). Правила файл только что — машина его ещё не отправила: повтори workshop_apply следующим шагом` }] : []),
+      ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
+      ...(renamed.length ? [{ sign: "имя" as const, text: `заменила отдельные имена: ${renamed.join(", ")}. Нужно прежнее — session_update {to, patch: {title}}` }] : []),
+    ];
+    return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed, ...(notes.length ? { notes } : {}) };
   }),
 
   handle(workshopGet, async (i, ctx) => {
@@ -182,14 +199,19 @@ export const defineHandlers: Bound[] = [
   handle(workDictionary, async (i, ctx) => dictionary(ctx.env, ctx.fleet, await shop(ctx, i.project))),
   handle(workshopPause, async (i, ctx) => {
     const project = await shop(ctx, i.project);
-    const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project);
+    const { def } = await applied(ctx.env, ctx.fleet, project), p = placeIn(ctx, project), { addr, person } = ctx.who, mine = kindOf(addr) === "session";
+    // забытую паузу заметить некому: молчат и сроки, и числа, и стуки — поэтому час называет та, что её ставит. У человека она на виду
+    if ((i.in === undefined) !== (i.or === undefined) || (i.on && mine && i.in === undefined)) throw new Refusal("bad_input", "паузе нужен срок: in — через сколько тебя разбудить (1h), or — что ты тогда сделаешь; сама пауза стоит, пока её не снимут");
+    const till = i.on && i.in !== undefined ? Date.now() + termMs(i.in) : undefined;
+    if (till !== undefined) await pauseTill(p, { at: till, text: i.or!, who: mine ? (await sessionsOf(p.w, ctx.fleet)).find((s) => s.callsign === addr)?.serial ?? addr : person });
+    if (!i.on) await pauseOver(p);
     const changed = i.on
-      ? await p.d.all("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING RETURNING one", Date.now(), ctx.who.addr)
+      ? await p.d.all("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING RETURNING one", Date.now(), addr)
       : await p.d.all("DELETE FROM paused RETURNING one");
     // повтор того же слова ничего не меняет: ни строки истории, ни второй раздачи накопленного
     if (changed.length)
       ctx.after(history(p, { msg: "workshop", kind: i.on ? "paused" : "resumed", who: ctx.who.addr, text: "", data: { by: ctx.who.addr } })
         .then(async () => (i.on ? undefined : resumed(shopOf(p, def, await crew(p))))).finally(() => said(p)));
-    return { paused: i.on };
+    return { paused: i.on, ...(till === undefined ? {} : { till }) };
   }),
 ];

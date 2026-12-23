@@ -7,13 +7,24 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EngineRecord, Halt, SessionState, Spec, SpecEdit } from "@sb/protocol";
-import type { Broken } from "./broken.ts";
+import type { EngineRecord, Halt, Live, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { Broken, Lone } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
-/** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память; laid — исходный
- *  разговор убранной копии, который положила из архива сама машина. */
-export type Old = { id: string; key?: string; seq?: number; laid?: true };
+/** Идущая работа процесса — агент или команда: живой кусок ленты. */
+export type Task = Extract<Live, { t: "task" }>;
+
+/** Прежний разговор харнеса сессии: key — провайдер, чей движок его вёл; seq — место разговора флота, до которого дошла его память; ran — папка,
+ *  где он работал последним; upto — чем его память кончается, если файл хранит и откаченное (поле записи); laid — исходный разговор убранной копии, который положила из архива сама машина. */
+export type Old = { id: string; key?: string; seq?: number; ran?: string; upto?: string; laid?: true };
+
+/** Идущий ход: появляется, когда процесс занялся или модель заговорила, снимается концом хода и уходом процесса. Занятость без него — фоновая работа.
+ *  since — место в разговоре, с которого идут его записи (ничего ещё не взято и не сказано — нет); from — отправитель первого взятого сообщения (начал сам процесс — нет);
+ *  stopped — ход прерывают: кто и почему; service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
+ *  а модель не отвечала. */
+export type Turn = { since?: number; from?: string; stopped?: Halt; service?: true; order?: true; unfit?: string };
+/** В ходе есть что обрывать: сообщение взято или модель заговорила. До того его не видят модули, и конца записью он не имеет. */
+export const begun = (t: Turn | undefined): t is Turn & { since: number } => t?.since !== undefined;
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
@@ -24,6 +35,8 @@ export type CoreRecord = {
   /** папка на диске: spec.cwd глазами машины */
   cwd: string;
   sessionId: string;
+  /** папка, где этот разговор харнеса работал последним: ставит готовый процесс */
+  ran?: string;
   /** откат: запись, до которой включительно разговор читается при запуске (resumeSessionAt); снимается первым ответом после отката */
   upto?: string;
   /** память харнеса подменена возвратом к точке, и разговор с тех пор дальше не пошёл */
@@ -55,10 +68,6 @@ export type CoreRecord = {
   view?: { after: number; upto?: number; msg?: string };
   /** отметка «открыт историей», которая ждёт готовности нового процесса: смена, которая не встала, следа в разговоре не оставляет */
   open?: { was?: string; by: string; carried?: { records: number; of: number } };
-  /** идёт служебный ход: Host попросил модель записать суть разговора, и чужого сообщения этот ход не взял */
-  service?: true;
-  /** процесс занят приказом Host — сжать, очистить: хода при этом может не быть */
-  ordered?: true;
   error?: string;
   /** заголовок сессии, не названной в документе: начало первой задачи, потом — как разговор назвал харнес. Названная в документе
    *  своё имя держит там (spec.title), и здесь его копии нет */
@@ -71,46 +80,44 @@ export type CoreRecord = {
   waits?: string[];
   /** желаемое «убрать»: кто просил. Процесс снимается, запись уходит; Host упал посреди — старт доводит */
   remove?: string;
-  /** операция «после хода» — одна: старшая вытесняет младшую */
+  /** просьбы «после хода» */
   after?: After;
-  /** идущий ход: кто начал (отправитель первого взятого сообщения) и место записи разговора, с которой идут взятые им входящие.
-   *  Ставится, когда ход взял сообщение; снимается концом хода и уходом процесса без конца хода */
-  turn?: { from?: string; since: number; /** ход велено прервать: кем и почему */ stopped?: Halt };
+  /** идущий ход; хода нет — поля нет */
+  turn?: Turn;
+  /** ходов подряд, которые кончились сбоем, потому что разговор не помещается в окно и не сжимается. Снимают ход без сбоя и новый разговор харнеса */
+  unfit?: number;
   /** остановлена или останавливается: кем и почему. Запуск снимает */
   halt?: Halt;
-  /** оборвано не по просьбе. Новому процессу об этом говорится один раз; снимается концом хода, остановкой и сбоем */
+  /** оборвано не по просьбе. Новому процессу об этом говорится один раз; снимается, когда ход взял весть, концом хода, остановкой и сбоем */
   broken?: Broken;
+  /** что было с сессией последним, если не чужое сообщение: по нему судят второй обрыв подряд и работы, оставшиеся после прерванного хода */
+  lone?: Lone;
   /** в идущем или последнем ходе модель ответила. В записи — подмену Host переживает: конец хода, пришедший новому Host, остаётся отвеченным */
   answered?: true;
   /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их. В записи — рядом с ходом:
-   *  после подмены Host ждущая просьба не сработает на первом «свободна» при живых агентах. Снимается концом агента и уходом процесса */
-  tasks?: string[];
+   *  после подмены Host ждущая просьба не сработает на первом «свободна» при живых агентах. Каждая — живым куском, в который сложено всё, что о ней сказано: его получает
+   *  новый зритель. Снимается концом агента и уходом процесса */
+  tasks?: Task[];
   /** разговор флота, который сессия ведёт, и место его последней записи: по ним пишется история разговора. Номер свой, не номер разговора харнеса:
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
 };
 
-/** Операция, отложенная до конца хода: убрать сессию, перевести на другой харнес (patch — правка документа, которая его меняет),
- *  перезапустить процесс. at — когда поставлена: от него считается предел ожидания; by — кто просил; keys — ключи документа, чья правка
- *  вступит в силу этой операцией: они стоят в строке сессии. */
-export type After = { op: "remove" | "move" | "restart"; at: number; by?: string; patch?: SpecEdit; trace?: string; /** ход прежней модели, который правка уже попросила перед собой: сжатие разговора или его суть; второй раз не просит */ prior?: "compact" | "gist"; /** у перевода: до него или при нём просили перезапуск — он идёт следом за переводом */ restart?: { by?: string } };
+/** Просьбы, отложенные до конца хода, — каждая своим полем: убрать сессию; сменить модель, харнес или папку (patch — правка документа); перезапустить
+ *  процесс — её исполняет любой новый процесс. at — от него считается предел ожидания; by — кто просил; prior — ход прежней модели, который
+ *  правка уже попросила перед собой: сжатие разговора или его суть; второй раз не просит. */
+export type After = { at: number; remove?: { by?: string }; move?: { by?: string; patch: SpecEdit; trace?: string; prior?: "compact" | "gist" }; restart?: { by?: string } };
 
 /** Принятый ввод — строка базы на сообщение, целиком: очередь ввода сессии живёт здесь, и новый Host начинает с неё.
  *  content и opts — то, что уйдёт процессу: содержимое как есть и поля срочности; строке без содержимого отдавать нечего.
  *  rec — запись разговора, которой сообщение станет, когда ход его возьмёт: с ней оно видно зрителю в очереди.
  *  cmd — команда Host самому харнесу: «ход взял» на неё не приходит, строка снимается в момент отдачи.
- *  cut — сообщение прервало ход: какой по счёту и что уйдёт процессу вместо content, если прервало его только оно.
+ *  alone — сообщение прервало ход, и прервало его только оно: что уйдёт процессу вместо content.
  *  given — отметка «отдаётся»: запуск держателя и номер строки ввода, которой сообщение ему уходит; пишется до отправки.
  *  Вложение — строка с opts.attach (его имя): ни rec, ни cmd. carry — вложения, которые уходят с этим сообщением: их строки слиты в него
  *  в момент отдачи и дальше живут его судьбой; сообщение снято, не дойдя до хода, — они снова строки очереди. */
-export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; cut?: { turn: number; content: string }; given?: { start: number; seq: number }; carry?: Array<{ id: string; at: number; name: string; text: string }> };
-
-/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
- *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */
-export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string; src?: string };
-/** Источник записи разговора ключом индекса: старт держателя, номер куска вывода и номер записи внутри куска. */
-export const srcKey = (s: { start: number; seq: number; i: number }): string => `${s.start}:${s.seq}:${s.i}`;
+export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; alone?: string; given?: { start: number; seq: number }; carry?: Array<{ id: string; at: number; name: string; text: string }> };
 
 /** Курсор вывода держателя у сессии — строка базы, одна на сессию: start — старт держателя, чьи куски читаются; seen — последний обработанный
  *  кусок. Обработан ли кусок, решает только он: кусок после него приходит снова. Той же операцией базы, что двигает курсор, ложится всё,
@@ -140,7 +147,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "delParts" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -161,10 +168,6 @@ export class Disk {
         create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
         create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
         create table if not exists removed (serial text primary key, n integer not null, value text not null) without rowid;
-        create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
-        create index if not exists talk_msg on talk (talk, msg) where msg is not null;
-        create index if not exists talk_src on talk (src) where src is not null;
-        create table if not exists talk_file (file text primary key, size integer not null) without rowid;
         pragma user_version = ${SCHEMA}`);
     } catch (e) {
       this.db.close();
@@ -190,17 +193,13 @@ export class Disk {
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
       delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
       delInputs: this.db.prepare("delete from input where serial = ?"),
-      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg, src) values (?, ?, ?, ?, ?, ?, ?)"),
-      ptr: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq = ?"),
-      ptrs: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq > ? order by seq"),
-      ptrMsg: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and msg = ?"),
-      ptrSrc: this.db.prepare("select talk, seq, file, pos, len from talk where src = ? and talk = ?"),
-      ptrLast: this.db.prepare("select max(seq) as seq from talk where talk = ?"),
-      delPtrs: this.db.prepare("delete from talk where file = ?"),
-      files: this.db.prepare("select file, size from talk_file"),
-      putFile: this.db.prepare("insert into talk_file (file, size) values (?, ?) on conflict do update set size = excluded.size"),
-      delFile: this.db.prepare("delete from talk_file where file = ?"),
     };
+  }
+
+  /** Своя таблица хозяина в той же базе: заведена, запросы к ней готовы. */
+  table<K extends string>(create: string, q: Record<K, string>): Record<K, StatementSync> {
+    this.db.exec(create);
+    return Object.fromEntries(Object.entries<string>(q).map(([k, sql]) => [k, this.db.prepare(sql)])) as Record<K, StatementSync>;
   }
 
   /** Раздел модуля: машины или сессии с номером serial. */
@@ -287,59 +286,12 @@ export class Disk {
     });
   }
 
-  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Записи её разговора остаются до своего срока. */
   dropSession(serial: string): void {
     this.tx(() => {
       this.q.delRec.run(serial);
       this.q.delSections.run(serial);
       this.q.delInputs.run(serial);
-    });
-  }
-
-  // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
-
-  putPtr(p: TalkPtr): void {
-    this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null);
-  }
-
-  ptr(talk: string, seq: number): TalkPtr | undefined {
-    return this.q.ptr.get(talk, seq) as TalkPtr | undefined;
-  }
-
-  /** Указатели разговора после места seq, по порядку. */
-  ptrs(talk: string, seq: number): TalkPtr[] {
-    return this.q.ptrs.all(talk, seq) as TalkPtr[];
-  }
-
-  /** Указатель входящего с этим номером сообщения. */
-  ptrMsg(talk: string, msg: string): TalkPtr | undefined {
-    return this.q.ptrMsg.get(talk, msg) as TalkPtr | undefined;
-  }
-
-  /** Указатель записи разговора с этим источником: кусок вывода уже дал её прежнему Host. */
-  ptrSrc(talk: string, src: string): TalkPtr | undefined {
-    return this.q.ptrSrc.get(src, talk) as TalkPtr | undefined;
-  }
-
-  /** Наибольший номер записи разговора в индексе; записей нет — 0. */
-  ptrLast(talk: string): number {
-    return (this.q.ptrLast.get(talk) as { seq: number | null }).seq ?? 0;
-  }
-
-  /** Файлы дня в индексе: сколько байт каждого в нём учтено. */
-  talkFiles(): Map<string, number> {
-    return new Map((this.q.files.all() as Array<{ file: string; size: number }>).map((r) => [r.file, r.size]));
-  }
-
-  putTalkFile(file: string, size: number): void {
-    this.q.putFile.run(file, size);
-  }
-
-  /** Файла дня в индексе больше нет: ни указателей, ни его строки. */
-  dropTalkFile(file: string): void {
-    this.tx(() => {
-      this.q.delPtrs.run(file);
-      this.q.delFile.run(file);
     });
   }
 

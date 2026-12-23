@@ -187,6 +187,11 @@ describe("уведомления", () => {
     expect(sent.type).toBe(answer.name);
     expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
     expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
+    // метки человека нет, пока он не принял полосу о записи; принял — страница кладёт её рядом с пропуском
+    expect("hand" in sent).toBe(false);
+    w.kv.hand = "phone";
+    await w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
+    expect(JSON.parse(w.calls[1].init.body).hand).toBe("phone");
     expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
     w.setReply({ ok: false, error: "already_answered", why: "на вопрос уже ответили" });
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });

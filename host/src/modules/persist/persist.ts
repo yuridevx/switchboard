@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { bookGet, type BookNumber, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
-import { anew, type Ctx, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
+import { anew, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { MODE } from "./mode.ts";
@@ -239,8 +239,7 @@ export function make(): Module {
       return { spent: p.spent, ...(s.state === "idle" && p.rest ? { rest: { until: p.rest.until, text: p.rest.text ?? "", ...(p.rest.when ? { when: "run" in p.rest.when ? p.rest.when.title : crossing(p.rest.when.title, p.rest.when.out) } : {}) } } : {}) };
     },
     requests: {
-      async "session.rest"({ to, in: term, text, when: asked }: { to: string; in: string; text: string; when?: RestWhen }, ctx: Ctx) {
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: отдых называет сама сессия — to: свой позывной`);
+      async "session.rest"({ to, in: term, text, when: asked }: { to: string; in: string; text: string; when?: RestWhen }) {
         const s = host.session(to)!, till = s.spec.persist, ms = termMs(term);
         if (till === undefined || !part(s)) throw new Refusal("not_persist", `${to}: сессия не в непрерывном режиме — отдыхать не от чего: закончи ход`);
         if (ms > REST_MAX) throw new Refusal("bad_input", `in: ${term} — отдых не длиннее ${REST_MAX / 3_600_000} ч`);

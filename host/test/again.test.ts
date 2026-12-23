@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { type Halt, HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { cutLater, goes } from "../src/core/broken.ts";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -81,9 +82,14 @@ const shipped = async (c: Cloud, st: Stand, what: string) => {
   st.clock.advance(SHIP_MS);
   await until(() => c.told.some((r) => JSON.stringify(r).includes(what)), `в истории «${what}»`);
 };
-/** Снимок сессии с её нынешним местом разговора и памятью: снимок при открытии сюда не подходит. */
+/** Срок снимка настал у всех, кто изменился; ждём снимок сессии. */
 const snapshot = async (c: Cloud, st: Stand, cs = CS) => {
   await st.clock.due(SAVE_MS);
+  await caught(c, st, cs);
+};
+/** В архиве снимок сессии с её нынешним местом разговора и памятью. Снимок при открытии не подходит: он ждёт очереди машины и под нагрузкой
+ *  застаёт сессию уже посреди хода. */
+const caught = async (c: Cloud, st: Stand, cs: string) => {
   const { serial, seq } = st.kernel.sessions.get(cs)!.rec;
   await until(() => c.saved.some((p) => p.serial === serial && (p.seq ?? 0) === seq && p.files.length > 1), `снимок ${cs}`);
 };
@@ -172,7 +178,7 @@ describe("новый компьютер под прежним именем", () 
     s.edit(() => (s.rec.turn = { from: PULT, since: 1 }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
-    await until(() => new Set(c.saved.filter((p) => p.files.length > 1).map((p) => p.serial)).size === 2, "оба снимка с памятью");
+    await caught(c, was, "calm@laptop");
     await shipped(c, was, "начни");
     await c.dead(was);
     const now = await c.computer();
@@ -186,7 +192,140 @@ describe("новый компьютер под прежним именем", () 
     expect(heard(now, "calm@laptop").split(NOTICE)).toHaveLength(2);
   });
 
+  // чьё: совет по выкладке 23 дек. (GPT Astra) — точку мог снять Host сборки 136: о прерванном ходе он писал «да» без причины
+  it.each([["нынешняя запись", { why: "asked", by: PULT }], ["запись сборки 136", true]])("компьютер погиб, а ход человек велел прервать (%s): сессия сама его не продолжает, весть едет с его следующим сообщением", async (_form, stopped) => {
+    const c = await cloud(), was = await c.computer();
+    const { proc, s } = await was.open("site");
+    await was.open("calm");
+    for (const cs of [CS, "calm@laptop"]) {
+      await send(was, "начни", cs);
+      await was.settle(cs);
+      remember(was, cs, "начни");
+    }
+    await was.turn("calm@laptop");
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    s.edit(() => (s.rec.turn = { from: PULT, since: 1, stopped: stopped as never }));
+    for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
+    await snapshot(c, was);
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    await now.settle(CS);
+    expect(heard(now)).not.toContain(NOTICE);
+    await send(now, "что дальше?");
+    await until(() => heard(now).includes("что дальше?"), "сообщение");
+    expect(heard(now).split(NOTICE)).toHaveLength(2);
+  });
+
   // чьё: договор «Машины и места», раздел 2 — «история не ответила — отказ старта словом, картина не тронута»; «прервался — следующий старт начинает заново»
+  // чьё: стопы совета prod71 (Astra) 23 дек. — «Продолжи» после уже конченного хода сделало бы дело второй раз; правило code-chief: сомневаемся,
+  // кончен ли ход и за кем он, — сессия сама не продолжает
+  describe("снимок застал ход, а разговор ушёл дальше снимка", () => {
+    const running = { type: "system", subtype: "session_state_changed", state: "running" };
+    /** Ход идёт, снимок снят, ход кончился как сказано, и конец в истории; компьютер погиб — сессия на новом. */
+    async function later(turn: object | undefined, end: object | "done", more: object = {}): Promise<Stand> {
+      const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
+      await send(was, "сделай дело");
+      await was.settle(CS);
+      await was.turn(CS, [answer("a1", "начала")]);
+      remember(was, CS, "сделай дело");
+      // ход со снимка — уже продолжение: его начала весть об обрыве
+      if ("lone" in more) s.record({ kind: "in", id: "i-news", from: "@laptop", text: "весть", tag: { kind: "news", cut: true } });
+      proc.send(running);
+      await until(() => s.state === "busy", "ход идёт");
+      s.edit(() => Object.assign(s.rec, { ...(turn ? { turn: { from: PULT, since: 1, ...turn } } : {}), ...more }));
+      await snapshot(c, was);
+      if (end === "done") {
+        proc.send(answer("a2", "дело сделано"));
+        proc.play("tool", (m) => m.type === "result", { result: "дело сделано" });
+      } else s.cut(Object.keys(end).length ? (end as Halt) : undefined);
+      await until(() => was.talk().at(-1)!.kind === "end" && was.talk().at(-1)!.seq > c.saved.at(-1)!.seq!, "конец хода записан");
+      const { seq } = was.talk().at(-1)!;
+      was.clock.advance(SHIP_MS);
+      await until(() => c.told.some((r) => r.seq === seq), "конец хода в истории");
+      await c.dead(was);
+      const now = await c.computer();
+      await until(() => !["starting"].includes(now.kernel.sessions.get(CS)?.state ?? "starting"), "встала на новом");
+      if (now.kernel.sessions.get(CS)!.state !== "failed") await now.settle(CS);
+      return now;
+    }
+    const goesOn = (st: Stand) => heard(st).includes("Продолжи с места");
+
+    it.each([["названный в записи", {}], ["который ещё не назван", undefined]])("ход, %s, потом кончился: на новом компьютере сессия свободна и ничего не продолжает", async (_name, turn) => {
+      const now = await later(turn, "done");
+      expect([now.proc(CS).inputs.length, now.kernel.sessions.get(CS)!.state]).toEqual([0, "idle"]);
+      await send(now, "что дальше?");
+      await until(() => now.proc(CS).inputs.length === 1, "сообщение у процесса");
+      expect([heard(now).includes(NOTICE), goesOn(now), heard(now).includes("посреди хода")]).toEqual([true, false, false]);
+    });
+
+    it.each([
+      ["человек, и это записано", { why: "asked", by: PULT }],
+      ["неизвестно кто: прежняя сборка причины не писала", {}],
+    ])("ход потом прервал %s: сам не продолжается, следующее сообщение несёт об этом слово", async (_name, halt) => {
+      // прежняя сборка писала конец без причины; нынешняя ставит её сама
+      const now = await later({ stopped: { why: "asked", by: PULT } }, halt);
+      expect([now.proc(CS).inputs.length, now.kernel.sessions.get(CS)!.state]).toEqual([0, "idle"]);
+      await send(now, "что дальше?");
+      await until(() => now.proc(CS).inputs.length === 1, "сообщение у процесса");
+      expect([heard(now).includes("Твой ход велели прервать"), goesOn(now)]).toEqual([true, false]);
+    });
+
+    it("ход потом оборвала сама машина: он не кончен и продолжается", async () => {
+      const now = await later({}, { why: "died", by: "@laptop" });
+      await until(() => now.proc(CS).inputs.length === 1, "весть у нового процесса");
+      expect(goesOn(now)).toBe(true);
+    });
+
+    // чьё: второй круг prod71 (Astra) 23 дек. — точка снята до первого обрыва и о продолжении не знает, его видно по истории
+    describe("по записям после снимка", () => {
+      const at = { talk: "t", seq: 9, at: 1, session: CS }, busy = { turn: {}, state: "busy" as const };
+      const took = (from = PULT): TalkRecord => ({ ...at, kind: "in", id: "i", from, text: "дело" }), said = { ...at, kind: "out", harness: "claude", parts: [] } as TalkRecord;
+      const end = (stop: string, why?: string): TalkRecord => ({ ...at, kind: "end", stop, ...(why ? { halt: { why, by: "@laptop" } } : {}) } as TalkRecord), died = end("interrupted", "died"), done = end("done"), news = { ...took("@laptop"), tag: { kind: "news", cut: true as const } }, event = { ...took("@laptop"), tag: { kind: "news" } }, order: TalkRecord = { ...at, kind: "in", id: "i", text: "/compact" };
+      it("прервал человек до снимка, а снимок сделала сборка 136: видно по записям до него", () => {
+        const b = cutLater({ state: "idle", tasks: [{ t: "task", id: "bg" }] }, [took(), end("interrupted", "asked")].map((r, i) => ({ ...r, seq: i + 1 })), 9);
+        expect(goes(b)).toBe(false);
+      });
+      it.each<[string, object, TalkRecord[], "продолжает" | "второй обрыв" | "ждёт"]>([
+        ["ход так и шёл", busy, [said], "продолжает"],
+        ["ход оборвала машина, продолжить не успели", busy, [said, died], "продолжает"],
+        ["машина оборвала, продолжение взято", busy, [died, news], "второй обрыв"],
+        ["машина оборвала, продолжение оборвано ещё раз", busy, [died, news, said, died], "второй обрыв"],
+        ["продолжение кончено", busy, [died, news, said, done], "ждёт"],
+        ["продолжение кончено, следующее сообщение взято и не отвечено", busy, [died, news, done, took()], "ждёт"],
+        ["ход кончен, следующий оборвала машина", busy, [done, took(), died], "продолжает"],
+        ["ход кончен, следующий оборвала машина, и его продолжение взято", busy, [done, took(), died, news], "второй обрыв"],
+        ["ход кончен, сообщение от другого взято и не отвечено", busy, [done, took("boss@desk")], "ждёт"],
+        ["свободна, взятый после снимка ход оборвала машина", { state: "idle" }, [took(), died], "продолжает"],
+        ["продолжение шло уже на снимке, весть ещё не взята", { ...busy, broken: { why: "", turn: true, told: true } }, [], "второй обрыв"],
+        ["продолжение шло уже на снимке", { ...busy, lone: "woke" }, [], "второй обрыв"],
+        ["продолжение со снимка кончено, следующий ход оборван впервые", { ...busy, lone: "woke" }, [done, took(), died], "продолжает"],
+        ["весть отдана и не взята", { state: "idle", broken: { why: "", turn: true, told: true } }, [], "продолжает"],
+        ["прервал человек", busy, [end("interrupted", "asked")], "ждёт"],
+        ["свободна, команда в фоне", { state: "idle", tasks: ["bg"] }, [], "продолжает"],
+        ["ход прервал человек, команда осталась в фоне", { ...busy, tasks: ["bg"] }, [end("interrupted", "asked"), done], "ждёт"],
+        ["ход прервал человек ещё до снимка, команда в фоне", { state: "idle", tasks: ["bg"], lone: "held" }, [], "ждёт"],
+        ["ход прервало срочное сообщение, команда в фоне", { ...busy, tasks: ["bg"] }, [end("interrupted", "message")], "продолжает"],
+        ["команду начал ход по вести", { state: "idle", tasks: ["bg"], lone: "woke" }, [], "второй обрыв"],
+        ["весть, ход по ней и команда в фоне — уже после снимка", { state: "idle", tasks: ["bg"] }, [news, said, done], "второй обрыв"],
+        ["команду начал ход по вести, потом машина сжала разговор", { state: "idle", tasks: ["bg"], lone: "woke" }, [order], "второй обрыв"],
+        ["команду начал ход по вести, потом пришла весть о другом", { state: "idle", tasks: ["bg"], lone: "woke" }, [event, said, done], "продолжает"],
+        ["команду начал ход по вести, потом написал сосед", { state: "idle", tasks: ["bg"], lone: "woke" }, [took("boss@desk"), done], "продолжает"],
+        ["прерван, а причины нет: так писала сборка 136", busy, [end("interrupted")], "ждёт"],
+      ])("%s", (_name, rec, later, want) => {
+        const b = cutLater(rec, later);
+        expect(b.again ? "второй обрыв" : goes(b) ? "продолжает" : "ждёт").toBe(want);
+      });
+    });
+
+    it("снимок застал само продолжение: второй обрыв подряд — сессия стоит с причиной", async () => {
+      const now = await later({}, { why: "system", by: "@laptop" }, { lone: "woke" });
+      expect([now.kernel.sessions.get(CS)!.state, now.holders.spawns.length]).toEqual(["failed", 0]);
+      expect(now.kernel.sessions.get(CS)!.row().error).toMatch(/второй раз подряд/);
+    });
+  });
+
   it("история молчит — Host не стартует и на связь не выходит; следующий старт забирает сессии; забрал — больше не спрашивает", async () => {
     const c = await cloud(), was = await c.computer();
     await was.open("site");
@@ -336,6 +475,25 @@ describe("перенос занятой сессии", () => {
     await until(() => heard(now, MOVED_CS).includes(NOTICE), "уведомление");
     // сообщением, а не вложением: само начинает ход
     expect(now.proc(MOVED_CS).inputs).toHaveLength(1);
+  });
+
+  // чьё: приёмка code-triage 23 дек. — перенос запускают просьбой, и первый настоящий обрыв после него не второй подряд
+  it("ход по вести о переезде оборвала смерть процесса: сессия продолжает; умер и следующий — стоит", async () => {
+    const { now, move } = await busy([]);
+    expect(await move()).toMatchObject({ ok: true });
+    const s = now.kernel.sessions.get(MOVED_CS)!, seen: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const p = now.proc(MOVED_CS);
+      await until(() => p.inputs.length === 1, "весть у процесса");
+      expect(heard(now, MOVED_CS)).toContain(i ? "Твой прежний процесс завершился" : NOTICE);
+      p.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+      p.send({ type: "assistant", uuid: `m${i}`, user_message_uuids: [p.inputs[0]!.uuid], message: { role: "assistant", content: [{ type: "text", text: "продолжаю" }] } });
+      await until(() => !!s.rec.turn?.since, "ход идёт");
+      p.exit(null, "", "SIGKILL");
+      await until(() => s.state === "failed" || ((now.holders.procs.get(MOVED_CS) ?? p) !== p && s.state === "idle"), "решено, поднимать ли");
+      seen.push(s.state);
+    }
+    expect(seen).toEqual(["idle", "failed"]);
   });
 
   // чьё: слово code-chief 23 дек. — «одно правило о том, когда ход продолжается сам, в одном месте: на смерть процесса, перезагрузку и переезд»

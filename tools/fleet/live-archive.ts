@@ -73,6 +73,9 @@ await check(async (t) => {
   // сколько раз сообщение принято, видно по истории разговоров: без неё (коробка Windows) шага нет, свойство держат тесты Host
   if (!t.lacks("clickhouse")) await t.step("перенос посреди хода: сообщение из очереди принято один раз и отвечено, на прежней машине или на новой", async () => {
     const mover = await t.session({ name: "mvq" }), word = "queued-" + t.tag;
+    // перенос идёт через архив: первую точку машина снимает при открытии, и под нагрузкой она приходит позже хода
+    const { serial } = (await mover.row())!;
+    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).points.length > 0);
     await mover.hold();
     const queued = await mover.send(turn(say(word)));
     const cwd = `${await t.tmp(t.second)}/moved-queue-${t.tag}`;

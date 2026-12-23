@@ -36,8 +36,11 @@ const measure = () => [...document.querySelectorAll('[aria-label="Работа"]
   const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.width, r.top + r.height / 2].map((n) => Math.round(n)).join(" "); };
   return { call: x.dataset.call, row: `${box(x)} ${x.offsetHeight}`, text: box(x.querySelector(".nm")), end: [...x.querySelector(".end").children].map(box), marks: [...x.querySelectorAll(".st, .ic svg")].map((e) => { const r = e.getBoundingClientRect(); return `${r.width}×${r.height}`; }) };
 });
-// чьё: слова владельца — «убрать дрыгание», «все статусы и иконки строго одного размера, чтоб не мигало». Меряется только настоящим браузером
+// чьё: слова владельца — «убрать дрыгание», «все статусы и иконки строго одного размера, чтоб не мигало». Меряется только настоящим браузером.
+// Заголовок проекта — его корневая: она меняется вместе со всеми. Проверку гоняет CI: node shots/run.mjs work-steady
 async function steady(p, quiet) {
+  await p.evaluate(() => window.__mock.transport.call({ id: "root", type: "project.set", project: "stock", root: "stock-critic@server" }));
+  await p.locator('.proj > .grp[data-call="stock-critic@server"]').waitFor();
   await row(p, "lead").locator(".chev").click();
   const spots = (all) => JSON.stringify(all.map(({ marks: _, ...x }) => x)), was = await p.evaluate(measure);
   if (was.length < 10) throw new Error(`строк ${was.length}: мерить нечего`);
@@ -122,7 +125,7 @@ export const SCREENS = [
   ...both("work-stock-less", async (p) => { await row(p, "lead").locator(".chev").click(); await p.getByLabel("Вид списка").first().click(); for (const x of ["Тикет", "Модель", "Время"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }),
   ["work-stock-peek", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await p.locator(".peek").waitFor(); return "hover"; }, "wide"],
   ["work-stock-menu", "path:/?still&stock#/work/stock-critic@server", async (p) => { await row(p, "duty").hover(); await row(p, "duty").locator(".handle").click(); await p.getByRole("menuitem").first().waitFor(); }, "wide"],
-  ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click())),
+  ...both("work-stock-shut", async (p) => void (await p.locator('[data-drop-group="stock"] .grp button.chev').first().click())),
   // все состояния разом: у строк подряд — по одному; и поток смен, в котором ничего не сдвинулось
   ...both("work-states", async (p) => { await row(p, "lead").locator(".chev").click(); await p.evaluate(turn, 0); }),
   ...both("work-steady", steady),
@@ -169,8 +172,17 @@ export const SCREENS = [
   ["session-fork-new", "/work/docs@laptop", async (p) => { const fork = p.getByRole("button", { name: "Форк отсюда" }); await p.locator(".me").filter({ has: fork }).last().getByRole("button", { name: "Форк отсюда" }).click(); await p.waitForURL(/#\/work\/docs-\d+(@|%40)laptop/); await p.locator(".feed .reply").first().waitFor(); }],
   // перезапуск попросили посреди хода: у кнопки знак ожидания, сессия работает дальше
   ["session-restart", "/work/site@laptop", async (p) => { const b = p.getByRole("button", { name: "Перезапустить сессию" }).first(); await b.click(); await b.locator(".after-turn").waitFor(); }],
-  // папку сменили: у поля знак «с новым процессом», сессия свободна
-  ["session-waits", "/work/docs@laptop", async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); const dir = p.getByRole("textbox", { name: /^Папка/ }); await dir.fill("~/projects/docs-next"); await dir.press("Enter"); await p.getByText("с новым процессом", { exact: true }).first().waitFor(); }],
+  // папку сменили посреди хода: полоса над вводом называет, куда сессия перейдёт
+  ["session-waits", "/work/site@laptop", async (p) => {
+    await p.getByRole("button", { name: "Инспектор" }).first().click();
+    const dir = p.getByRole("textbox", { name: /^Папка/ });
+    await dir.fill("~/projects/site-next");
+    await dir.press("Enter");
+    // инспектор на телефоне — страницей поверх разговора
+    if (p.viewportSize().width === 390) await p.locator(".steppage").getByLabel("Назад").click();
+    const next = p.getByRole("group", { name: "Ждёт перехода в папку" });
+    for (const word of ["~/projects/site-next", "сейчас", "отменить"]) await next.getByText(word, { exact: true }).waitFor();
+  }],
   ["machine-offline", "/machine/base2"],
   ["machine-online", "/machine/server"],
   ["fleet-releases-confirm", "/fleet/releases", async (p) => { await p.getByText("Сборки", { exact: true }).click(); await p.getByText("Откатить флот сюда").first().click(); }],
@@ -180,8 +192,16 @@ export const SCREENS = [
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
+  ["new-session-refused", "/new?machine=laptop&cwd=~/projects/site&project=site", async (p) => {
+    await p.evaluate(() => { const t = window.__mock.transport, call = t.call.bind(t); t.call = (f, ...a) => f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "open_failed", why: "phoenix@laptop: процесс вышел до initialize — держатель вышел с кодом 1: fork/exec claude: input/output error" }) : call(f, ...a); });
+    await p.getByLabel("Имя").first().fill("phoenix"); await p.getByLabel("Первое сообщение").fill("Собери сборку и прогони тесты"); await p.getByLabel("Имя").first().press("Enter"); await p.getByText(/^Сессия не открылась/).waitFor();
+  }],
   ["palette", "/work", async (p, quiet) => { await p.keyboard.press("Control+k"); await quiet(); await p.keyboard.type("site"); }, "wide"],
   ["keys", "/work", key("Shift+?"), "wide"],
+  // почему остановлено: строка и карточка остановленной сессии, прерванный ход — кто и почему
+  ["halt-stopped", "/work/migrate@server"],
+  ["halt-stopped-list", "/work", async (p) => { await p.evaluate(() => window.__mock.transport.call({ id: "shot", type: "session.stop", to: "cto@server" })); await p.locator('[data-call="cto@server"]').first().getByText("просьба остановить").waitFor(); }],
+  ["halt-cut", "/work/site@laptop", async (p) => { await p.evaluate(() => window.__mock.transport.call({ id: "shot", type: "session.call", to: "site@laptop", method: "interrupt" })); await p.getByText("прервано").first().waitFor(); }],
   // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
   ["archive-stopped", "/work", archiveAfter([{ type: "session.stop", to: "site@laptop" }])],
   // сессия убрана, позывной заняла другая: запись архива не её — действий живой сессии нет
@@ -263,6 +283,8 @@ export const SCREENS = [
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
   ["docs-wait", "/docs/sb/page/wait", inRecord("sb-card")],
+  ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
+  ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],
   ["settings-fleet", "/settings/fleet"],
   ["settings-device", "/settings/device"],

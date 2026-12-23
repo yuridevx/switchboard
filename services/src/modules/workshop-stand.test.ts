@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { fail, ok, type SessionRow } from "@sb/protocol";
 import { act, ANYA, apply, as, DEF, MIN, notes, nudges, phones, post, refused, session, shop, WORKERS, YURI } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
+import { phone } from "../../test/push.ts";
 import { movedAt, outside } from "../../test/workshop.ts";
 
 const HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -31,6 +32,17 @@ const take = async (s: Stand, who: string, title: string, more: Record<string, u
 const texts = (s: Stand) => notes(s).map(([, text]) => text);
 
 describe("о стоящем говорят по очереди", () => {
+  // чьё: тикет pmx6r0757-w1089 — телефон различает уведомления по предмету, а нажатие ведёт по адресу
+  it("на телефон: у вопроса — его номер и страница тикета, у стоящего — мастерская проекта", async () => {
+    const s = await ready(), t0 = Date.now(), got = await phone(s, "kyura1");
+    const ask = async (title: string) => ((await act(s, "coder@laptop", { do: "post", board: "human", title, in: "3d", or: "делаю сама" })).result as { id: string }).id;
+    const ids = [await ask("Первый"), await ask("Второй")];
+    expect(await got()).toMatchObject(ids.map((id) => ({ kind: "ask", subject: id, path: `/workshop/site/t/${id}` })));
+    await take(s, "coder@laptop", "Дверь арены");
+    for (const h of [2, 4, 30]) await at(s, t0 + h * HOUR);
+    expect((await got()).at(-1)).toMatchObject({ kind: "alert", subject: "stand/site", path: "/workshop/site" });
+  });
+
   it("эталон 8 · корень свободен, за ним четверо: через час хозяину доски одна строка — о корне, со счётом за ним; дальше тихо", async () => {
     const s = await ready(), t0 = Date.now();
     const root = await post(s, "coder@laptop", "Порог памяти"), chain = [root];

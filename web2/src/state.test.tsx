@@ -78,6 +78,17 @@ test("смена модели ждёт: в шапке — откуда и куд
   expect(wire.asked("session.update").map((f) => f.patch)).toEqual([expect.objectContaining({ key: "claude", model: "claude-opus-5-5" })]);
 });
 
+// чьё: дизайн «Корневая сессия проекта и перезапуск в другой папке», договор: ждёт одна папка — key и model в next нынешние
+test("ждёт одна папка: смены модели нет — в шапке нынешняя модель, усилие на месте, «Модель сменится» не сказано", async () => {
+  wire.state.on["keys.models"] = (f) => ({ models: f.name === "claude" ? [{ id: "claude-opus-5-5", efforts: ["high", "max"] }] : [] });
+  wire.picture({ state: "busy", spec: { name: "site", cwd: "~/a", key: "claude", model: "claude-opus-5-5", effort: "high" }, next: { key: "claude", model: "claude-opus-5-5", cwd: "~/b" } });
+  await act(async () => void render(<TalkPage callsign={C} />));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Opus 5.5 · high" })));
+  await act(async () => again(keysModels));
+  expect(screen.getByLabelText<HTMLSelectElement>("Усилие").value).toBe("high");
+  expect(screen.queryByText(/Модель сменится/)).toBeNull();
+});
+
 test("определение без досок — не мастерская: проект показывает сделанное, а не пустые стопки", async () => {
   wire.state.on["people.list"] = () => ({ people: [], projects: ["bare", "full"].map((id) => ({ id, name: id, members: [], repo: "acme/" + id })) });
   wire.state.on["workshop.get"] = (f) => ({ def: { boards: f.project === "full" ? { code: { title: "Код" } } : {} } });

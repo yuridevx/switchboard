@@ -63,7 +63,7 @@ test("пока человек решает, сессия сделала ещё �
 });
 
 test("что ждёт нового процесса — словами; перезапуск, который ждёт тишины, — своей фразой", async () => {
-  expect(laterWords(["build", "sdk", "cwd"])).toBe("С новым процессом встанет: новая сборка, новая версия движка, папка");
+  expect(laterWords(["build", "sdk"])).toBe("С новым процессом встанет: новая сборка, новая версия движка");
   expect(laterWords(["style", "restart"])).toBe("С новым процессом встанет: стиль ответа · Перезапуск ждёт тишины");
   expect(laterWords(["restart"])).toBe("Перезапуск ждёт тишины");
   await act(async () => wire.picture({ later: ["build"], spec: { name: "site", cwd: "~", model: "claude-opus-5-5" } }));

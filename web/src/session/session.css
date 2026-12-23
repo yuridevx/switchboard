@@ -1,4 +1,40 @@
 /* Разговор сессии: лента, инструменты, ввод, вопросы, инспектор. Общие классы — в styles.css. */
+.aged { flex: none; white-space: pre; }
+/* строка под именем: что не влезло — «под: …», «корневая: …», — уходит на вторую строку целиком, а видна одна: иначе от него остаётся точка */
+.undername { display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; min-width: 0; font-size: 12.5px; }
+.undername > .who { flex: 0 1 auto; max-width: 100%; white-space: pre; }
+.undername > .trunc:first-child { max-width: 100%; }
+.undername a { color: inherit; text-decoration: none; }
+.undername a:hover { color: var(--mantine-color-text); text-decoration: underline; }
+.me { align-self: flex-end; max-width: 86%; background: var(--surface-2); border-radius: 12px 12px 3px 12px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer { border-left: 3px solid var(--st-waiting); padding: 4px 0 4px 12px; overflow-wrap: anywhere; }
+.tool { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; font-size: 13px; min-width: 0; width: 100%; text-align: left; }
+.tool .w { font-weight: 500; white-space: nowrap; }
+.tool .st, .run-main .st { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--st-idle); }
+.tool .st.running, .run-main .st { background: var(--st-busy); }
+.tool .st.error { background: var(--st-failed); }
+.tool-body { margin: 2px 0 6px 23px; border-left: 2px solid var(--line); padding-left: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tool-body pre { margin: 0; font-family: var(--mantine-font-family-monospace); font-size: 12px; background: var(--surface-2); padding: 8px 10px; border-radius: 6px; overflow: auto; max-height: 320px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-body pre.diff-new { background: var(--st-idle-weak); }
+/* край ленты: идёт страница раньше, она не загрузилась или это начало разговора */
+.feed-edge { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; justify-content: center; min-height: 22px; }
+.sysline { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+.turn-end { color: var(--muted); font-size: 12px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.dock { border-top: 1px solid var(--line); background: var(--surface); padding: 10px 22px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.dock-in { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.askcard { border: 1px solid var(--st-waiting); background: var(--st-waiting-weak); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.todos { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; background: var(--surface); }
+.todos .done { color: var(--muted); text-decoration: line-through; }
+/* шапка разговора: только кто это и чем занят */
+.conv-head { flex-wrap: nowrap; }
+.conv-head .h-title { flex: 1 1 0; min-width: 0; }
+/* своё сообщение в очереди */
+.me.queued { background: none; border: 1px dashed var(--muted); color: var(--muted); }
+.me-note { font-size: 12px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.me-note > .linkbtn { flex: none; white-space: nowrap; }
+@media (max-width: 860px) {
+  .dock { padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+}
 .pic { display: block; max-width: 100%; max-height: 420px; margin-top: 6px; border-radius: 6px; }
 .me.gone { text-decoration: line-through; }
 .me-from { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
@@ -56,7 +92,6 @@
 
 /* Карточки состояния сессии в ленте */
 .statecard { display: flex; flex-direction: column; gap: 4px; }
-.after-turn { font-size: 11.5px; color: var(--st-waiting); white-space: nowrap; }
 
 .insp-sec { display: flex; flex-direction: column; gap: 4px; }
 .insp-sec h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
@@ -78,16 +113,22 @@
 .docvals { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: min-content; }
 .docval { display: inline-flex; align-items: center; gap: 5px; flex: none; min-height: 28px; max-width: 100%; padding: 4px 6px; border-radius: 6px; color: var(--muted); white-space: nowrap; text-decoration: none; }
 .docval:hover, .docval:focus-visible, .docval[aria-expanded="true"], .ctxring:hover:not(:disabled), .ctxring:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); }
+/* нажать нельзя, причина — в подсказке */
+.docvals button:disabled[title] { opacity: .45; background: none; color: var(--muted); cursor: default; }
 .docval svg, .run-main svg, .runs-head svg, .runs-head > span:first-of-type { flex: none; }
 .docval .word, .docval .mp-word { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
 /* в ряду шириной от 600 сжимается только одно — имена тегов */
 .docval:has(> .w.word) { width: 30px; flex: 1 1 30px; min-width: 30px; max-width: max-content; }
 .docval > .w.word { max-width: 220px; min-width: 0; }
-.effort rect { fill: var(--line); }
-.effort rect.on { fill: currentColor; }
-.effortmark { display: inline-flex; align-items: center; flex: none; color: var(--muted); margin-right: 6px; }
+/* час кэша разговора и срок токена: дуга убывает к концу срока; засечка — где машина сожмёт разговор сама; холодный кэш — пустое кольцо */
+.ctxring, .cacheclock { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; min-height: 28px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.ctxring circle, .cacheclock circle { fill: none; stroke-width: 2.5; }
+.ctxring .track, .cacheclock .track { stroke: var(--line); }
+.cacheclock .arc { stroke: currentColor; }
+.cacheclock .notch { stroke: var(--st-waiting); stroke-width: 2; stroke-linecap: round; }
+.cacheclock.soon { color: var(--st-waiting-text); }
+.cacheclock.cold .track { stroke-dasharray: 2.5 3; }
 .menu-face { display: inline-flex; align-items: center; gap: 8px; }
-.after-turn.brief { width: 6px; height: 6px; border-radius: 50%; background: var(--st-waiting); flex: none; }
 .docacts { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
 .docacts .far { margin-left: 10px; }
 @media (max-width: 860px) {
@@ -101,7 +142,7 @@
 .svgview { display: block; max-width: 100%; max-height: 420px; background: #fff; border-radius: 6px; margin: 6px 10px 10px; }
 .htmlframe.gone { height: auto; background: var(--surface); display: flex; gap: 12px; align-items: center; padding: 10px 12px; font-size: 13px; color: var(--muted); }
 /* правка одной лентой: общие куски свёрнуты */
-.tool-body pre.diff { padding: 6px 0; }
+pre.diff, .tool-body pre.diff { margin: 0; padding: 6px 0; border-radius: 6px; background: var(--surface-2); font-family: var(--mantine-font-family-monospace); font-size: 12px; }
 .diff .dl { display: block; padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-body pre.tool-err, .diff .dl.old { background: var(--st-failed-weak); }
 .diff .dl.new { background: var(--st-idle-weak); }
@@ -126,7 +167,7 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 
 /* карточки ленты: подсказка ввода, ошибка, чип субагента, тон строк и баннеров, входящие */
 .toolchip { flex: none; font-size: 11.5px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
-.sysline.tone-wait { color: var(--st-waiting); }
+.sysline.tone-wait { color: var(--st-waiting-text); }
 .sysline.tone-swap { color: var(--st-busy); }
 .sysline.tone-bad { color: var(--st-failed); }
 .ban-title { display: flex; gap: 6px; align-items: center; }
@@ -166,12 +207,12 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .run-main > .trunc { min-width: 0; flex: 2 1 0; }
 .run-main > .run-now { flex: 1 1 0; }
 .run-n { white-space: nowrap; font-size: 12px; flex: none; }
-.run-n.steps { width: 56px; text-align: right; }
+.run-n.did { width: 56px; text-align: right; }
 .run-n.time { width: 64px; text-align: right; }
 .run-row .bgw { flex: none; width: 44px; text-align: left; }
 .run-steps { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
 .run-steps pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mantine-font-family-monospace); font-size: 12px; color: var(--muted); }
-@media (max-width: 860px) { .run-main > .run-now, .run-n.steps { display: none; } .run-main .toolchip { width: auto; max-width: 96px; } .run-n.time { width: auto; } }
+@media (max-width: 860px) { .run-main > .run-now, .run-n.did { display: none; } .run-main .toolchip { width: auto; max-width: 96px; } .run-n.time { width: auto; } }
 /* кнопка «К последнему» не закрывает полосу ответа на вопросы */
 .feed-wrap:has(.askdone) .to-last { bottom: 92px; }
 
@@ -179,21 +220,21 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .docacts .mantine-ActionIcon-root { min-width: 28px; min-height: 28px; }
 @media (max-width: 860px) { .docacts .mantine-ActionIcon-root { min-width: 32px; min-height: 32px; } }
 /* кольцо занятости контекста сжимает разговор */
-.ctxring { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); min-height: 28px; white-space: nowrap; }
+.ctxring { border-radius: 6px; }
 .ctxring:disabled { cursor: default; }
-.ctxring circle { fill: none; stroke-width: 2.5; }
-.ctxring .track { stroke: var(--line); }
 .ctxring .arc { stroke: currentColor; stroke-linecap: round; }
 .ctxring.warn .arc { stroke: var(--st-waiting); }
 .ctxring.bad .arc { stroke: var(--st-failed); }
 
 /* «Идут сейчас» сворачивается до одной строки */
 .switch-why { margin-right: auto; }
+.run-row > svg { flex: none; }
+.path { direction: rtl; }
 .runs-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; padding: 2px 10px; font-size: 12px; color: var(--muted); text-align: left; }
 
 /* низ разговора в узкой колонке (вид «обе», узкое окно, телефон): значения — в кратком виде, действия — второй строкой, лишние колонки строк уходят */
 .dock-in { container: dock / inline-size; }
-@container dock (max-width: 640px) { .run-n.steps { display: none; } }
+@container dock (max-width: 640px) { .run-n.did { display: none; } }
 @container dock (max-width: 480px) { .run-main > .run-now { display: none; } }
 /* модель и усилие субагента: в широкой строке — рядом с плашкой типа, в узкой колонке и на телефоне — второй строкой под описанием */
 .run-who { display: inline-flex; align-items: center; flex: none; }
@@ -220,10 +261,12 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docval, .ctxring, .cacheclock { padding-inline: 2px; min-width: 28px; justify-content: center; }
   .docval:has(> .mp-word) { flex: 0 1 auto; padding-inline: 4px; }
   .docval .mp-word { max-width: none; min-width: 0; }
-  .docval .mp-on, .docval .n, .ctxring > span { display: none; }
+  .docval .mp-on, .ctxring > span { display: none; }
   .docacts { gap: 0; }
   .docacts .far { margin-left: 0; }
 }
+/* телефон: строк две сразу. Имя модели из каталога и усилие приходят позже — ряд перенёсся бы под рукой, и поле ввода прыгнуло бы на строку */
+@container dock (max-width: 400px) { .docacts { flex: 1 0 100%; justify-content: flex-end; } }
 /* мышью значок действия попадается и в 26 точек; пальцу остаётся его крупный размер */
 @media (min-width: 861px) {
   @container dock (max-width: 460px) { .docacts .mantine-ActionIcon-root { --ai-size: 26px; min-width: 26px; min-height: 28px; } }
@@ -242,9 +285,8 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .asked-opt { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .asked-opt[aria-current] { color: var(--mantine-color-text); border-color: var(--mantine-color-text); background: var(--surface-2); font-weight: 600; }
 
-/* модель в ряду: провайдер и модель, которая ответила вместо выбранной */
-.docval.loud, .mp-drift { color: var(--st-waiting); }
-.mp-on { color: var(--muted); }
+/* модель в ряду: модель, которая ответила вместо выбранной */
+.docval.loud, .mp-drift { color: var(--st-waiting-text); }
 /* знак непрерывного режима */
 .persist-mark { display: inline-flex; align-items: center; gap: 5px; }
 .persist-mark.on { color: var(--st-busy); }

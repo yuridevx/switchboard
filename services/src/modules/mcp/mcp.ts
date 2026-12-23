@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
+import { ANSWER_BUDGET, ANSWER_MAX, contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, sha256hex, stopwatch, toolDef, toolName, TOOLS_BUDGET, TOOLS_LACK, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -14,26 +14,27 @@ const MAX_BODY = 1024 * 1024;
 const SESSION = "mcp-session-id";
 const STREAM = "text/event-stream";
 export const CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "www-authenticate, mcp-session-id" };
-const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}` };
-
-export const toolName = (request: string) => request.replaceAll(".", "_");
+const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}, ${ANSWER_BUDGET}, ${TOOLS_LACK}` };
 
 function schemaOf(def: RequestDef): unknown {
   try {
-    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any" }) as Record<string, unknown>;
-    return schema;
+    const { $schema: _s, ...schema } = z.toJSONSchema(def.input, { unrepresentable: "any" }) as { $schema?: string; properties?: Record<string, unknown>; required?: string[] };
+    const shown = (k: string) => !def.hidden!.includes(k);
+    return def.hidden ? { ...schema, properties: Object.fromEntries(Object.entries(schema.properties!).filter(([k]) => shown(k))), required: schema.required?.filter(shown) } : schema;
   } catch {
     return { type: "object" };
   }
 }
 
+/** «Не откладывать» — словами каждого харнеса, у которого инструменты серверов грузятся по требованию. */
+const AT_HAND = { "anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true };
 /** Инструменты из договора: описание — текст хозяина запроса и пример вызова; читающим — пометка «только чтение» (Claude Code зовёт такие параллельно и повторяет после обрыва). */
-export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}), ...(d.atHand ? { _meta: { "anthropic/alwaysLoad": true } } : {}) }));
+export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}), ...(d.atHand ? { _meta: AT_HAND } : {}) }));
 
 /** Инструменты в пределе клиента, байт: все инструменты остаются, длинные описания режутся одной меркой — наибольшей длиной,
- *  с которой объявления входят в предел. Без предела и когда всё входит — описания целиком. */
-export function toolsWithin(budget: number | undefined): ReturnType<typeof tools> {
-  const all = tools();
+ *  с которой объявления входят в предел. Без предела и когда всё входит — описания целиком. lack — чего харнес клиента не умеет: этих имён в списке нет. */
+export function toolsWithin(budget: number | undefined, lack = ""): ReturnType<typeof tools> {
+  const all = tools().filter((t) => !lack.split(",").includes(t.name));
   const bytes = (list: unknown) => new TextEncoder().encode(JSON.stringify(list)).length;
   if (!budget || bytes(all) <= budget) return all;
   const cut = (cap: number) => all.map((t) => (t.description.length > cap ? { ...t, description: `${t.description.slice(0, cap)}…` } : t));
@@ -49,18 +50,19 @@ export function toolsWithin(budget: number | undefined): ReturnType<typeof tools
 /** Отпечаток списка инструментов в пределе клиента — номер сессии MCP. Сервер состояния не держит: номер клиент получает в initialize
  *  и шлёт с каждым запросом; номер не сошёлся с нынешним отпечатком — клиент подключился до выкладки, сменившей инструменты.
  *  Список — функция кода сборки: отпечаток полного списка считается один раз на исполнитель. Предел называет клиент, поэтому
- *  отпечатков укороченного списка помнится один — последнего предела: чисел у клиентов флота одно, а чужое число памяти не копит.
+ *  отпечатков укороченного списка помнится один — последнего предела и набора: у клиентов флота их единицы, а чужое число памяти не копит.
  *  Зовётся только после сверки пропуска. */
 const digest = (list: unknown) => sha256hex(JSON.stringify(list)).then((h) => h.slice(0, 16));
 let whole: { bytes: number; print: Promise<string> } | undefined;
-let cut: { budget: number; print: Promise<string> } | undefined;
-export function toolsPrint(budget: number | undefined): Promise<string> {
+let cut: { key: string; print: Promise<string> } | undefined;
+export function toolsPrint(budget: number | undefined, lack = ""): Promise<string> {
   if (!whole) {
     const all = tools();
     whole = { bytes: new TextEncoder().encode(JSON.stringify(all)).length, print: digest(all) };
   }
-  if (!budget || whole.bytes <= budget) return whole.print;
-  if (cut?.budget !== budget) cut = { budget, print: digest(toolsWithin(budget)) };
+  if (!lack && (!budget || whole.bytes <= budget)) return whole.print;
+  const key = `${budget} ${lack}`;
+  if (cut?.key !== key) cut = { key, print: digest(toolsWithin(budget, lack)) };
   return cut.print;
 }
 
@@ -80,9 +82,25 @@ export function lean(v: unknown, key = ""): unknown {
   return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
 }
 
+/** Ответ, который входит в ход модели: у длинного — столько строк его списка, сколько вошло, и cut: true. Одна строка остаётся всегда: иначе читать
+ *  дальше не с чего. room — предел, который назвал харнес клиента, байт; не назвал — ANSWER_MAX знаков. */
+function fitted(result: Record<string, unknown>, long: NonNullable<RequestDef["long"]>, input: Frame, room?: number): Record<string, unknown> {
+  const rows = result[long.list], size = (v: unknown) => (room ? new TextEncoder().encode(JSON.stringify(JSON.stringify(v))).length : JSON.stringify(v).length);
+  let over = size(result) - (room ?? ANSWER_MAX);
+  if (!Array.isArray(rows) || over <= 0) return result;
+  over += '"cut":true,'.length;
+  // читают назад, от старых к новым: старые — в начале
+  const head = !!long.oldFirst && (input.after === undefined || input.before !== undefined);
+  let from = 0, to = rows.length;
+  while (over > 0 && to - from > 1) over -= size(rows[head ? from++ : --to]) + 1;
+  const kept = rows.slice(from, to) as Array<{ seq?: number }>, by = long.beside, aside = by ? result[by] : undefined;
+  const near = (x: { after: number }) => x.after >= (head ? kept[0]!.seq! : 0) && x.after <= kept.at(-1)!.seq!;
+  return { ...result, [long.list]: kept, ...(by && Array.isArray(aside) ? { [by]: aside.filter(near) } : {}), cut: true };
+}
+
 /** Ответ инструмента для модели: текст — результат запроса после чистки; картинки среди файлов результата (скрипт положил их в $SB_OUT) идут блоками изображения, а не строкой base64. */
-export function toolContent(raw: unknown): Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> {
-  const result = lean(raw ?? {});
+export function toolContent(raw: unknown, def?: RequestDef, input: Frame = { type: "" }, room?: number): Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> {
+  const clean = lean(raw ?? {}), result = def?.long ? fitted(clean as Record<string, unknown>, def.long, input, room) : clean;
   const files = (result as { files?: unknown } | null)?.files;
   if (!Array.isArray(files)) return [{ type: "text", text: JSON.stringify(result ?? {}) }];
   const images: { type: "image"; data: string; mimeType: string }[] = [];
@@ -122,7 +140,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     return json(rpcError(null, -32700, "тело — не JSON"), 400);
   }
   const as = req.headers.get("x-sb-as") ?? undefined;
-  const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined;
+  const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined, room = Number(req.headers.get(ANSWER_BUDGET)) || undefined, lack = req.headers.get(TOOLS_LACK) ?? "";
   // пропуск сверяется один раз на запрос HTTP, сколько бы сообщений в нём ни было
   let verified: Promise<void> | null = null;
   /** Пропуск принят флотом: сверен здесь или входом служб при вызове инструмента. До этого отпечаток списка не считается. */
@@ -158,16 +176,18 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         return { jsonrpc: "2.0", id: m.id, result: {} };
       case "tools/list":
         await checked();
-        return { jsonrpc: "2.0", id: m.id, result: { tools: toolsWithin(budget) } };
+        return { jsonrpc: "2.0", id: m.id, result: { tools: toolsWithin(budget, lack) } };
       case "tools/call": {
         const name = String(m.params?.name ?? "");
-        const def = contract.tools().find((d) => toolName(d.name) === name);
+        const def = toolDef(name);
         if (!def) {
           await checked();
-          return rpcError(m.id, -32602, `инструмента ${name} нет`);
+          const instead = contract.tools().map((d) => d.replaces?.[name]).find(Boolean);
+          return rpcError(m.id, -32602, `инструмента ${name} нет${instead ? `: ${instead}` : ""}`);
         }
         const args = m.params?.arguments;
-        const f: Frame = { ...(args && typeof args === "object" ? (args as Record<string, unknown>) : {}), type: def.name, id: newId("r"), trace: newId("t") };
+        // запрос только о себе: адрес — из пропуска
+        const f: Frame = { ...(def.hidden?.includes("to") && as ? { to: as } : {}), ...(args && typeof args === "object" ? (args as Record<string, unknown>) : {}), type: def.name, id: newId("r"), trace: newId("t") };
         const lap = stopwatch();
         const r = await call(env, exec, handlers, deps, f, { key, as, origin });
         if (!r.ok && r.error === "bad_key") throw new Unauthorized(r.why ?? "bad_key");
@@ -175,7 +195,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         // отказ по старой схеме инструмента и есть случай, когда ему нужно «список изменился»
         if (r.ok) known = true;
         else if (req.headers.get(SESSION)) await checked();
-        const content = r.ok ? toolContent(r.result) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
+        const content = r.ok ? toolContent(r.result, def, f, room) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
         const fleet = parsePass(key)!.fleet;
@@ -195,13 +215,13 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     const out = (await Promise.all(list.map(answer))).filter((x) => x !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
     const seen = req.headers.get(SESSION);
-    const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM) && seen !== (await toolsPrint(budget));
+    const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM) && seen !== (await toolsPrint(budget, lack));
     // клиент подключился до выкладки, сменившей инструменты: вместе с ответом на вызов уходит уведомление MCP «список изменился» —
     // клиент перечитывает tools/list сам. Номер сессии выдаётся только в initialize, а сервер состояния не держит и не знает, что
     // клиент список уже перечитал: уведомление идёт с каждым его вызовом до нового подключения — цена одно tools/list на вызов
     if (stale)
       return new Response([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }, ...out].map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join(""), { headers: { "content-type": STREAM, ...CORS } });
-    return json(Array.isArray(body) ? out : out[0], 200, known && list.some((m) => m?.method === "initialize") ? { [SESSION]: await toolsPrint(budget) } : {});
+    return json(Array.isArray(body) ? out : out[0], 200, known && list.some((m) => m?.method === "initialize") ? { [SESSION]: await toolsPrint(budget, lack) } : {});
   } catch (e) {
     if (e instanceof Unauthorized) return unauthorized(origin, e.message);
     throw e;

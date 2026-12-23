@@ -1,11 +1,14 @@
 // Эталоны: «ход с ответом» (ядро), кэш разговора и сжатие при простое (хозяин пары «провайдер · модель»).
 // Источник — дизайны «Сжатие при простое», «Аккаунты и модели» и «Свободная смена модели» (эталоны 11–13).
-import { mkdtempSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { subagentCounts } from "../src/core/engine/memory.ts";
+import { claudeDir } from "../src/core/paths.ts";
 import { seed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -323,31 +326,50 @@ describe("счёт ответов субагента Claude", () => {
   /** Строка файла разговора субагента: итог вызова стоит у каждой строки ответа. */
   const kept = (id: string, stop: string | null, u: object) => ({ type: "assistant", uuid: `k-${id}`, message: { id, role: "assistant", content: [], stop_reason: stop, usage: u } });
   const WORK = [said("m1", { type: "text", text: "пишу раз" }), said("m1", call("t1")), done("t1"), said("m2", { type: "text", text: "готово" })];
-  /** Разговор субагента на диске: функции SDK отвечают им. */
-  const onDisk = (rows: unknown) => ((st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async (...args: unknown[]) => (st!.sdk.fnCalls.push({ name, args }), name === "getSubagentMessages" ? rows : name === "getSessionMessages" ? [] : {}) }));
+  /** Разговор субагента на диске: строки дописываются в его файл. */
+  const onDisk = (id: string, rows: object[]) => {
+    const dir = join(claudeDir(), "projects", "-w", id, "subagents");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, `agent-${AGENT}.jsonl`), rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  };
   const outs = () => st!.talk().filter((r) => r.kind === "out" && r.under === UNDER).map((r) => (r as { usage?: object }).usage);
 
   it("выход и размышление — из итога вызова, один счёт на вызов; ответ самой сессии — как прежде", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
-    onDisk([kept("m1", "tool_use", usage(223, 114)), kept("m2", "end_turn", usage(412, 0))]);
+    onDisk(s.rec.sessionId, [kept("m1", null, usage(5)), kept("m1", "tool_use", usage(223, 114)), { type: "user", message: { content: "я".repeat(400_000) } }, kept("m2", "end_turn", usage(412, 0))]);
     await st.turn(CS, [...WORK, answer(40_000)]);
     const base = { in: 2, cached: 0, written: 33_473 };
     expect(outs()).toEqual([undefined, { ...base, out: 223, think: 114 }, { ...base, out: 412, think: 0 }]);
     expect(st.talk().findLast((r) => r.kind === "out" && !r.under)).toMatchObject({ usage: { in: 2, cached: READ(40_000), written: 6400 } });
-    expect(st.sdk.fnCalls.find((c) => c.name === "getSubagentMessages")!.args).toEqual([s.rec.sessionId, AGENT, { dir: s.rec.cwd }]);
     expect(journal("subagent_usage")).toEqual([]);
   });
 
   it.each([
     ["вызов оборван: итога в файле нет", [kept("m1", null, usage(5)), kept("m2", null, usage(5))]],
-    ["файла нет", []],
+    ["файла нет", undefined],
   ])("%s — запись ответа без счёта, начало ответа за итог не выдаётся; строка журнала одна", async (_name, rows) => {
     st = await stand({ modules: [chat()] });
-    await st.open("site");
-    onDisk(rows);
+    const { s } = await st.open("site");
+    if (rows) onDisk(s.rec.sessionId, rows);
     await st.turn(CS, [...WORK, answer(40_000)]);
     expect(outs()).toEqual([undefined, undefined, undefined]);
     expect(journal("subagent_usage")).toMatchObject([{ callsign: CS, level: "warn" }]);
+  });
+
+  // чьё: замер совета 23 дек. (pmx6r0757-w1085) — файл читался целиком на каждый ответ: 30 файлов по 25 МБ останавливали Host до 1,4 с и брали 2,7 ГБ
+  it("файл дочитывается с прежнего места: прочитанное второй раз не читается, недописанная строка ждёт своего конца, прочитанное раньше времени не теряется", async () => {
+    const id = randomUUID(), counts = subagentCounts(), line = (n: string, out: number) => JSON.stringify(kept(n, "end_turn", usage(out)));
+    onDisk(id, [kept("m1", "tool_use", usage(10))]);
+    const file = join(claudeDir(), "projects", "-w", id, "subagents", `agent-${AGENT}.jsonl`);
+    expect(await counts(id, AGENT, "m1")).toEqual(usage(10));
+    const next = line("m2", 20);
+    appendFileSync(file, next.slice(0, 60));
+    expect(await counts(id, AGENT, "m2")).toBeUndefined();
+    // чтение запоздало: итог следующего ответа уже в файле — он не теряется
+    appendFileSync(file, `${next.slice(60)}\n${line("m3", 30)}\n`);
+    expect([await counts(id, AGENT, "m2"), await counts(id, AGENT, "m3")]).toEqual([usage(20), usage(30)]);
+    writeFileSync(file, `${line("m1", 77)}\n`);
+    expect([await counts(id, AGENT, "m1"), await counts(id, "нет-такого", "m1")]).toEqual([undefined, undefined]);
   });
 });

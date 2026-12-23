@@ -2,7 +2,7 @@
 // архив подтвердил каждый файл; прошлые её разговоры — когда история флота приняла разговор целиком: поднимают сессию не на них; исходный разговор
 // копии, который машина сама положила из архива, — с последней копией. Не подтвердили — файлы на месте, причина в журнале, пробует следующий проход.
 import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
-import type { MemoryFile, Shipped, Store } from "./contract.ts";
+import type { MemoryFile, Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord, Old, RemovedRow } from "./store.ts";
 
@@ -97,7 +97,7 @@ export class Removed {
   /** Память разговоров убранных сессий — с диска. Проход один на удаление сессии и на старт Host: что осталось (архив не подтвердил, нужно
    *  живой копии, история не полна, удаление не вышло), пробует следующий. Отказанные идут за свежими, давние первыми, и до первого нового
    *  отказа: сколько бы их ни скопилось, проход перечитывает один. */
-  async clean(shipped: Shipped): Promise<void> {
+  async clean(): Promise<void> {
     if (!this.owing || this.cleaning) return;
     this.owing = false;
     this.cleaning = true;
@@ -112,7 +112,7 @@ export class Removed {
       // ушёл раньше своей очереди — вместе с разговором, который на нём стоял, — либо его снова ведёт живая сессия
       if (!r || !talk) continue;
       try {
-        const under = await this.wipe(r, talk, shipped);
+        const under = await this.wipe(r, talk);
         if (!under) continue;
         // разговоры, на памяти которых стоял этот, — следом, чьи бы они ни были. Своей записи у них может не быть: прежде их держал он
         const freed = under.map((u) => ({ id: u, serial: this.holding(u)?.session.serial }));
@@ -134,12 +134,12 @@ export class Removed {
 
   /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия (ведёт этот разговор
    *  или она его копия), либо на памяти с диска сейчас открывают, либо последняя запись разговора ещё не отправлена: уйдёт — будет новый проход. */
-  private async wipe(r: RemovedRow, { id, key, laid }: Old, { sent, skipped = [] }: Shipped): Promise<string[] | undefined> {
+  private async wipe(r: RemovedRow, { id, key, laid }: Old): Promise<string[] | undefined> {
     const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
     if (busy()) return undefined;
-    // запись, сделанная уже после ухода, в строках сессии не названа — её знает файл разговора
+    // запись, сделанная уже после ухода, в строках сессии не названа — её знает база
     const { talk, sessionId, old } = r.session, end = talk ? this.k.talk.end(talk) : undefined, seq = Math.max(r.session.seq ?? 0, end?.seq ?? 0);
-    if (end && (sent[end.file] ?? 0) <= end.pos + end.len) return void (this.owing = true);
+    if (end && !end.sent) return void (this.owing = true);
     if (talk && seq) {
       const { records } = await within(this.k.call(sessionHistory, { talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.k.clock);
       const at = records.at(-1)?.seq ?? 0;
@@ -149,8 +149,8 @@ export class Removed {
     // ускорение: вернётся поднятая сессия к прежней модели — та начнёт с сути и истории. Положенное из архива он и отдал: сверять его с архивом
     // нечем — agy при запуске копии правит служебные файлы исходного (дев-флот, 23 дек. 2026)
     if (talk && seq && id !== sessionId && old?.some((o) => o.id === id)) {
-      const file = skipped.length ? this.k.talk.files(talk).find((f) => skipped.includes(f)) : undefined;
-      if (file) throw new Error(`история флота приняла не весь разговор: строка в файле ${file} не ушла`);
+      const lost = this.k.talk.lost(talk);
+      if (lost) throw new Error(`история флота приняла не весь разговор: запись ${lost} длиннее пачки и не ушла`);
     } else if (!laid) await this.kept(r, { id, key });
     // пока архив отвечал, на этой памяти могли начать открывать
     if (busy()) return undefined;

@@ -2,14 +2,14 @@
 import { checkLink, errFields, HUMAN, kindOf, newId, Refusal, roleKnock, roleOf, termMs, utcWord, WORKSHOP, type WorkshopDef } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { on, set, sync } from "../clock/contract.ts";
-import { applied, asking, checksOf, cut, holderName, idOf, LINE, NAME, numberOf, ours, parse, type Place, placeIn, placeOf, quietly, running, shop, shopOf, STAND, type Stored, waiting, watched } from "./base.ts";
+import { drop, on, set, sync } from "../clock/contract.ts";
+import { applied, asking, cut, full, holderName, idOf, LINE, NAME, ours, parse, type Place, placeIn, placeOf, quietly, running, shopOf, shopOfTicket, STAND, type Stored, watched } from "./base.ts";
 import { crew, errandsOf } from "./hands.ts";
-import { ran } from "./links.ts";
+import { lacks, ran } from "./links.ts";
 import { nudge } from "./stand.ts";
 import { standings } from "./standing.ts";
 import { change, closing } from "./ticket.ts";
-import { type Knock, knocked, rouse, tick } from "./wake.ts";
+import { type Knock, knocked, pauseDue, type PauseTerm, rouse, tick } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
@@ -20,6 +20,24 @@ const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
 /** Проход проверки проекта с расписанием: открытые тикеты со ссылкой на неё спрашиваются её командой. */
 const CHECK = "workshop.check";
 const checkTimers = (project: string) => `${NAME}/${project}/check/`;
+
+/** Час паузы: о нём говорят той, что его назвала. Сам срок — в записях мастерской. */
+const PAUSE = "workshop.pause";
+const pauseTimer = (project: string) => `${NAME}/${project}/pause`;
+export async function pauseTill(p: Place, t: PauseTerm): Promise<void> {
+  await p.d.run("INSERT INTO pauseterm (one, at, text, who) VALUES (1, ?1, ?2, ?3) ON CONFLICT (one) DO UPDATE SET at = ?1, text = ?2, who = ?3", t.at, t.text, t.who);
+  await set(p.env, p.fleet, { id: pauseTimer(p.project), kind: PAUSE, at: t.at, input: { project: p.project } });
+}
+export async function pauseOver(p: Place): Promise<void> {
+  await p.d.run("DELETE FROM pauseterm");
+  await drop(p.env, p.fleet, { id: pauseTimer(p.project) });
+}
+// час паузы пришёл: слышит поставивший, один раз; саму паузу система не снимает — она могла поставить её ради работы, которая ещё идёт
+on(PAUSE, async (env, fleet, input, w) => {
+  const { project } = input as { project: string }, p = placeOf(env, w, fleet, project), term = await p.d.first<PauseTerm>("SELECT at, text, who FROM pauseterm");
+  const def = term && (await quietly(env, w, fleet, project, "срок паузы не дошёл"))?.def;
+  if (def) await pauseDue(shopOf(p, def), term);
+});
 
 /** Правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием */
 export async function scheduled(p: Place, def: WorkshopDef, now: number): Promise<void> {
@@ -42,18 +60,18 @@ on(TICK, async (env, fleet, input, w) => {
 on(STAND, async (env, fleet, input, w) => {
   const { project } = input as { project: string }, def = (await running(env, w, fleet, project, "проход мастерской не прошёл"))?.def;
   if (!def) return;
-  const p = placeOf(env, w, fleet, project), due = await p.d.all<Stored & { due: string; till: number }>("SELECT t.*, x.text AS due, x.at AS till FROM terms x JOIN tickets t ON t.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now);
+  const p = placeOf(env, w, fleet, project), due = await p.d.all<Stored & { due: string; till: number; asker: string | null }>("SELECT t.*, x.text AS due, x.at AS till, q.asker FROM terms x JOIN tickets t ON t.n = x.n LEFT JOIN questions q ON q.n = x.n WHERE x.at <= ? ORDER BY x.at", w.now);
   if (!due.length && !(await p.d.first("SELECT n FROM tickets WHERE state <> 'closed' LIMIT 1"))) return;
   // держатель ушёл — тикет свободен, срок снят вместе с ним: прочитанный до этого он не пройдёт
   const sessions = await crew(p), sh = shopOf(p, def, sessions);
-  for (const t of due) {
+  for (const { due: or, till, asker, ...t } of due) {
     // час вопроса вышел: человек не возразил — так и сделано
-    if (asking(def, t, true)) {
-      await change(sh, t, { ...closing("dropped", `возражений нет до ${utcWord(t.till)} — так и сделано: ${t.due}`), by: WORKSHOP, source: "term" });
+    if (asking(def, t, { asker, term: till })) {
+      await change(sh, t, { ...closing("dropped", `возражений нет до ${utcWord(till)} — так и сделано: ${or}`), by: WORKSHOP, source: "term" });
       continue;
     }
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
-    const text = `срок пришёл: ${t.due}`, owner = def.boards[t.board]?.owner;
+    const text = `срок пришёл: ${or}`, owner = def.boards[t.board]?.owner;
     if (!(await change(sh, t, { kind: "term", by: WORKSHOP, source: "term", lines: [{ text, sys: LINE.service }], term: null }))) continue;
     if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `— у свободного ${idOf(project, t.n)} «${t.title}» ${text}`);
   }
@@ -85,11 +103,8 @@ on(CHECK, async (env, fleet, input, w) => {
     const answer: Op = ["INSERT INTO answers (n, name, word, text, at, rounds) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (n, name) DO UPDATE SET at = CASE WHEN word = ?3 AND text = ?4 THEN at ELSE ?5 END, word = ?3, text = ?4, rounds = ?6", t.n, check, word, text, now, rounds];
     if ("why" in r) w.log.warn("проверка тикета не запущена", { module: NAME, fleet, project, check, ticket: id, why: r.why });
     if (word === "yes") {
-      // «да» закрывает, когда тикет больше ничего не ждёт; другая проверка из ссылок — названное условие: без её «да» тикет открыт
-      const links = JSON.parse(t.links) as string[], others = checksOf(links).filter((x) => x !== check);
-      const yes = new Set((await d.all<{ name: string }>("SELECT name FROM answers WHERE n = ? AND word = 'yes'", t.n)).map((a) => a.name));
-      const holds = numberOf(def, links) !== undefined || (await waiting(d, project, def, [t])).get(t.n)!.waits.some((l) => !l.startsWith(link)) || others.some((o) => !yes.has(o));
-      if (holds) { await d.batch([answer]); continue; }
+      // «да» закрывает, когда тикету больше ничего не хватает
+      if ((await lacks(sh, [t], (l) => l === link)).get(t.n)!.length) { await d.batch([answer]); continue; }
       const fact = `проверка «${c.title}» прошла${text ? `: ${text}` : ""}`;
       // тикет сменился, пока шла команда: следующий проход спросит снова
       await change(sh, t, { ...closing("done", fact, fact, "check"), by: WORKSHOP, source: "check", data: { way: "check", check }, also: ([passed, ...mark]) => [[`DELETE FROM answers WHERE n = ? AND ${passed}`, t.n, ...mark]] });
@@ -116,20 +131,20 @@ on(KNOCK, async (env, fleet, input, w) => {
 });
 
 export const knockHandlers: Bound[] = [
-  handle(roleKnock, async (i, ctx) => {
-    const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
+  handle(roleKnock, async (said, ctx) => {
+    const project = await shopOfTicket(ctx, said.project, said.ticket), i = { ...said, ...(said.ticket !== undefined ? { ticket: full(project, said.ticket) } : {}) };
     const { def } = await applied(ctx.env, ctx.fleet, project);
-    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh;
+    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh, row = (await sh.sessions()).find((s) => s.callsign === me);
     // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
     const role = i.role ?? roleOf(def.roles, me);
-    if (!role && (i.in === undefined || !ours(project, (await sh.sessions()).find((s) => s.callsign === me))))
+    if (!role && (i.in === undefined || !ours(project, row)))
       throw new Refusal("bad_input", "назовите роль: role; без неё стук идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
     if (role && !def.roles[role]) throw new Refusal("no_role", `роли ${role} нет в определении мастерской; есть: ${Object.keys(def.roles).join(", ") || "ролей нет"}`);
     if (i.ticket !== undefined) {
       const t = parse(i.ticket);
       if (t.project !== project || !(await d.first("SELECT n FROM tickets WHERE n = ?", t.n))) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
     }
-    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
+    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me, ...(row?.serial ? { serial: row.serial } : {}) } : {}) };
     if (i.in !== undefined) {
       if (i.ticket !== undefined && i.role === undefined) throw new Refusal("bad_input", `срок тикета — в самом тикете: board_do {do: "add", ticket: "${i.ticket}", in, or}`);
       const at = Date.now() + termMs(i.in), k = newId("k");

@@ -90,7 +90,7 @@ await check(async (t) => {
     const refused = await writer.refusal(word(`${said.id}-нет`));
     if (!refused.includes("no_word")) throw new Failed(`отказ ссылке на несуществующее сообщение не тот: ${refused.slice(0, 300)}`);
     const commit = await edit("## 🟡 ", "## 🔒 ", word(said.id));
-    const line = await t.wait("строка «закрепил» в журнале записи", async () => (await t.must("memory.project.log", { project: PROJECT, record })).log.find((e) => e.what === "yes"));
+    const line = await t.wait("строка «закрепил» в журнале записи", async () => (await t.must("memory.log", { project: PROJECT, record })).log.find((e) => e.what === "yes"));
     if (!line.who.startsWith("~") || !line.words?.includes(yes) || line.said?.session !== keeper.callsign) throw new Failed(`закреплено не словом по ссылке: ${JSON.stringify(line)}`);
     ticket = (await event(head)).id;
     t.defer(`тикет ${ticket}`, async (go) => {

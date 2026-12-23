@@ -40,11 +40,11 @@ describe("эталон: кусок вывода — ровно один раз",
     await until(() => proc.inputs.length === 2, "оба сообщения у процесса");
     await acked(proc, "вывод до куска подтверждён");
     const before = st.talk().length;
-    // обрыв — сразу после первой записи куска: файл разговора её несёт, операция базы с курсором не закрыта
+    // обрыв — сразу после первой записи куска: операция базы с нею и курсором не закрыта
     const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === before + 1 });
     proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: ids });
     const next = keep(await crash);
-    expect(next.talk().slice(before).map((r) => r.kind)).toEqual(["in"]);
+    expect(next.talk().slice(before)).toEqual([]);
     await next.kernel.start();
     await acked(proc, "кусок обработан новым Host и подтверждён");
     expect(next.talk().slice(before).map((r) => [r.kind, r.kind === "in" ? r.text : ""])).toEqual([["in", "первое"], ["in", "второе"], ["end", ""]]);

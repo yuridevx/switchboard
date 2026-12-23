@@ -227,6 +227,7 @@ export function make(): Module {
   /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
   async function saveNow(s: SessionApi, o: SaveOpts, by: string): Promise<{ point: string; same?: boolean }> {
     // при переносе ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий
+    if (o.stop && !o.move) await host.keep(s, "остановить");
     if (o.interrupt && !o.move) await s.halt({ why: "save", by });
     if (o.stop || o.move) await s.stop({ why: o.move ? "move" : "save", by });
     return save(s, o.move);
@@ -400,7 +401,7 @@ export function make(): Module {
     if (there && same) throw new Refusal("bad_input", `${there.callsign} уже на этой машине: move поднимает убранную, а рядом со стоящей встаёт копия — source без move`);
     // памяти не берёт и та, у которой прошлого в ней нет: её вёл другой харнес, модель ещё не взяла вид или к часу точки не отвечала. Прошлое
     // до места точки даст запуск — из разговора, который называет отметка «открыт»
-    const foreign = other(got, given), rows = await rowsOf(got), bare = !!there || foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory);
+    const foreign = other(got, given), rows = await rowsOf(got), upto = rows?.session.upto, bare = !!there || foreign || (!!rows && unseen(rows.session)) || !got.files.some(isMemory);
     if (bare && !talk) throw new Refusal("no_history", `${got.session.callsign}: памяти точки не взять, а места в разговоре флота у неё нет`);
     const dir = folder(given.cwd ?? got.session.cwd), memory = bare ? undefined : await lay(got, dir, given.key ?? got.session.spec?.key);
     const place: { from?: string; upto?: number } = talk ? { from: talk, ...(seq !== undefined ? { upto: seq } : {}) } : {};
@@ -414,7 +415,7 @@ export function make(): Module {
       by: ctx.from, title, mkdir, number, ...(opener ? { opener } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
-        : { memory: { id: memory!, copy: !same, laid: true as const }, opened: { way: "memory" as const, ...place } }),
+        : { memory: { id: memory!, copy: !same, upto, laid: true as const }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;

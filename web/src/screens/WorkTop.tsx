@@ -4,8 +4,7 @@ import { IconTicket } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Link } from "react-router";
-import { api } from "../api.ts";
-import { useSame } from "../common.tsx";
+import { readOf, useSame } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { titlesOf } from "../lib/tickets.ts";
 import { handsOf } from "../lib/worklist.ts";
@@ -14,7 +13,7 @@ import { type Shows, ticketsPath } from "./WorkRow.tsx";
 /** Доски проектов, чьи сессии в картине: они есть у каждого, а проекта без сессий на «Работе» нет. Перечитываются, когда служба мастерской говорит «изменилось» (reads.ts). */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
   const live = new Set(Object.values(sessions).map((s) => s.spec.project)), shops = useSame((projects ?? []).filter((p) => live.has(p.id)).map((p) => p.id));
-  const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }), retry: false })) });
+  const got = useQueries({ queries: shops.map((project) => readOf(boardGet, { project })) });
   const read = useSame(got.map((x) => x.data));
   const boards = useMemo(() => new Map(shops.map((p, i) => [p, read[i]?.boards ?? []])), [shops, read]);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
@@ -32,4 +31,4 @@ export function useView(): [Shows, (v: Shows) => void] {
 
 /** Вопросы человеку с досок проекта — знаком в его шапке: один открывает его, несколько — доски. */
 export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
-  <Link className="asks tk stands" to={ticketsPath(project, tickets)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}><IconTicket stroke={1.9} /></Link>;
+  <Link className="asks tk stands" to={ticketsPath(project, tickets)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link>;

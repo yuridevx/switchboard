@@ -164,6 +164,67 @@ describe("шаг отката", () => {
     expect(box().value).toBe("");
     expect((await history("docs@laptop")).length).toBe(before);
   });
+
+  it("7а · откатить нельзя — в форме одна фраза машины: что случилось и что делать; «Откатить» не нажать", async () => {
+    // источник: слово code-front 23 дек. (w1024); дев-флот: форма отвечала «Не найдено: session.rewind имя: сообщения 235075ec-… среди начал его ходов нет»
+    const why = "Codex режет разговор только по началу хода, а этим сообщением ход не начат: выберите то, с которого он начался";
+    stubRewind("dry", () => { throw new CallError("not_found", why); });
+    talkAt("docs@laptop");
+    await openRewind();
+    expect(await screen.findByText(why)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled).toBe(true);
+  });
+
+  it("7б · ход кончился — открытая форма спрашивает снова: отказ «дождитесь конца хода» сменяется показом", async () => {
+    // источник: факт — Gemini посреди хода отказывает (host/src/core/engine/agy.ts), дев-флот 23 дек.
+    const wait = "Gemini находит место в разговоре только между ходами: дождитесь конца хода или остановите его";
+    let going = true;
+    stubRewind("dry", () => { if (going) throw new CallError("not_supported", wait); return { gone: 3 }; });
+    talkAt("site@laptop");
+    await openRewind();
+    await screen.findByText(wait);
+    going = false;
+    flush(() => mock.setRow("site@laptop", { state: "idle", ask: null }));
+    await screen.findByText(/Из разговора уйдёт ходов/);
+    expect(screen.queryByText(wait)).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled).toBe(false);
+  });
+
+  it("7г · откат нажат, сессия поднимается заново — в форме прежний показ, а не отказ: новой пробы у неё не спрашивают", async () => {
+    // источник: факт — дев-флот 23 дек.: после «Откатить» форма 440 мс показывала «session.rewind …: сессия starting», хотя откат шёл
+    let dry = 0, done!: (r: object) => void;
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any) => {
+      if (def !== sessionRewind) return real(def, input);
+      if (!input.dry) return new Promise((r) => (done = r));
+      if (dry++) throw new CallError("stopped", "сессия starting");
+      return { gone: 3 };
+    }) as never);
+    talkAt("docs@laptop");
+    await openRewind();
+    await screen.findByText(/Из разговора уйдёт ходов/);
+    fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
+    await flush(() => mock.setRow("docs@laptop", { state: "starting" }));
+    expect([dry, !!screen.queryByText(/Из разговора уйдёт ходов/), screen.queryByText(/starting/)]).toEqual([1, true, null]);
+    await flush(() => done({ gone: 3 }));
+    await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "Что откатить" })).toBeNull());
+  });
+
+  it("7в · форму открыли снова — прежнего счёта в ней нет: пока ответ не пришёл, «Откатить» не нажать", async () => {
+    // источник: факт — после ещё одного хода форма показывала прежнее число ходов из кэша чтений (дев-флот 23 дек.)
+    const come: Array<(r: object) => void> = [];
+    stubRewind("dry", () => new Promise((r) => come.push(r)));
+    talkAt("docs@laptop");
+    await openRewind();
+    flush(() => come[0]({ gone: 1 }));
+    await screen.findByText(/Из разговора уйдёт ходов/);
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    await openRewind();
+    expect(screen.queryByText(/Из разговора уйдёт ходов/)).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled).toBe(true);
+    flush(() => come[1]({ gone: 2 }));
+    expect((await screen.findByText(/Из разговора уйдёт ходов/)).textContent).toContain("ходов: 2");
+  });
 });
 
 describe("ряд под полем ввода", () => {

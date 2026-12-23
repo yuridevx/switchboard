@@ -44,6 +44,9 @@ const FIXES = [1, 2, 3].map((n) => closed(n * MIN, "t" + n, "done", { check: "la
 export const CASES = [
   ["idle-sessions", { hours: "24", human: "no", workers: "['worker@m']" }, SESSIONS, 2],
   ["idle-sessions", { hours: "24", human: "yes", workers: "['worker@m']" }, SESSIONS, 1],
+  // корневая проекта не в счёте, с человеком она или нет
+  ["idle-sessions", { hours: "24", human: "no", workers: "['worker@m']", root: "idle@m" }, SESSIONS, 1],
+  ["idle-sessions", { hours: "24", human: "yes", workers: "['worker@m']", root: "human@m" }, SESSIONS, 0],
   ["idle-sessions", { hours: "24", human: "yes", workers: "[]" }, MOVED, 1],
   ["idle-sessions", { hours: "24", human: "no", workers: "[]" }, MOVED, 0],
   ["urgent-free", B, [
@@ -109,7 +112,7 @@ export async function mismatches(base, fleet, measures) {
   for (const [table, list] of Object.entries(rows)) await ask(`INSERT INTO ${table} FORMAT JSONEachRow`, {}, list.map((r) => JSON.stringify(r)).join("\n"));
   const bad = Object.keys(measures).filter((name) => !CASES.some(([m]) => m === name)).map((name) => `${name}: случая нет`);
   for (const [c, [name, params, , want]] of CASES.entries()) {
-    const all = { fleet: `${fleet}-${c}`, project: PROJECT, workers: "[]", ...params };
+    const all = { fleet: `${fleet}-${c}`, project: PROJECT, workers: "[]", root: "", ...params };
     const got = JSON.parse(await ask(measures[name], Object.fromEntries(Object.entries(all).map(([k, v]) => ["param_" + k, v])))).data[0]?.[0] ?? null;
     if ((got === null ? null : Number(got)) !== want) bad.push(`${name} (случай ${c + 1}): ${got}, ждали ${want}`);
   }

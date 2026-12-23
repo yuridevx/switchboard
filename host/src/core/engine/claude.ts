@@ -3,15 +3,15 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
+import { COMPACT_ASK, fleetTool, Refusal, toolDef, toolName, turnEnd, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { waitOr, type Clock } from "../clock.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
+import { memoryDrop, memoryFiles, memoryForever, memoryPlace, subagentCounts } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, counted, ruleOf, summaryText, type Held, type Kept as Translated, type Open } from "./translate.ts";
-import { troubles, type Line } from "./troubles.ts";
+import { troubles, unfit, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
 export type ClaudeSdk = {
@@ -43,10 +43,10 @@ const textOf = (m: Said): string => {
 function rewindPoint(all: Said[], at: string | undefined): Cut {
   const said = all.filter((m) => !m.parent_tool_use_id);
   const i = at ? said.findIndex((m) => m.uuid === at) : 0;
-  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (i < 0) throw new Refusal("not_found", "в памяти Claude этого сообщения нет: выберите соседнее");
   if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
-  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", "это сообщение — до сжатия разговора, а память модели теперь начинается со сводки: выберите сообщение после сжатия или очистите разговор");
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => spoken(m) && !m.isCompactSummary).length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
@@ -63,6 +63,7 @@ const ABLE: Able = {
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+  turnEnd: true,
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора.
@@ -173,6 +174,13 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
+/** Последний ли это шаг хода: в нём turn_end, а ответы остальных вызовов модели не нужны — это записи во флот, и ни одна не отказала. Отказ Claude Code
+ *  отдаёт строкой, ответ инструмента флота — блоками. */
+function lastStep(calls: Array<{ tool_name?: unknown; tool_response?: unknown }>): boolean {
+  const defs = calls.map((c) => toolDef(fleetTool(String(c.tool_name))));
+  return defs.includes(turnEnd) && defs.every((d, n) => d && !d.reads && Array.isArray(calls[n]!.tool_response));
+}
+
 /** Точки хода — хуками Claude Code: PreToolUse — before, Stop — end. Точки нет — нет и хука. Предел точки —
  *  timeout хука: его держит Claude Code. */
 function hooksOf(p: ModulePoints): Record<string, unknown[]> {
@@ -190,6 +198,25 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     ...(p.end ? { Stop: [{ ...limit("end"), hooks: [end] }] } : {}),
   };
 }
+
+/** Сжатие разговора: до него программе говорят, что удержать в сводке, после — забирают сводку: поток SDK её не несёт, а хук приходит раньше итога хода
+ *  сжатия. Слова хука PreCompact программа ставит в свою просьбу о сводке, и к сжатию самому по себе тоже; в типах SDK этого нет — держит эталон
+ *  на настоящей программе (compact-ahead.test.ts). Сжатие субагента, у события его номер, — не сжатие разговора сессии.
+ *  Порядок имён держать: SDK нумерует хуки по нему, а процесс, переживший подмену Host, зовёт их прежними номерами. Новый — всегда последним. */
+export const compactHooks = (compacted: (summary: string) => void): Record<string, unknown[]> => ({
+  PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
+  PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
+});
+
+/** Шаг с turn_end кончает ход. Stop Claude Code тогда не зовёт, и точку end с её пределом спрашивает этот же хук: есть слова — ход идёт дальше. */
+const batchHook = (p: ModulePoints): Record<string, unknown[]> => {
+  const batch = async (i: { tool_calls?: Array<{ tool_name?: unknown; tool_response?: unknown }>; agent_id?: unknown }) => {
+    if (i.agent_id || !lastStep(i.tool_calls ?? [])) return {};
+    const words = await p.end?.();
+    return words ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: words } } : { continue: false, stopReason: toolName(turnEnd.name) };
+  };
+  return { PostToolBatch: [{ ...(p.limits?.end ? { timeout: p.limits.end } : {}), hooks: [batch] }] };
+};
 
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
 function launchOptions(o: StartOpts): Record<string, unknown> {
@@ -220,9 +247,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
-    // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
-    // сжатие субагента (у события его номер) — не сжатие разговора сессии; хуки точек модулей на том же событии остаются
-    hooks: ((h) => ({ ...h, PostCompact: [...(h.PostCompact ?? []), { hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }] }))(hooksOf(o.points)),
+    hooks: { ...hooksOf(o.points), ...compactHooks(compacted), ...batchHook(o.points) },
   };
 }
 
@@ -376,6 +401,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Raw | null {
         const out: Raw = { records: [], live: [], lines: [] };
+        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
+        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        if (taken.length) out.taken = taken;
+        // вложение, взятое уже после конца хода: свой итог у него есть, а хода не было — ни шагов модели, ни причины конца, ни команды
+        if (m.type === "result" && m.subtype === "success" && m.num_turns === 0 && !m.result && !m.terminal_reason && !m.local_command) return out;
         if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
           // очистка: харнес начал свой разговор заново
           current = m.session_id;
@@ -394,9 +424,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
         // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
         if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
         if (m.type === "result") out.ended = true;
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
-        if (taken.length) out.taken = taken;
+        const big = unfit(m);
+        if (big) out.unfit = big;
         Object.assign(out, t.step(m));
         if (m.type === "system" && m.subtype === "session_state_changed" && STATES[m.state]) out.state = STATES[m.state];
         return out;
@@ -431,19 +460,17 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
 
       /** о ненайденном счёте строка журнала уже есть: одна на процесс */
       let uncounted = false;
+      const kids = subagentCounts();
       /** Шаг с дочитанным счётом ответов субагентов. Итог их вызовов SDK сообщением не шлёт, а кладёт в файл разговора субагента — раньше, чем
        *  тот отвечает снова. Итога нет (вызов оборван, файла нет) — запись идёт без счёта. */
       async function settled({ open, ...st }: Raw): Promise<Step> {
         if (!open) return st;
-        const read = async (agent: string): Promise<Said[]> => {
-          const all = await waitOr<unknown>(clock, Promise.resolve(sdk.functions.getSubagentMessages!(current, agent, { dir: o.cwd })).catch(() => undefined), READ_MS, () => undefined);
-          return Array.isArray(all) ? all : [];
-        };
-        const agents = [...new Set(open.flatMap((x) => x.agent ?? []))], said = new Map(await Promise.all(agents.map(async (a) => [a, await read(a)] as const)));
-        const full = new Map<EngineRecord, EngineRecord>(open.flatMap((x) => {
-          const final = said.get(x.agent ?? "")?.findLast((r) => r.message?.id === x.id && r.message?.stop_reason)?.message?.usage;
-          return final ? [[x.rec, counted(x.rec, x.first, final)] as const] : [];
+        const full = new Map<EngineRecord, EngineRecord>();
+        const all = Promise.all(open.map(async ({ agent, id, rec, first }) => {
+          const final = agent && (await kids(current, agent, id).catch(() => undefined));
+          if (final) full.set(rec, counted(rec, first, final));
         }));
+        await waitOr<unknown>(clock, all, READ_MS, () => undefined);
         if (full.size < open.length && !uncounted) {
           uncounted = true;
           st.lines.push({ level: "warn", msg: "subagent_usage", why: "в разговоре субагента нет итога его вызова: ответ записан без счёта токенов" });
@@ -517,9 +544,10 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock, log:
     has: (id) => hasConversation(sdk.functions, id),
     memory: { files: (id) => memoryFiles(id), place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
 
-    ask(name, id, cwd, args, upto) {
-      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
-      const options = { dir: cwd, ...(args[0] as Record<string, unknown> | undefined) };
+    // папки вопрос не называет: файл разговора лежит в памяти той, где он начат, а сессия могла перейти в другую; SDK ищет его во всех
+    ask(name, id, args, upto) {
+      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
+      const options = { ...(args[0] as Record<string, unknown> | undefined) };
       if (name === "getSessionInfo") return sdk.functions.getSessionInfo!(id, options);
       if (name !== "getSessionMessages") return undefined;
       // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером

@@ -60,8 +60,9 @@ function clickhouse(s: Stand) {
       }) });
     }
     if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
-      // слово по номеру: входящая запись сессии или отметка ответа с этим номером
-      const hers = mine.filter((r) => r.session === p.get("param_session"));
+      // слово по номеру: входящая запись или отметка ответа с этим номером — в разговорах сессии, а без отбора разговоров — под её позывным
+      const named = mine.filter((r) => r.session === p.get("param_session")), talks = new Set(named.map((r) => r.talk));
+      const hers = q.includes("talk IN (SELECT talk") ? mine.filter((r) => talks.has(r.talk)) : named;
       const said = (r: Row) => r.kind === "in" || (q.includes("'answer'") && r.kind === "mark" && (JSON.parse(String(r.data)) as { what?: string }).what === "answer");
       return Response.json({ data: hers.filter((r) => said(r) && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
     }
@@ -73,7 +74,7 @@ function clickhouse(s: Stand) {
     if (q.includes("FROM sb2_log")) {
       // беды сессии: строки журнала её машины уровня warn и error за время из параметров
       const [from, to] = [Number(p.get("param_from")), p.get("param_to") === null ? Infinity : Number(p.get("param_to"))];
-      const rows = [...log.values()].filter((r) => r.fleet === p.get("param_fleet") && r.machine === p.get("param_machine") && r.session === p.get("param_session") && (r.level === "warn" || r.level === "error") && Number(r.at) * 1000 >= from && Number(r.at) * 1000 < to);
+      const rows = [...log.values()].filter((r) => r.fleet === p.get("param_fleet") && r.machine === p.get("param_machine") && r.session === p.get("param_session") && (!q.includes("part = 'host'") || r.part === "host") && (r.level === "warn" || r.level === "error") && Number(r.at) * 1000 >= from && Number(r.at) * 1000 < to);
       return Response.json({ data: rows.sort((a, b) => Number(a.at) - Number(b.at)).map((r) => ({ ms: String(Math.round(Number(r.at) * 1000)), level: r.level, msg: r.msg, text: r.text })) });
     }
     const own = mine.filter((r) => r.talk === p.get("param_talk"));
@@ -86,7 +87,7 @@ function clickhouse(s: Stand) {
     // только переписка с людьми: то же правило, что в запросе службы
     const human = (r: Row) => {
       const d = JSON.parse(String(r.data)) as { from?: string; what?: string };
-      return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes("reach_send"))) || (r.kind === "mark" && d.what === "answer");
+      return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes('"to":"~'))) || (r.kind === "mark" && d.what === "answer");
     };
     const fits = (r: Row) => !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after"))) && (!q.includes("position(JSONExtractString(data, 'from'), '~')") || human(r));
     const up = q.includes("ORDER BY seq ASC");
@@ -363,6 +364,18 @@ describe("session.history: разговор записями из истории
     expect((await history(s, { to: "site@laptop", before: 5 })).troubles).toEqual([{ after: 2, at: T + 2500, level: "warn", msg: "sdk.hook", why: "хук PreToolUse не сработал" }]);
   });
 
+  // чьё: факт — 23 дек., рабочий журнал: за сутки 97 отказов стояли в открытой заново ленте дважды, строкой Host и строкой посредника
+  it("отказ модели, о котором написали Host, посредник и службы, — одна беда: строка Host", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, turn("t-1", 1, "раз"));
+    const by = (part: string, msg: string) => JSON.stringify({ t: T + 2500, level: "warn", part, msg, callsign: "site@laptop", why: "вызов модели отклонён (404)" });
+    await write(s, [by("host", "call.refused")], 0, "klaptop", "host-2026-12-02.jsonl");
+    await write(s, [by("proxy", "call")], 0, "klaptop", "proxy-2026-12-02.jsonl");
+    await write(s, [by("services", "tool")], 0, "klaptop", "services-2026-12-02.jsonl");
+    expect((await history(s, { to: "site@laptop" })).troubles).toEqual([{ after: 2, at: T + 2500, level: "warn", msg: "call.refused", why: "вызов модели отклонён (404)" }]);
+  });
+
   // чьё: код — только переписка с людьми
   it("people: входящие от людей, вопрос человеку и итог вопроса; вызовы инструментов и реплики сессий — нет", async () => {
     const s = stand(undefined, { env: CH });
@@ -407,6 +420,16 @@ describe("session.history: разговор записями из истории
     expect(await ask("m9")).toBeNull();
     expect(await ask("m5")).toBeNull();
     expect(await ask("m1", "other@laptop")).toBeNull();
+  });
+
+  // чьё: живой случай 23 дек. — сессии проекта переехали на другую машину, и слова владельца, сказанные им до переезда, под новым позывным не находились
+  it("слово, сказанное сессии под прежним позывным, — в том же разговоре под новым", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    expect((await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два").map((r) => ({ ...r, session: "site@server" })), ...turn("t-2", 1, "чужое").map((r) => ({ ...r, id: "x1", session: "other@server" }))])).ok).toBe(true);
+    const ask = (id: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@server", id });
+    expect(await ask("m1")).toEqual({ who: "~yuri@example.com", words: "сделай раз" });
+    expect(await ask("x1")).toBeNull();
   });
 
   // чьё: живой случай 22 дек. — четыре секции дизайна закреплены фразой «задай все вопросы», а решением был ответ «После уборки» на вопрос сессии

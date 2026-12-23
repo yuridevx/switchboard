@@ -291,8 +291,8 @@ it("архив одной машины молчит: запись по позы�
   expect([(await get(s, { session: "site@laptop" })).session, asked]).toMatchObject([{ sid: "one", point: "p1" }, 0]);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const got = remove(s, { sid: "one" });
-  // остальные машины ответили: стоят только предел молчащей и предел всего запроса
-  await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 2]));
+  // остальные машины ответили: стоят только пределы молчащей — вопроса и самих записей — и предел всего запроса
+  await vi.waitFor(() => expect([asked, vi.getTimerCount()]).toEqual([1, 3]));
   await vi.advanceTimersByTimeAsync(10_000);
   expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("архив машины server не ответил за 10 с") });
   vi.useRealTimers();

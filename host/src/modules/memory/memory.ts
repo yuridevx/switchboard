@@ -19,8 +19,8 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, inRoot, keyOf, layout, memoryChanged, memoryMessage, type Note, parse, placed, say, type Section, sectionText, skillsOf, type Verdict, undoes, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
-import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { addCopy, agreed, alike, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, history, isAside, message as commitWords, put as putFiles, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, tipOf, unsent, type Unsent, waiting, write, type Writing, replaced, type Replaced } from "@memory/git";
+import { CALL_MS, writesMemory, Held, type InputOf, isReady, isUp, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, memoryUnsent, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { PointsApi } from "../points/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
@@ -58,8 +58,6 @@ type Given = Place & {
   full?: string;
   /** то же о прежних разговорах харнесов сессии, каждый со своим коммитом: сессия вернулась к своему — разница идёт от него */
   were?: Told[];
-  /** о каком споре с веткой сказано автору: пока он тот же, второй раз не говорится */
-  apart?: string;
   /** правка копии, которой судья отказал или которая не свелась: её снимок и слово, с которым её судили. Пока те же — второй раз не судится */
   held?: { tree: string; word?: string };
   /** о чём автору уже сказано — о метках в файлах или о замке git: пока это так, второй раз не говорится */
@@ -70,8 +68,8 @@ type Given = Place & {
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
 type Passed = Extract<Verdict, { ok: true }>;
 
-/** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром, и чьи строки между ними ушли; key — папки и оба коммита. */
-type Compared = Record<"was" | "now", Folder> & { key: string; gone: Replaced[] };
+/** Сравнение двух коммитов ветки: папки «было» и «стало», разобранные ядром, и чьи строки между ними ушли. */
+type Compared = Record<"was" | "now", Folder> & { gone: Replaced[] };
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
 /** Внешнее запуска под одним сроком — см. outerOf; late — срок вышел. */
@@ -119,60 +117,43 @@ export function make(o: { /** адрес репозитория для git; те
   const copies = new Map<string, Placed>();
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
   const texts = new Map<string, Whole>();
-  /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной, раньше других — открытие сессии и запись (first): у них
-   *  предел вклада в запуск и ждущий автор. За ними чтение экрана (screen): открытый экран шлёт их десятками по 1–2 с, и десять открытий за
-   *  ними в предел не уложились (23 дек.: ждали до 32 с). Последней — раздача правок ветки живым сессиям (later): коммит раздаётся каждой копии,
-   *  и на машине с десятками копий это секунды очереди (18 дек.: 34 копии — 11 с); экран её не ждёт. */
-  type Turn = "first" | "screen" | "later";
-  type Job = { key?: string; run: () => Promise<void>; answer: Promise<unknown> };
-  /** branch — последнее получение ветки, поставленное в очередь (fetched) */
-  type Line = { busy: boolean; empty: Array<() => void>; branch?: Promise<Branch>; compared?: Compared } & Record<Turn, Job[]>;
-  const lines = new Map<string, Line>();
-  const lineOf = (repo: string): Line => lines.get(repo) ?? lines.set(repo, { busy: false, first: [], screen: [], later: [], empty: [] }).get(repo)!;
-  /** Операция — в очередь клона. key — что она делает: ждущая с тем же ключом сделает и эту просьбу, ответ у них один. Начатая не в счёт:
-   *  того, о чём просят сейчас, она могла не застать. */
-  function inLine<T>(repo: string, fn: () => Promise<T>, { turn = "first", key }: { turn?: Turn; key?: string } = {}): Promise<T> {
-    const line = lineOf(repo), waits = key === undefined ? undefined : line[turn].find((j) => j.key === key);
-    if (waits) return waits.answer as Promise<T>;
-    const next = (): void => {
-      const job = line.first.shift() ?? line.screen.shift() ?? line.later.shift();
-      line.busy = !!job;
-      if (job) void job.run().then(next);
-      else {
-        line.compared = undefined;
-        for (const done of line.empty.splice(0)) done();
-      }
-    };
-    let run!: Job["run"];
-    const answer = new Promise<T>((done, fail) => (run = () => (async () => fn())().then(done, fail)));
-    line[turn].push({ key, run, answer });
-    if (!line.busy) {
-      line.busy = true;
-      // со следующего такта: сигнал о ветке обходит все сессии разом, и получение ветки у них одно
-      queueMicrotask(next);
-    }
+  /** Очереди: своя у каждой вещи, которую две операции сразу испортили бы. Папка клона — его ссылки и список копий: получение ветки, запись,
+   *  заведение и уборка копии. Папка копии — её индекс и файлы. Операция копии ждёт очереди клона, обратного не бывает. Остальное — чтение
+   *  объектов git на названном коммите: очередь ему не нужна. waits — ждущие по ключу: та же просьба ждёт их ответа, начатая уже не в счёт. */
+  const lines = new Map<string, { tail: Promise<unknown>; waits: Map<string, Promise<unknown>> }>();
+  function inLine<T>(what: string, fn: () => Promise<T>, key?: string): Promise<T> {
+    const line = lines.get(what) ?? lines.set(what, { tail: Promise.resolve(), waits: new Map() }).get(what)!;
+    const waits = key === undefined ? undefined : line.waits.get(key);
+    if (waits) return waits as Promise<T>;
+    const answer = line.tail.then(() => (key !== undefined && line.waits.delete(key), fn()));
+    if (key !== undefined) line.waits.set(key, answer);
+    // ответа очередь не держит, а кончилась — её нет: копии убирают
+    const tail = (line.tail = answer.then(() => {}, () => {}).then(() => void (line.tail === tail && lines.delete(what))));
     return answer;
+  }
+  /** Что git уже ответил о ветке клона: копий у репозитория десятки, стоят они почти всегда на одном коммите, и вопрос у них один. Ответы живут,
+   *  пока клон не сходил в сеть (online) и раздача не кончилась. */
+  const known = new Map<string, Map<string, Promise<unknown>>>();
+  function once<T>(repo: string, what: unknown[], ask: () => Promise<T>): Promise<T> {
+    const all = known.get(repo) ?? known.set(repo, new Map()).get(repo)!, key = JSON.stringify(what);
+    if (!all.has(key)) all.set(key, ask());
+    return all.get(key) as Promise<T>;
   }
 
   /** Обещание, которое ждут позже: отказ до этого не считается необработанным. */
   const quietly = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
+  /** Начатые операции кончены. */
+  const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.tail)));
 
-  /** Начатые операции клонов кончены. */
-  const settled = async () => void (await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done)))));
-
-  /** Получение ветки в клон — одно на всех, кто ждёт его в очереди клона: сессий у репозитория много, ветка одна. Кто пришёл, когда
-   *  получение уже идёт, встаёт на следующее: коммит, о котором ему сказали, идущее могло не застать. Клона нет — он создаётся. */
-  const fetched = (repo: string): Promise<Branch> => (lineOf(repo).branch = quietly(inLine(repo, async () => {
+  /** Получение ветки в клон — одно на всех, кто его ждёт. Клона нет — он создаётся. */
+  const fetched = (repo: string): Promise<Branch> => quietly(inLine(cloneOf(repo), async () => {
     const cost = { git: 0 }, from = host.clock.now();
     const r = { ...local(repo, cost), env: await auth(repo) };
     // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
     const cold = await online(repo, clone(r, host.signal));
     if (!cold) await online(repo, fetch(r, host.signal));
     return { cold, git: cost.git, ms: host.clock.now() - from };
-  }, { key: "fetch" })));
-  /** Последнее получение ветки — ради его отказа: получения идут раньше чтений экрана и раздач, и к началу такой операции оно уже кончено.
-   *  Спрашивают первым делом, в одном такте с началом: получение, поставленное позже, ждало бы её саму. */
-  const received = (repo: string) => lineOf(repo).branch;
+  }, "fetch"));
 
   /** Токены приложения GitHub флота по репозиториям: токен служит до своего срока, новый берётся, когда до срока осталось меньше предела
    *  одной команды git. */
@@ -188,11 +169,11 @@ export function make(o: { /** адрес репозитория для git; те
     };
   }
   /** Команда git, которая ходит в сеть: отказала — токен репозитория не держим до его срока, следующая возьмёт новый. Доступ приложения к
-   *  репозиторию мог смениться, а со словами git это не различить. */
+   *  репозиторию мог смениться, а со словами git это не различить. Ветку в клоне двигают только они. */
   const online = <T>(repo: string, work: Promise<T>): Promise<T> => work.catch((e: unknown) => {
     if (e instanceof GitError) tokens.delete(repo);
     throw e;
-  });
+  }).finally(() => void known.delete(repo));
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
@@ -232,14 +213,14 @@ export function make(o: { /** адрес репозитория для git; те
   /** Убрать копию с диска. Правка, которая в ветку не ушла, остаётся: копия отложена рядом, путь — в журнале и событием проекту: автора, который
    *  её отправил бы, уже нет. Клона нет — убирается папка.
    *  fresh — копию завёл этот же вклад в запуск и не довёл. */
-  const discard = (c: Placed, by: string, fresh = false) => inLine(c.repo, async () => {
+  const discard = (c: Placed, by: string, fresh = false) => inLine(c.dir, () => inLine(cloneOf(c.repo), async () => {
     if (!existsSync(c.dir)) return;
     const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir: c.dir }, host.signal, { fresh }) : await rm(c.dir, { recursive: true, force: true });
     if (aside) {
       host.log.error("memory", { callsign: by, word: "unsent", why: `копия памяти не убрана: в ней правка, которая в ветку не ушла, — ${aside.files.join(", ")}`, dir: aside.dir });
       tellUnsent({ project: c.project, by, ...aside });
     } else host.log.info("memory", { why: "copy_removed", dir: c.dir });
-  });
+  }));
 
   /** Рабочая копия сессии к запуску процесса: нет — клон и копия на нынешней ветке; есть — получает правки ветки. Ветка недоступна
    *  или не пришла в срок внешнего, а копия есть — сессия идёт с тем, что на диске: разницу принесёт следующий сигнал. */
@@ -247,12 +228,12 @@ export function make(o: { /** адрес репозитория для git; те
     const kept = s.store<Given>().get(), dir = dirOf(s);
     // адрес папки проекта сменился — копия прежнего адреса убирается
     if (kept && !same(kept, p)) await discard(copies.get(s.callsign) ?? { repo: kept.repo, dir, project: s.spec.project! }, s.callsign);
-    /** Ветка получена — шаг копии в очереди репозитория. */
-    const step = <T>(name: string, fn: (c: Copy) => Promise<T>): Promise<T> => {
-      const branch = quietly(fetched(p.repo).then((b) => ((cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms))));
-      return inLine(p.repo, async () => {
-        await branch;
-        const c = await copyOf(s, p, cost), from = host.clock.now();
+    /** Ветка получена — шаг копии: заводит её очередь клона. */
+    const step = async <T>(name: "copy" | "receive", fn: (c: Copy) => Promise<T>): Promise<T> => {
+      const b = await fetched(p.repo), c = await copyOf(s, p, cost);
+      (cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms);
+      return inLine(name === "copy" ? cloneOf(p.repo) : dir, () => {
+        const from = host.clock.now();
         return fn(c).finally(() => (took[name] = host.clock.now() - from));
       });
     };
@@ -260,11 +241,11 @@ export function make(o: { /** адрес репозитория для git; те
     const left = kept && same(kept, p) && !existsSync(dir) ? kept.unsent : undefined;
     if (left) await step("copy", (c) => addCopy(c, signal, left));
     const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
-    const at = mine
-      ? await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { fetched: true }))).then((r) => r.at ?? mine.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at))
-      : await step("copy", (c) => addCopy(c, signal));
+    // отказанная правка легла поверх новой ветки: её снимок другой, а она та же — второй раз не судится
+    const got = mine && (await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { held: mine.held?.tree }))).catch(warn(s, "правки ветки не получены: память — какая есть в копии")));
+    const at = mine ? (got?.at ?? mine.at) : await step("copy", (c) => addCopy(c, signal)), held = mine?.held && got?.at && got.unsent?.held ? { ...mine.held, tree: got.unsent.tree } : mine?.held;
     // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
-    const given: Given = { ...mine, ...p, at, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
+    const given: Given = { ...mine, ...p, at, held, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
     s.store<Given>().set(given);
     copies.set(s.callsign, { repo: p.repo, dir, project: s.spec.project! });
     return given;
@@ -317,49 +298,60 @@ export function make(o: { /** адрес репозитория для git; те
     const g = s.store<Given>().get();
     if (!g) return;
     // словарь спрашивается вне очереди репозитория: медленный ответ служб её не держит
-    void writes(s, false).then((can) => inLine(g.repo, async () => {
+    void writes(s, false).then((can) => inLine(dirOf(s), async () => {
       const w = await whole(s, g, can);
       put(s, w.text, w);
       host.log.info("memory", { callsign: s.callsign, why, at: g.at, ...w.made });
     })).catch(warn(s, "память целиком не собрана"));
   }
 
-  /** Ветка ушла вперёд: клон получает её, копия — правки, сессии уходит разница между тем, что ей дано, и нынешним — по её тегам. */
-  function news(s: SessionApi, repo: string): void {
-    void fetched(repo);
-    void inLine(repo, async () => {
-      // Host останавливается: раздача отпадает молча, до входа в сеть и до git — сессия получит разницу с тем, что ей дано, после запуска
-      if (host.signal.aborted) return;
-      await received(repo)!.then(() => told(s)).catch(warn(s, "правки ветки не получены"));
-    }, { turn: "later", key: s.callsign });
+  /** Кого ждёт раздача ветки репозитория: позывной → сессия. */
+  const due = new Map<string, Map<string, SessionApi>>();
+  /** Ветка ушла вперёд (repo не назван — у любого репозитория): клон получает её, живые сессии (only — одна) по очереди — правки в копию и разницу
+   *  между тем, что им дано, и нынешним. Пришедшие посреди раздачи ждут следующей: коммит, о котором им сказали, идущая могла не застать. */
+  function refresh(repo?: string, only?: SessionApi): void {
+    for (const s of only ? [only] : host.sessions()) {
+      const at = s.store<Given>().get()?.repo;
+      if (!at || (repo && at !== repo) || !isReady(s.state)) continue;
+      (due.get(at) ?? due.set(at, new Map()).get(at)!).set(s.callsign, s);
+      void inLine(`news/${at}`, () => deal(at), "news");
+    }
+  }
+  /** Раздача: клон получает ветку, ждущие сессии — свою разницу. Сбой получения один на всех — и строка о нём одна. */
+  async function deal(repo: string): Promise<void> {
+    const who = due.get(repo)!;
+    due.delete(repo);
+    // Host останавливается: раздача отпадает молча — сессия получит разницу с тем, что ей дано, после запуска
+    if (host.signal.aborted) return;
+    try {
+      await fetched(repo);
+    } catch (e) {
+      return host.log.warn("memory", { word: (e as Refusal).word ?? "error", why: `правки ветки не получены — ${(e as Error).message}`, repo });
+    }
+    for (const s of who.values()) if (!host.signal.aborted) await inLine(dirOf(s), () => told(s)).catch(warn(s, "правки ветки не получены"));
+    known.delete(repo);
   }
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
     if (!g || !isReady(s.state)) return;
     const c = await copyOf(s, g);
-    const got = await receive(c, host.signal, { fetched: true });
-    // отказанная правка спорит с веткой: до сессии не доходит ничья правка, и вывести копию может только автор. Правку посреди шага и файл с
-    // метками сведёт ближайшая запись — о них письма нет
-    const apart = g.held && g.torn !== MARKED ? got.files?.join(", ") : undefined;
-    if (apart !== g.apart) s.store<Given>().update((cur) => cur && { ...cur, apart });
-    if (apart && apart !== g.apart) {
-      host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${apart}` });
-      answer(s, `Правки памяти от других сессий к тебе не доходят: твоя правка, которая в ветку не ушла, спорит с чужой — ${apart}. Поправь файл в копии ${dirOf(s)} — следующая запись начнёт сведение и покажет оба текста; твоя правка не нужна — верни файлу текст ветки: git checkout origin/${c.branch} -- путь.`);
-    }
+    const got = await receive(c, host.signal, { held: g.held?.tree, ...(await ahead(c, g)) }), { unsent } = got;
+    // отказанная правка легла поверх новой ветки — она та же; спорит с ней — дальше ведёт запись: метки в файле и письмо автору с обоими текстами
+    if (unsent?.held && g.torn !== MARKED) s.store<Given>().update((cur) => cur && { ...cur, held: got.at ? { ...g.held!, tree: unsent.tree } : undefined });
     if (got.at) await advance(s, c, got.at);
     // правка осталась в копии: ветка не отвечала, Host останавливался, гонка. Хода нет — своей записи ей не дождаться; отказанную отправит автор
-    if ((got.unsent || got.files) && !g.held && !s.info.turn) await sent(s, undefined, true);
+    if (unsent && !s.store<Given>().get()?.held && (unsent.held || !s.info.turn)) await sent(s, undefined, true);
   }
-  /** Папки на двух коммитах — на том, что сессии дан, и на нынешнем. Сессии репозитория почти всегда стоят на одном, поэтому сравнение у раздачи одно:
-   *  лежит при очереди клона и уходит, когда она опустела. Зовут его только из этой очереди. */
-  async function compared(c: Copy, { repo, roots, at }: Given, to: string): Promise<Compared> {
-    const line = lineOf(repo), key = JSON.stringify([roots, at, to]);
-    if (line.compared?.key !== key) {
-      const diff = await changed(c, roots, at, to, host.signal), gone = await replaced(c, roots, at, to, host.signal);
-      line.compared = { key, gone, was: joined(diff.map((d) => ({ root: d.root, ...folder(d.was) }))), now: joined(diff.map((d) => ({ root: d.root, ...folder(d.now) }))) };
-    }
-    return line.compared;
+  /** Куда ветка ушла и менялись ли с коммита сессии её папки: нет — копия без правок остаётся как есть. */
+  async function ahead(c: Copy, { repo, roots, at }: Given): Promise<{ to: string; still: boolean }> {
+    const to = await once(repo, ["tip"], () => tipOf(c, host.signal));
+    return { to, still: await once(repo, ["still", roots, at, to], () => alike(c, roots, at, to, host.signal)) };
   }
+  /** Папки на двух коммитах — на том, что сессии дан, и на нынешнем. */
+  const compared = (c: Copy, { repo, roots, at }: Given, to: string): Promise<Compared> => once(repo, ["compared", roots, at, to], async () => {
+    const diff = await changed(c, roots, at, to, host.signal), gone = await replaced(c, roots, at, to, host.signal);
+    return { gone, was: joined(diff.map((d) => ({ root: d.root, ...folder(d.was) }))), now: joined(diff.map((d) => ({ root: d.root, ...folder(d.now) }))) };
+  });
 
   /** Копия сессии стоит на коммите ветки to: что ветка прошла с того, что сессии дано, уходит ей разницей по её тегам. given — что
    *  считать данным после этого: свой новый коммит сессии разницей не приходит. Её собственные строки, которые заменили другие, — в той же разнице. */
@@ -370,7 +362,8 @@ export function make(o: { /** адрес репозитория для git; те
       const { was, now, gone } = await compared(c, g, to), mine = gone.filter((x) => x.author === s.callsign);
       const text = memoryChanged({ was: was.records, now: now.records, skills: { was: was.skills, now: now.skills }, ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}), replaced: { at: g.at, files: mine } });
       if (text) put(s, text);
-      host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text, ...(mine.length ? { replaced: mine.map((x) => x.path) } : {}) });
+      // сказать нечего — строки нет: копий у репозитория десятки, и на каждую правку молчит большинство
+      if (text) host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, ...(mine.length ? { replaced: mine.map((x) => x.path) } : {}) });
     }
     if (given !== g.at) s.store<Given>().update((cur) => cur && { ...cur, at: given });
   }
@@ -465,13 +458,17 @@ export function make(o: { /** адрес репозитория для git; те
     if (!g) return;
     // запись конца хода сливается с той, что ещё ждёт очереди: последней становится она
     if (last) ending.add(key);
-    void inLine(g.repo, () => sent(s, turn, ending.delete(key)), { key });
+    void inLine(dirOf(s), () => sent(s, turn, ending.delete(key)), key);
   }
   /** Ходы, чей конец уже попросил записи, а она ещё не началась. */
   const ending = new Set<string>();
   /** Запись, чей сбой — не отказ: сеть, GitHub, git. Правка цела и ждёт в копии; о последней записи хода автор узнаёт — один раз, пока ни одна
    *  не прошла: его ответ сам станет ходом, который отправит её снова. Остановка Host — не сбой: новый Host отправит правку, как встанет на связь. */
   async function sent(s: SessionApi, turn: number | undefined, last: boolean): Promise<void> {
+    const at = s.store<Given>().get()?.repo;
+    if (at) await inLine(cloneOf(at), () => push(s, turn, last));
+  }
+  async function push(s: SessionApi, turn: number | undefined, last: boolean): Promise<void> {
     const torn = (from: string | undefined, to: string | undefined): void => void s.store<Given>().update((cur) => cur && (cur.torn === from ? { ...cur, torn: to } : cur));
     try {
       await save(s, turn);
@@ -493,7 +490,7 @@ export function make(o: { /** адрес репозитория для git; те
   function leaving(s: SessionApi): void {
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
-    void inLine(g.repo, async () => {
+    void inLine(dirOf(s), async () => {
       if (host.signal.aborted) return;
       await sent(s, undefined, false);
       const files = existsSync(dirOf(s)) ? await waiting({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal) : [];
@@ -514,7 +511,7 @@ export function make(o: { /** адрес репозитория для git; те
       signal: host.signal, ...(g.held && g.held.word === word?.words ? { held: g.held.tree } : {}),
     }));
     const set = (p: Partial<Given>) => void s.store<Given>().update((cur) => cur && { ...cur, ...p });
-    const settled = { held: undefined, torn: undefined, apart: undefined };
+    const settled = { held: undefined, torn: undefined };
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
     if ("base" in r && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
     if (r.state === "clean") {
@@ -531,9 +528,7 @@ export function make(o: { /** адрес репозитория для git; те
       // метки всё ещё в файлах — сессии уже сказано
       if (!r.verdict.ok && r.verdict.refusal.word === "conflict" && g.torn === MARKED) return;
       const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь (файла в ветке уже нет — убери его); остальное уйдёт следующей записью.`;
-      answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
-      // чужие правки, которых копия не взяла посреди шага: следующего сигнала о ветке они не ждут
-      return told(s);
+      return answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
     }
     set(settled);
     // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
@@ -565,19 +560,13 @@ export function make(o: { /** адрес репозитория для git; те
     }
   }
 
-  /** Запросы экрана и слово человека машина принимает только от службы памяти проекта: она сверила, кто просит и его ли это проект.
-   *  Машина участия в проекте не сверяет — «достаёт до машины» памяти чужого проекта не открывает. */
-  const serviceOnly = (ctx: Ctx, word: string, why: string) => {
-    if (ctx.from !== MEMORY) throw new Refusal(word, why);
-  };
   /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона, за
    *  открытием и записью. Одинаковое, кто бы его ни спросил, ждёт одно: страница, которой сказали «изменилось» посреди чтения, бросает его и
-   *  спрашивает снова; ответ не старше последнего вопроса. */
-  async function read<T>(ctx: Ctx, project: string, what: unknown[], fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
-    serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе памяти проекта, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
+   *  спрашивает снова; ответ не старше последнего вопроса и весь — об одном коммите. Участие спросившего в проекте сверил вход служб: другой дороги у запроса о проекте нет. */
+  async function read<T>(project: string, what: unknown[], fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     const p = await placeFor(project);
-    void fetched(p.repo);
-    return inLine(p.repo, async () => (await received(p.repo), fn(p, local(p.repo))), { turn: "screen", key: JSON.stringify([p, what]) });
+    await fetched(p.repo);
+    return inLine(`screen/${p.repo}`, async () => fn(p, { ...local(p.repo), at: await tipOf(local(p.repo), host.signal) }), JSON.stringify([p, what]));
   }
   /** Папка — общая папка флота, а не папка проекта. */
   const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
@@ -688,15 +677,6 @@ export function make(o: { /** адрес репозитория для git; те
     return { commit: r.commit };
   }
 
-  /** Сигнал о ветке: живые сессии на памяти этого репозитория (не назван — любого) получают правки по очереди клона. */
-  function refresh(repo?: string): void {
-    for (const s of host.sessions()) {
-      const g = s.store<Given>().get();
-      if (!g || (repo && g.repo !== repo) || !isReady(s.state)) continue;
-      news(s, g.repo);
-    }
-  }
-
   /** Вклад в запуск: встроенная память Claude выключена — память одна. */
   const PART: QueryPart = { settings: { autoMemoryEnabled: false } };
 
@@ -802,7 +782,7 @@ export function make(o: { /** адрес репозитория для git; те
           host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s), ...w.made });
         }
         // процесс пережил подмену Host или продолжает разговор: что ветка прошла за это время, сессия получает разницей
-        else if (g) news(s, g.repo);
+        else if (g) refresh(g.repo, s);
       },
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
       record(s, r) {
@@ -829,8 +809,7 @@ export function make(o: { /** адрес репозитория для git; те
     requests: {
       /** Слово человека для записей этого хода: его сообщение взято в идущий ход — слова из него самого; сказано другой сессии
        *  проекта — ссылку сверяет служба по истории флота. Коммит, которому судья отказал без слова, идёт в ветку заново. */
-      async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }, ctx: Ctx): Promise<Said> {
-        if (ctx.from !== to) throw new Refusal("not_self", `${to}: слово человека для своей записи называет сама сессия — to должен быть твоим позывным (${ctx.from})`);
+      async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }): Promise<Said> {
         const s = host.session(to)!, g = s.store<Given>().get(), turn = s.info.turn;
         if (!g) throw new Refusal("no_memory", `${to}: памяти проекта у сессии нет — она без проекта или у проекта не названа папка`);
         let said: Said;
@@ -852,10 +831,10 @@ export function make(o: { /** адрес репозитория для git; те
         if (!g) return { skills: [] };
         return { skills: skillsOf(joined(await readCopy({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal)).skills).map(({ name, about }) => ({ name, about })) };
       },
-      /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает служба. */
-      "memory.book": ({ project }: { project: string }, ctx: Ctx) => read(ctx, project, ["book"], book),
-      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }, ctx: Ctx) => read(ctx, i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
-      "memory.grep": ({ project, pattern }: { project: string; pattern: string }, ctx: Ctx) => read(ctx, project, ["grep", pattern], async (p, r) => {
+      /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает вход служб. */
+      "memory.book": ({ project }: { project: string }) => read(project, ["book"], book),
+      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.place, i.shared], (p, r) => journal(p, r, i)),
+      "memory.grep": ({ project, pattern }: { project: string; pattern: string }) => read(project, ["grep", pattern], async (p, r) => {
         // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
         try { new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
         const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => { const at = layout(e.path); return at.kind === "record" ? [{ root: f.root, doc: at.name, text: e.text }] : []; }));
@@ -870,16 +849,15 @@ export function make(o: { /** адрес репозитория для git; те
         return { found: records.flatMap((x, n) => (hit[n] ? [{ doc: x.doc, ...(shared(p, x.root) ? { shared: true } : {}) }] : [])) };
       }),
       /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
-      "memory.text": ({ project, tags }: { project: string; tags?: string[] }, ctx: Ctx) => read(ctx, project, ["text", tags], async (p, r) => {
+      "memory.text": ({ project, tags }: { project: string; tags?: string[] }) => read(project, ["text", tags], async (p, r) => {
         const { folders } = await branch(r, p.roots, host.signal);
         return { text: messageOf(p, joined(folders.map((f) => ({ root: f.root, ...folder(f.entries) }))), { dir: p.repo, writes: true, tags }) };
       }),
-      /** Слово человека с устройства: принимается только от службы флота — она сверила, что просит устройство человека. Сессия
-       *  и устройство напрямую слово так не говорят: иначе это обход замка. */
-      async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }, ctx: Ctx) {
-        serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы памяти проекта, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
-        const p = await placeFor(i.project), got = fetched(p.repo);
-        return inLine(p.repo, () => got.then(() => spoken(p, i)));
+      /** Слово человека: просит всегда его устройство — сессию вход служб не пускает, иначе это обход замка. */
+      async "memory.say"(i: { project: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }, ctx: Ctx) {
+        const by = personOf(ctx.from)!, p = await placeFor(i.project), { people } = await within(host.call(peopleList, {}), READ_MS, "флот не назвал людей в предел", host.clock);
+        await fetched(p.repo);
+        return inLine(cloneOf(p.repo), () => spoken(p, { ...i, by, name: people.find((x) => x.person === by)?.name }));
       },
     },
     /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
@@ -892,7 +870,7 @@ export function make(o: { /** адрес репозитория для git; те
       if (aside.length) throw new Refusal("not_saved", `правка памяти убранной сессии лежит только здесь: ${aside.map((x) => join(all, x)).join(", ")}`);
       for (const s of host.sessions()) {
         const g = s.store<Given>().get(), dir = dirOf(s);
-        const left = g && existsSync(dir) ? await inLine(g.repo, () => unsent({ ...local(g.repo), dir, roots: g.roots }, host.signal)) : undefined;
+        const left = g && existsSync(dir) ? await inLine(dir, () => unsent({ ...local(g.repo), dir, roots: g.roots }, host.signal)) : undefined;
         if (!left) continue;
         s.store<Given>().update((cur) => cur && { ...cur, unsent: left });
         await host.module<PointsApi>("host-points")?.save(s);

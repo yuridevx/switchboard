@@ -4,10 +4,10 @@ import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
-import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
+import { CTX_FULL, AfterTurn, Failed, personWord, useAble, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { ago, bytesWord, count, kilo } from "../lib/time.ts";
-import { machineOfCall, openerOf, useFleet } from "../store/fleet.ts";
+import { machineOfCall, openerOf, useFleet, useLink } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
 
@@ -25,7 +25,7 @@ const savedWord = (x: { last: number; bytes: number }) => [ago(x.last), x.bytes 
 function Overview({ s }: { s: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
-  const off = useFleet((f) => f.machines[machine]?.online === false);
+  const off = !!useLink(s.callsign);
   const os = useFleet((f) => f.machines[machine]?.os);
   // память сессии в архиве — по её постоянному номеру: позывной раньше могла носить другая. Сессия сохраняется сама, пока открыта эта страница, тоже
   const saved = useCall(pointsList, s.serial ? { serial: s.serial } : null, { refetch: 60_000 }).data?.sessions[0];
@@ -33,7 +33,8 @@ function Overview({ s }: { s: SessionRow }) {
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
-      <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
+      {/* папка, в которую сессия переходит, стоит здесь сразу; прежнюю возвращает её же путь */}
+      <Field label="Папка" mono disabled={off} value={s.next?.cwd ?? s.spec.cwd} onSave={(cwd) => patchDoc(s, { cwd })} />
       {/* предел держит группа ОС: на Windows машина его не ставит. Не число — ноль: его откажет договор, а пустое снимает предел */}
       {os === "linux" && <Field label="Предел памяти, ГБ" disabled={off} value={s.spec.ram ? String(s.spec.ram) : ""} placeholder={String(RAM)} note={<AfterTurn on={later.includes("ram")} />}
         onSave={(gb) => patchDoc(s, { ram: gb.trim() ? Number(gb.replace(",", ".")) || 0 : null })} />}
@@ -66,9 +67,9 @@ function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; er
 }
 
 function Context({ s }: { s: SessionRow }) {
-  const to = isUp(s.state) ? s.callsign : null;
+  const link = useLink(s.callsign), able = useAble(s), to = isUp(s.state) && !link ? s.callsign : null;
   const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
-  if (!to) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
+  if (!to) return <Text size="sm" className="muted" p="md">{link === "off" ? "Нет связи с машиной" : link ? "Компьютер спит" : "Сессия не работает"}: контекст виден у работающей</Text>;
   const u = ctx.data;
   const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
@@ -79,7 +80,7 @@ function Context({ s }: { s: SessionRow }) {
           <Progress value={Math.min(100, pct)} color={pct >= CTX_FULL ? "red" : "ink"} aria-label="Занятость контекста" />
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
-            <Button size="xs" variant="default" disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
+            <Button size="xs" variant="default" disabled={!!s.compacting} {...able("compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
           </Group>
         </div>
       )}
@@ -92,9 +93,9 @@ function Context({ s }: { s: SessionRow }) {
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
                 <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
-                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
-                {m.status === "failed" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
-                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...unableProps(s, "mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
+                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...able("mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
+                {m.status === "failed" && <Button size="compact-xs" variant="default" {...able("mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
+                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...able("mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
               </Group>
             </Group>
           );

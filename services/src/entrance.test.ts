@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CALL_MS, fail, MAX_FRAME, type ObsRow, type Reply } from "@sb/protocol";
 import type { Env } from "./env.ts";
 import { env, newFleet, stand } from "../test/stand.ts";
+import { RECORDS_MS } from "./records.ts";
 
 describe("вход служб", () => {
   it("не кадр и кадр без id — 400 bad_frame", async () => {
@@ -186,12 +187,14 @@ describe("вход: только владелец машины", () => {
 });
 
 describe("вход: сообщение человеку", () => {
-  it("message на адрес человека или устройства — отказ not_session с подсказкой про reach.send", async () => {
+  // чьё: дизайн «Единый API» (23 дек. 2026) — написать сессии и человеку: одно имя, кому — говорит адрес
+  it("message на адрес человека исполняет хозяин людей: ответ — принявшие устройства; машину не спрашивают; файл и адрес устройства — отказ словом", async () => {
     const s = stand();
-    const r = await s.ask("message", { to: "~anya@example.com", text: "привет" });
-    expect(r).toMatchObject({ ok: false, error: "not_session" });
-    expect(r.why).toBe("~anya@example.com — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта");
-    expect(await s.ask("message", { to: "phone~anya@example.com", text: "привет" })).toMatchObject({ ok: false, error: "not_session" });
+    const say = (fields: Record<string, unknown>) => s.ask("message", { to: "~anya@example.com", text: "какой адрес стенда?", ...fields }, "klaptop", "site@laptop");
+    expect(await say({})).toMatchObject({ ok: true, result: { online: false, devices: [] } });
+    expect(s.seen.delivered).toEqual([]);
+    expect(await say({ files: [{ name: "a.txt", hash: "a".repeat(64), size: 1 }] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("file_send") });
+    expect(await say({ to: "phone~anya@example.com" })).toMatchObject({ ok: false, error: "bad_input", why: "to: позывной вида site@laptop или человек вида ~a@b.c" });
   });
 });
 
@@ -213,6 +216,27 @@ describe("вход: предел ответа", () => {
     }
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
     expect(rows.map((x) => [x.type, x.word])).toEqual([["message", "timeout"]]);
+  });
+});
+
+describe("вход: предел записей", () => {
+  // чьё: факт — дев-флот, 23 дек. 2026 (pmx6r0757-w1013): настройки человека и архив молчали по минуте-две, спросивший уходил раньше отказа, и в журнале
+  // не оставалось ни строки; слово пользователя 2 нояб. — «у всех операций должен быть лимит»
+  it("записи модуля молчат — отказ timeout через тридцать секунд называет, чьи; соседний модуль отвечает", async () => {
+    const s = stand(), real = s.env.RECORDS, mute = real.idFromName(`${s.fleet}/prefs`).toString();
+    let asked = 0;
+    s.env.RECORDS = new Proxy(real, { get: (t, p) => (p === "get" ? (id: DurableObjectId) => (id.toString() === mute ? { run: () => (asked++, new Promise(() => {})) } : t.get(id)) : (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t)) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const got = s.ask("prefs.get", {});
+      await vi.waitFor(() => expect(asked).toBe(1));
+      expect(await s.ask("points.list", {})).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(RECORDS_MS);
+      expect(await got).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining(`записи ${s.fleet}/prefs не ответили за 30 с`) });
+    } finally {
+      vi.useRealTimers();
+      s.env.RECORDS = real;
+    }
   });
 });
 
@@ -275,7 +299,7 @@ describe("расход базы в строке запроса", () => {
     expect(wrote).toMatchObject({ msg: "запрос", written: told.written });
     expect(wrote.written).toBeGreaterThanOrEqual(1);
     // отказ: его строка наблюдения пишется после ответа и входит в счёт
-    const refused = await lineOf("warn", "message", () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1"));
+    const refused = await lineOf("log", "message", () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1"));
     expect(refused).toMatchObject({ msg: "отказ", word: "forbidden", read: told.read, written: told.written });
     expect(refused.written).toBeGreaterThanOrEqual(1);
   });

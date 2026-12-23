@@ -639,15 +639,16 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   });
 
   // эталон 2 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — файл моделей Codex 0.179.0: у gpt-6.3-astra семь уровней, среди них ultra и persistent
-  it("2 · уровни модели Codex — supported_reasoning_levels в порядке файла: GPT 6.3 Astra — семь, с ultra и persistent; без списка — уровней нет", async () => {
+  it("2 · уровни модели Codex — supported_reasoning_levels в порядке файла: GPT 6.3 Astra — семь, с ultra и persistent; без списка — уровней нет; уровень по умолчанию — тот, что назвал файл, и только из этих", async () => {
     const { s } = await logged(240);
     const levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
     s.state.net = (url) => (url === REPO ? Response.json({ models: [
-      { slug: "gpt-6.3-astra", context_window: 272_000, visibility: "list", supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })) },
-      { slug: "gpt-6-luna", context_window: 8000, visibility: "list" },
+      { slug: "gpt-6.3-astra", context_window: 272_000, visibility: "list", default_reasoning_level: "low", supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })) },
+      { slug: "gpt-6-luna", context_window: 8000, visibility: "list", default_reasoning_level: "medium" },
+      { slug: "gpt-5.5", context_window: 8000, visibility: "list", default_reasoning_level: "ultra", supported_reasoning_levels: [{ effort: "low" }] },
     ] }) : new Response("нет", { status: 404 }));
     expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [
-      { id: "gpt-6.3-astra", window: 272_000, protocol: "chatgpt", efforts: levels }, { id: "gpt-6-luna", window: 8000, protocol: "chatgpt" },
+      { id: "gpt-6.3-astra", window: 272_000, protocol: "chatgpt", efforts: levels, effortDefault: "low" }, { id: "gpt-6-luna", window: 8000, protocol: "chatgpt" }, { id: "gpt-5.5", window: 8000, protocol: "chatgpt", efforts: ["low"] },
     ] });
   });
 
