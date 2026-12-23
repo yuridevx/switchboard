@@ -417,6 +417,21 @@ describe("судья записи: кто вправе писать и слов�
     expect(since(was).map((c) => c.words)).toEqual([`${a.cs}: stand`]);
   });
 
+  // чьё: письмо велит команду git в копии; факт — CI 23 дек. 2026 (работа 158822119103): команда встретила замок индекса, который держала машина
+  it("письмо об отказе приходит, когда git машины с копией уже кончил", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    await a.turn("поправь порт");
+    // переход копии на ветку — последнее, что машина делает с ней после отказа: его отмечает хук git
+    const mark = join(st.home, "moved"), hooks = join(sh(a.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim(), "hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "post-checkout"), `#!/bin/sh\necho moved > '${mark.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
+    let moved: boolean | undefined;
+    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+    await until(() => a.letters().length === 1 && ((moved ??= existsSync(mark)), true), "отказ у автора");
+    expect(moved).toBe(true);
+  });
+
   // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
   it("слово действует на записи одного хода: запись в конце хода со словом его несёт, запись следующего хода — ни посреди, ни в конце — нет, и закреплённое в ней — отказ", async () => {
     const st = await machine();

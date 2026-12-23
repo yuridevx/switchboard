@@ -1,7 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  type Branch, changedWhat,
+  branchOf, changedWhat,
   contract, fail, type fleetList, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, type OutputOf, overOf, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, treeOf, type Who,
 } from "@sb/protocol";
@@ -201,11 +201,9 @@ export class FleetObject extends DurableObject<Env> {
     const seen = (m: string) => (machine ? m === machine : reach.has(m));
     const machines = this.machines().filter((m) => seen(m.name));
     // дерево — по всем строкам, до которых спросивший достаёт: отбор места не меняет, правило одно со страницей
-    const all = this.rowsOn((m) => reach.has(m)).filter((s) => !project || s.spec?.project === project), over = overOf(all), tree = treeOf(all);
-    const find = (list: Branch<SessionRow>[]): Branch<SessionRow> | undefined => { for (const b of list) { const got = b.s.callsign === under ? b : find(b.kids); if (got) return got; } return undefined; };
-    const top = under ? find(tree) : undefined;
+    const all = this.rowsOn((m) => reach.has(m)).filter((s) => !project || s.spec?.project === project), over = overOf(all), top = under ? branchOf(all, under) : undefined;
     if (under && !top) throw new Refusal("not_found", `${under}: такой сессии ${project ? `в проекте ${project}` : "во флоте"} нет`);
-    const branches = top ? top.kids : tree, fits = (s: SessionRow) => seen(machineOf(s.callsign)!) && (!state || s.state === state) && (!q || found(s, q));
+    const branches = top ? top.kids : treeOf(all), fits = (s: SessionRow) => seen(machineOf(s.callsign)!) && (!state || s.state === state) && (!q || found(s, q));
     // свёрнутый список найденного не прячет: верхняя остаётся, когда отбору подошла она или кто-то под ней, и счёт — подошедших
     const below = new Map(branches.map((b) => [b.s, b.all.filter(fits)]));
     const rows = fold ? branches.map((b) => b.s).filter((s) => fits(s) || below.get(s)!.length) : branches.flatMap((b) => [b.s, ...b.all]).filter(fits);

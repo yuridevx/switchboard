@@ -56,6 +56,8 @@ export class FakeCodex extends FakeHeld {
   startId: number | string = "";
   /** память сжимается перед ходом: ход начат, а сообщение человека в него ещё не легло */
   precompact = false;
+  /** ход сжатия после отметки ещё идёт: кончает его тест — end() */
+  longCompact = false;
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
   noThread = false;
   noCompact = false;
@@ -208,7 +210,7 @@ export class FakeCodex extends FakeHeld {
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
       this.item("item/started", item);
       this.item("item/completed", item);
-      this.end();
+      if (!this.longCompact) this.end();
     } else if (m.method === "thread/sample") {
       const done = this.mem(String(p.threadId)).findLast((t) => t.status !== "inProgress");
       if (!done || done.id !== p.expectedTurnId) return this.fail(m.id, -32600, "sample source turn must be the latest finished turn");
@@ -233,7 +235,8 @@ export class FakeCodex extends FakeHeld {
       this.reply(m.id, { turn: { id: this.turn, status: "inProgress", items: [], error: null } });
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
     } else if (m.method === "turn/steer") {
-      if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn) return this.fail(m.id, -32600, "no active turn to steer");
+      // ход сжатия ввода не берёт (отказ non_steerable_compact настоящей программы, 0.179.0-2)
+      if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn || this.mem(this.sid).at(-1)?.items.some((i) => (i as { type?: string }).type === "contextCompaction")) return this.fail(m.id, -32600, "no active turn to steer");
       this.steers.push(p);
       this.edit(this.sid, (t) => t.at(-1)!.items.push(this.user(p)));
       this.reply(m.id, { turnId: this.turn });

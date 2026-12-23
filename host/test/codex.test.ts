@@ -127,7 +127,7 @@ describe("движок Codex", () => {
       approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } },
     });
     expect(opened.config.bypass_hook_trust).toBe(true);
-    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
+    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}`, "x-sb-answer-budget": "39000" } });
     expect(opened.developerInstructions).toContain(CS);
     expect(s.rec.sessionId).toBe(cx.sid);
     // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
@@ -697,6 +697,49 @@ describe("подмена Host у свободной сессии Codex с жду
   });
 });
 
+describe("вложение и ход Codex, который его не берёт", () => {
+  // чьё: договор вложения — «само хода не начинает»; тикет pmx6r0757-w1065 — после сжатия текст режима начинал ход, и отдых сбивался
+  it("сжатие идёт: вложение хода не начинает, переживает подмену Host и уходит с первым сообщением", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS), s = () => st!.kernel.sessions.get(CS)!;
+    cx.say("ок");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончен");
+    cx.longCompact = true;
+    expect((await st!.request("session.call", { to: CS, method: "compact" }, PULT)).ok).toBe(true);
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
+    s().input("память проекта", { attach: "memory" });
+    await cx.settle();
+    cx.end();
+    await until(() => row().state === "idle", "сжатие кончено");
+    await cx.settle();
+    expect([cx.turns.length, cx.steers.length, row().state]).toEqual([1, 0, "idle"]);
+    await swap();
+    await until(() => s().launched === "attach" && s().state === "idle", "подключение к процессу Codex");
+    await say("второе", 2);
+    expect(st!.codex(CS).turns[1]!.input.map((i) => i.text)).toEqual(["память проекта", expect.stringContaining("второе")]);
+  });
+
+  it("ход кончился раньше, чем взял вложение: своего хода оно не начинает и уходит со следующим сообщением", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    cx.noSteer = true;
+    s.input("память проекта", { attach: "memory" });
+    await until(() => cx.of("turn/steer").length === 1, "вложение предложено ходу");
+    cx.say("ок");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончен");
+    await cx.settle();
+    expect([cx.turns.length, row().state]).toEqual([1, "idle"]);
+    await say("второе", 2);
+    expect(cx.turns[1]!.input.map((i) => i.text)).toEqual(["память проекта", expect.stringContaining("второе")]);
+  });
+});
+
 describe("сессия на аккаунте ChatGPT, чей разговор вёл Claude Code", () => {
   // чьё: тикет pmx6r0757-w305 — прод 16 дек.: первый ход переведённой сессии не состоялся, вложение истории ушло с ним; памяти у Codex нет
   it("сессия Codex без памяти харнеса, а записи разговора флота есть: перезапуск начинает новый разговор с историей вложением", async () => {
@@ -979,7 +1022,7 @@ describe("движок Codex: действия над разговором", () 
     expect(await st!.request("session.rewind", { to: CS, upto: first, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "долгая задача" } });
     const r = await st!.request("session.rewind", { to: CS, upto: steered, dry: true }, PULT);
     expect(r).toMatchObject({ ok: false, error: "not_found" });
-    expect(String((r as { why?: string }).why)).toContain("по границе хода");
+    expect(String((r as { why?: string }).why)).toMatch(/^Codex режет разговор только по началу хода/);
   });
 
   // чьё: дизайн «Паритет харнесов», решение 5 — копия до места у Codex: thread/fork по ход включительно

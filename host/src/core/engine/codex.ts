@@ -19,7 +19,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
+import { AGY_HOOK, ANSWER_BUDGET, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
@@ -82,11 +82,14 @@ function loginOf(secret: string): string {
   return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: FAR });
 }
 
+/** Предел ответа инструмента у Codex, байт: 10 000 токенов по 4 байта вместе с его обёрткой, остальное он вырезает из середины (коробка, 23 дек. 2026,
+ *  Codex 0.179.0: «truncated output (original token count: 21518)», до модели дошло 40 155 байт). */
+const ANSWER_BYTES = 39_000;
 /** Серверы инструментов в форме настроек Codex: по HTTP — адрес и заголовки; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(servers).flatMap(([name, v]): [string, unknown][] => {
     const s = v as { url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
-    if (s.url) return [[name, { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) }]];
+    if (s.url) return [[name, { url: s.url, http_headers: { ...s.headers, [ANSWER_BUDGET]: String(ANSWER_BYTES) } }]];
     if (s.command) return [[name, { command: s.command, args: s.args ?? [], ...(s.env ? { env: s.env } : {}) }]];
     return [];
   }));
@@ -485,7 +488,8 @@ export function codexEngine(a: CodexOpts): Engine {
       async function give(m: Input): Promise<void> {
         const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
         // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
-        if (m.attach && !busy) return void (pending.push(...words), conn.emit({ taken: [m.id] }));
+        const aside = () => (pending.push(...words), conn.emit({ taken: [m.id] }));
+        if (m.attach && !busy) return aside();
         const input = m.attach ? words : [...pending.splice(0), ...words];
         // пустой ввод — не ход
         if (!input.length) return conn.emit({ taken: [m.id] });
@@ -499,6 +503,8 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
           if (!(await conn.until(() => !busy))) return;
+          // ход успел кончиться, а вложения не взял
+          if (m.attach) return aside();
         }
         busy = true;
         head = m.id;
