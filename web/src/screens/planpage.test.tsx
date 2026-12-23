@@ -45,6 +45,8 @@ const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 const when = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const E = (n: string) => `${n}@example.com`;
 const GPT = "chatgpt/yuri@example.com", G = E("yuri.g");
+/** Имя на экране: почта, общая двум видам, — со словом вида (решение code-front 23 дек., w862). */
+const label = (name: string) => resourceLabel(name) + ({ [E("yuri")]: " · Claude", [E("team")]: " · Claude", [GPT]: " · ChatGPT", "chatgpt/team@example.com": " · ChatGPT" }[name] ?? "");
 const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
 /** Вид ресурса в ответе плана виден по его полосам: окно Fable есть только у Claude. */
 const isClaude = (p: PlanAccount) => p.lanes.some((l) => l.name === FABLE);
@@ -80,7 +82,8 @@ describe("экран «План»: отрезок и листание", () => {
     expect(document.querySelector(".gl-rank")).toBeNull();
     // подпись строки — почта до @; почта общая у Claude и ChatGPT — две строки
     expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector(".cal-who b")!.textContent)).toEqual(["yuri", "yuri"]);
-    // их различает значок вида у имени — тот же, что в строке экрана «Ресурсы»; слово замечания сессии дизайна 6 дек.
+    expect([cal(E("yuri")), cal(GPT), cal(E("work"))].map((r) => r!.querySelector(".cal-kind")?.textContent)).toEqual(["Claude", "ChatGPT", undefined]);
+    // и значок вида у имени — тот же, что в строке экрана «Ресурсы»; слово замечания сессии дизайна 6 дек.
     expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector<HTMLElement>(".cal-who .rs-kindicon")!.title)).toEqual(["Claude", "ChatGPT"]);
     expect(calRows().every((r) => r.querySelectorAll(".cal-who .rs-kindicon svg").length === 1)).toBe(true);
   });
@@ -166,10 +169,10 @@ describe("экран «План»: платежи отрезка", () => {
     await waitFor(() => expect(calRows().flatMap((r) => marks(r.dataset.account!)).length).toBe(paid.reduce((n, p) => n + p.bills!.length, 0)));
     const one = paid.find((p) => isClaude(p))!, bill = one.bills![0], m = marks(one.account)[0];
     expect(pctOf(m, "left")).toBeCloseTo(x(Date.parse(bill.start)), 1);
-    expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
+    expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${label(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
     fireEvent.click(m);
     const info = document.querySelector('[data-card="info"]')!;
-    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount}`);
+    expect(info.querySelector("b")!.textContent).toBe(`${label(one.account)} · платёж $${bill.amount}`);
     expect(info.querySelector("[data-bill]")!.getAttribute("data-bill")).toBe(bill.invoice);
     // идущая неделя: платежей, начавшихся в ней, у этого ресурса нет — знака нет
     fireEvent.click(screen.getByRole("radio", { name: "Неделя" }));
@@ -191,10 +194,10 @@ describe("экран «План»: платёж, записанный часом
     const m = await waitFor(() => { const el = cal(name)!.querySelector<HTMLElement>('[data-mark="bill"]'); expect(el).toBeTruthy(); return el!; });
     expect(pctOf(m, "left")).toBeCloseTo(((at - span.from) / (span.to - span.from)) * 100, 1);
     const when = new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    expect(m.getAttribute("aria-label")).toBe(`${resourceLabel(name)} · платёж · Max 10x\n${when}`);
+    expect(m.getAttribute("aria-label")).toBe(`${label(name)} · платёж · Max 10x\n${when}`);
     fireEvent.click(m);
     const info = document.querySelector('[data-card="info"]')!;
-    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(name)} · платёж`);
+    expect(info.querySelector("b")!.textContent).toBe(`${label(name)} · платёж`);
     expect(info.querySelector("[data-bill]")!.textContent).toBe(`записано часом · Max 10x · ${when}`);
   });
 });
@@ -376,7 +379,7 @@ describe("экран «План»: оплата", () => {
     expect(paidWord(inside.account)!.textContent).toMatch(/^до \d/);
     expect(pctOf(mark(inside.account, "5x"), "left")).toBeCloseTo(x(inside.paid!), 1);
     expect(mark(inside.account, "5x")!.textContent).toBe("5x");
-    expect(mark(inside.account, "5x")!.getAttribute("aria-label")!.split("\n")).toEqual([`${resourceLabel(inside.account)} · купить 5x`, when(inside.paid!), "кенсел сразу"]);
+    expect(mark(inside.account, "5x")!.getAttribute("aria-label")!.split("\n")).toEqual([`${label(inside.account)} · купить 5x`, when(inside.paid!), "кенсел сразу"]);
     expect(inside.steps![0].at).toBe(inside.paid);
     // шаг «10x» в отрезке: знак стоит в его часе; час прошёл — «пора»
     const due = claude.find((p) => ten(p)! >= span.from && ten(p)! < span.to)!;
@@ -389,7 +392,7 @@ describe("экран «План»: оплата", () => {
     expect([...cal(onFive.account)!.querySelectorAll("[data-mark]")].map((el) => el.getAttribute("data-mark"))).toEqual(["10x"]);
     const drawnFive = blocks(onFive.account, WEEK).filter((b) => b.dataset.tier === "5x");
     expect(drawnFive.length).toBeGreaterThan(0);
-    for (const b of drawnFive) expect([b.classList.contains("five"), b.getAttribute("aria-label")!.split("\n")[0]]).toEqual([true, `${resourceLabel(onFive.account)} · Неделя · 5x`]);
+    for (const b of drawnFive) expect([b.classList.contains("five"), b.getAttribute("aria-label")!.split("\n")[0]]).toEqual([true, `${label(onFive.account)} · Неделя · 5x`]);
     // окна вне фазы 5x — прежним цветом и без тарифа в подсказке
     const plain = blocks(E("work"), WEEK).filter((b) => !b.dataset.tier);
     expect(plain.length).toBeGreaterThan(0);
@@ -430,7 +433,7 @@ describe("экран «План»: оплата", () => {
     expect(mark(G, "cancel") ?? mark(G, "pay")).toBeNull();
     // нажатие на знак: пояснение без поля платежа — день называет счёт
     fireEvent.click(mark(GPT, "renew")!);
-    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe("yuri · продление подписки"));
+    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe("yuri · ChatGPT · продление подписки"));
     fireEvent.click(paidWord(GPT)!);
     await waitFor(() => expect(info().querySelector("[data-bill]")).toBeTruthy());
     expect(info().querySelector("[data-bill]")!.textContent).toMatch(/· ChatGPT Pro · \$200 ·/);
@@ -448,7 +451,7 @@ describe("экран «План»: оплата", () => {
     const span = spanOf("month", 0), all = (await ask(strategyGet, span)).accounts;
     const due = (tier: string) => all.find((p) => isClaude(p) && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && ten(p)! > Date.now())!;
     for (const [tier, sum] of [["5x", ""], ["10x", " $200"]] as const) {
-      const p = due(tier), word = `${resourceLabel(p.account)} · повысить до 10x${sum}`;
+      const p = due(tier), word = `${label(p.account)} · повысить до 10x${sum}`;
       await waitFor(() => expect(mark(p.account, "10x")).toBeTruthy());
       expect(mark(p.account, "10x")!.getAttribute("aria-label")!.split("\n")[0]).toBe(word);
       fireEvent.click(mark(p.account, "10x")!);
@@ -485,7 +488,7 @@ describe("экран «План»: оплата", () => {
     // шаг «5x»: тот же вход записывает покупку 5x — у аккаунта остаётся один шаг «10x»; «платёж был» у знака шага пишет час с его тарифом
     const five = (await plans()).find((a) => isClaude(a) && a.steps?.[0]?.tier === "5x" && a.steps[0].at > span.from && a.steps[0].at < span.to)!;
     fireEvent.click(mark(five.account, "5x")!);
-    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${resourceLabel(five.account)} · купить 5x`));
+    await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${label(five.account)} · купить 5x`));
     expect([...info().querySelectorAll<HTMLElement>('[data-act="paid-set"]')].map((b) => [b.dataset.tier, b.textContent])).toEqual([["5x", "Записать 5x"]]);
     spy.mockClear();
     fireEvent.click(info().querySelector('[data-act="paid-now"]')!);

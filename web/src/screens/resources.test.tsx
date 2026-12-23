@@ -125,10 +125,10 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     const { keys } = await waitFor(() => apiModule.api.call(keysList, {}));
     for (const kind of [CLAUDE, CHATGPT, GEMINI]) expect(names(document.querySelector(`[data-section="resources"][data-kind="${kind}"]`)).sort()).toEqual(keys.filter((k) => k.protocol === kind).map((k) => k.name).sort());
     expect(document.querySelector('[data-section="projects"], [data-section="pool"], [data-section="free"]')).toBeNull();
-    // почта общая у двух видов: подпись одна, строки разные
-    expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri", "yuri"]);
+    // почта общая у двух видов: к имени — слово вида; решение code-front 23 дек. (w862)
+    expect([res(E("yuri")), res(GPT)].map((r) => r.querySelector(".rs-name")!.firstChild!.textContent)).toEqual(["yuri · Claude", "yuri · ChatGPT"]);
     // обрезается само имя, а не значок рядом с ним: «без прокси» у длинного имени виден целиком
-    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri");
+    expect(res(E("yuri")).querySelector(".rs-name > .trunc")!.textContent).toBe("yuri · Claude");
   });
 
   it("3 · проект: «Все» и пулы исключают друг друга — keys.route несёт либо all, либо pools; последняя снятая отметка снимает запись", async () => {

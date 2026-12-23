@@ -114,8 +114,8 @@
 .cal-nav > b { min-width: 132px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* календарь: столбец — день, строка — ресурс; в строке — его полосы одна под другой */
 .cal { display: flex; flex-direction: column; }
-/* колонка имени — по самому длинному сроку («продление 18 дек.») и подписям двух каналов: имени остаётся около тринадцати знаков */
-.cal-row { display: grid; grid-template-columns: 320px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
+/* колонка имени — по самому длинному сроку («продление было 18 дек.»), слову вида и подписям двух каналов: имени остаётся около тринадцати знаков */
+.cal-row { display: grid; grid-template-columns: 390px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
 /* шапка дней прилипает к верху прокрутки: при длинном списке ресурсов дни остаются на виду */
 .cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }
 .cal-row:not(.head):hover .cal-who b, .cal-row.sel .cal-who b { color: var(--st-busy); }
@@ -123,6 +123,7 @@
 .cal-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* место уступает имя: оно сокращается многоточием, срок рядом не режется никогда */
 .cal-who b { flex: 0 1 auto; font-weight: 600; }
+.cal-kind { flex: none; font-style: normal; color: var(--muted); }
 .cal-who .rs-kindicon { flex: none; display: inline-flex; }
 /* подписи полос — против своих лент */
 .cal-words { display: flex; flex-direction: column; gap: 5px; padding: 4px 0; font-size: 11px; line-height: 16px; color: var(--muted); text-align: right; white-space: nowrap; }
