@@ -2,29 +2,10 @@
 // и ставит настоящий токен аккаунта вместо заглушки входа процесса. Источник свойств — дизайн «Паритет харнесов» (слово владельца 15 дек.:
 // «делай парити всех кодекса антигравити и клауди») и проба Codex 0.177.4 того же дня: что шлёт Codex и как ведёт себя на отказах.
 import http from "node:http";
-import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { AGY_ENTRY, CODEX, CODEX_ENTRY, codexStub, proxySecret } from "@sb/protocol";
+import { AGY_ENTRY, proxySecret } from "@sb/protocol";
 import { T0, until } from "../stand/index.ts";
-import { A, asked, B, frames, model, reply, rung, S1, session } from "./kit.ts";
-
-const MODEL = "gpt-6.3-astra";
-const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
-/** Настоящий токен доступа аккаунта: номер аккаунта ChatGPT — в его утверждениях, как у OpenAI. */
-const token = (account: string) => `${b64u({ alg: "RS256" })}.${b64u({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: account } })}.sigAAAA`;
-const TALK = { model: MODEL, instructions: "будь краток", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "привет" }] }], stream: true };
-
-/** Сессия Codex на аккаунтах ChatGPT; бэкенд подписки — поддельный провайдер: адрес аккаунта — адрес вызовов модели, как у настоящего. */
-async function codex(accounts = [A]) {
-  const made = await model(accounts.map((a) => rung(a, {}, { kind: "chatgpt" })), [session(S1, "gpt@laptop", { harness: CODEX, pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt" } })]);
-  for (const a of accounts) made.s.fleet.values[a] = { value: token(`acc-${a}`), protocol: "chatgpt", base: `${made.s.provider.base}/backend-api/codex` };
-  // у процесса Codex — заглушка входа: токен вида JWT с секретом общего входа; номер аккаунта в ней не настоящий
-  const stub = codexStub((await made.host.call(proxySecret, { who: CODEX_ENTRY })).secret, { exp: 4_000_000_000 });
-  const call = (path: string, init: RequestInit = {}) => fetch(`${made.s.proxy.door}/codex/${S1}${path}`, { ...init, headers: { authorization: `Bearer ${stub}`, "chatgpt-account-id": "stub-account", ...init.headers } });
-  /** Вызов модели, как его шлёт Codex: тело сжато zstd. */
-  const talk = (body: object = TALK) => call("/codex/responses", { method: "POST", headers: { "content-type": "application/json", "content-encoding": "zstd", "session-id": "th-1" }, body: zstdCompressSync(Buffer.from(JSON.stringify(body))) });
-  return { ...made, stub, call, talk };
-}
+import { A, asked, B, codex, frames, GPT, gpt, reply, S1, TALK, token } from "./kit.ts";
 
 describe("дверь Codex", () => {
   it("вызов модели уходит в бэкенд подписки проходом: настоящий токен и номер его аккаунта вместо заглушки, тело распаковано; окна лимита из ответа — службе", async () => {
@@ -39,7 +20,7 @@ describe("дверь Codex", () => {
     expect(JSON.parse(q.body)).toEqual(TALK);
     // перевода нет: ответ провайдера — Codex как есть; итог вызова называет аккаунт и модель
     await until(() => frames(host, "proxy.called").length, "итог вызова");
-    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200, model: MODEL }]);
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200, model: GPT }]);
     await until(() => asked(s, "keys.limits").length, "окна аккаунта сообщены службе");
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: A, limits: [{ name: "codex-5h", used: 0.42, resets: resets * 1000 }] });
   });
@@ -62,7 +43,7 @@ describe("дверь Codex", () => {
   });
 
   it("статуса 401 Codex от двери не получает: негодный вход аккаунта — вызов уходит на следующий; сбой сервера входа провайдера — временный отказ", async () => {
-    const { s, talk } = await codex([A, B]);
+    const { s, talk } = await codex([gpt(A), gpt(B)]);
     const res = talk();
     const first = await reply(s, 0, 401, {}, '{"error":{"message":"token expired"}}');
     const second = await reply(s, 1, 401, {}, '{"error":{"message":"authentication failed (status=503): Too many concurrent requests"}}');

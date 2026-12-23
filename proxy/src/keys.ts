@@ -24,7 +24,6 @@ export function keys(o: { fleet: Fleet; now(): number; log: Logger }) {
       return value;
     } catch (e) {
       const r = e as Refusal;
-      if (r.word === "bad_token") throw new Refusal("bad_token", `${r.why ?? `${name}: вход не принят`} — войдите в аккаунт заново и запишите ключ во «Флоте»`);
       throw r.word === "not_found" || r.word === "no_key" ? new Refusal("no_key", `${name}: такого ключа флота нет`) : new Refusal(r.word ?? "module_failed", `ключ флота ${name}: ${say(e)}`);
     }
   }

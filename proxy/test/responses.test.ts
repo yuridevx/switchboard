@@ -244,7 +244,7 @@ async function wire(provider: Provider, creds: Partial<Creds> = {}, timer = cloc
   });
   const said: Array<string | undefined> = [];
   const gaps: string[] = [];
-  const full: Creds = { key: "k", base: `${upstream}/v1`, dialect: "openai", author: `oai/${MODEL}`, label: "OAI", window: 200_000, ...creds };
+  const full: Creds = { key: "k", base: `${upstream}/v1`, author: `oai/${MODEL}`, label: "OAI", window: 200_000, ...creds };
   const front = await listen((res, _path, anth) => {
     void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), timer).then((r) => said.push(r));
   });
