@@ -185,6 +185,15 @@ describe("рассадка", () => {
     expect(await call(s, secret)).toBe(to);
   });
 
+  // чьё: журнал прода, 15 выкладок из 15 — посредник обновляется раньше Host: первый снимок ему шлёт прежний Host, без часа последнего ответа
+  it("прежний Host прислал место без часа последнего ответа, следом новый — с ним: тёплая сессия остаётся на своём аккаунте; чужому аккаунту час не достаётся", async () => {
+    const old = { account: A, at: T0 - 3 * HOUR };
+    const { s, host, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop", { seat: old }), session(S2, "shop@laptop", { seat: old })]);
+    const touched = T0 - 10 * 60_000;
+    await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { seat: { ...old, touched } }), session(S2, "shop@laptop", { seat: { ...old, account: B, touched } })] });
+    expect([await call(s, secrets[0]!), await call(s, secrets[1]!)]).toEqual([A, B]);
+  });
+
   it("место из снимка берётся только для незнакомой сессии: свежий перевод посредника оно не затирает", async () => {
     const held = session(S2, "shop@laptop", { seat: { account: A, at: T0 } });
     const { s, host, seats, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop"), held]);
