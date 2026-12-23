@@ -71,7 +71,11 @@ await check(async (t) => {
   /** Поручение дома: у поручившей s либо она его уже приняла. */
   const home = (x, s) => x.holder === s.callsign || x.state === "closed";
   /** Поручение id пришло сессии вводом этого вида n раз. */
-  const came = (s, id, kind, n = 1) => t.wait(`${id} у ${s.callsign} видом ${kind}, раз: ${n}`, async () => (await s.records()).filter((r) => r.kind === "in" && r.tag?.ticket === id && r.tag.kind === kind).length >= n);
+  const came = (s, id, kind, n = 1) => t.wait(`${id} у ${s.callsign} видом ${kind}, раз: ${n}`, async () => {
+    if ((await s.records()).filter((r) => r.kind === "in" && r.tag?.ticket === id && r.tag.kind === kind).length >= n) return true;
+    // закрытое не ходит: поручившая приняла его, не дождавшись этого круга
+    if (!scripted && (await ticketOf(id)).state === "closed") throw new Strayed(`${id}: поручение закрыто раньше`);
+  });
   /** Ответы инструментов на просьбы steps в записях хода. Отказ — красный; вызова с такими полями нет — модель просьбы не исполнила. */
   const answers = (records, ...steps) => steps.map(({ tool, fields }) => {
     let got;
@@ -113,17 +117,25 @@ await check(async (t) => {
   const returned = (id, s, line) => ticket(id, `вернулось${scripted ? ` со словами «${line}»` : ""}`, (x) => home(x, s) && marked(x, line), (x) => x.term && "вместо ответа назван срок");
   /** Держатель s назвал срок и ждёт с поручением; from — поручившая. */
   const waits = (id, s, from) => ticket(id, "срок назван", (x) => x.holder === s.callsign && !!x.term, (x) => home(x, from) && "вернулось раньше, чем назван срок");
-  /** Поручившая отдаёт вернувшееся поручение просьбой проверки. Она могла принять ответ сама — раньше просьбы или тем же временем: отдавать
-   *  тогда нечего. Закрыт чем-то другим — красный. */
-  const handOver = async (s, id, fields) => {
-    const accepted = async () => {
-      const { state, fact } = await ticketOf(id);
-      if (state === "closed" && String(fact).startsWith(`принял поручивший ${s.callsign}`)) throw new Strayed(`поручившая приняла ответ сама — «${fact.slice(0, 80)}»`);
+  /** Дочь вернула поручение, пока поручившая занята: её ход стоит на воротах, и следующий его шаг — handing(дочь, поручение) — отдаёт
+   *  поручение дальше. Свободная настоящая модель принимает готовый ответ раньше любой просьбы (Gemini, дев-флот 23 дек. 2026).
+   *  Отпустить её — handed(). */
+  const answered = async (parent, name, line, handing, more) => {
+    const g = t.gate(t.machine, `${parent.cwd}/${name}`);
+    const next = await daughter(parent, name, script(TOOLS.command(g.command()), back(line, more), say("вернула")));
+    await came(next.kid, next.id, "task");
+    const step = do_({ do: "give", ticket: next.id, ...handing(next.kid) }), h = await parent.hold(step, say("отдала"));
+    await g.open();
+    await returned(next.id, parent, line);
+    const handed = async () => {
+      const { records } = await h.release();
+      try { answers(records, step); } catch (e) {
+        const { state, fact } = await ticketOf(next.id);
+        throw state === "closed" && String(fact).startsWith(`принял поручивший ${parent.callsign}`) ? new Strayed(`поручившая приняла ответ сама — «${fact.slice(0, 80)}»`) : e;
+      }
+      await came(parent, next.id, "result");
     };
-    await s.idle();
-    await accepted();
-    const step = do_({ do: "give", ticket: id, ...fields }), { records } = await s.turn(script(step, say("отдала")));
-    try { answers(records, step); } catch (e) { await accepted(); throw e; }
+    return { ...next, handed };
   };
   /** Поручившая принимает поручения — те, что ещё не приняла сама. */
   const close = async (s, ...all) => {
@@ -138,21 +150,18 @@ await check(async (t) => {
   };
 
   /* ===== дочь ===== */
-  let parent, kid, id;
-  await child("дочь получила задачу поручением, вернула с ответом — ответ пришёл поручившей", async () => {
+  let parent, first;
+  await child("дочь получила задачу поручением и вернула его с ответом", async () => {
     parent = await lead("er-lead");
-    const next = await daughter(parent, "er-kid", script(back(`answer-${tag}`, { machine: `notes-${tag}` }), say("вернула")));
-    await came(next.kid, next.id, "task");
-    await returned(next.id, parent, `answer-${tag}`);
-    await came(parent, next.id, "result");
-    ({ kid, id } = next);
-    return `${id}: ${kid.callsign} → ${parent.callsign}`;
+    first = await answered(parent, "er-kid", `answer-${tag}`, (kid) => ({ to: kid.callsign, line: `redo-${tag}` }), { machine: `notes-${tag}` });
+    return `${first.id}: ${first.kid.callsign} → ${parent.callsign}`;
   });
 
-  await child("не готово — назад той же дочери; она вернула снова, поручившая закрыла", async () => {
-    if (!id) throw new Strayed("поручения нет: первый шаг его не дал");
+  await child("ответ пришёл поручившей; не готово — назад той же дочери; она вернула снова, поручившая закрыла", async () => {
+    if (!first) throw new Strayed("поручения нет: первый шаг его не дал");
+    const { kid, id } = first;
+    await first.handed();
     // тикет приходит целиком: просьба в нём та же, и дочь исполняет её снова
-    await handOver(parent, id, { to: kid.callsign, line: `redo-${tag}` });
     await came(kid, id, "task", 2);
     await ticket(id, "вернулось второй раз", (x) => home(x, parent) && marked(x, `redo-${tag}`) && (!scripted || x.passes >= 4), (x) => x.term && "вместо ответа назван срок");
     await came(parent, id, "result", 2);
@@ -178,24 +187,25 @@ await check(async (t) => {
     return `${next.id}: час не настал${bg.length ? ", фоновая команда кончилась" : ""}`;
   });
 
-  // чьё: договор, раздел «Дочь» — задачу дала сессия: человека дочь не зовёт, вопрос возвращается словами. Свойства два: отказ инструмента называет,
-  // кого и как спросить, и поручение у поручившей. Итог вопроса Antigravity в запись разговора не кладёт: там отказ виден только в ответе двойника
+  // чьё: договор, раздел «Дочь» — задачу дала сессия: человека дочь не зовёт, вопрос возвращается словами. Ушедший человеку вопрос держал бы ход
+  // дочери и оставил бы в разговоре отметку ответа. Слова отказа — в итоге вопроса; Antigravity его в запись не кладёт, там их называет только двойник
   if (TOOLS.question) await child("вопрос дочери: на встроенный модель получила отказ, который называет, кого и как спросить; вопрос вернулся поручением", async () => {
     const question = TOOLS.question("Какой цвет", ["синий", "белый"]);
     const next = await daughter(parent, "er-ask", script(question, back(`question-${tag}`), say("{итог 1}")));
     await returned(next.id, parent, `question-${tag}`);
     const all = await t.wait("дочь кончила ход", async () => { const r = await next.kid.records(); return r.some((x) => x.kind === "end") && r; });
     const call = callsOf(all, question.tool).at(-1), no = scripted ? all.findLast((r) => r.kind === "end") : call && resultOf(all, call.id);
-    if (!no?.text) throw new Strayed(call ? "вопрос вернулся, итога вопроса харнес в запись не положил" : "модель вопроса не задала");
+    if (!call && !scripted) throw new Strayed("модель вопроса не задала");
+    if (all.some((r) => r.kind === "mark" && r.what === "answer")) throw new Failed("вопрос дочери ушёл человеку");
+    if (!no?.text) return (await drop(next.id), "человека не звала, вопрос вернулся; слов отказа харнес в запись не кладёт");
     if (!String(no.text).includes(`спроси ${parent.callsign} сам`)) throw new Failed(`отказ не называет, кого спросить: «${String(no.text).slice(0, 300)}»`);
     await drop(next.id);
     return String(no.text).slice(0, 160);
   });
 
   await child("дочь отказалась — слова у поручившей; та отдала на доску — обычный свободный тикет", async () => {
-    const next = await daughter(parent, "er-no", script(back(`refused-${tag}`), say("отказалась")));
-    await returned(next.id, parent, `refused-${tag}`);
-    await handOver(parent, next.id, { line: `board-${tag}`, ...ASKED });
+    const next = await answered(parent, "er-no", `refused-${tag}`, () => ({ line: `board-${tag}`, ...ASKED }));
+    await next.handed();
     const x = await ticket(next.id, "свободен", (x) => x.state === "free");
     if (x.asker) throw new Failed(`на доске тикет ещё поручение: ${x.asker}`);
     return `${next.id}: свободен, поручения нет`;
@@ -256,9 +266,8 @@ await check(async (t) => {
     await came(parent, next.id, "result");
     await parent.idle();
     await close(parent, next.id);
-    const other = await daughter(parent, "er-left", script(back(`refused-${tag}`), say("отказалась")));
-    await returned(other.id, parent, `refused-${tag}`);
-    await handOver(parent, other.id, { line: `board-${tag}`, ...ASKED });
+    const other = await answered(parent, "er-left", `refused-${tag}`, () => ({ line: `board-${tag}`, ...ASKED }));
+    await other.handed();
     await ticket(other.id, "свободен", (x) => x.state === "free" && !x.asker);
     const board = (await t.must("board.get", { project: LIVE_PROJECT })).boards.find((b) => b.tickets.some((x) => x.id === other.id));
     if (!board) throw new Failed(`на досках проекта ${LIVE_PROJECT} тикета ${other.id} нет`);
