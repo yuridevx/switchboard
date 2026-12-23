@@ -112,8 +112,9 @@ const skillLine = (k: Skill) => `${k.name} — ${k.about} (файл ${k.path})`;
  *  и убранные. Закреплённое и индекс у читателя — копия: всё, что делает её устаревшей, приходит строкой. Правка текста записи при
  *  прежней строке индекса копию не меняет — о ней сообщения нет. Перерисованный рисунок с теми же словами изменением не считается.
  *  writes — у читателя сменилось право писать память: какое оно теперь. skills — файлы скилов «было» и «стало»:
- *  новый, изменённый и убранный скил идут строкой. "" — сообщать нечего. */
-export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; writes?: boolean; skills?: { was: Entry[]; now: Entry[] } }): string {
+ *  новый, изменённый и убранный скил идут строкой. replaced — строки самого читателя, которые заменили другие: он писал их сам и живёт с
+ *  прежним текстом, поэтому о них сказано и при прежней строке индекса, и мимо тегов; at — коммит, где его текст цел. "" — сообщать нечего. */
+export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; writes?: boolean; skills?: { was: Entry[]; now: Entry[] }; replaced?: { at: string; files: { path: string; was: string[]; now: string[]; by: string[] }[] } }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${keyOf(p.s)}`;
   const now = listed(c.now, c.tags), mine = listed(c.was, c.tags);
   const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
@@ -142,5 +143,7 @@ export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; 
   }
   const stays = new Set((c.skills?.now ?? []).map((k) => k.path));
   for (const k of skillsOf(c.skills?.was ?? [])) if (!stays.has(k.path)) lines.push(`- Скил убран: ${k.name} (файл ${k.path})`);
+  const short = (l: string[]) => { const t = l.map((x) => x.trim()).join(" / "); return `«${t.length > ABOUT_MAX ? `${t.slice(0, ABOUT_MAX)}…` : t}»`; };
+  for (const f of c.replaced?.files ?? []) lines.push(`- Твои строки ${f.now.length ? "заменены" : "убраны"} (файл ${f.path}, ${f.by.join(", ")}): было ${short(f.was)}${f.now.length ? `, стало ${short(f.now)}` : ""}. Прежний текст целиком: git show ${c.replaced!.at.slice(0, 8)}:${f.path}`);
   return lines.length ? [OPEN, CHANGED, ...lines, CLOSE, END].join("\n") : "";
 }

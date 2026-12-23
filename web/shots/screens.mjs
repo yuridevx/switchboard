@@ -107,6 +107,8 @@ export const SCREENS = [
   ["workshop", "/workshop/arena"],
   ["workshop-book", "/workshop/arena", async (p) => { await p.getByRole("tab", { name: "Книга", exact: true }).click(); await p.locator(".wlist [data-number]").first().waitFor(); }],
   // три стопки доски: ждущий свободный тикет называет, чего ждёт
+  // «Стоит»: круг беды, чего она ждёт и кто ведёт
+  ["workshop-stands", "path:/?still&stock#/workshop/stock"],
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
