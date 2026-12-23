@@ -62,6 +62,24 @@ describe("заголовок проекта — его корневая сесс
     expect(within(head()).getByRole("img", { name: "работает" })).toBeTruthy();
     expect(head().querySelectorAll(".end .ic")).toHaveLength(group().querySelector(".rowwrap .end")!.querySelectorAll(".ic").length);
   });
+  it("знак тикета корневой говорит то же, что у строки: что за тикет и почему стоит", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }, input: { project?: string }, o?: never) =>
+      def.name === "board.get" && input.project === "site" ? { boards: [{ name: "work", title: "Дела", owner: "lead", tickets: [{ id: "site-w8", board: "work", title: "Сверить ссылки", state: "taken", holder: ROOT, waits: ["acme/site#209"], since: 1, moved: 1 }] }] } : call(def as never, input as never, o)) as never);
+    await show(ROOT);
+    await waitFor(() => expect(within(head()).getByRole("link", { name: "держит тикет" }).title).toBe("«Сверить ссылки» — ждёт запрос на слияние #209"));
+  });
+  it("в меню её разговора нет «Места в списке»: она в заголовке; у обычной сессии оно есть", async () => {
+    await show(ROOT);
+    const items = async () => { fireEvent.click(await screen.findByRole("button", { name: "Ещё" })); await screen.findByRole("menuitem", { name: "Выгрузить разговор в Markdown" }); return screen.queryByRole("menuitem", { name: "Место в списке…" }); };
+    fireEvent.click(head());
+    await waitFor(() => expect(path).toBe(`/work/${ROOT}`));
+    expect(await items()).toBeNull();
+    fireEvent.click(group().querySelector<HTMLElement>('[data-call="site@laptop"]')!);
+    await waitFor(() => expect(path).toBe("/work/site@laptop"));
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Выгрузить разговор в Markdown" })).toBeNull());
+    expect(await items()).toBeTruthy();
+  });
   it("бросили на заголовок — на верхний уровень проекта, последней", async () => {
     const spy = vi.spyOn(apiModule.api, "call");
     await show(ROOT);
