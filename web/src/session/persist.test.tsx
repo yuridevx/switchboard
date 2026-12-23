@@ -58,7 +58,7 @@ describe("знак ∞", () => {
     expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
   });
   // чьё: слово владельца 23 дек. (w964) — «нельзя проапдейтить срок»
-  it("срок сменили — подпись и заголовок меню говорят новый; в узком ряду остаётся главное: сегодня — час, дальше — день", async () => {
+  it("срок сменили — подпись и заголовок меню говорят новый; в узком ряду остаётся главное: сегодня — час, завтра — день и час, дальше — день", async () => {
     open(PLAIN);
     await screen.findByRole("button", { name: "Непрерывно" });
     const mark = () => screen.getByRole("button", { name: "Непрерывно" });
@@ -68,12 +68,13 @@ describe("знак ∞", () => {
     await waitFor(() => expect(brief()).toBe(date(row(PLAIN).spec.persist!)));
     expect(mark().textContent).toBe(`до ${till(row(PLAIN).spec.persist!)}`);
     await pick(/^сутки$/);
-    await waitFor(() => expect(brief()).toBe(new Date(row(PLAIN).spec.persist!).toLocaleDateString("ru-RU", { weekday: "short" })));
+    await waitFor(() => expect(brief()).toBe(till(row(PLAIN).spec.persist!)));
     fireEvent.click(mark());
     expect(await screen.findByText(`Непрерывно · до ${till(row(PLAIN).spec.persist!)}`)).toBeTruthy();
-    const today = Date.now();
-    set(PLAIN, { spec: { ...row(PLAIN).spec, persist: today } });
-    expect(brief()).toBe(till(today));
+    // вечер: «8 часов» и «сутки» кончаются завтра — их различает час; дальше завтра хватает дня
+    const evening = new Date(2026, 11, 23, 18, 16).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(evening);
+    expect([4, 8, 24, 72, 168].map((h) => (set(PLAIN, { spec: { ...row(PLAIN).spec, persist: evening + h * HOUR } }), brief()))).toEqual(["22:16", "чт 02:16", "чт 18:16", "сб", "30 дек."]);
   });
   it("поле формы новой сессии: выбран срок — час конца уходит в документ; не выбран — ключа нет", async () => {
     page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
