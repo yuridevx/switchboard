@@ -183,6 +183,30 @@ describe("сессия убирает себя", () => {
     await until(() => !st!.kernel.sessions.has("design@laptop"), "сессию убрал человек");
   });
 
+  // чьё: рабочий флот, 11 дек. 2026, 10:00:04 — письмо принято (queued: true), через 2 с сессия убрала себя, и письма не прочёл никто (pmx6r0757-w1203)
+  it("письмо принято после последней сверки и до конца хода: оно начинает ход, и только с его концом сессия уходит; человек убирает, не дожидаясь", async () => {
+    for (const by of ["design@laptop", PULT]) {
+      st = await stand({ modules: [chat(), work()] });
+      const at = await design(st), { proc } = at, here = () => st!.kernel.sessions.has("design@laptop");
+      await running(at);
+      expect((await st.request("session.remove", LEAVE, by)).result).toEqual({ after_turn: true });
+      expect((await proc.point("Stop", { stop_hook_active: false })).back).toBeUndefined();
+      const n = proc.inputs.length;
+      expect(await st.request("message", { to: "design@laptop", text: "в книге ещё пять таблиц" }, "near@laptop")).toMatchObject({ ok: true, result: { queued: true } });
+      const over = () => (proc.send({ type: "result", subtype: "success", result: "готово", user_message_uuids: proc.inputs.map((i) => i.uuid) }), proc.send({ type: "system", subtype: "session_state_changed", state: "idle" }));
+      over();
+      if (by !== PULT) {
+        await until(() => proc.inputs.length === n + 1 || !here(), "письмо отдано или сессии нет");
+        proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+        await until(() => !here() || st!.kernel.sessions.get("design@laptop")!.state === "busy", "ход о письме или сессии нет");
+        expect([here(), JSON.stringify(proc.inputs.at(-1)!.message.content)]).toEqual([true, expect.stringContaining("в книге ещё пять таблиц")]);
+        over();
+      }
+      await until(() => !here(), "сессия убрана");
+      await st.stop();
+    }
+  });
+
   // чьё: совет по выкладке прода 9 дек. — предел точки держит харнес: при молчащих службах точка должна ответить раньше него
   it("службы молчат на конце хода: точка отвечает раньше своего предела — удаление снято, уходящей сессии отказ", async () => {
     st = await stand({ modules: [chat(), work()] });

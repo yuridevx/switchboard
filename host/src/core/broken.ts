@@ -1,5 +1,5 @@
 // Оборванное не по просьбе — смертью процесса, перезагрузкой, переездом: что записать и продолжит ли сессия сама. Правило одно на все три случая.
-import type { Halt, TalkRecord } from "@sb/protocol";
+import { byHand, type Halt, type TalkRecord } from "@sb/protocol";
 import type { CoreRecord, Task, Turn, Waiting } from "./store.ts";
 
 /** Что оборвалось: почему; шёл ли ход; сколько работ вёл процесс; что было отдано ему и не взято в ход. human — оборванное было за человеком: его велели
@@ -27,19 +27,18 @@ export const KILLED = "убит системой, чаще всего кончи
 /** Программа сессии идёт у держателя, о котором на диске нет записи: подключиться не к чему, второй рядом держатель не поднимает. */
 export const HIDDEN = "процесс этой сессии жив, а записи о нём нет: второй рядом не поднят. Его номер — в последней строке hold этой сессии в журнале машины; снимите его и запустите сессию";
 
-/** Прерванный так ход — за человеком: его прервали не затем, чтобы сессия взялась дальше сама, как срочным сообщением, и не машина. */
-const BY_HAND = new Set<string>(["asked", "clear", "rewind", "stop", "remove"] satisfies Array<Halt["why"]>);
 /** Чем ход обрывает машина, а не просьба: такой ход не кончен. */
 const BY_MACHINE = new Set<string>(["died", "system", "update"] satisfies Array<Halt["why"]>);
-const cutBy = (r: TalkRecord, set: Set<string>) => r.kind === "end" && r.stop === "interrupted" && set.has(r.halt?.why ?? "asked");
-const torn = (r: TalkRecord) => cutBy(r, BY_MACHINE);
+const torn = (r: TalkRecord) => r.kind === "end" && r.stop === "interrupted" && BY_MACHINE.has(r.halt?.why ?? "");
+/** Прерван рукой; причины нет — так писали прежние сборки, и лишь о просьбе. */
+const handed = (r: TalkRecord) => r.kind === "end" && r.stop === "interrupted" && byHand(r.halt ?? { why: "asked" });
 
 /** Одно правило на живую сессию и на записи погибшего компьютера: счёт обрывов меняют весть об обрыве, прерванный рукой ход и
  *  чужое сообщение — оно начинает его заново; остальное не трогает. Слова без отправителя — приказ самой машины: сжать, продолжить. */
 export function loneAfter(was: Lone | undefined, r: TalkRecord): Lone | undefined {
   if (r.under) return was;
   if (r.kind === "in") return r.tag?.cut ? "woke" : r.from ? undefined : was;
-  return cutBy(r, BY_HAND) ? "held" : was;
+  return handed(r) ? "held" : was;
 }
 
 /** Сообщение ждёт в очереди: ход его ещё не взял, но сессии уже написали — счёт заново. */
@@ -49,7 +48,7 @@ export const wrote = ({ rec }: Waiting): boolean => rec?.kind === "in" && !!rec.
  *  прерывал его самого; работы, которые в фоне одни, — по тому, что было с сессией последним. */
 export function cutOf({ turn, state, tasks, lone }: Rec, why: string, works = tasks?.length ?? 0): Broken {
   const own = !!turn && !turn.service && !turn.order;
-  const human = own ? (BY_HAND.has(turn.stopped?.why ?? "") ? "stopped" : state === "waiting" ? "asked" : undefined) : works && lone === "held" ? "stopped" : undefined;
+  const human = own ? (byHand(turn.stopped) ? "stopped" : state === "waiting" ? "asked" : undefined) : works && lone === "held" ? "stopped" : undefined;
   return { why, ...(own ? { turn: true } : {}), ...(human ? { human } : {}), ...(works ? { works } : {}) };
 }
 
@@ -68,7 +67,7 @@ export function cutLater(snap: Rec & { broken?: Broken }, talk: TalkRecord[], at
   const steps = talk.filter((r) => r.seq > at && !r.under && (r.kind === "in" || r.kind === "out" || r.kind === "end"));
   const over = steps.findLastIndex((r) => r.kind === "end" && !torn(r)), rest = steps.slice(over + 1), last = steps[over];
   const now = cutOf(last ? { ...rec, turn: undefined, state: "idle" } : rec, "");
-  const b: Broken = { ...(last ? now : (rec.broken ?? now)), ...(rest.some(torn) ? { turn: true } : {}), ...(last && cutBy(last, BY_HAND) && !rest.length ? { turn: true, human: "stopped" } : {}) };
+  const b: Broken = { ...(last ? now : (rec.broken ?? now)), ...(rest.some(torn) ? { turn: true } : {}), ...(last && handed(last) && !rest.length ? { turn: true, human: "stopped" } : {}) };
   // разговор со снимка не двинулся — отданная весть всё ещё не взята; двинулся — о ней говорит rec.lone
   return (steps.length ? twice({ lone: rec.lone }, b) : twice(rec, now)) ? { ...b, again: true } : b;
 }
