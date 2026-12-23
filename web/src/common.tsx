@@ -99,7 +99,7 @@ export function useMyPrefs() {
     // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
     if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
-  return { values: (q.data?.values ?? {}), save };
+  return { values: (q.data?.values ?? {}), /** настройки прочитаны */ ready: !!q.data, save };
 }
 
 /** Закреплённое человеком — список номеров под своим именем настройки. same — под какими ещё номерами он мог закрепить то же самое. */
