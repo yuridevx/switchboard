@@ -36,7 +36,7 @@
 .rs-pct i { margin-left: 1px; font-size: 11px; font-style: normal; font-weight: 500; color: var(--muted); }
 .rs-bar.shut .rs-pct { color: var(--st-failed); }
 .rs-when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rs-when.shut, .rs-five.full > i[data-five-left], .gl-win.wait em { color: var(--st-failed); font-weight: 600; }
+.rs-when.shut, .rs-five.full > i[data-five-left], .gl-win.wait em, .gl-win.closed.bad em, .gl-why.bad { color: var(--st-failed); font-weight: 600; }
 /* почему закрыт, когда по полосе не видно, — второй строкой: колонка шире слова «закрыт» с часом не бывает */
 .rs-when.shut { line-height: 1.15; }
 .rs-when i { display: block; font-size: 10.5px; font-style: normal; font-weight: 500; }
@@ -115,7 +115,7 @@
 /* календарь: столбец — день, строка — ресурс; в строке — его полосы одна под другой */
 .cal { display: flex; flex-direction: column; }
 /* колонка имени — по самому длинному сроку («продление было 18 дек.»), слову вида и подписям двух каналов: имени остаётся около тринадцати знаков */
-.cal-row { display: grid; grid-template-columns: 390px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
+.cal-row { display: grid; grid-template-columns: 320px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
 /* шапка дней прилипает к верху прокрутки: при длинном списке ресурсов дни остаются на виду */
 .cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }
 .cal-row:not(.head):hover .cal-who b, .cal-row.sel .cal-who b { color: var(--st-busy); }
@@ -153,19 +153,21 @@
 .gl-win:not(.live) .mt { background-color: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .gl-win em { position: absolute; left: 3px; top: 1px; z-index: 2; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--mantine-color-text); font-size: 10.5px; font-style: normal; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gl-win.five { border-color: var(--tier-5x); } .gl-win.five .mt, .cal-legend .gl-win.five { background-color: color-mix(in srgb, var(--tier-5x) 26%, transparent); }
+/* причина закрытой полосы, у которой нет идущего окна */
+.gl-why { position: absolute; padding-left: 4px; font-size: 10.5px; font-style: normal; line-height: 16px; white-space: nowrap; color: var(--mantine-color-text); }
 .gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
 /* подпись, которая не помещается в блок целиком, не рисуется: число есть по нажатию */
 .gl-win { container-type: inline-size; }
 @container (max-width: 34px) { .gl-win em { display: none; } }
-@container (max-width: 78px) { .gl-win.wait em { display: none; } }
+@container (max-width: 78px) { .gl-win.wait em, .gl-win.closed em { display: none; } }
+@container (max-width: 104px) { .gl-win.closed.bad em { display: none; } }
 .gl-win:hover, .gl-win:focus-visible { z-index: 5; outline: 2px solid var(--st-busy); outline-offset: 0; }
 .gl-win.sel { z-index: 5; outline: 2.5px solid var(--mantine-color-text); outline-offset: 0; }
 .cal-now { position: absolute; top: 0; bottom: 0; z-index: 3; width: 2px; margin-left: -1px; background: var(--st-busy); pointer-events: none; }
 .cal-cross { position: absolute; top: 0; bottom: 0; z-index: 3; width: 1px; background: var(--mantine-color-text); opacity: .55; pointer-events: none; }
 /* оплата: до какого числа оплачено, кенсел, платёж, день продления */
-.cal-paid, .cal-closed { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
-.cal-paid { cursor: pointer; }
-.cal-paid.none, .cal-closed.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
+.cal-paid { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; cursor: pointer; }
+.cal-paid.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
 .cal-row.bad .cal-who b { color: var(--st-failed); }
 .gl-mark { position: absolute; top: 2px; bottom: 2px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
 .gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }

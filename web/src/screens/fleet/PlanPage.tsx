@@ -9,7 +9,7 @@ import { CLAUDE, KIND_WORD, resourceLabel, type PlanAccount, type PlanStep } fro
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
-import { barRows, closedWord, isOff, labelOf, type BarRow, type Column } from "../../lib/accounts.ts";
+import { barRows, closedWord, labelOf, type BarRow, type Column } from "../../lib/accounts.ts";
 import { day, leftWord } from "../../lib/time.ts";
 import { KindIcon } from "./Resources.tsx";
 import { WindowMeter } from "./WindowMeter.tsx";
@@ -95,21 +95,24 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
   );
   /** Окна одной полосы на отрезке: блок стоит на видимой части окна, индикатор в нём — на всей длине окна. */
   const lane = (c: Column, p: PlanAccount | undefined, b: BarRow, i: number) => {
-    const who = labelOf(c), used = b.row?.used ?? 0;
-    return (p?.lanes.find((l) => l.name === b.name)?.windows ?? []).filter((w) => w.to > from && w.from < to).map((w) => {
+    const who = labelOf(c), used = b.row?.used ?? 0, all = p?.lanes.find((l) => l.name === b.name)?.windows ?? [], why = closedWord(c, b);
+    if (why && seen && !all.some((w) => w.from <= now && w.to > now)) return <i className={`gl-why${c.ok ? "" : " bad"}`} style={{ left: pct(x(now)), top: 6 + i * 21 }}>{why}</i>;
+    return all.filter((w) => w.to > from && w.from < to).map((w) => {
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
-      // ресурс закрыт или его канал выключен — тратить нечего: окно стоит без чисел, как прошлое и будущее. Подписка Claude кончилась — идущего
-      // окна нет: окна после платежа — прогноз
-      const live = w.from <= now && w.to > now && c.ok && !isOff(c, b) && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
+      // ресурс закрыт или его канал выключен — места нет: в идущем окне вместо чисел причина. Подписка Claude кончилась — идущего окна нет: окна
+      // после платежа — прогноз
+      const on = w.from <= now && w.to > now, closed = on ? why : undefined;
+      const live = on && !closed && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
       const wait = live && !!b.row?.full;
-      const what = `${who} · ${b.word}${w.tier ? ` · ${w.tier}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
+      const what = `${who} · ${b.word}${w.tier ? ` · ${w.tier}` : ""}${closed ? ` · ${closed}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
       return (
         <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span={b.name}
-          data-tier={w.tier} className={`gl-win${w.tier === "5x" ? " five" : ""}${live ? " live" : ""}${wait ? " wait" : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
-          style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: b.word, tier: w.tier })}>
+          data-tier={w.tier} className={`gl-win${w.tier === "5x" ? " five" : ""}${live ? " live" : ""}${wait ? " wait" : ""}${closed ? (c.ok ? " closed" : " closed bad") : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
+          style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: closed ? `${b.word} · ${closed}` : b.word, tier: w.tier })}>
           <span className="gl-meter" style={{ left: `${((w.from - a) / wide) * 100}%`, width: `${(len / wide) * 100}%` }}>
             <WindowMeter used={live ? used : 0} full={wait} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
           </span>
+          {closed && <em>{closed}</em>}
           {live && <em>{wait ? `ждёт ${leftWord(w.to, now)}` : `${Math.round(used * 100)}%`}</em>}
         </i>
       );
@@ -126,8 +129,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </span>
         </div>
         {rows.map(({ c, p }) => {
-          const who = labelOf(c), bars = barRows(c), cancel = c.kind === CLAUDE, closed = closedWord(c), past = p?.paid !== undefined && p.paid <= now;
-          const due = closed ?? (p?.paid ? (cancel ? (past ? "кончилась " : "до ") : past ? "продление было " : "продление ") + day(p.paid) : "нужен срок");
+          const who = labelOf(c), bars = barRows(c), cancel = c.kind === CLAUDE, past = p?.paid !== undefined && p.paid <= now;
+          const due = p?.paid ? (cancel ? (past ? "кончилась " : "до ") : past ? "продление было " : "продление ") + day(p.paid) : "нужен срок";
           /** ориентир суммы шага «10x» — прошлый платёж за 10x; счёт 5x цену повышения не называет */
           const sum = sumOf(p);
           return (
@@ -137,8 +140,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   <KindIcon c={c} />
                   <b className="trunc" title={c.name}>{resourceLabel(c.name)}</b>{c.twin && <i className="cal-kind">{KIND_WORD[c.kind]}</i>}
                   {/* у Claude срок записывают и руками; у остальных день продления называет только счёт */}
-                  {closed && !cancel && p?.paid === undefined && <i className={`cal-closed${c.ok ? "" : " none"}`}>{closed}</i>}
-                  {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${closed ? (c.ok ? "" : " none") : p?.paid ? (cancel && past ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
+                  {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (cancel && past ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
                     onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{due}</i>}
                 </span>
                 <span className="cal-words">{bars.map((b) => <i key={b.name}>{b.word}</i>)}</span>

@@ -38,8 +38,8 @@ export function barRows(c: Pick<Column, "kind" | "limits">): BarRow[] {
 }
 /** Канал полосы ресурс не тратит: выключен. */
 export const isOff = (c: Pick<Column, "channels">, b: Bar): boolean => c.channels[b.channel]?.mode === "off";
-/** Почему ресурс закрыт целиком — одним словом на «Ресурсы» и «План»; берётся хоть одним каналом — пусто. */
-export const closedWord = (c: Column): string | undefined => (!c.ok ? "вход не принят" : barRows(c).every((b) => isOff(c, b)) ? MODE_WORD.off : undefined);
+/** Почему ресурс или его полосу не тратят — одним словом на «Ресурсы» и «План»; тратят — пусто. */
+export const closedWord = (c: Column, b?: Bar): string | undefined => (!c.ok ? "вход не принят" : b && isOff(c, b) ? MODE_WORD.off : undefined);
 /** Полоса — свой потолок канала (окно Fable), а не неделя. */
 export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.name;
 

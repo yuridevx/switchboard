@@ -337,15 +337,20 @@ describe("экран «План»: полосы и окна", () => {
 
 describe("экран «План»: закрытый ресурс", () => {
   // чьё: проход глазами владельца и решение code-front 23 дек. (w862) — у непринятого входа и выключенного ресурса план рисовал свободное место
-  it("вход не принят или ресурс выключен — причина у имени теми же словами, что в «Ресурсах», и окна без чисел; выключен один канал — без чисел только он", async () => {
+  it("вход не принят или канал выключен — в идущем окне вместо чисел причина, срок у имени на месте; выключен один канал — причина у его полосы; по нажатию она в пояснении", async () => {
     remap({ "keys.list": (r) => ({ ...r, keys: r.keys.map((k: any) => (k.name === GPT ? { ...k, channels: { codex: { mode: "off" } } } : k.name === E("work") ? { ...k, channels: { ...k.channels, fable: { mode: "off" } } } : k)) }) });
     page();
     await drawn();
-    expect([paidWord(E("team"))!.textContent, paidWord(GPT)!.textContent]).toEqual(["вход не принят", "выключен"]);
-    expect([cal(E("team"))!, cal(GPT)!].map((r) => r.querySelectorAll(".gl-win.live, .gl-win em, .mt-lag").length)).toEqual([0, 0]);
-    // окна на месте: ресурс с календаря не ушёл
-    expect(blocks(GPT).length).toBeGreaterThan(0);
-    expect([FABLE, WEEK].map((w) => blocks(E("work"), w).filter((b) => b.classList.contains("live")).length)).toEqual([0, 1]);
+    const said = (name: string, w?: string) => blocks(name, w).map((b) => b.querySelector("em")?.textContent).filter(Boolean);
+    expect([said(E("team"), WEEK), said(GPT), said(E("work"), FABLE)]).toEqual([["вход не принят"], ["выключен"], ["выключен"]]);
+    expect(said(E("work"), WEEK)[0]).toMatch(/%$|^ждёт/);
+    expect([cal(E("team"))!, cal(GPT)!].map((r) => r.querySelectorAll(".gl-win.live, .mt-lag").length)).toEqual([0, 0]);
+    // за закрытый ресурс платят тоже: срок не вытеснен
+    expect([paidWord(GPT)!.textContent, paidWord(E("work"))!.textContent]).toEqual([expect.stringMatching(/^продление \d/), expect.stringMatching(/^(до|кончилась) /)]);
+    // замеров нет вовсе — причина стоит в пустой полосе
+    expect(cal(E("ops.g"))!.querySelector(".gl-why.bad")!.textContent).toBe("вход не принят");
+    fireEvent.click(blocks(GPT).find((b) => b.classList.contains("closed"))!);
+    await waitFor(() => expect(info().querySelector("b")!.textContent).toBe("yuri · ChatGPT · Неделя · выключен"));
     cleanup();
     page("accounts");
     fireEvent.click(await screen.findByRole("radio", { name: "Все ресурсы" }));
