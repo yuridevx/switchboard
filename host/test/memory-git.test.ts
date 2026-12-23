@@ -9,6 +9,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { Disk } from "../src/core/store.ts";
 import { FakeHolders, stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import * as git from "@memory/git";
 import { READ_MS, Refusal } from "@sb/protocol";
@@ -941,6 +942,27 @@ describe("ключ, проект и копия", () => {
     expect(existsSync(dir)).toBe(false);
     // клон машины остаётся: он общий для сессий репозитория
     expect(existsSync(join(st!.home, "memory", "clones", "team__kit", ".git"))).toBe(true);
+  });
+
+  // чьё: проба 23 дек. — модули слышали только об удалении по просьбе, и копия (8 МБ) оставалась на диске навсегда
+  it("сессия кончилась иначе — копии тоже нет: уборку довёл старт нового Host; открытие отказано из-за другого модуля", async () => {
+    const holders = new FakeHolders(), left = () => readdirSync(join(st!.home, "memory", "copies"));
+    await fleet({ holders });
+    await open(CLAUDE);
+    const { home } = st!;
+    expect(left()).toEqual([session().rec.serial]);
+    await st!.kernel.shutdown("обновление");
+    const disk = new Disk(join(home, "store"));
+    disk.saveRecord({ ...disk.records()[0]!, remove: PULT });
+    disk.close();
+    await fleet({ holders, home });
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect([left(), st!.kernel.sessions.has(CS)]).toEqual([[], false]);
+    await st!.stop();
+    await fleet({ modules: [chat(), model(), memory({ url: () => remote }), { name: "bad", compose: () => { throw new Error("не собрался"); } }] });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "open_failed" });
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect(left()).toEqual([]);
   });
 
   // чьё: слово сессии дизайна памяти 10 дек. — «compose(s, signal), гаснет по сроку ядра… по отмене модуль убирает только копию,

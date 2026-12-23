@@ -12,6 +12,7 @@ const some = (l: string[]) => l.slice(0, 3).map((c) => `«${cut(c)}»`).join(", 
 export function siteNotes(html: string, path: string): Note[] {
   type Block = { id: string; pic: string; out: string; long: string };
   type El = { hidden: boolean; svg: boolean; tip: boolean; text: boolean; block: Block | null };
+  const ids = new Set<string>(), twice = new Set<string>();
   const blocks: Block[] = [], inBlock: Block[] = [], loose: string[] = [], lines: string[] = [], open: El[] = [];
   // счётчики вложенности: скрытое (style, script, свёрнутое) в счёт не идёт; tip — внутри узла с пояснением
   let skip = 0, svg = 0, tip = 0, tables = 0, label = "", line = "";
@@ -23,6 +24,8 @@ export function siteNotes(html: string, path: string): Note[] {
         hidden: ["style", "script", "details", "title", "desc"].includes(tag.name), svg: tag.name === "svg",
         tip: tag.attrs.has("data-tip"), text: tag.name === "text" && svg > 0, block: null,
       };
+      const named = tag.attrs.get("id");
+      if (named) (ids.has(named) ? twice : ids).add(named);
       const id = tag.attrs.has("data-block") ? tag.attrs.get("id") ?? "" : null;
       if (tag.name === "table" && !skip) tables++;
       if (!svg) end();
@@ -61,6 +64,7 @@ export function siteNotes(html: string, path: string): Note[] {
       : `убери в пояснение абзац «${head}» (${b.long.length} знаков), остальное — в пояснения других строк или в <details>: свёрнутое в счёт не идёт`;
     notes.push({ sign: "текст", path, section: b.id, text: `${at}, блок «${b.id}»: вне рисунка ${out} знаков, мера ${TEXT_MAX} — лишних ${over}. Место лишнему — ${where}: ${what}` });
   }
+  if (twice.size) notes.push({ sign: "повтор", path, text: `${at}: id ${some([...twice])} стоит у нескольких элементов — комментарий, ссылка и скрипт найдут только первый. Дай каждому свой` });
   if (tables) notes.push({ sign: "таблица", path, text: `${at}: ${tables > 1 ? `таблиц на виду — ${tables}` : "таблица на виду"} — таблицу человек не читает: нарисуй её смысл, а саму сверни в доказательства (details)` });
   // десятки подписей одного рисунка (ось, шкала) — одно замечание с числом и путём на весь ряд
   if (loose.length > 3) notes.push({ sign: "подпись", path, text: `${at}: подписи рисунка вне узла с пояснением — ${loose.length}: ${some(loose)}. Человек нажимает на подпись и ждёт пояснения. Каждую отдельно не размечай: оберни ряд однотипных подписей (ось, шкала, строки) в одну группу <g data-tip="…"> — одно пояснение закрывает все подписи группы` });

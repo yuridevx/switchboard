@@ -4,6 +4,8 @@
 export type Place =
   /** запись: memory/<место>/<имя>.md; place — подпапки места ("" — корень), name — имя записи, постоянное */
   | { kind: "record"; place: string; name: string }
+  /** страница записи: memory/<место>/<имя>.html рядом с её файлом .md — рисунок для человека; сессиям в память она не идёт */
+  | { kind: "page"; place: string; name: string }
   /** файл скила: skills/<имя>/…; main — сам SKILL.md */
   | { kind: "skill"; name: string; main: boolean }
   /** файл сайта: sites/<имя>/<file>; page — страница (.html) */
@@ -18,7 +20,8 @@ export function layout(path: string): Place {
   const parts = path.split("/").filter(Boolean), [top, name, ...rest] = parts;
   if (parts.length === 1) return top === "CLAUDE.md" ? { kind: "instructions" } : top === "workshop.json" ? { kind: "definition" } : { kind: "other" };
   const file = parts.at(-1)!;
-  if (top === "memory" && file.endsWith(".md")) return { kind: "record", place: parts.slice(1, -1).join("/"), name: file.slice(0, -3) };
+  const text = top === "memory" && /^(.+)\.(md|html)$/.exec(file);
+  if (text) return { kind: text[2] === "md" ? "record" : "page", place: parts.slice(1, -1).join("/"), name: text[1]! };
   if (top === "skills" && rest.length) return { kind: "skill", name: name!, main: rest.length === 1 && file === "SKILL.md" };
   if (top === "sites" && rest.length) return { kind: "site", name: name!, file: rest.join("/"), page: /\.html?$/i.test(file) };
   return { kind: "other" };

@@ -42,8 +42,6 @@ const SECTIONS = ["instructions", "records", "skills"] as const;
 
 /** Где память проекта: репозиторий владелец/имя и папки сессии в нём — общая, затем проекта. */
 type Place = { repo: string; roots: string[] };
-/** Рабочая копия на диске: чья она — проекта, на чью папку заведена. */
-type Placed = { repo: string; dir: string; project: string };
 /** Раздел сессии: её рабочая копия и что ей дано. at — коммит ветки, с которым сессии дана память; whole — номер вложения
  *  «память целиком», которое ход ещё мог не взять: следующее целое его снимает. */
 /** Память целиком и из чего она собрана: число записей и пути файлов инструкций — по ним видно в журнале, что дошло до ввода сессии. */
@@ -51,6 +49,8 @@ type Placed = { repo: string; dir: string; project: string };
 type Whole = { text: string; can: boolean; made: { records: number; instructions: string[] } };
 type Told = { at: string; full: string };
 type Given = Place & {
+  /** проект, на чью папку заведена копия */
+  project: string;
   at: string; whole?: string;
   /** слово человека, названное сессией: действует только на записи хода, который шёл, когда оно названо (turn — место начала хода) */
   word?: Said & { turn: number };
@@ -113,8 +113,6 @@ type Put = { paths: string[]; records: { path: string; name: string; kind: strin
 export function make(o: { /** адрес репозитория для git; тест даёт папку */ url?: (repo: string) => string } = {}): Module {
   const url = o.url ?? ((repo: string) => `https://github.com/${repo}.git`);
   let host: HostApi;
-  /** копии сессий на диске: позывной → репозиторий и папка. Поднимается из разделов сессий; по нему копия убирается, когда сессии уже нет */
-  const copies = new Map<string, Placed>();
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
   const texts = new Map<string, Whole>();
   /** Очереди: своя у каждой вещи, которую две операции сразу испортили бы. Папка клона — его ссылки и список копий: получение ветки, запись,
@@ -175,7 +173,7 @@ export function make(o: { /** адрес репозитория для git; те
     throw e;
   }).finally(() => void known.delete(repo));
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
-  const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
+  const dirOf = (s: Pick<SessionApi, "serial">) => join(host.dataDir, "memory", "copies", s.serial);
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
   const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
@@ -213,13 +211,14 @@ export function make(o: { /** адрес репозитория для git; те
   /** Убрать копию с диска. Правка, которая в ветку не ушла, остаётся: копия отложена рядом, путь — в журнале и событием проекту: автора, который
    *  её отправил бы, уже нет. Клона нет — убирается папка.
    *  fresh — копию завёл этот же вклад в запуск и не довёл. */
-  const discard = (c: Placed, by: string, fresh = false) => inLine(c.dir, () => inLine(cloneOf(c.repo), async () => {
-    if (!existsSync(c.dir)) return;
-    const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir: c.dir }, host.signal, { fresh }) : await rm(c.dir, { recursive: true, force: true });
+  const discard = (s: Pick<SessionApi, "serial" | "callsign">, c: Pick<Given, "repo" | "project">, fresh = false) => inLine(dirOf(s), () => inLine(cloneOf(c.repo), async () => {
+    const dir = dirOf(s), by = s.callsign;
+    if (!existsSync(dir)) return;
+    const aside = existsSync(join(cloneOf(c.repo), ".git")) ? await removeCopy({ ...local(c.repo), dir }, host.signal, { fresh }) : await rm(dir, { recursive: true, force: true });
     if (aside) {
       host.log.error("memory", { callsign: by, word: "unsent", why: `копия памяти не убрана: в ней правка, которая в ветку не ушла, — ${aside.files.join(", ")}`, dir: aside.dir });
       tellUnsent({ project: c.project, by, ...aside });
-    } else host.log.info("memory", { why: "copy_removed", dir: c.dir });
+    } else host.log.info("memory", { why: "copy_removed", dir });
   }));
 
   /** Рабочая копия сессии к запуску процесса: нет — клон и копия на нынешней ветке; есть — получает правки ветки. Ветка недоступна
@@ -227,7 +226,7 @@ export function make(o: { /** адрес репозитория для git; те
   async function prepare(s: SessionApi, p: Place, signal: AbortSignal, outer: Outer, cost: Cost, took: Record<string, number>): Promise<Given> {
     const kept = s.store<Given>().get(), dir = dirOf(s);
     // адрес папки проекта сменился — копия прежнего адреса убирается
-    if (kept && !same(kept, p)) await discard(copies.get(s.callsign) ?? { repo: kept.repo, dir, project: s.spec.project! }, s.callsign);
+    if (kept && !same(kept, p)) await discard(s, kept);
     /** Ветка получена — шаг копии: заводит её очередь клона. */
     const step = async <T>(name: "copy" | "receive", fn: (c: Copy) => Promise<T>): Promise<T> => {
       const b = await fetched(p.repo), c = await copyOf(s, p, cost);
@@ -245,9 +244,8 @@ export function make(o: { /** адрес репозитория для git; те
     const got = mine && (await outer.wait(() => step("receive", (c) => receive(c, AbortSignal.any([signal, outer.late]), { held: mine.held?.tree }))).catch(warn(s, "правки ветки не получены: память — какая есть в копии")));
     const at = mine ? (got?.at ?? mine.at) : await step("copy", (c) => addCopy(c, signal)), held = mine?.held && got?.at && got.unsent?.held ? { ...mine.held, tree: got.unsent.tree } : mine?.held;
     // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
-    const given: Given = { ...mine, ...p, at, held, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
+    const given: Given = { ...mine, ...p, project: s.spec.project!, at, held, unsent: undefined, ...(kept?.whole ? { whole: kept.whole } : {}) };
     s.store<Given>().set(given);
-    copies.set(s.callsign, { repo: p.repo, dir, project: s.spec.project! });
     return given;
   }
 
@@ -593,8 +591,9 @@ export function make(o: { /** адрес репозитория для git; те
       open = open.filter((x) => x.past.length > read && [...x.parts].some(([k, { sig }]) => x.past.slice(1, read).every((c) => same(x, c, k, sig))));
     }
     const docs: MemoryDoc[] = [], parts: MemoryPart[] = [], refs: (Ref & { shared?: boolean })[] = [];
+    const drawn = new Set(folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "page" ? [inRoot(f.root, e.path)] : []))));
     for (const x of records) {
-      const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0];
+      const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0], page = x.full.replace(/\.md$/, ".html"), draw = drawn.has(page) ? past.get(page)?.[0] : undefined;
       const state = (s: Section) => (s.state === "ask" ? "ask" : s.broken.length ? "bad" : s.held ? "ok" : "none");
       const mine = [...x.parts].map(([k, { s, sig }]): MemoryPart => {
         // коммит секции — самый старый из идущих подряд от нынешнего, где она та же
@@ -611,7 +610,7 @@ export function make(o: { /** адрес репозитория для git; те
       docs.push({
         id: x.at.name, place: x.at.place, kind: head?.type ?? "", title: head?.name || x.at.name, about: head?.description ?? null, tags: head?.tags ?? [],
         state: mine.some((m) => m.state === "ask") ? "ask" : mine.some((m) => m.state === "bad") ? "bad" : "ok",
-        page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...mark,
+        page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...(draw ? { drawn: draw.at } : {}), ...mark,
       });
       for (const to of new Set([...x.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: x.at.name, to, ...mark });
     }
@@ -684,10 +683,6 @@ export function make(o: { /** адрес репозитория для git; те
     name: "host-memory",
     start(h) {
       host = h;
-      for (const s of host.sessions()) {
-        const g = s.store<Given>().get();
-        if (g) copies.set(s.callsign, { repo: g.repo, dir: dirOf(s), project: s.spec.project! });
-      }
     },
     // теги сессии — отбор её памяти: закреплённое и строки индекса
     spec: { tags() {} },
@@ -729,9 +724,7 @@ export function make(o: { /** адрес репозитория для git; те
         // проекта с папкой у сессии больше нет: новому процессу копия не нужна
         if (kept) {
           s.store<Given>().set(undefined);
-          const was = copies.get(s.callsign);
-          copies.delete(s.callsign);
-          void discard(was ?? { repo: kept.repo, dir, project: s.spec.project! }, s.callsign).catch(warn(s, "копия памяти не убрана"));
+          void discard(s, kept).catch(warn(s, "копия памяти не убрана"));
         }
         return PART;
       }
@@ -764,8 +757,7 @@ export function make(o: { /** адрес репозитория для git; те
       } catch (e) {
         if (made) {
           s.store<Given>().set(kept);
-          copies.delete(s.callsign);
-          await discard({ repo: p.repo, dir, project: s.spec.project! }, s.callsign, true).catch(warn(s, "копия памяти не убрана"));
+          await discard(s, { repo: p.repo, project: s.spec.project! }, true).catch(warn(s, "копия памяти не убрана"));
         }
         throw e;
       }
@@ -797,13 +789,11 @@ export function make(o: { /** адрес репозитория для git; те
       linked() {
         refresh();
       },
-      removed(callsign) {
+      removed(callsign, serial, own) {
         texts.delete(callsign);
         calls.delete(callsign);
-        const c = copies.get(callsign);
-        if (!c) return;
-        copies.delete(callsign);
-        void discard(c, callsign).catch((e: unknown) => host.log.warn("memory", { callsign, why: `копия памяти не убрана — ${(e as Error).message}`, dir: c.dir }));
+        const s = { callsign, serial };
+        if (own) void discard(s, own as Given).catch((e: unknown) => host.log.warn("memory", { callsign, why: `копия памяти не убрана — ${(e as Error).message}`, dir: dirOf(s) }));
       },
     },
     requests: {
