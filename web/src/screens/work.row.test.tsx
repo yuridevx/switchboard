@@ -139,8 +139,8 @@ describe("строка", () => {
 });
 
 describe("карточка строки", () => {
-  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
-  afterEach(() => (cleanup(), void vi.useRealTimers()));
+  beforeEach(() => void vi.setSystemTime(NOW));
+  afterEach(cleanup);
   const peek = (s: SessionRow, o: Partial<Parameters<typeof Peek>[0]> = {}) => { cleanup(); page(<Peek s={s} st={stateOf(s, ME)} above={[]} at={{ x: 0, y: 0 }} {...o} />); return document.querySelector<HTMLElement>(".peek")!; };
   const text = (card: HTMLElement, css: string) => [...card.querySelectorAll(css)].map((x) => x.textContent);
   it("говорит то, что в строку не влезло: путь, полное имя, состояние словами, фразу с возрастом, тикеты, модель и позывной", () => {
