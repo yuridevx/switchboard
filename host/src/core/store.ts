@@ -106,13 +106,9 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
 /** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
-/** Раздел ядра на машину: разговоры харнесов убранных сессий, чья память ещё на диске. serial — чья сессия, talk и seq — разговор флота и его
- *  последняя запись. */
-export const GONE = "core.gone";
-export type Gone = { id: string; key?: string; callsign: string; serial?: string; talk?: string; seq?: number };
-/** Раздел ядра на машину и убранную сессию: её строки — из них дописывается последняя точка. Живёт, пока на диске память её разговоров. */
-export const LEFT = "core.left";
-export type LeftRows = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> };
+/** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
+ *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. */
+export type RemovedRow = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };
@@ -127,7 +123,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "getGone" | "putGone" | "delGone" | "allGone" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   /** идёт операция tx */
   private inTx = false;
@@ -147,6 +143,7 @@ export class Disk {
         create table if not exists session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
         create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
         create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
+        create table if not exists removed (serial text primary key, n integer not null, value text not null) without rowid;
         create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
         create index if not exists talk_msg on talk (talk, msg) where msg is not null;
         create index if not exists talk_src on talk (src) where src is not null;
@@ -162,6 +159,10 @@ export class Disk {
       get: this.db.prepare("select value from section where owner = ? and serial = ?"),
       put: this.db.prepare("insert into section (owner, serial, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
       del: this.db.prepare("delete from section where owner = ? and serial = ?"),
+      getGone: this.db.prepare("select value from removed where serial = ?"),
+      putGone: this.db.prepare("insert into removed (serial, n, value) values (?, (select coalesce(max(n), 0) + 1 from removed), ?) on conflict do update set value = excluded.value"),
+      delGone: this.db.prepare("delete from removed where serial = ?"),
+      allGone: this.db.prepare("select value from removed order by n"),
       recs: this.db.prepare("select rec from session order by callsign"),
       putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where serial = ?"),
@@ -184,16 +185,31 @@ export class Disk {
     };
   }
 
-  /** Раздел модуля: машины или сессии с номером serial. Значение — таким, каким его прочтёт следующий Host. */
+  /** Раздел модуля: машины или сессии с номером serial. */
   section<T>(owner: string, serial: string = MACHINE): Store<T> {
+    return this.cell(() => this.q.get.get(owner, serial), (text) => this.q.put.run(owner, serial, text), () => this.q.del.run(owner, serial));
+  }
+
+  /** Запись убранной сессии. */
+  removed(serial: string): Store<RemovedRow> {
+    return this.cell(() => this.q.getGone.get(serial), (text) => this.q.putGone.run(serial, text), () => this.q.delGone.run(serial));
+  }
+
+  /** Все записи убранных сессий, первыми — убранные раньше. */
+  removedAll(): RemovedRow[] {
+    return (this.q.allGone.all() as Array<{ value: string }>).map((r) => JSON.parse(r.value) as RemovedRow);
+  }
+
+  /** Одно значение базы. Прочтённое — таким, каким его прочтёт следующий Host. */
+  private cell<T>(read: () => unknown, put: (text: string) => unknown, del: () => unknown): Store<T> {
     const get = () => {
-      const row = this.q.get.get(owner, serial) as { value: string } | undefined;
+      const row = read() as { value: string } | undefined;
       return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
       const text = value === undefined ? undefined : JSON.stringify(value);
-      if (text === undefined) this.q.del.run(owner, serial);
-      else this.q.put.run(owner, serial, text);
+      if (text === undefined) del();
+      else put(text);
     };
     return {
       get,

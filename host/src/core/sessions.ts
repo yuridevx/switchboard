@@ -141,7 +141,7 @@ export function coreModule(k: Kernel): CoreModule {
       });
       return { callsign: copy.callsign };
     }
-    const m = k.sourceOwner;
+    const m = k.sole("source");
     if (!m) throw new Refusal("no_memory", "памяти этого разговора на машине нет, а модуля, который взял бы её из архива, в этом Host нет");
     return m.source!({ source: ask, spec, ...o }, ctx);
   }
