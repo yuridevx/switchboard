@@ -27,7 +27,7 @@ import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
 import { Removed } from "./removed.ts";
-import { Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
+import { begun, Disk, SEATED, StoreError, type After, type CoreRecord, type Waiting } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -923,11 +923,11 @@ export class Kernel {
     try {
       // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
       // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
-      let opener: Promise<Spec | undefined> | undefined;
+      const opener = await o.opener?.();
+      if (opener?.serial) s.rec.openerSerial = opener.serial;
       for (const [key, owner] of this.own.specs) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const from = await (opener ??= o.opener?.() ?? Promise.resolve(undefined));
-        const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
+        const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec, null);
@@ -990,7 +990,7 @@ export class Kernel {
       // вид, который модель ещё не взяла, остаётся; иначе память кончается местом снимка
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
-        cut: beat ? beat.kind === "in" : !!turn,
+        cut: beat ? beat.kind === "in" : begun(turn),
         rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, broken: { ...(broken ?? cutOf(rows.session as CoreRecord, "")), moved: true, told: undefined }, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
         section: rows.section, input,
       });

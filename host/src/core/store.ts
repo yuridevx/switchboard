@@ -20,6 +20,8 @@ export type Old = { id: string; key?: string; seq?: number; laid?: true };
  *  stopped — ход велено прервать; service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
  *  а модель не отвечала. */
 export type Turn = { since?: number; from?: string; stopped?: true; service?: true; order?: true };
+/** В ходе есть что обрывать: сообщение взято или модель заговорила. До того его не видят модули, и конца записью он не имеет. */
+export const begun = (t: Turn | undefined): t is Turn & { since: number } => t?.since !== undefined;
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
@@ -42,6 +44,8 @@ export type CoreRecord = {
   /** последнее наблюдение состояния: у процесса, пережившего подмену Host, состояние называет он сам */
   state?: SessionState;
   by: string;
+  /** постоянный номер открывшей сессии; открыл человек — нет */
+  openerSerial?: string;
   since: number;
   last?: number;
   fork?: string;

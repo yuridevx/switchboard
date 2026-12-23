@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, works, type You } from "@sb/protocol";
+import { asks, applyFrame, bySerial, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -23,11 +23,16 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
-/** Что со связью машины сессии: потеряна — до сессии не достать; заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
-export type Link = "off" | "asleep" | undefined;
-export const linkOf = (machines: Picture["machines"], c: string): Link => { const m = machines[machineOfCall(c)]; return !m || m.online ? undefined : lost(m) ? "off" : "asleep"; };
-export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => linkOf(p.machines, c) === "off";
+/** До сессии не достать: её машина потеряна. Заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
+export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => { const m = p.machines[machineOfCall(c)]; return !!m && lost(m); };
 export const useOut = (c: string): boolean => useFleet((f) => outOf(f, c));
+/** Что с сессией прямо сейчас — порядок один на все экраны: ждёт сброса лимита (упёршейся в него машина тоже ставит отдых), работает — ходом или
+ *  фоном, — отдыхает до своего часа. Иначе — её состояние. */
+export const phaseOf = (s: SessionRow): "limit" | "works" | "rest" | null => (s.wait ? "limit" : works(s) ? "works" : s.rest ? "rest" : null);
+/** Процесс умер, не дождавшись ответа человека: сессия стоит свободной, а ждёт его, как с живым вопросом, — и лампой, и словом. */
+export const unanswered = (s: SessionRow): boolean => !!s.ask?.gone;
+/** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя. */
+export const lampOf = (s: SessionRow): SessionState | "rest" => { if (unanswered(s)) return "waiting"; const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
@@ -60,6 +65,8 @@ export function waitsYou(p: Picture): boolean {
 
 /** Открыл сессию сам этот человек — с любого своего устройства. */
 export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
+/** Строка сессии, которая открыла эту. Она могла переехать: её находят по номеру, а у открытых до него — по адресу. */
+export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? bySerial(Object.values(p.sessions), s.openerSerial) : p.sessions[s.by]);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
 export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
@@ -67,7 +74,9 @@ export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen
   if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
-  const parent = p.sessions[s.by];
+  // не openerOf: та на каждый вызов строит карту всех сессий, а здесь вызов на строку в каждом кадре (280 строк — 55 мс). Пока сессия переезжает, строк
+  // с её номером две, но открыл обе один и тот же
+  const parent = s.openerSerial ? Object.values(p.sessions).find((x) => x.serial === s.openerSerial) : p.sessions[s.by];
   return parent ? isMine(p, parent, seen) : false;
 }
 
