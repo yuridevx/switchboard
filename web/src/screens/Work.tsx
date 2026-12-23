@@ -73,7 +73,7 @@ export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], 
 }
 
 /** Ширина списка «Работы»: ни список, ни разговор не схлопываются. */
-export const LIST_W = 340, LIST_MIN = 220, TALK_MIN = 420;
+export const LIST_W = 380, LIST_MIN = 220, TALK_MIN = 420;
 
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */
 type On = RowActs & { order: () => void; rename: (id: string, name: string) => void };
