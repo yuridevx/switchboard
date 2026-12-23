@@ -1053,7 +1053,7 @@ export function createMock(o: MockOptions = {}) {
       else prefs[f.name] = f.value;
       return {};
     },
-    "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),
+    "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet/installations/new", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),
     "analytics.state": () => (analyticsDown ? { on: true, ok: false, error: "ClickHouse не ответил за 10 с", machines: [] } : { on: true, ok: true, ms: 180, machines: [{ machine: "server", rows: 18_420, last: now() - 4 * 60_000 }, { machine: "laptop", rows: 9_310, last: now() - 3 * HOUR }, { machine: "anya-pc", rows: 0 }] }),
     "analytics.query": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");

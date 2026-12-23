@@ -4,7 +4,7 @@
 // документа; здесь — то же слово в строках пульта: в закреплённом места и в списках. Слова состояний части — из договора.
 import { HELD_WORD, PART_WORD, under, type EntityState, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /** Порядок состояний в списках: сначала то, что требует внимания. */
 export const ORDER: EntityState[] = ["ask", "bad", "work", "none", "ok"];
@@ -113,7 +113,7 @@ export type DocsCtx = {
 const Ctx = createContext<DocsCtx | null>(null);
 
 /** Что страница документа в рамке говорит экрану. */
-export type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null; /** комментарий добавлен */ new?: boolean } | null;
+export type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null; /** комментарий добавлен */ new?: boolean; /** комментарий пишут — или кончили */ on?: boolean } | null;
 /** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
 const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 /** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
@@ -125,6 +125,22 @@ export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
     const to = new URL(m.href), hit = t.rows.find((r) => { const u = r.page ? t.urlOf(r.page) : undefined; return !!u && samePage(new URL(u), to); });
     if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
   }
+}
+/** Что стоит в рамке. Пока человек пишет на странице комментарий, рамка держит прежнюю версию: новая перезагрузила бы её и стёрла набранное.
+ *  Комментарий ушёл или пузырь закрыли — встаёт нынешняя. of — чья рамка: другой документ или карточка встают сразу. */
+export function useStill<T>(frame: React.RefObject<HTMLIFrameElement | null>, of: string | undefined, src: T): T {
+  const [held, hold] = useState<{ of: string | undefined; src: T } | null>(null);
+  const shown = held && held.of === of ? held.src : src, now = useRef({ of, src: shown });
+  now.current = { of, src: shown };
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const m = e.data as FromPage;
+      if (m?.sb === "write" && frame.current && e.source === frame.current.contentWindow) hold(m.on ? now.current : null);
+    };
+    addEventListener("message", on);
+    return () => { removeEventListener("message", on); hold(null); };
+  }, [of]); // eslint-disable-line react-hooks/exhaustive-deps
+  return shown;
 }
 export const DocsProvider = Ctx.Provider;
 export const useDocs = (): DocsCtx => useContext(Ctx)!;
