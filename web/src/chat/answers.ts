@@ -19,8 +19,6 @@ export function questionAnswer(qs: Q[], picked: string[][]): { answers: Record<s
 }
 /** Что показать человеку как «отвечено». */
 export const questionSaid = (picked: string[][]): string => picked.map((p) => p.join(", ")).filter(Boolean).join("; ");
-/** Отвечены ли все вопросы. */
-export const answeredAll = (qs: Q[], picked: string[][]): boolean => qs.every((_, i) => (picked[i] ?? []).some((x) => x.trim()));
 
 /** Ответ на разрешение и план: действие и причина отказа. */
 export const actionAnswer = (action: AskAction, message?: string): { action: AskAction; message?: string } => ({ action, ...(action === "deny" && message?.trim() ? { message: message.trim() } : {}) });

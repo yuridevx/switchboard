@@ -1,6 +1,6 @@
 // Заказанные компьютеры — на настоящем коде страницы и моке флота (?hired): 1280 мышью и 390 пальцем, светлая и тёмная тема.
-// Шесть жестов в каждом виде: место из списка машин — в его разговор; «Новая сессия» у спящей — форма с ней; выбрать отдельное место; выбрать
-// размер; открыть — «поднимается», потом разговор; не встал — причина и возврат в форму с набранным.
+// Семь жестов в каждом виде: место из списка машин — в его разговор; «Новая сессия» у спящей — форма с ней; выбрать отдельное место; выбрать
+// размер; проект — без него причина у поля; открыть — «поднимается», потом разговор; не встал — причина и возврат в форму с набранным.
 // node docs/designs/ephemeral/shots.mjs; SHOTS_DIST — свой каталог сборки, SHOTS_PORT — свой порт.
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +34,7 @@ for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
     const go = async (to) => { await page.evaluate((x) => void (location.hash = x), to); await page.waitForTimeout(200); };
     const step = async (what, act) => { try { await act(); done++; } catch (e) { problems.push(`${tag}: ${what} — ${String(e.message).split("\n")[0]}`); await shot(`fail-${what.replace(/\W+/gu, "-")}`); } };
     const chip = (name) => page.locator("label", { hasText: name }).first(), field = page.getByLabel("Сообщение сессии"), task = page.getByLabel("Первое сообщение"), order = (n) => page.locator(`[data-order="${n}"]`);
+    const project = async (name) => { await press(page.getByRole("combobox", { name: "Проект" })); await press(page.getByRole("option", { name, exact: true })); };
     const open = () => press(page.getByRole("button", { name: /^Открыть/ }));
 
     await page.goto(`http://localhost:${port}/?still&hired#/fleet/machines`);
@@ -47,12 +48,13 @@ for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
     await step("размер", async () => { await press(page.locator("input[value^=\"small ·\"]")); await press(page.getByRole("option", { name: /^large/ })); });
     await page.getByLabel("Репозиторий").first().fill("acme/site");
     await page.keyboard.press("Escape");
-    await task.press("End");
-    await task.fill(`${await task.inputValue()}\nРазбери прайс`);
+    await task.fill("Разбери прайс");
     await page.getByLabel("Имя", { exact: true }).fill("price");
+    // модель по подписке без проекта: причина у поля, открыть нельзя
+    await step("проект", async () => { /* подставлен по машине; то же имя ещё раз — снят */ await project(await page.getByRole("combobox", { name: "Проект" }).inputValue()); await page.getByText("Аккаунты даны только проектам").waitFor(); if (await page.getByRole("button", { name: /^Открыть/ }).isEnabled()) throw new Error("открыть можно"); await page.getByText("Аккаунты даны только проектам").scrollIntoViewIfNeeded(); await shot("no-project"); await project("Сайт"); await page.getByText("Аккаунты даны только проектам").waitFor({ state: "detached" }); });
     await shot("form");
-    await step("открыть — поднимается — разговор", async () => { await open(); await page.getByText("Компьютер поднимается").waitFor(); await shot("rising"); await page.getByText("Сессия открывается").waitFor(); await field.waitFor(); await page.locator(".feed .me").getByText("Код: https://github.com/acme/site").waitFor(); });
-    await go("#/new");
+    await step("открыть — поднимается — разговор", async () => { await open(); await page.getByText("Компьютер поднимается").waitFor(); await shot("rising"); await page.getByText("Сессия открывается").waitFor(); await field.waitFor(); await page.locator(".feed .me").getByText("Код: https://github.com/acme/site").waitFor(); await shot("talk"); });
+    await go("#/new?project=site");
     await press(chip("aws ·"));
     await task.fill("Долгая задача");
     await page.getByLabel("Имя", { exact: true }).fill("stuck");
@@ -62,6 +64,6 @@ for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
 }
 await browser.close();
 await server.close();
-console.log(`снимков ${shots} · жестов ${done} из 24 · ошибок ${problems.length}`);
+console.log(`снимков ${shots} · жестов ${done} из 28 · ошибок ${problems.length}`);
 for (const p of problems) console.log("  " + p);
-process.exit(problems.length || done !== 24 ? 1 : 0);
+process.exit(problems.length || done !== 28 ? 1 : 0);

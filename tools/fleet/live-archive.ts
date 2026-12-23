@@ -67,7 +67,8 @@ await check(async (t) => {
     await t.wait("прежняя машина убрала сессию", async () => !(await mover.row()));
     return `${mover.callsign} → ${moved.callsign} · разговор ${first.talk}, места ${last.seq} → ${tail.at(-1).seq}`;
   });
-  await t.step("перенос посреди хода: сообщение из очереди принято на новой машине один раз и отвечено", async () => {
+  // сколько раз сообщение принято, видно по истории разговоров: без неё (коробка Windows) шага нет, свойство держат тесты Host
+  if (!t.lacks("clickhouse")) await t.step("перенос посреди хода: сообщение из очереди принято на новой машине один раз и отвечено", async () => {
     const mover = await t.session({ name: "mvq" }), word = "queued-" + t.tag;
     await mover.hold();
     const queued = await mover.send(turn(say(word)));

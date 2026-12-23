@@ -54,6 +54,11 @@ afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.unstubAllGlobals()));
 const session = (c: string): SessionRow => mock.state.sessions[c];
 const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, reread() {}, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
 const sha = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer))].map((x) => x.toString(16).padStart(2, "0")).join("");
+/** Хэш браузер считает вне часов теста, поддельная секунда его обгоняет: ждём сам расчёт — n-й с этого места. */
+const hashing = () => {
+  const digest = vi.spyOn(crypto.subtle, "digest");
+  return async (n: number) => (await waitFor(() => expect(digest).toHaveBeenCalledTimes(n)), await digest.mock.results[n - 1].value);
+};
 const gets = () => calls.filter((c) => c.name === "files.get");
 /** Лента из событий разговора — как её сворачивает страница. */
 const show = (events: readonly Event[]) => {
@@ -77,9 +82,7 @@ describe("файлы: человек загружает", () => {
     const box = screen.getByLabelText("Сообщение сессии");
     const bytes = new Uint8Array(3072).fill(7);
     const hash = await sha(bytes);
-    // хэш браузер считает вне часов теста: ждём сам расчёт — n-й вызов
-    const digest = vi.spyOn(crypto.subtle, "digest");
-    const hashed = async (n: number) => (await waitFor(() => expect(digest).toHaveBeenCalledTimes(n)), await digest.mock.results[n - 1].value);
+    const hashed = hashing();
     fireEvent.paste(box, { clipboardData: { files: [new File([bytes], "dump.bin", { type: "application/octet-stream" })] } });
     await waitFor(() => expect(screen.getByText("dump.bin")).toBeTruthy());
     fireEvent.change(box, { target: { value: "Вот дамп, разбери его." } });
@@ -264,15 +267,16 @@ describe("файлы: сессия отправила", () => {
 // чьё: слово code-front 23 дек. — пока файл грузится, вторую отправку не пускать, набранное не стирать (w797)
 describe("файл грузится", () => {
   const at = async () => {
-    const talk = fakeTalk(), c = "docs@laptop", waits: Array<{ ok(): void; no(e: unknown): void; stop?: AbortSignal }> = [];
+    const hashed = hashing(), talk = fakeTalk(), c = "docs@laptop", waits: Array<{ ok(): void; no(e: unknown): void; stop?: AbortSignal }> = [];
     vi.spyOn(apiModule, "putBytes").mockImplementation((_url, _body, stop) => new Promise((ok, no) => { waits.push({ ok, no, stop }); stop?.addEventListener("abort", () => no(new DOMException("снят", "AbortError"))); }));
     page(<Composer s={session(c)} talk={talk} />);
     const field = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии"), say = (value: string) => fireEvent.change(field, { target: { value } });
     fireEvent.paste(field, { clipboardData: { files: [new File([`файл ${Math.random()}`], "note.txt", { type: "text/plain" })] } });
     say("вот файл");
     fireEvent.keyDown(field, { key: "Enter" });
+    await hashed(1);
     await waitFor(() => expect(waits).toHaveLength(1));
-    return { talk, waits, field, say };
+    return { talk, waits, field, say, hashed };
   };
   it("текст стоит в поле, второй Enter ничего не шлёт; загрузился — ушло один раз, дописанное следом осталось", async () => {
     const { talk, waits, field, say } = await at();
@@ -285,12 +289,13 @@ describe("файл грузится", () => {
     expect([waits.length, field.value, screen.queryByText("note.txt")]).toEqual([1, "вот файл и ещё слово", null]);
   });
   it("не загрузился — слова причины, текст и файл на месте, набранное следом не затёрто; крестик прерывает загрузку без слов", async () => {
-    const { talk, waits, field, say } = await at();
+    const { talk, waits, field, say, hashed } = await at();
     say("вот файл, исправлено");
     waits[0].no(new TypeError("Failed to fetch"));
     expect(await screen.findByText("Файл не загружен: нет связи с хранилищем")).toBeTruthy();
     expect([field.value, !!screen.getByText("note.txt")]).toEqual(["вот файл, исправлено", true]);
     fireEvent.keyDown(field, { key: "Enter" });
+    await hashed(2);
     await waitFor(() => expect(waits).toHaveLength(2));
     fireEvent.click(screen.getByLabelText("Убрать note.txt"));
     expect(waits[1].stop!.aborted).toBe(true);
