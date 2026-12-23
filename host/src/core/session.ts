@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_REPLY, fleetTool, GIST, type Halt, haltFields, holdSent, isBusy, isReady, isUp, modelName, RAM, Refusal, ROOM, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { cutOf, goes } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -63,7 +63,7 @@ const MEMO = ["spec", "cwd", "sessionId", "old", "view", "open", "fork", "upto",
 export type Memo = Pick<CoreRecord, (typeof MEMO)[number]>;
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
-  | { t: "stop" }
+  | { t: "stop"; halt: Halt }
   | { t: "remove"; by: string }
   /** снять процесс и поднять на записи после правки: перезапуск, откат, перевод на другой харнес */
   | { t: "renew"; kind: Renewal; patch?: Patch; back?: boolean; cause: Cause }
@@ -155,9 +155,9 @@ export class Session {
     this.events.disarm("calm");
     return (rec.turn = { ...(this.asking ? { service: true } : {}), ...(this.ordered ? { order: true } : {}) });
   }
-  /** Ход прерывают: чужое «сейчас», что ждёт его конца, уходит обычными словами, если прервало не только оно. */
-  private halted(turn: Turn, why: NonNullable<Turn["stopped"]>): void {
-    turn.stopped = why;
+  /** Ход прерывают: кто и почему — в его запись; оттуда это берут конец хода и журнал. Чужое «сейчас», что ждёт его конца, уходит обычными словами. */
+  private halted(turn: Turn, h: Halt): void {
+    this.edit(() => (turn.stopped = h));
     for (const [id, w] of this.waiting) if (w.alone !== undefined) this.waiting.edit(id, { alone: undefined });
   }
   /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
@@ -232,6 +232,8 @@ export class Session {
     this.rec = rec;
     // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
     this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
+    // прежняя сборка о прерванном ходе живого процесса писала только «да», и лишь по просьбе прервать; кто просил, она не хранила
+    if (rec.turn && (rec.turn.stopped as unknown) === true) rec.turn.stopped = { why: "asked", by: `@${k.machine}` };
     this.events = new Events(k.clock, (ev) => this.handle(ev));
     this.boundary = new Boundary(k.disk, rec.serial);
     this.waiting = new Inputs(k.disk, rec.serial);
@@ -293,8 +295,8 @@ export class Session {
         input: (c, o) => void self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
-        halt: () => self.halt(),
-        stop: (moving) => quiet(self.stop(moving)),
+        halt: (h) => self.halt(h),
+        stop: (h) => quiet(self.stop(h)),
         start: (memory, moving) => {
           // память из точки полна до её места: вида к ней не нужно
           if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
@@ -342,6 +344,8 @@ export class Session {
       ...(later.length ? { later } : {}), ...(to?.key && to.model ? { next: { key: to.key, model: to.model } } : {}),
       ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
+      // остановлена: кем и почему
+      ...(this.rec.halt && (this.state === "stopped" || this.state === "stopping") ? { halt: this.rec.halt } : {}),
       ...this.k.rowsOf(this),
     };
   }
@@ -409,6 +413,7 @@ export class Session {
         // сессию, которую убирают, не запускают
         if (rec.remove !== undefined) return;
         rec.stopped = false;
+        rec.halt = undefined;
         this.save();
         // запуск уже идёт; процесс, который снимают по остановке, после его выхода поднимется снова
         if (run && this.state !== "stopping") return;
@@ -418,9 +423,10 @@ export class Session {
         return this.raise(ev.kind ?? "resume", ev.parts);
       }
       this.undo = null;
-      if (ev.t === "stop") rec.stopped = true;
+      if (ev.t === "stop") (rec.stopped = true), (rec.halt = ev.halt);
       else {
         rec.remove = ev.by;
+        rec.halt = { why: "remove", by: ev.by };
         // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
         this.unafter();
       }
@@ -678,7 +684,7 @@ export class Session {
         return this.fail(why);
       }
       if (phase === "open") log.error("initialize_late", { callsign, why: `процесс не ответил на initialize за ${INIT_MS / 1000} с — kill` });
-      else log.warn("stop_late", { callsign, stop: true, why: `${phase === "turn" ? "нет итога хода после прерывания" : "нет выхода процесса после закрытия ввода"} за ${secs} с — kill` });
+      else log.warn("stop_late", { callsign, stop: true, by: `@${this.k.machine}`, why: `${phase === "turn" ? "нет итога хода после прерывания" : "нет выхода процесса после закрытия ввода"} за ${secs} с — kill` });
       this.down(run, phase === "open" ? "drop" : "kill");
     },
 
@@ -833,6 +839,7 @@ export class Session {
   /** Запуск кончился: процесса у сессии нет. */
   private left(run: Run): void {
     if (this.run === run) this.unrun();
+    // прерывали ход этого процесса: следующему ходу та просьба чужая
     // процесс ушёл — его работ нет, и зритель узнаёт о каждой; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
     if (!this.k.shutting) for (const id of this.tasks) this.tell({ t: "task", id, end: "gone" });
     this.events.disarm("told");
@@ -846,7 +853,7 @@ export class Session {
   private rest(): void {
     if (this.state !== "stopped") {
       this.setState("stopped");
-      this.k.log.info("stop", { callsign: this.callsign, stop: true });
+      this.k.log.info("stop", { callsign: this.callsign, ...haltFields(this.rec.halt!) });
     }
     if (this.rec.remove !== undefined && this.listed) this.k.forget(this);
   }
@@ -857,11 +864,12 @@ export class Session {
     this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
-      k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
+      const halt = (this.rec.halt = { why: "system", by: `@${k.machine}`, text: `процесс ${this.harness} вышел, ${words(x)}` } satisfies Halt);
+      k.log.info("session_os_stop", { callsign, ...haltFields(halt) });
       this.breaks("остановка ОС", works);
       return this.setState("stopped");
     }
-    k.log.warn("session_exited", { callsign, stop: true, why: `процесс ${this.harness} вышел, ${words(x)}` });
+    k.log.warn("session_exited", { callsign, stop: true, by: `@${k.machine}`, why: `процесс ${this.harness} вышел, ${words(x)}` });
     k.meter.count("session.crash");
     if (this.undone(words(x))) return;
     // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
@@ -1021,8 +1029,15 @@ export class Session {
     // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
     if (rec && !uuid) this.record(rec);
     const { wire } = this, now = o.priority === "now" && !quiet && !!wire && isBusy(this.state), { turn } = this.rec;
-    if (now && turn && cut === undefined) this.halted(turn, "cut");
-    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(now && turn && !turn.stopped ? { alone: cut } : {}), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
+    // чужое «сейчас» уходит своими словами, пока ход прервало только оно и такие же
+    const alone = now && turn && cut !== undefined && (!turn.stopped || [...this.waiting.values()].some((x) => x.alone !== undefined)) ? cut : undefined;
+    if (now && turn) {
+      const h: Halt = { why: opts.order === "clear" ? "clear" : "message", by: from ?? `@${this.k.machine}` };
+      // первого, кто прервал, следующий не перебивает
+      if (alone === undefined) this.halted(turn, turn.stopped ?? h);
+      else if (!turn.stopped) this.edit(() => (turn.stopped = h));
+    }
+    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(alone === undefined ? {} : { alone }), ...(quiet ? {} : uuid ? (rec ? { rec } : {}) : { cmd: true }) };
     this.waiting.set(id, w);
     if (w.rec) this.tell(this.queued(id, w));
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
@@ -1155,11 +1170,11 @@ export class Session {
   /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
    *  приказом во вводе (Input.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
    *  не назван — compact за идущим ходом, clear сейчас. Остальное исполняет живой процесс. */
-  async act(method: CallMethod, args: unknown[]): Promise<unknown> {
+  async act(method: CallMethod, args: unknown[], by = `@${this.k.machine}`): Promise<unknown> {
     const can = this.engine.able.acts[method], { wire } = this;
     if (can !== true) throw unable(can);
     const { turn } = this.rec;
-    if (method === "interrupt" && turn) this.edit(() => this.halted(turn, "asked"));
+    if (method === "interrupt" && turn) this.halted(turn, { why: "asked", by });
     if (method !== "compact" && method !== "clear") return wire ? able(() => wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     const barred = wire?.barred?.(method);
     if (barred) throw unable(barred);
@@ -1359,19 +1374,19 @@ export class Session {
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
-  async stop(moving = false): Promise<void> {
-    this.moving = moving;
+  async stop(halt: Halt): Promise<void> {
+    const moving = (this.moving = halt.why === "move");
     // до прерывания: дальше ход уже кончен
     if (moving) this.edit(() => (this.rec.broken = cutOf(this.rec, "тебя отпускали на другую машину, а перенос не вышел")));
     if (moving) await this.recall();
-    this.events.post({ t: "stop" });
+    this.events.post({ t: "stop", halt });
     if (!(await this.events.when(() => !this.rec.stopped || !this.run, MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
     this.sound();
     await this.gone;
   }
 
   /** Удаление: желаемое — «убрать»; процесс снимается, память харнеса, запись, ввод и разделы уходят. */
-  async remove(by = ""): Promise<void> {
+  async remove(by: string): Promise<void> {
     this.events.post({ t: "remove", by });
     await this.events.when(() => !this.run, MOVE_MS);
     if (this.listed) throw new Error(`${this.callsign}: не убрана — ${this.rec.error ?? `процесс не снят за ${MOVE_MS / 1000} с`}`);
@@ -1476,12 +1491,17 @@ export class Session {
   }
 
   /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени. Фоновые работы идут дальше. */
-  async halt(): Promise<boolean> {
+  async halt(h: Halt): Promise<boolean> {
     const { run, wire } = this, { turn } = this.rec;
     if (!wire || !turn) return true;
-    this.halted(turn, "cut");
+    this.halted(turn, h);
     void wire.interrupt().catch(() => {});
     return this.events.when(() => this.rec.turn !== turn || this.run !== run || !isBusy(this.state), STEP_MS);
+  }
+
+  /** Кем и почему прерван кончившийся ход: просили прервать; сессию останавливают; не просил никто — программа модели сама. */
+  private haltOf(): Halt {
+    return this.rec.turn?.stopped ?? (this.want !== "run" ? this.rec.halt : undefined) ?? { why: "harness", by: `@${this.k.machine}` };
   }
 
   /** Память харнеса подменена при стоящем процессе: возврат к точке. */
@@ -1604,6 +1624,9 @@ export class Session {
     const src = this.unit ? { start: this.unit.start, seq: this.unit.seq, i: this.unit.i++ } : undefined;
     const had = src ? this.k.talk.from(talk, src) : undefined;
     if (had) return void this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, had));
+    // прерванный ход называет, кем и почему, — в записи и в журнале; место у всех трёх харнесов одно
+    const halt = r.kind === "end" && r.stop === "interrupted" ? (r.halt ?? this.haltOf()) : undefined;
+    if (halt) this.k.log.info("turn_stop", { callsign: this.callsign, ...haltFields(halt) });
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
     if (r.kind === "out" && this.calls.length) {
@@ -1612,21 +1635,22 @@ export class Session {
       this.calls = [];
     }
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
-    const full = { ...this.filed(r), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
+    const full = { ...this.filed(r), ...(halt ? { halt } : {}), ...own, talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign, ...(src ? { src } : {}) } as TalkRecord;
     this.k.talk.append(full, this.listed ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
   /** Процесс ушёл без конца хода: конец ставит ядро. Модули видят его, пока ход ещё назван, — как обычный. */
   private endless(): void {
-    // ход, в котором ничего не взято и не сказано, и конца записью не имеет
-    if (begun(this.rec.turn)) this.cut(this.rec.broken?.why);
+    const why = this.rec.broken?.why;
+    if (begun(this.rec.turn)) this.cut(why ? { why: "died", by: `@${this.k.machine}`, text: why } : undefined);
     this.rec.turn = undefined;
   }
 
-  /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора. */
-  cut(why?: string): void {
-    this.record({ kind: "end", stop: "interrupted", ...(why ? { why } : {}) });
+  /** Конец хода, которого процесс не назвал: у вызовов без итога его уже не будет — по этой записи их и закрывает читатель разговора.
+   *  halt не назван — причину знает запись сессии (haltOf). */
+  cut(halt?: Halt): void {
+    this.record({ kind: "end", stop: "interrupted", ...(halt ? { halt } : {}) });
   }
 
   /** Канал с посредником оборвался: итог вызова мог потеряться — аккаунт следующего ответа не назван. */

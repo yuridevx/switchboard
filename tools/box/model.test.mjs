@@ -173,8 +173,9 @@ test("язык Responses: субагента модель зовёт в его �
 });
 
 // чьё: факт — коробка на Windows красная 22 дек. 2026 (прогон 51131634585): ввод посреди хода отпустил команду, двойник её не ждал, и ход кончился
-// раньше её начала. Настоящая модель отпущенную команду ждёт инструментом wait
-test("язык Responses: команду, отпущенную в фон, двойник ждёт, пока она не кончит, — это не шаг сценария; новый сценарий человека ожидание снимает", async () => {
+// раньше её начала. Настоящая модель отпущенную команду ждёт инструментом wait. И 23 дек. (прогон 51382492674): вторым сообщением пришёл сценарий,
+// двойник ответил на него, не дождавшись команды, и ход кончился раньше, чем проверка его отпустила
+test("язык Responses: команду, отпущенную в фон, двойник ждёт, пока она не кончит, — это не шаг сценария; сценарий, влитый в идущий ход, встаёт после команды, а конец хода ожидание снимает", async () => {
   const server = await serve(0);
   const { port } = server.address();
   try {
@@ -191,7 +192,11 @@ test("язык Responses: команду, отпущенную в фон, дво
     input.push(...waited("Script running with cell ID 3\nWall time 10.0 seconds\nOutput:\n", wait));
     const again = await next();
     assert.equal(again.name, "wait");
-    assert.equal((await responses(port, { model: "gpt-6.3-astra", input: [...input, user(turn(say("новое")))] })).content[0].text, "новое");
+    const fresh = user(turn(say("новое"))), told = async (...more) => { const a = await responses(port, { model: "gpt-6.3-astra", input: [...input, ...more] }); return a.name ?? a.content[0].text; };
+    assert.equal(await told(fresh), "wait");
+    assert.equal(await told(fresh, ...waited("Script completed\nOutput:\n1", again)), "новое");
+    assert.equal(await told({ type: "message", role: "assistant", content: [{ type: "output_text", text: "готово" }] }, fresh), "новое");
+    assert.equal(await told({ type: "message", role: "developer", content: [{ type: "input_text", text: "<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>" }] }, fresh), "новое");
     input.push(...waited("Script completed\nOutput:\n1", again));
     assert.equal((await next()).content[0].text, "итог: Script completed\nOutput:\n1");
   } finally {

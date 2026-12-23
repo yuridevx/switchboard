@@ -11,6 +11,7 @@ const HOUR = 3_600_000;
 const CS = "site@laptop";
 const HAIKU = "claude-haiku-4-5", OPUS = "claude-opus-4-8";
 const LIMIT = '{"type":"error","error":{"type":"rate_limit_error","message":"limit reached"}}';
+const LOST = '{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}';
 type Json = Record<string, any>;
 const literal = (name: string, pattern: string, replacement: string): ProxyRule => ({ name, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern, replacement });
 const said = (text: string) => ({ body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: text }] }) });
@@ -265,6 +266,38 @@ describe("квота Antigravity", () => {
     expect(lines(s, "account.closed")).toMatchObject([{ level: "warn", account: G, kind: "gemini-weekly" }]);
     // другого аккаунта нет: вызову отказ в форме Google, без повторов agy
     expect((await res).status).toBe(403);
+  });
+
+  // чьё: факт прода 15–23 дек. — 14 отказов Google 404, следующий вызов тем же аккаунтом проходил, а ход уже оборван; решение vizmem-lead — один повтор
+  it.each([
+    ["один", 200, '{"response":{}}'],
+    ["два подряд", 404, LOST],
+  ])("Google ответил 404, %s: через секунду тот же вызов уходит тем же аккаунтом, его ответ и получает agy — третьего вызова нет", async (_name, status, text) => {
+    const { s, host } = await model([rung(G, {}, { kind: "gemini" })], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    const res = ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`);
+    const first = await reply(s, 0, 404, {}, LOST);
+    await until(() => s.clock.pending().includes(1000), "пауза поставлена");
+    expect(s.provider.seen).toHaveLength(1);
+    s.clock.advance(1000);
+    const again = await reply(s, 1, status, {}, text);
+    expect([again.body, by(again)]).toEqual([first.body, G]);
+    const r = await res;
+    expect([r.status, await r.text()]).toEqual([status, text]);
+    expect(s.provider.seen).toHaveLength(2);
+    // оба вызова — строками журнала; Host узнаёт только итог
+    expect(lines(s, "call").map((l) => l.status)).toEqual([404, status]);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ status }]);
+  });
+
+  it("404 другого провайдера не повторяется: отказ сразу у программы модели", async () => {
+    const { s, secret } = await model([rung(A)], [session(S1, CS)]);
+    const res = ask(s, secret);
+    await reply(s, 0, 404, {}, LOST);
+    expect((await res).status).toBe(404);
+    expect(s.provider.seen).toHaveLength(1);
   });
 
   // чьё: устав — «годных нет — сессия ждёт сброса»; факт 12 дек. — служебные запросы запуска agy получали отказ, процесс выходил до готовности

@@ -8,7 +8,7 @@ export type Broken = { why: string; turn?: true; works?: number; human?: "stoppe
 
 /** Оборванное — по записи сессии, какой она была в этот миг; works — счёт работ, когда запись его уже не несёт. */
 export function cutOf({ turn, state, tasks }: Pick<CoreRecord, "turn" | "state" | "tasks">, why: string, works = tasks?.length ?? 0): Broken {
-  const human = turn?.stopped && turn.stopped !== "cut" ? "stopped" : state === "waiting" ? "asked" : undefined;
+  const human = turn?.stopped?.why === "asked" ? "stopped" : state === "waiting" ? "asked" : undefined;
   return { why, ...(turn && !turn.service && !turn.order ? { turn: true, ...(human ? { human } : {}) } : {}), ...(works ? { works } : {}) };
 }
 

@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { EngineRecord, Halt, SessionState, Spec, SpecEdit } from "@sb/protocol";
 import type { Broken } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
@@ -17,9 +17,9 @@ export type Old = { id: string; key?: string; seq?: number; laid?: true };
 
 /** Идущий ход: появляется, когда процесс занялся или модель заговорила, снимается концом хода и уходом процесса. Занятость без него — фоновая работа.
  *  since — место в разговоре, с которого идут его записи (ничего ещё не взято и не сказано — нет); from — отправитель первого взятого сообщения (начал сам процесс — нет);
- *  stopped — ход прерывают: велел человек или сессия (asked) либо его перебило сообщение, откат или точка (cut); service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
+ *  stopped — ход прерывают: кто и почему; service — Host просит записать суть, чужого сообщения ход не взял; order — процесс исполняет приказ Host,
  *  а модель не отвечала. */
-export type Turn = { since?: number; from?: string; stopped?: "asked" | "cut"; service?: true; order?: true };
+export type Turn = { since?: number; from?: string; stopped?: Halt; service?: true; order?: true };
 /** В ходе есть что обрывать: сообщение взято или модель заговорила. До того его не видят модули, и конца записью он не имеет. */
 export const begun = (t: Turn | undefined): t is Turn & { since: number } => t?.since !== undefined;
 
@@ -79,6 +79,8 @@ export type CoreRecord = {
   after?: After;
   /** идущий ход; хода нет — поля нет */
   turn?: Turn;
+  /** остановлена или останавливается: кем и почему. Запуск снимает */
+  halt?: Halt;
   /** оборвано не по просьбе. Новому процессу об этом говорится один раз; снимается концом хода, остановкой и сбоем */
   broken?: Broken;
   /** в идущем или последнем ходе модель ответила. В записи — подмену Host переживает: конец хода, пришедший новому Host, остаётся отвеченным */

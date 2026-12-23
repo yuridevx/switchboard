@@ -71,7 +71,7 @@ describe("процесс умер посреди хода", () => {
     const next = await killed(st);
     await until(() => next.inputs.length === 1, "весть у нового процесса");
     await busy(st, next);
-    expect(ends(st)).toMatchObject([{ stop: "interrupted", why: expect.stringContaining("SIGKILL") }]);
+    expect(ends(st)).toMatchObject([{ stop: "interrupted", halt: { why: "died", by: "@laptop", text: expect.stringContaining("SIGKILL") } }]);
     expect(kinds(st)).toMatch(/^in (out )?end in/);
     st.clock.advance(1000);
     expect(st.link.of("session.events").flatMap((f) => f.events as Array<{ t?: string }>).filter((e) => e.t === "task")).toMatchObject([{ id: "bg-1" }, { id: "bg-1", end: "gone" }]);
