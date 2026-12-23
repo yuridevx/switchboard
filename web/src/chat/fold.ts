@@ -3,6 +3,7 @@
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
 import { type Action, type Ask, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
+import { haltSays } from "../lib/names.tsx";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
 
@@ -224,7 +225,7 @@ function ended(w: Work, r: Rec<"end">) {
   } else if (r.stop === "done") {
     const steps = w.steps ? `${w.steps} ${plural(w.steps, "шаг", "шага", "шагов")}` : "";
     push(w, { k: "res", bits: ["ход закончен", r.ms ? duration(r.ms) : "", steps, w.ctx ? `${kilo(w.ctx)} в контексте` : ""].filter(Boolean) });
-  } else if (r.stop === "interrupted") push(w, { k: "sys", tone: "wait", icon: "square", text: `прервано · ${hhmm(r.at)}` });
+  } else if (r.stop === "interrupted") push(w, { k: "sys", tone: "wait", icon: "square", text: ["прервано", hhmm(r.at), r.halt && haltSays(r.halt)].filter(Boolean).join(" · ") });
   else if (r.stop === "refused") ban(w, "bad", `${v.model ? modelName(v.model) : "Модель"} отказалась отвечать`, r.why, "shield-off", w.said);
   // чем кончился ход с ошибкой, говорит беда сессии — строка журнала машины: своих слов о бедах у страницы нет
   w.steps = 0;

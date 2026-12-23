@@ -37,10 +37,13 @@ export const replyLevel = (r: { ok: boolean; error?: string }): Level => (r.ok |
 
 export type Sink = (line: LogLine) => void;
 
+/** Поля строки. Остановка (stop) без просившего (by) и причины (why) не собирается: «остановлено» без них не говорит ничего. */
+export type LogFields = Partial<LogLine> & ({ stop?: never } | { stop: true; by: string; why: string });
+
 export interface Logger {
-  info(msg: string, fields?: Partial<LogLine>): void;
-  warn(msg: string, fields?: Partial<LogLine>): void;
-  error(msg: string, fields?: Partial<LogLine>): void;
+  info(msg: string, fields?: LogFields): void;
+  warn(msg: string, fields?: LogFields): void;
+  error(msg: string, fields?: LogFields): void;
   /** тот же журнал с постоянными полями: модуль, trace, машина */
   with(fields: Partial<LogLine>): Logger;
 }

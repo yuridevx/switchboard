@@ -64,13 +64,14 @@ describe("смена на лету", () => {
     // открытие читает каталог один раз: проверка документа и запись о паре — из одного ответа
     expect(st!.services.of("keys.models")).toHaveLength(1);
     const queries = st!.sdk.queries.length;
-    expect(await update({ key: "oai", model: "grok-4.5" })).toMatchObject({ ok: true, result: { now: ["model", "key"], later: [] } });
+    // модель сменена сразу; окно у неё другое — его процесс узнает на запуске
+    expect(await update({ key: "oai", model: "grok-4.5" })).toMatchObject({ ok: true, result: { now: [], later: ["model", "key"] } });
     expect(s.rec.spec).toMatchObject({ key: "oai", model: "grok-4.5" });
     expect(swaps(q)).toEqual(["grok-4.5"]);
     expect(st!.sdk.queries.length).toBe(queries);
     // вызовы новой паре везёт посредник: он узнал её снимком
     expect(snapped()).toEqual({ key: "oai", model: "grok-4.5", protocol: "openai", window: 200_000 });
-    expect(journal("model_switch")).toMatchObject([{ callsign: CS, from: `claude/${FABLE}`, to: "oai/grok-4.5", protocol: "openai", how: "hot" }]);
+    expect(journal("model_switch")).toMatchObject([{ callsign: CS, from: `claude/${FABLE}`, to: "oai/grok-4.5", protocol: "openai", how: "waits" }]);
     expect(typeof journal("model_switch")[0].ms).toBe("number");
   });
 
@@ -179,10 +180,10 @@ describe("смена на лету", () => {
     // новый процесс — по просьбе: предел окна пары документа встаёт с ним, ждать больше нечего
     await s.restart("pult~yuri@example.com");
     expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model, launched().resume, s.rec.waits]).toEqual(["256000", "qwen-3.5-coder[1m]", s.rec.sessionId, undefined]);
-    // обратно на модель без предела и на ключ со своим окружением: то же правило
+    // обратно на модель с обычным окном и на ключ со своим окружением: то же правило
     expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     await s.restart("pult~yuri@example.com");
-    expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model]).toEqual([undefined, "glm-5.3"]);
+    expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model]).toEqual(["200000", "glm-5.3"]);
     expect(await update({ key: "enved", model: "m1" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     await s.restart("pult~yuri@example.com");
     expect(launched().env.PROVIDER_REGION).toBe("eu");
@@ -241,7 +242,7 @@ describe("смена на меньшее окно", () => {
     await st!.turn(CS, [boundary], "");
     expect(await asked).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
     await until(() => s.rec.spec.model === HAIKU && swaps(q).length === 1, "модель сменена после сжатия");
-    expect([swaps(q), snapped()?.model, compacts(), row().later]).toEqual([[HAIKU], HAIKU, 1, undefined]);
+    expect([swaps(q), snapped()?.model, compacts(), row().later]).toEqual([[HAIKU], HAIKU, 1, ["model"]]);
     expect(journal("model_switch")).toMatchObject([{ callsign: CS, to: `claude/${HAIKU}` }]);
   });
 
@@ -357,11 +358,11 @@ describe("смена и посредник", () => {
 
 describe("окно, имена и сверка", () => {
   // эталон 10 — чьё: факт опыта 17 нояб. — окно процесса по имени 200 К, с «[1m]» 1 М, предел 500 000 дал 500 000; слово пользователя — «правильный размер контекста и сжатия»
-  it("10 · окно каталога 200 К — имя как есть; от миллиона — имя с «[1m]»; иное — имя и предел при запуске", () => {
+  it("10 · окно каталога — предел при запуске, больше миллиона не бывает; шире 200 К — ещё и имя с «[1m]»; каталог молчит — предела нет", () => {
     const of = (window?: number) => [procModel("m", window), capOf({ key: "orca", window })];
-    expect(of(200_000)).toEqual(["m", undefined]);
-    expect(of(1_000_000)).toEqual(["m[1m]", undefined]);
-    expect(of(1_048_576)).toEqual(["m[1m]", undefined]);
+    expect(of(200_000)).toEqual(["m", 200_000]);
+    expect(of(1_000_000)).toEqual(["m[1m]", 1_000_000]);
+    expect(of(1_048_576)).toEqual(["m[1m]", 1_000_000]);
     expect(of(500_000)).toEqual(["m[1m]", 500_000]);
     expect(of(131_072)).toEqual(["m", 131_072]);
     expect(of(undefined)).toEqual(["m", undefined]);
@@ -374,7 +375,7 @@ describe("окно, имена и сверка", () => {
     await fleet();
     const { s, q } = await st!.open("site", { key: "claude", model: HAIKU });
     expect((q.options as any).model).toBe(HAIKU);
-    expect(await update({ key: "orca", model: "big[1m]" })).toMatchObject({ ok: true, result: { later: [] } });
+    expect(await update({ key: "orca", model: "big[1m]" })).toMatchObject({ ok: true });
     expect([s.rec.spec.model, swaps(q)]).toEqual(["big[1m]", ["big[1m]"]]);
     // Claude Code шлёт имя без суффикса; провайдеру оно так и уходит — с суффиксом он модели не знает
     expect(snapped()).toMatchObject({ key: "orca", model: "big" });

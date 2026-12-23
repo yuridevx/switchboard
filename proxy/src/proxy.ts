@@ -101,7 +101,7 @@ export async function start(o: Options): Promise<Proxy> {
     send: host.send,
     /** Штатная остановка: новое не принимается, начатое дорабатывает до предела, канал закрывается с причиной. */
     async stop(why) {
-      o.log.info("stop", { stop: true, why });
+      o.log.info("stop", { stop: true, by: ".keeper", why });
       steps.stop();
       asked.stop();
       await Promise.all([calls.stop(STOP_MS), within(Promise.allSettled(fetching), STOP_MS, undefined, o.clock).catch(() => {})]);
