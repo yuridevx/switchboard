@@ -14,7 +14,7 @@ import { DAY } from "./words.ts";
 export type Feat = { id: string; area: string; doc: MemoryDoc; news?: string; use?: UseRow };
 /** Область: место прямо под корнем. to — куда она идёт, словами «Направления»; не сказано — пусто. */
 export type Area = { path: string; title: string; about?: string; to: string; feats: Feat[]; done: Item[]; open: Item[] };
-export type Atlas = { vision?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
+export type Atlas = { vision?: string; /** запись о корне карты: что это за система — стоит в нём и зовётся его именем */ about?: string; /** за сколько дней есть счёт пользования: число называет служба */ of?: number; areas: Area[]; feats: Map<string, Feat>; /** открытое и сделанное, что ни на одну область не легло */ rest: Pick<Area, "done" | "open">; at: (x: Item) => Spot };
 type Book = OutputOf<typeof memoryBook>;
 
 /** Новое в записи стареет: неделю назад — уже не новое. */
@@ -30,7 +30,7 @@ export function atlasOf(s: Shop, def: WorkshopDef, book: Book, use?: OutputOf<ty
     spots.set(x.t.id, at);
     if (x.fate === "done") line.done.push(x); else if (x.t.state !== "closed" && x.fate !== "you") line.open.push(x);
   }
-  return { vision: book.direction?.vision, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
+  return { vision: book.direction?.vision, about: book.docs.find((d) => !d.shared && d.place === root && d.id === root.split("/").at(-1))?.id, of: use?.of, areas, feats, rest, at: (x) => spots.get(x.t.id) ?? {} };
 }
 
 /** Карта проекта. wait — ещё читается; память не ответила — error и retry; у проекта карты нет — ни того, ни другого. Пользование видит админ: остальным служба

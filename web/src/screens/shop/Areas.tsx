@@ -3,6 +3,7 @@
 import { Popover } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { memo } from "react";
+import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
 import { docsPath } from "../../session/index.ts";
 import { DayHead, useNear } from "./Grid.tsx";
@@ -28,7 +29,7 @@ export const Areas = memo(function Areas({ s, map, home, project }: { s: Shop; m
   const all = line("all", "Весь проект", { done: [...areas, rest].flatMap((a) => a.done), open: [...areas, rest].flatMap((a) => a.open) }), most = Math.max(1, all.done.filter((x) => x.at! > s.now - DAY).length), same = { s, near, most, home, whole: true };
   return (
     <div className={`road areas${s.prod === undefined ? "" : " has-live"}`} aria-label="Карта проекта">
-      <DayHead now={s.now} near={near} prod={s.prod} made say={areas.some((a) => a.feats.some((f) => f.use)) && <span className="rr-is"><i /><Legend of={map.of} /></span>} when="направление" />
+      <DayHead now={s.now} near={near} prod={s.prod} made say={<span className="rr-is">{map.about ? <Link to={docsPath(project, `page/${map.about}`)}>что есть</Link> : <span>что есть</span>}{areas.some((a) => a.feats.some((f) => f.use)) && <Legend of={map.of} />}</span>} when="направление" />
       <Row l={all} {...same} />
       {areas.map((a) => <Row key={a.path} l={line(a.path, a.title, a)} {...same} to={docsPath(project, `at/${a.path}`)} is={<Tiles feats={a.feats} />} aim={a.to} />)}
       {rest.open.length > 0 && <Row l={line("rest", "Вне областей", rest)} {...same} />}

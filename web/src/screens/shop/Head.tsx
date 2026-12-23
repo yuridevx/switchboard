@@ -70,9 +70,9 @@ export function ProjectHead({ project, tab, shop, working }: { project: string; 
       {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
       <nav ref={nav} role="tablist" aria-label="Разделы проекта">{/* пока определение не прочитано, первый раздел неизвестен: ряд не переставляется */}{def && tabsOf(def.map !== undefined).map(([id, w]) => <Link key={id} role="tab" aria-selected={tab === id} to={pathOf(project, id)}>{w}</Link>)}</nav>
       {/* вопросы его не встречают: их число — ссылкой, отвечает он, когда сам захочет */}
-      {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")}</Link>}
+      {!!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")} вам</Link>}
       {/* без досок ролей завести задачу некуда */}
-      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new"><IconPlus size={16} stroke={2} />Задача</Link>}
+      {!!s?.boards.length && <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Задача"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>}
       {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
     </header>
   );

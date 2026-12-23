@@ -31,6 +31,17 @@ describe("карта", () => {
     const once = ["fight", "move", "farm", "rest"].flatMap((id) => marks(document.querySelector(`[data-line="${id}"]`)!));
     expect(new Set(once).size).toBe(once.length);
   });
+  it("над именами областей — «что есть»: ссылкой на запись корня карты, а нет её — просто слова", async () => {
+    const { unmount } = open("/workshop/arena");
+    await row("fight");
+    expect([text(".rr-is > :first-child"), document.querySelector(".rr-is > a")]).toEqual([["что есть"], null]);
+    unmount();
+    served((def, r) => (def === "workshop.get" ? { ...r, def: { ...r.def, map: "move" } } : def === "memory.book" ? { ...r, docs: [...r.docs, { id: "move", place: "move", kind: "view", title: "Как бот ходит" }] } : r));
+    reads.clear();
+    open("/workshop/arena");
+    await row("move/doors");
+    expect(document.querySelector(".rr-is > a")!.getAttribute("href")).toBe("/docs/arena/page/move");
+  });
   it("строка ведёт на страницу области; справа — куда она идёт, а не сказано — пусто", async () => {
     open("/workshop/arena");
     const fight = await row("fight"), farm = await row("farm");
