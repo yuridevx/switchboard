@@ -339,6 +339,7 @@ export function coreModule(k: Kernel): CoreModule {
       const give = async (text: string): Promise<string | undefined> => {
         const { project, parent: over } = s.rec.spec;
         if (bySession && over && project && (await opener())?.project === project) {
+          await k.known(s);
           return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
         }
         await k.call(message, { to: s.callsign, text }, { from: ctx.from, trace: ctx.trace });

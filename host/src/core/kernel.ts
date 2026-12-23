@@ -777,13 +777,25 @@ export class Kernel {
     const target = machineOf(String(f.to ?? ""));
     let r: Reply;
     if (def.target !== "keeper" && target === this.machine) r = await this.begun(f);
-    else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
-    else {
-      r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
-      this.pending.delete(f.id!);
-    }
+    else r = await this.over(f, CALL_MS);
     if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
     return r.result as O;
+  }
+
+  /** Кадр с id соединением и ответ на него: нет соединения — offline, вышел предел — timeout. */
+  private async over(f: Frame, ms: number): Promise<Reply> {
+    const id = f.id!;
+    if (!this.send(f)) return fail(id, "offline", "нет соединения с флотом");
+    const r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(id, res)), ms, () => fail(id, "timeout", `${f.type}: нет ответа за ${ms / 1000} с`));
+    this.pending.delete(id);
+    return r;
+  }
+
+  /** Строка сессии легла в картину флота. Строка идёт соединением, запрос службе — своей дорогой, и под нагрузкой он строку обгонял: служба
+   *  отвечала «такой сессии нет» (дев-флот, 23 дек. 2026, четыре раза за полминуты). Зовут перед запросом, который ищет сессию в картине. */
+  async known(s: Session): Promise<void> {
+    const r = await this.over({ type: "session.state", id: newId("r"), callsign: s.callsign, row: s.hello() }, READ_MS);
+    if (!r.ok) throw new Refusal(r.error ?? "module_failed", `строка сессии ${s.callsign} во флот не легла: ${r.why ?? r.error}`);
   }
 
   // ───────────────────────── сессии ─────────────────────────
