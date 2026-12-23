@@ -31,12 +31,6 @@
 .lost { text-decoration: line-through; color: var(--muted); }
 
 /* архив: точки по дням, приглушение после точки */
-.feed-in .after-point { opacity: 0.45; }
-.pointmark { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.pointmark::before, .pointmark::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
-.pointmark button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
-.pointmark button[aria-pressed="true"] { background: var(--mantine-color-text); color: var(--surface); border-color: var(--mantine-color-text); }
-.daygrp { padding: 10px 8px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .steps { display: flex; flex-direction: column; gap: 6px; }
 .steps .step { display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
 .steps .step .lamp { margin-top: 0; }

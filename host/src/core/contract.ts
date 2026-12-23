@@ -78,9 +78,8 @@ export interface SessionApi {
   halt(): Promise<boolean>;
   /** moving — сессию отпускают на другую машину: остановлена она здесь, а не ушла */
   stop(moving?: true): Promise<void>;
-  /** memory — разговор харнеса, который сессия ведёт с этого запуска: его память уже на месте; не назван — прежний. moving — она переехала с другой
-   *  машины: не поднялась — это не уход */
-  start(memory?: string, moving?: true): Promise<void>;
+  /** moving — она переехала с другой машины: не поднялась — это не уход */
+  start(moving?: true): Promise<void>;
   /** строки сессии в базе Host — из них она встаёт на другой машине: запись, разделы по хозяевам, принятый ввод по порядку */
   rows(): { session: { view?: { msg?: string } }; section: Record<string, unknown>; input: unknown[] };
   /** раздел этого модуля у сессии */

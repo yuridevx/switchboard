@@ -1,12 +1,12 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, kindOf, laterWord, peopleList, pointsList, pointsSave, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, kindOf, laterWord, peopleList, pointsList, RAM, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
-import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
+import { ago, bytesWord, count, day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 
@@ -110,35 +110,21 @@ function Context({ s }: { s: SessionRow }) {
   );
 }
 
-/** Заголовок вкладки «Точки» по точкам, новые первыми: сколько их, когда последняя и сколько она весит; сбой последней точки — словами. */
-export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: { archiveError?: string }): { word: string; error?: string } {
-  const last = points[0];
-  const word = last ? `${nPoints(points.length)} · последняя ${day(last.at)}, ${hhmm(last.at)}${last.bytes ? ` · ${bytesWord(last.bytes)}` : ""}` : "Точек пока нет";
-  return row.archiveError ? { word, error: `Последняя точка не сохранилась: ${row.archiveError}` } : { word };
+/** Когда сессия сохранена и сколько весит её память; сбой — словами. */
+export function savedHead(last: { last: number; bytes: number } | undefined, row: { archiveError?: string }): { word: string; error?: string } {
+  const word = last ? `Сохранена ${day(last.last)}, ${hhmm(last.last)}${last.bytes ? ` · ${bytesWord(last.bytes)}` : ""}` : "Ещё не сохранена";
+  return row.archiveError ? { word, error: `Не сохранилась: ${row.archiveError}` } : { word };
 }
 
-function Points({ s }: { s: SessionRow }) {
+function Saved({ s }: { s: SessionRow }) {
   const own = useCall(pointsList, s.serial ? { serial: s.serial } : null);
   if (own.error) return <Failed error={own.error} retry={own.refetch} />;
-  const points = own.data?.points ?? [], talk = own.data?.sessions[0]?.talk;
-  const head = pointsHead(points, s);
+  const last = own.data?.sessions[0], head = savedHead(last, s);
   return (
     <Stack gap="xs" p="md">
       <Text size="sm">{head.word}</Text>
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
-      <Group gap="xs">
-        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
-        {talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(talk)}`}>Открыть в архиве</Button>}
-      </Group>
-      <div className="timeline">
-        {points.map((p) => (
-          <div key={p.point} className="pt" style={{ cursor: "default" }}>
-            <i />
-            <span className="trunc">{p.label ?? "точка"}</span>
-            <span className="muted">{day(p.at)}, {hhmm(p.at)}</span>
-          </div>
-        ))}
-      </div>
+      {last?.talk && <Button size="xs" w="fit-content" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(last.talk)}`}>Открыть в архиве</Button>}
     </Stack>
   );
 }
@@ -166,13 +152,13 @@ export function Inspector({ s, tab, onTab }: { s: SessionRow; tab?: string; onTa
       <Tabs.List px={4} style={{ flexWrap: "nowrap" }}>
         <Tabs.Tab px={10} value="doc">Обзор</Tabs.Tab>
         <Tabs.Tab px={10} value="ctx">Контекст</Tabs.Tab>
-        <Tabs.Tab px={10} value="points">Точки</Tabs.Tab>
+        <Tabs.Tab px={10} value="points">Архив</Tabs.Tab>
         <Tabs.Tab px={10} value="log">Журнал</Tabs.Tab>
       </Tabs.List>
       <div className="scroll">
         <Tabs.Panel value="doc"><Overview key={s.callsign} s={s} /></Tabs.Panel>
         <Tabs.Panel value="ctx"><Context s={s} /></Tabs.Panel>
-        <Tabs.Panel value="points"><Points s={s} /></Tabs.Panel>
+        <Tabs.Panel value="points"><Saved s={s} /></Tabs.Panel>
         <Tabs.Panel value="log"><Journal key={s.callsign} s={s} /></Tabs.Panel>
       </div>
     </Tabs>

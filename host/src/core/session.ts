@@ -291,11 +291,7 @@ export class Session {
         compact: async () => void (await self.act("compact", [])),
         halt: () => self.halt(),
         stop: (moving) => quiet(self.stop(moving)),
-        start: (memory, moving) => {
-          // память из точки полна до её места: вида к ней не нужно
-          if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
-          return quiet(self.start(m.name, moving));
-        },
+        start: (moving) => quiet(self.start(m.name, moving)),
         // те же три таблицы, что стирает dropSession
         rows: () => ({ session: self.rec, section: self.k.disk.sections(self.rec.serial), input: self.k.disk.inputs(self.rec.serial) }),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
@@ -1498,11 +1494,6 @@ export class Session {
     const turn = (this.stopped = this.turns);
     void wire.interrupt().catch(() => {});
     return this.events.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);
-  }
-
-  /** Память харнеса подменена при стоящем процессе: возврат к точке. */
-  replaced(): void {
-    this.edit(() => (this.rec.replaced = true));
   }
 
   /** Откат разговора до сообщения id: процесс снимается и поднимается на памяти, которая кончается местом kept, — её обрезает харнес при
