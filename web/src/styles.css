@@ -70,7 +70,7 @@ body { overflow: hidden; }
 .row:focus-visible, .rail a:focus-visible, .kidsbtn:focus-visible, .ftile:focus-visible, .tnode.tfile:focus-visible, .tname:focus-visible, .tchev:focus-visible, .chan .pull:focus-visible, .uselever button:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .row .t { font-weight: 500; }
 /* высота строки одна: приходит дело, знак или ничего — соседние строки стоят */
-.row > .t, .row > .when { height: 21px; line-height: 21px; padding-top: 0; }
+.row[data-call] > .t, .row[data-call] > .when { height: 21px; line-height: 21px; padding-top: 0; }
 .row .sub { color: var(--muted); font-size: 12.5px; }
 .row > .sub { display: flex; height: 19px; line-height: 19px; }
 /* дело — целиком, пока влезает; место уступает позывной; знаки стоят в конце */

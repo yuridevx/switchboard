@@ -25,12 +25,12 @@ export const SCREENS = [
   ["work-view", "/work", async (p) => void (await p.getByLabel("Вид списка").first().click())],
   ["work-tree", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
   // строка в одну: закреплённая и та, над которой указатель, — булавка ничего не накрывает
-  ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.getByRole("switch", { name: x }).click(); await p.keyboard.press("Escape"); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
+  ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
   // большой проект: папки и знаки строк; свёрнут — точка непрочитанного и вопросы с доски; счёт и карта включены
   ["work-stock", "path:/?still&stock#/work/stock-own-dock@server"],
   ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
   ["work-stock-shut", "path:/?still&stock#/work/site@laptop", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click()), "wide"],
-  ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.getByRole("switch", { name: x }).click(); await p.keyboard.press("Escape"); }, "wide"],
+  ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.locator(".viewbar").getByText(x, { exact: true }).click(); await p.getByLabel("Вид списка").first().click(); }, "wide"],
   ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-question", "/work/site-tests@laptop"],
   ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard").getByText("release/2.4", { exact: true }).first().click())],

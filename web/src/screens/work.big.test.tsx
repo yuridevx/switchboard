@@ -211,7 +211,7 @@ describe("«Вид списка»: одна вещь — один выключа
     await ready();
     await waitFor(() => expect(seen()).toEqual(SEEN.map(([, , on]) => on)));
     fireEvent.click(screen.getByRole("button", { name: "Вид списка" }));
-    const knobs = () => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
+    const knobs = () => [...document.querySelectorAll<HTMLInputElement>('.viewbar input')];
     await waitFor(() => expect(knobs()).toHaveLength(SEEN.length));
     for (const [i, [label]] of SEEN.entries()) {
       const knob = () => screen.getByLabelText<HTMLInputElement>(label), was = seen();
@@ -221,6 +221,26 @@ describe("«Вид списка»: одна вещь — один выключа
       fireEvent.click(knob());
       expect(seen()).toEqual(was);
     }
+  });
+  // чьё: слово владельца 23 дек. — выключатели списка не накрывают: он сдвинут, и видно, что меняется
+  it("выключатели — полосой между шапкой и списком: открыта — все строки на месте; нажали — список сменился, полоса открыта; закрывает её та же кнопка", async () => {
+    work();
+    await ready();
+    const knob = () => screen.getByRole("button", { name: "Вид списка" }), bar = () => document.querySelector<HTMLElement>(".viewbar"), was = rows();
+    expect([knob().getAttribute("aria-expanded"), bar()]).toEqual(["false", null]);
+    fireEvent.click(knob());
+    expect(knob().getAttribute("aria-expanded")).toBe("true");
+    // в самой панели, а не окном поверх неё: шапка, полоса, список
+    const pane = bar()!.parentElement!;
+    expect(pane.getAttribute("aria-label")).toBe("Работа");
+    expect([...pane.children].map((x) => x.className.split(" ")[0])).toEqual(["pane-head", "viewbar", "scroll"]);
+    expect(rows()).toEqual(was);
+    expect(project().querySelector(".pmap")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Карта сессий"));
+    expect(project().querySelector(".pmap")).toBeTruthy();
+    expect([rows(), !!bar()]).toEqual([was, true]);
+    fireEvent.click(knob());
+    expect([knob().getAttribute("aria-expanded"), bar(), !!project().querySelector(".pmap")]).toEqual(["false", null, true]);
   });
   it("запись прежнего вида — из трёх полей: она действует, а новые части встают по умолчанию — дочерние остаются под родителем", async () => {
     setLocal("work.row", { call: true, doing: true, when: false } as never);
