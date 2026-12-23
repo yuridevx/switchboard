@@ -317,22 +317,21 @@ describe("«Мастерская»", () => {
 
   // чьё: просьба владельца 22 дек. — план, остаток и срок видны без вопроса; слова срока и порядок — хозяйка страницы
   it("«Дела»: сколько сделано, кто ведёт и срок по темпу; раньше кончится — выше; без срока — почему", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 22, 12, 0) });
-    try {
-      open("/workshop/arena");
-      const said = async () => waitFor(() => { const all = [...document.querySelectorAll("[data-deed]")]; expect(all).toHaveLength(4); return all.map((x) => [x.getAttribute("data-deed"), x.querySelector("[data-done]")!.textContent, x.querySelector("[data-till]")?.textContent, x.querySelector(".fnote")!.textContent]); });
-      expect(await said()).toEqual([
-        ["arena-w60", "5 из 6", "≈ к 14:00", "crowd-owner · 1 часть, 2 ч"],
-        ["arena-w52", "3 из 8", "≈ к 20:00", "move-owner · 4 части подряд, по 2 ч"],
-        ["arena-w64", "1 из 4", undefined, "fight-owner · ждёт: Таблицы опасностей собраны на прошлой версии игры"],
-        ["arena-w57", "0 из 2", "срок —", "coder-2 · 2 части подряд, за сутки ничего не закрыто"],
-      ]);
-      // чтение старое, часы ушли: срок — от нынешнего часа, прошедшего на странице нет
-      vi.setSystemTime(new Date(2026, 11, 22, 21, 0));
-      cleanup();
-      open("/workshop/arena");
-      expect((await said()).slice(0, 2).map((x) => x[2])).toEqual(["≈ к 23:00", "≈ к ср 05:00"]);
-    } finally { vi.useRealTimers(); }
+    // только час: таймеры и так поддельные (src/test-clock.ts), а с настоящими waitFor ждал бы одну настоящую секунду
+    vi.setSystemTime(new Date(2026, 11, 22, 12, 0));
+    open("/workshop/arena");
+    const said = async () => waitFor(() => { const all = [...document.querySelectorAll("[data-deed]")]; expect(all).toHaveLength(4); return all.map((x) => [x.getAttribute("data-deed"), x.querySelector("[data-done]")!.textContent, x.querySelector("[data-till]")?.textContent, x.querySelector(".fnote")!.textContent]); });
+    expect(await said()).toEqual([
+      ["arena-w60", "5 из 6", "≈ к 14:00", "crowd-owner · 1 часть, 2 ч"],
+      ["arena-w52", "3 из 8", "≈ к 20:00", "move-owner · 4 части подряд, по 2 ч"],
+      ["arena-w64", "1 из 4", undefined, "fight-owner · ждёт: Таблицы опасностей собраны на прошлой версии игры"],
+      ["arena-w57", "0 из 2", "срок —", "coder-2 · 2 части подряд, за сутки ничего не закрыто"],
+    ]);
+    // чтение старое, часы ушли: срок — от нынешнего часа, прошедшего на странице нет
+    vi.setSystemTime(new Date(2026, 11, 22, 21, 0));
+    cleanup();
+    open("/workshop/arena");
+    expect((await said()).slice(0, 2).map((x) => x[2])).toEqual(["≈ к 23:00", "≈ к ср 05:00"]);
   });
 
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
