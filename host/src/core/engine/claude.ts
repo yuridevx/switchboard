@@ -9,7 +9,7 @@ import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, isKept, summaryText, type Kept as Translated } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, isKept, ruleOf, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -240,7 +240,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const id = typeof opts.toolUseID === "string" ? opts.toolUseID : undefined;
         const going = id ? deciding.get(id) : undefined;
         if (going) return going;
-        const answer = o.decide(tool, input, opts).then((r) => {
+        const answer = o.decide(tool, input, { ...opts, act: claudeCall(tool, input), rule: ruleOf(opts.suggestions) }).then((r) => {
           if (r.behavior === "deny" && "by" in r && id) denied.set(id, r.why ? { why: r.why } : {});
           return sdkAnswer(r);
         });

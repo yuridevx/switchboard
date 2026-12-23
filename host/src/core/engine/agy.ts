@@ -482,7 +482,8 @@ export function agyEngine(a: AgyOpts): Engine {
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           const first = { records: tool({ ...call, status: "in_progress" }), ...said };
-          const answer = await conn.question((signal) => o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal }), first);
+          const name = String(call.name ?? call.title ?? "tool"), raw = (call.rawInput ?? {}) as Record<string, unknown>, act = KINDS[call.kind] ?? TOOL_KINDS[name] ?? "other";
+          const answer = await conn.question((signal) => o.decide(name, raw, { act: { kind: act, input: inputOf(act, raw) }, toolUseID: call.toolCallId, signal }), first);
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
           if (pick) {
