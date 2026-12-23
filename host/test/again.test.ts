@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
+import { type Halt, HIRE, VIEW_LAG, type SessionRow, type TalkRecord } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
@@ -186,7 +186,97 @@ describe("новый компьютер под прежним именем", () 
     expect(heard(now, "calm@laptop").split(NOTICE)).toHaveLength(2);
   });
 
+  // чьё: совет по выкладке 23 дек. (GPT Astra) — точку мог снять Host сборки 136: о прерванном ходе он писал «да» без причины
+  it.each([["нынешняя запись", { why: "asked", by: PULT }], ["запись сборки 136", true]])("компьютер погиб, а ход человек велел прервать (%s): сессия сама его не продолжает, весть едет с его следующим сообщением", async (_form, stopped) => {
+    const c = await cloud(), was = await c.computer();
+    const { proc, s } = await was.open("site");
+    await was.open("calm");
+    for (const cs of [CS, "calm@laptop"]) {
+      await send(was, "начни", cs);
+      await was.settle(cs);
+      remember(was, cs, "начни");
+    }
+    await was.turn("calm@laptop");
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    s.edit(() => (s.rec.turn = { from: PULT, since: 1, stopped: stopped as never }));
+    for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
+    await snapshot(c, was);
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    await now.settle(CS);
+    expect(heard(now)).not.toContain(NOTICE);
+    await send(now, "что дальше?");
+    await until(() => heard(now).includes("что дальше?"), "сообщение");
+    expect(heard(now).split(NOTICE)).toHaveLength(2);
+  });
+
   // чьё: договор «Машины и места», раздел 2 — «история не ответила — отказ старта словом, картина не тронута»; «прервался — следующий старт начинает заново»
+  // чьё: стопы совета prod71 (Astra) 23 дек. — «Продолжи» после уже конченного хода сделало бы дело второй раз; правило code-chief: сомневаемся,
+  // кончен ли ход и за кем он, — сессия сама не продолжает
+  describe("снимок застал ход, а разговор ушёл дальше снимка", () => {
+    const running = { type: "system", subtype: "session_state_changed", state: "running" };
+    /** Ход идёт, снимок снят, ход кончился как сказано, и конец в истории; компьютер погиб — сессия на новом. */
+    async function later(turn: object | undefined, end: object | "done", more: object = {}): Promise<Stand> {
+      const c = await cloud(), was = await c.computer(), { s, proc } = await was.open("site");
+      await send(was, "сделай дело");
+      await was.settle(CS);
+      await was.turn(CS, [answer("a1", "начала")]);
+      remember(was, CS, "сделай дело");
+      proc.send(running);
+      await until(() => s.state === "busy", "ход идёт");
+      s.edit(() => Object.assign(s.rec, { ...(turn ? { turn: { from: PULT, since: 1, ...turn } } : {}), ...more }));
+      await snapshot(c, was);
+      if (end === "done") {
+        proc.send(answer("a2", "дело сделано"));
+        proc.play("tool", (m) => m.type === "result", { result: "дело сделано" });
+      } else s.cut(Object.keys(end).length ? (end as Halt) : undefined);
+      await until(() => was.talk().at(-1)!.kind === "end" && was.talk().at(-1)!.seq > c.saved.at(-1)!.seq!, "конец хода записан");
+      const { seq } = was.talk().at(-1)!;
+      was.clock.advance(SHIP_MS);
+      await until(() => c.told.some((r) => r.seq === seq), "конец хода в истории");
+      await c.dead(was);
+      const now = await c.computer();
+      await until(() => !["starting"].includes(now.kernel.sessions.get(CS)?.state ?? "starting"), "встала на новом");
+      if (now.kernel.sessions.get(CS)!.state !== "failed") await now.settle(CS);
+      return now;
+    }
+    const goesOn = (st: Stand) => heard(st).includes("Продолжи с места");
+
+    it.each([["названный в записи", {}], ["который ещё не назван", undefined]])("ход, %s, потом кончился: на новом компьютере сессия свободна и ничего не продолжает", async (_name, turn) => {
+      const now = await later(turn, "done");
+      expect([now.proc(CS).inputs.length, now.kernel.sessions.get(CS)!.state]).toEqual([0, "idle"]);
+      await send(now, "что дальше?");
+      await until(() => now.proc(CS).inputs.length === 1, "сообщение у процесса");
+      expect([heard(now).includes(NOTICE), goesOn(now), heard(now).includes("посреди хода")]).toEqual([true, false, false]);
+    });
+
+    it.each([
+      ["человек, и это записано", { why: "asked", by: PULT }],
+      ["неизвестно кто: прежняя сборка причины не писала", {}],
+    ])("ход потом прервал %s: сам не продолжается, следующее сообщение несёт об этом слово", async (_name, halt) => {
+      // прежняя сборка писала конец без причины; нынешняя ставит её сама
+      const now = await later({ stopped: { why: "asked", by: PULT } }, halt);
+      expect([now.proc(CS).inputs.length, now.kernel.sessions.get(CS)!.state]).toEqual([0, "idle"]);
+      await send(now, "что дальше?");
+      await until(() => now.proc(CS).inputs.length === 1, "сообщение у процесса");
+      expect([heard(now).includes("Твой ход велели прервать"), goesOn(now)]).toEqual([true, false]);
+    });
+
+    it("ход потом оборвала сама машина: он не кончен и продолжается", async () => {
+      const now = await later({}, { why: "died", by: "@laptop" });
+      await until(() => now.proc(CS).inputs.length === 1, "весть у нового процесса");
+      expect(goesOn(now)).toBe(true);
+    });
+
+    it("снимок застал само продолжение: второй обрыв подряд — сессия стоит с причиной", async () => {
+      const now = await later({}, { why: "system", by: "@laptop" }, { broken: { why: "остановка ОС", turn: true, told: true } });
+      expect([now.kernel.sessions.get(CS)!.state, now.holders.spawns.length]).toEqual(["failed", 0]);
+      expect(now.kernel.sessions.get(CS)!.row().error).toMatch(/второй раз подряд/);
+    });
+  });
+
   it("история молчит — Host не стартует и на связь не выходит; следующий старт забирает сессии; забрал — больше не спрашивает", async () => {
     const c = await cloud(), was = await c.computer();
     await was.open("site");
