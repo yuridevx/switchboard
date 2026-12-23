@@ -1,20 +1,20 @@
 // «Числа»: плохие — первыми и крупно: значение против цели, куда идёт и кто этим занят. Числа в цели — ниже и мельче: их только пробегают глазами.
-import { type BookNumber, termMs, type WorkshopDef } from "@sb/protocol";
+import { type BookNumber, goalOf, termMs, type WorkshopDef } from "@sb/protocol";
 import { IconX } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router";
 import { ago, day, duration, lasts, num, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import type { Shop } from "./model.ts";
-import { bound, goalWord, type Points, Sign, Spark, valueWord } from "./Pulse.tsx";
+import { goalWord, type Points, Sign, Spark, valueWord } from "./Pulse.tsx";
 import { nameOf } from "./words.ts";
 
 /** Во сколько раз значение хуже цели: у «≤» и «=» — значение к порогу, у «≥» — порог к значению. */
-const worse = (n: BookNumber) => { const g = bound(n), v = n.value!; return /[≥>]/.test(n.goal) ? (g + 1) / (Math.max(0, v) + 1) : (Math.abs(v) + 1) / (Math.abs(g) + 1); };
+const worse = (n: BookNumber) => { const { sign, at: g } = goalOf(n.goal), v = n.value!; return sign === "≥" || sign === ">" ? (g + 1) / (Math.max(0, v) + 1) : (Math.abs(v) + 1) / (Math.abs(g) + 1); };
 const late = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined && now - n.at > 2 * termMs(n.every));
 /** Куда идёт: стало ближе к цели или дальше — по началу и концу отрезка. */
 const trend = (n: BookNumber, p: Array<[number, number]> = []) => { if (p.length < 4) return ""; const k = Math.max(1, Math.floor(p.length / 4)), avg = (l: Array<[number, number]>) => l.reduce((a, x) => a + x[1], 0) / l.length, a = avg(p.slice(0, k)), b = avg(p.slice(-k)), better = /[≥>]/.test(n.goal) ? b > a : b < a; return Math.abs(b - a) < Math.abs(a) * 0.05 + 1e-9 ? "" : better ? "лучше" : "хуже"; };
 /** Цель «не меньше нуля» у счёта выполнена всегда: числом её не повторяют. */
-const empty = (n: BookNumber) => /^(?:≥|>)/.test(n.goal) && bound(n) === 0;
+const empty = (n: BookNumber) => { const { sign, at } = goalOf(n.goal); return (sign === "≥" || sign === ">") && at === 0; };
 
 /** Что с плохим числом делают: тикет и кто его ведёт. */
 function Fix({ n, s }: { n: BookNumber; s: Shop }) {

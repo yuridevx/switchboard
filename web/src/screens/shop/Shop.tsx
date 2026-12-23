@@ -1,37 +1,28 @@
 // «Мастерская»: проект одной картиной. Слева — сделано, посередине — сейчас, справа — впереди; та же сетка у дел, досок и сессий.
-import { actingDef, boardGet, bookGet, bookHistory, CallError, peopleList, type Project, works, workshopGet, workshopPause } from "@sb/protocol";
+import { bookHistory, peopleList, type Project, works, workshopPause } from "@sb/protocol";
 import { Menu } from "@mantine/core";
 import { IconChevronDown, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { act } from "../../api.ts";
-import { Failed, useCall, useShown } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { humanOf, useBoards } from "../WorkTop.tsx";
 import { Boards } from "./Boards.tsx";
 import { Look } from "./Look.tsx";
-import { shopOf } from "./model.ts";
 import { Numbers } from "./Numbers.tsx";
 import { Peek } from "./Peek.tsx";
 import { People } from "./People.tsx";
 import { Crew, Holds, Main, Speed, useHands, verdict } from "./Pulse.tsx";
 import { Road } from "./Road.tsx";
 import { Setup } from "./Setup.tsx";
+import { useShop } from "./useShop.ts";
 import { shopPath } from "./words.ts";
 import { You } from "./You.tsx";
 import "./shop.css";
 
 const TABS = [["", "Роадмап"], ["boards", "Доски"], ["people", "Сессии"], ["numbers", "Числа"], ["setup", "Устройство"]] as const;
-const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
-
-/** Чтения одного проекта и картина из них: доски, определение, книга. */
-export function useShop(project: string) {
-  const onBoards = useCall(boardGet, { project, full: true }), onBook = useCall(bookGet, { project }), onDef = useCall(workshopGet, { project }), people = useCall(peopleList, {}), none = bare(onDef.error), f = useFleet((x) => x), boards = onBoards.data?.boards, prod = onBook.data?.prod, paused = onDef.data?.paused;
-  useShown(none);
-  const def = useMemo(() => (onDef.data || none ? actingDef(project, onDef.data?.def) : undefined), [onDef.data, none, project]), s = useMemo(() => (boards && def ? shopOf(boards, f, Date.now(), { def, prod, paused }) : undefined), [boards, f, def, prod, paused]);
-  return { s, def, boards, onBoards, onBook, applied: onDef.data, home: shopPath(project), name: people.data?.projects.find((p) => p.id === project)?.name };
-}
 
 export function Workshop() {
   const { project, tab } = useParams(), go = useNavigate(), [last, setLast] = useLocal("workshop.project", ""), people = useCall(peopleList, {});

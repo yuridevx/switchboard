@@ -10,10 +10,12 @@ import { nameOf } from "./words.ts";
 /** Что с тикетом — одно: сделан; снят; в работе; ждёт часа, меры или другого тикета; ждёт за вопросом человеку; свободен; стоит; сам ждёт человека. */
 export type Fate = "done" | "cut" | "work" | "wait" | "held" | "free" | "stuck" | "you";
 export const FATE_WORD: Record<Fate, string> = { done: "сделано", cut: "снято", work: "в работе", wait: "ждёт", held: "за вашим ответом", free: "никто не взял", stuck: "стоит", you: "ждёт вас" };
-export type Item = { t: WsRow; fate: Fate; /** раньше не кончится; закрыт — когда закрыт */ at?: number; /** стоит с этого часа */ since?: number; /** тикет, на котором всё держится */ root?: Item };
+/** Не двинется, хоть и ждёт ничего: проект на паузе; у всех, кто держит тикет или взял бы его, машина без связи или они остановлены. */
+export type Down = { hold: "pause" | "off" | "stopped"; machine?: string; since?: number };
+export type Item = { t: WsRow; fate: Fate; down?: Down; /** раньше не кончится; закрыт — когда закрыт */ at?: number; /** стоит с этого часа */ since?: number; /** тикет, на котором всё держится */ root?: Item };
 export type Line = { id: string; title: string; deed?: Item; board?: WsBoard; done: Item[]; open: Item[] };
-/** Что держит работу: ваш ответ; пауза; машина без связи; остановленные сессии; никто не берёт; взяли и молчат; один тикет, которого ждут другие; свой час. */
-export type Hold = "you" | "pause" | "off" | "stopped" | "free" | "silent" | "ticket" | "hour";
+/** Что держит работу: ваш ответ; пауза, машина или остановленные сессии; никто не берёт; взяли и молчат; один тикет, которого ждут другие; свой час. */
+export type Hold = "you" | Down["hold"] | "free" | "silent" | "ticket" | "hour";
 /** Причина и всё, что за ней стоит. x — тикет, которого ждут, или тот, чей час ближе. */
 export type Cause = { key: string; hold: Hold; list: Item[]; n: number; machine?: string; x?: Item; at?: number; since?: number; hot: boolean };
 export type Shop = {
@@ -22,6 +24,8 @@ export type Shop = {
   /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
+/** Сессия в деле; она же — вне игры. */
+export const LIVE = new Set<St>(["busy", "pack", "starting"]);
 const DOWN = new Set<St>(["off", "stopped", "failed"]);
 /** Свободный тикет — и тот, что уже стоит: взять можно оба. */
 export const isFree = (x: Item) => x.fate === "free" || (x.fate === "stuck" && !x.t.holder);
@@ -31,13 +35,18 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   for (const b of boards) for (const t of [...(b.ended ?? []), ...b.tickets]) { rows.set(t.id, t); if (t.state !== "closed" && forHuman(b, t)) human.add(t.id); }
   // цепочка держится на вопросе человеку, у которого нет «идём так»
   const yours = (t: WsRow) => { const r = t.root ? rows.get(t.root) : undefined; return !!r && human.has(r.id) && !r.term; };
+  /** Кому двигать: держатель, у ничьего — работники ролей этой доски. Все без связи или остановлены — тикет стоит за этим, служба скажет о нём позже. */
+  const downOf = (t: WsRow): Down | undefined => {
+    const who = t.holder ? [t.holder] : Object.entries(def?.roles ?? {}).filter(([, r]) => r.boards.includes(t.board)).flatMap(([name, r]) => roleSessions(name, r)), st = who.flatMap((c) => f.sessions[c] ?? []).map((r) => stIn(f, r)), machine = machineOfCall(who[0] ?? "");
+    if (paused) return t.holder && st.some((w) => LIVE.has(w)) ? undefined : { hold: "pause", since: paused.at };
+    if (!st.length || !st.every((w) => DOWN.has(w))) return undefined;
+    return st.every((w) => w === "off") ? { hold: "off", machine, since: f.machines[machine]?.since } : { hold: "stopped" };
+  };
   const items = new Map<string, Item>();
   for (const t of rows.values()) {
     if (t.state === "closed") { items.set(t.id, { t, fate: t.outcome === "done" ? "done" : "cut", at: t.moved }); continue; }
-    // держатель без связи или остановлен — тикет стоит сразу, служба скажет об этом позже; ждёт другого тикета — решает тот
-    const row = f.sessions[t.holder ?? ""], since = standsNow(t, row) ?? (row && !t.root && DOWN.has(stIn(f, row)) ? Math.max(t.moved, f.machines[machineOfCall(row.callsign)]?.online ? row.since : f.machines[machineOfCall(row.callsign)]?.since ?? 0) : undefined);
-    // на паузе не двинется ничего: стоит проект, а не тикет
-    items.set(t.id, { t, fate: human.has(t.id) ? "you" : paused && !(t.state === "taken" && since === undefined) ? (yours(t) ? "held" : "wait") : since !== undefined ? "stuck" : yours(t) ? "held" : pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: t.due, since });
+    const down = human.has(t.id) || t.root ? undefined : downOf(t), since = down ? undefined : standsNow(t, f.sessions[t.holder ?? ""]);
+    items.set(t.id, { t, down, fate: human.has(t.id) ? "you" : since !== undefined ? "stuck" : yours(t) ? "held" : down || pileOf(t) === "wait" ? "wait" : t.state === "taken" ? "work" : "free", at: t.due, since });
   }
   for (const x of items.values()) if (x.t.root) x.root = items.get(x.t.root);
   const open = [...items.values()].filter((x) => x.t.state !== "closed"), asks = open.filter((x) => x.fate === "you").sort((a, b) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || (a.since ?? Infinity) - (b.since ?? Infinity) || a.t.since - b.t.since);
@@ -46,25 +55,18 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   const over = (d: Line) => !d.open.length && d.deed!.at === undefined;
   deeds.sort((a, b) => Number(over(a)) - Number(over(b)) || (a.deed!.at ?? Infinity) - (b.deed!.at ?? Infinity) || a.open.length - b.open.length || a.deed!.t.since - b.deed!.t.since);
   const boardLines = boards.filter((b) => b.owner !== "human").map((b): Line => ({ id: b.name, title: b.title, board: b, done: (b.ended ?? []).flatMap((t) => { const x = items.get(t.id)!; return x.fate === "done" ? [x] : []; }), open: b.tickets.map((t) => items.get(t.id)!) }));
-  /** Почему стоит тикет, за которым другого нет: проект на паузе; у всех, кто его держит или взял бы, машина без связи или они остановлены; иначе дело в них самих. */
-  const idle = (x: Item): Pick<Cause, "hold" | "machine" | "since"> => {
-    if (paused) return { hold: "pause", since: paused.at };
-    const who = x.t.holder ? [x.t.holder] : Object.entries(def?.roles ?? {}).filter(([, r]) => r.boards.includes(x.t.board)).flatMap(([name, r]) => roleSessions(name, r)), st = who.flatMap((c) => f.sessions[c] ?? []).map((r) => stIn(f, r)), machine = machineOfCall(who[0] ?? "");
-    if (st.length && st.every((w) => w === "off")) return { hold: "off", machine, since: f.machines[machine]?.since };
-    return { hold: st.length && st.every((w) => DOWN.has(w)) ? "stopped" : x.t.holder ? "silent" : "free" };
-  };
   /** Каждый стоящий и ждущий — за одной причиной: той, на которой кончается его цепочка. За чем стоит больше — выше; ждущие своего часа — после очередей.
    *  Сколько ждёт за тикетом во всём проекте, говорит служба: он бывает за двумя корнями сразу, а назван у него один. */
   const causesOf = (l: Item[], whole?: boolean): Cause[] => {
     const by = new Map<string, Cause>(), put = (x: Item, c: Omit<Cause, "list" | "n">) => { const was = by.get(c.key); if (was) was.list.push(x); else by.set(c.key, { ...c, list: [x], n: 0 }); };
     const queue = (r: Item) => Math.max(l.filter((x) => x.root === r && x !== r).length, whole ? r.t.behind ?? 0 : 0);
     for (const x of l) {
-      const r = x.root ?? x, stuck = r.fate === "stuck", w = paused ? r.fate !== "work" && idle(r) : (stuck || r.fate === "free") && idle(r);
+      const r = x.root ?? x, stuck = r.fate === "stuck";
       if (x.fate === "you" || r.t.state === "closed") continue;
       if (r.fate === "you") { if (yours(x.t)) put(x, { key: "you", hold: "you", hot: true }); }
-      else if (w && w.hold !== "free" && w.hold !== "silent") put(x, { key: `${w.hold}${w.machine ?? ""}`, ...w, hot: true });
+      else if (r.down) put(x, { key: `${r.down.hold}${r.down.machine ?? ""}`, ...r.down, hot: true });
       else if (queue(r) > 1) put(x, { key: r.t.id, hold: "ticket", x: r, at: r.at, since: r.since, hot: stuck });
-      else if (stuck && w) put(x, { key: w.hold, ...w, hot: true });
+      else if (stuck) put(x, r.t.holder ? { key: "silent", hold: "silent", hot: true } : { key: "free", hold: "free", hot: true });
       else if (r.fate === "wait") put(x, { key: "hour", hold: "hour", hot: false });
     }
     for (const c of by.values()) {
@@ -78,7 +80,7 @@ export function shopOf(boards: WsBoard[], f: Pick<Picture, "sessions" | "machine
   /** Мера — своими последними словами: чем она называется, скажет страница тикета. */
   const say = (w: string) => { const said = /^check:\S+ — (?:рано:? ?)*(.*)$/s.exec(w)?.[1]; return said ? `меру: ${said.replace(/ *\([^)]*\)/g, "")}` : waitHuman(w, def?.checks); };
   const why = (x: Item): string => {
-    if (paused && x.fate === "wait") return x.t.holder ? nameOf(x.t.holder) : "никто не взял";
+    if (x.down) return x.down.hold === "off" ? `нет связи ${lasts(x.down.since!, now)}` : x.t.holder ? `${nameOf(x.t.holder)}${x.down.hold === "stopped" ? " остановлена" : ""}` : x.down.hold === "stopped" ? "сессии остановлены" : "никто не взял";
     if (x.t.round && x.t.state !== "closed") return `круг ${x.t.round}: ${why({ ...x, t: { ...x.t, round: undefined } }) || FATE_WORD[x.fate]}`;
     switch (x.fate) {
       case "stuck": return `${x.t.holder ? `${nameOf(x.t.holder)} молчит` : "никто не берёт"} ${lasts(x.since!, now)}`;
