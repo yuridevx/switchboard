@@ -50,10 +50,10 @@ function ModelsWithBlock({ name }: { name: string }) {
 describe("отказ чтения", () => {
   // чьё: слово пользователя 16 нояб. — «показ ошибок пользователю вместо скрытия»: чтение без своего блока больше не молчит
   it("отказ чтения — в полосе: чтение отказало — строка с запросом и причиной; прошло — строки нет", async () => {
-    answers["keys.models"] = refuse("provider_error", "каталог моделей Meta не ответил: 502");
-    page(<Models name="meta-down" />);
-    await waitFor(() => expect(bar()).toEqual(["Не загрузилось: keys.models — provider_error: каталог моделей Meta не ответил: 502"]));
-    answers["keys.models"] = () => ({ models: [{ id: "muse-spark-1.3" }] });
+    answers["keys.models"] = refuse("provider_error", "каталог моделей xai не ответил: 502");
+    page(<Models name="xai-down" />);
+    await waitFor(() => expect(bar()).toEqual(["Не загрузилось: keys.models — provider_error: каталог моделей xai не ответил: 502"]));
+    answers["keys.models"] = () => ({ models: [{ id: "grok-4.5" }] });
     await settle(() => qc.refetchQueries({ queryKey: ["keys.models"] }));
     await waitFor(() => expect(screen.getByText("моделей 1")).toBeTruthy());
     expect(bar()).toEqual([]);
@@ -62,7 +62,7 @@ describe("отказ чтения", () => {
   // чьё: решение слепого архитектора — полоса смотрит в кэш чтений: строка не висит после ухода с экрана
   it("экран с отказавшим чтением закрыт — строка ушла: своего списка у полосы нет", async () => {
     answers["keys.models"] = refuse("provider_error", "каталог не ответил");
-    const shown = page(<Models name="meta-down" />);
+    const shown = page(<Models name="xai-down" />);
     await waitFor(() => expect(bar()).toHaveLength(1));
     shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /></QueryClientProvider></MantineProvider>);
     await waitFor(() => expect(bar()).toEqual([]));
@@ -71,7 +71,7 @@ describe("отказ чтения", () => {
   // чьё: решение слепого архитектора — у отказа один показ: причину пишет блок на месте, полоса её не повторяет
   it("чтение со своим блоком «Повторить»: причина в блоке, в полосе строк 0; чтение без блока рядом — в полосе", async () => {
     answers["keys.models"] = refuse("provider_error", "каталог не ответил");
-    page(<><ModelsWithBlock name="meta-down" /></>);
+    page(<><ModelsWithBlock name="xai-down" /></>);
     await waitFor(() => expect(screen.getByRole("button", { name: "Повторить" })).toBeTruthy());
     expect(screen.getByText("provider_error: каталог не ответил")).toBeTruthy();
     expect(bar()).toEqual([]);
@@ -100,12 +100,12 @@ describe("отказ чтения", () => {
 
   // чьё: приёмка хозяйки доски «Уборка», 22 дек., тикет pmx6r0757-w526 — на «Расход» приходят не за моделями
   it("каталог читают ради имени модели — отказ молчит, имя по правилу договора; рядом список моделей — отказ в полосе", async () => {
-    answers["keys.list"] = () => ({ keys: [{ name: "meta-down", protocol: "openai" }], pools: [], routes: [] });
+    answers["keys.list"] = () => ({ keys: [{ name: "xai-down", protocol: "openai" }], pools: [], routes: [] });
     answers["keys.models"] = refuse("provider_error", "каталог не ответил");
     function Word() { return <div>{useModelWord()("claude-fable-5-2")}</div>; }
     function Offers() { return <div>моделей {useOffers().length}</div>; }
     const shown = page(<Word />);
-    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "meta-down" }] })?.state.status).toBe("error"));
+    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "xai-down" }] })?.state.status).toBe("error"));
     expect([screen.getByText("Fable 5.2") !== null, bar()]).toEqual([true, []]);
     shown.rerender(<MantineProvider><QueryClientProvider client={qc}><FailedBar /><Word /><Offers /></QueryClientProvider></MantineProvider>);
     await waitFor(() => expect(bar()).toEqual([expect.stringContaining("каталог не ответил")]));
@@ -114,8 +114,8 @@ describe("отказ чтения", () => {
   // чьё: код — так было и до дизайна: когда связи нет, говорит одна полоса связи, а не каждый запрос
   it("связи нет: отказ словом offline в полосу отказов не идёт", async () => {
     answers["keys.models"] = refuse("offline", "нет связи");
-    page(<Models name="meta-down" />);
-    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "meta-down" }] })?.state.status).toBe("error"));
+    page(<Models name="xai-down" />);
+    await waitFor(() => expect(qc.getQueryCache().find({ queryKey: ["keys.models", { name: "xai-down" }] })?.state.status).toBe("error"));
     expect(bar()).toEqual([]);
   });
 });

@@ -1,64 +1,32 @@
-// Поток Meta Responses → поток Anthropic Messages (перенос из museclaude):
+// Поток OpenAI Responses → поток Anthropic Messages (перенос из museclaude):
 //   reasoning → блок thinking (текст сводки — thinking_delta, если его показывают; id и encrypted_content — signature_delta)
 //   message → блок text (открывается по первому тексту: пустое сообщение ничего не шлёт)
-//   function_call → tool_use (аргументы — input_json_delta); web_search функцией прокси — server_tool_use
+//   function_call → tool_use (аргументы — input_json_delta)
 //   completed / incomplete → message_delta (stop_reason, usage) и message_stop
 import { randomBytes } from "node:crypto";
-import { encodeSignature, SRV_PREFIX, type MetaCtx } from "./request.ts";
-import { SEARCH_TOOL } from "./search.ts";
+import { encodeSignature, type Turn } from "./request.ts";
 
 type Json = Record<string, any>;
-type Item = { kind: "thinking" | "message" | "tool" | "proxy-search" | "search"; index?: number; sentArgs?: boolean; summaryIndex?: number | null };
-export type Search = { id: string; callId: string; query: string };
+type Item = { kind: "thinking" | "message" | "tool"; index?: number; sentArgs?: boolean; summaryIndex?: number | null };
 
 export const messageId = () => "msg_" + randomBytes(12).toString("hex");
 
 export class StreamTranslator {
-  ctx: MetaCtx;
+  ctx: Turn;
   index = 0;
   items = new Map<number, Item>();
   text: { index: number; held: string } | null = null;
   toolUses = 0;
-  webSearches = 0;
   stopSequence: string | null = null;
   status: string | null = null;
   incompleteReason: string | null = null;
   usage: Json | null = null;
   error: { code?: string; message: string } | null = null;
   maxStop: number;
-  pendingSearches: Search[] = [];
-  lastOutput: Json[] = [];
 
-  constructor(ctx: MetaCtx) {
+  constructor(ctx: Turn) {
     this.ctx = ctx;
     this.maxStop = Math.max(0, ...ctx.stopSequences.map((s) => s.length));
-  }
-
-  /** Раунды поиска — отдельные ответы Meta, Anthropic видит одну сумму. */
-  private addUsage(u: Json | undefined) {
-    if (!u) return;
-    const prev = this.usage ?? { input_tokens: 0, output_tokens: 0, input_tokens_details: { cached_tokens: 0 } };
-    const said = [prev, u].map((x) => x.output_tokens_details?.reasoning_tokens).filter((n) => typeof n === "number");
-    const think = said.length ? said.reduce((a, b) => a + b) : undefined;
-    this.usage = {
-      input_tokens: prev.input_tokens + (u.input_tokens ?? 0),
-      output_tokens: prev.output_tokens + (u.output_tokens ?? 0),
-      input_tokens_details: { cached_tokens: prev.input_tokens_details.cached_tokens + (u.input_tokens_details?.cached_tokens ?? 0) },
-      // размышление — часть выхода; не назвал ни один раунд — числа нет: ноль значил бы «не размышляла»
-      ...(think === undefined ? {} : { output_tokens_details: { reasoning_tokens: think } }),
-    };
-  }
-
-  takeSearches(): Search[] {
-    const s = this.pendingSearches;
-    this.pendingSearches = [];
-    return s;
-  }
-
-  webSearchResult(search: Search, content: unknown): Json[] {
-    this.webSearches++;
-    const b = this.start({ type: "web_search_tool_result", tool_use_id: search.id, content });
-    return [...b.events, this.stopBlock(b.index)];
   }
 
   private start(block: Json) {
@@ -120,7 +88,7 @@ export class StreamTranslator {
     return out;
   }
 
-  /** Одно событие Meta — ноль или больше событий Anthropic. */
+  /** Одно событие провайдера — ноль или больше событий Anthropic. */
   handle(ev: Json): Json[] {
     const out: Json[] = [];
     const st = this.items.get(ev.output_index);
@@ -134,21 +102,12 @@ export class StreamTranslator {
           this.items.set(ev.output_index, { kind: "thinking", index, summaryIndex: null });
         } else if (item.type === "message") {
           this.items.set(ev.output_index, { kind: "message" });
-        } else if (item.type === "function_call" && this.ctx.webSearch && item.name === SEARCH_TOOL) {
-          // этот поиск ведёт прокси: клиенту это серверный инструмент
-          out.push(...this.closeText());
-          const { index, events } = this.start({ type: "server_tool_use", id: SRV_PREFIX + item.call_id, name: "web_search", input: {} });
-          out.push(...events);
-          this.items.set(ev.output_index, { kind: "proxy-search", index, sentArgs: false });
         } else if (item.type === "function_call") {
           out.push(...this.closeText());
           const { index, events } = this.start({ type: "tool_use", id: item.call_id, name: item.name, input: {} });
           out.push(...events);
           this.items.set(ev.output_index, { kind: "tool", index, sentArgs: false });
           this.toolUses++;
-        } else if (item.type === "web_search_call") {
-          out.push(...this.closeText());
-          this.items.set(ev.output_index, { kind: "search" });
         }
         break;
       }
@@ -165,7 +124,7 @@ export class StreamTranslator {
         if (ev.delta) out.push(...this.textDelta(ev.delta));
         break;
       case "response.function_call_arguments.delta":
-        if ((st?.kind === "tool" || st?.kind === "proxy-search") && ev.delta) {
+        if (st?.kind === "tool" && ev.delta) {
           st.sentArgs = true;
           out.push(this.delta(st.index!, { type: "input_json_delta", partial_json: ev.delta }));
         }
@@ -182,20 +141,9 @@ export class StreamTranslator {
             if (full) out.push(...this.textDelta(full));
           }
           out.push(...this.closeText());
-        } else if (st?.kind === "tool" || st?.kind === "proxy-search") {
+        } else if (st?.kind === "tool") {
           if (!st.sentArgs && item.arguments) out.push(this.delta(st.index!, { type: "input_json_delta", partial_json: item.arguments }));
           out.push(this.stopBlock(st.index!));
-          if (st.kind === "proxy-search") {
-            let query = "";
-            try {
-              query = JSON.parse(item.arguments || "{}").query ?? "";
-            } catch {
-              // запрос не JSON — поиск без строки ответит словами
-            }
-            this.pendingSearches.push({ id: SRV_PREFIX + item.call_id, callId: item.call_id, query });
-          }
-        } else if (st?.kind === "search") {
-          out.push(...this.webSearchBlocks(item));
         }
         this.items.delete(ev.output_index);
         break;
@@ -206,8 +154,7 @@ export class StreamTranslator {
         const r = ev.response ?? {};
         this.status = r.status ?? ev.type.split(".")[1];
         this.incompleteReason = r.incomplete_details?.reason ?? null;
-        this.addUsage(r.usage);
-        this.lastOutput = r.output ?? [];
+        this.usage = r.usage ?? this.usage;
         if (r.error) this.error = r.error;
         out.push(...this.closeText());
         break;
@@ -216,25 +163,9 @@ export class StreamTranslator {
         this.error = { code: ev.code, message: ev.message ?? ev.error?.message ?? JSON.stringify(ev.error ?? ev) };
         break;
       default:
-        // response.created и in_progress, response.content_part.*, *.done текста, границы частей сводки, response.subscription_usage и новое — нечего передавать
+        // response.created и in_progress, response.content_part.*, *.done текста, границы частей сводки и новое — нечего передавать
         break;
     }
-    return out;
-  }
-
-  /** Поиск самой Meta: результаты в done (title, url, snippet), запасной источник — action.sources. */
-  private webSearchBlocks(item: Json): Json[] {
-    this.webSearches++;
-    const id = SRV_PREFIX + String(item.id ?? randomBytes(8).toString("hex")).replace(/[^A-Za-z0-9_-]/g, "_");
-    const query = item.action?.query ?? "";
-    const found: Json[] = item.results?.length ? item.results : (item.action?.sources ?? []);
-    const content = found
-      .filter((r) => r?.url)
-      .map((r) => ({ type: "web_search_result", url: r.url, title: r.title || r.url, encrypted_content: Buffer.from(JSON.stringify({ s: r.snippet ?? "" })).toString("base64url"), page_age: null }));
-    const a = this.start({ type: "server_tool_use", id, name: "web_search", input: {} });
-    const out = [...a.events, this.delta(a.index, { type: "input_json_delta", partial_json: JSON.stringify({ query }) }), this.stopBlock(a.index)];
-    const b = this.start({ type: "web_search_tool_result", tool_use_id: id, content });
-    out.push(...b.events, this.stopBlock(b.index));
     return out;
   }
 
@@ -249,28 +180,15 @@ export class StreamTranslator {
     const u = this.usage ?? {};
     const cached = u.input_tokens_details?.cached_tokens ?? 0;
     const usage: Json = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_creation_input_tokens: 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
+    // размышление — часть выхода; провайдер числа не назвал — числа нет: ноль значил бы «не размышляла»
     const think = u.output_tokens_details?.reasoning_tokens;
-    if (think !== undefined) usage.output_tokens_details = { thinking_tokens: think };
-    if (this.webSearches) usage.server_tool_use = { web_search_requests: this.webSearches };
+    if (typeof think === "number") usage.output_tokens_details = { thinking_tokens: think };
     return usage;
   }
 
   finish(): Json[] {
     return [...this.closeText(), { type: "message_delta", delta: { stop_reason: this.stopReason(), stop_sequence: this.stopSequence }, usage: this.anthropicUsage() }, { type: "message_stop" }];
   }
-}
-
-/** Выход законченного раунда — вход следующего раунда того же хода, как Muse CLI повторяет свою историю. */
-export function replayItems(output: Json[]): Json[] {
-  const items: Json[] = [];
-  for (const o of output ?? []) {
-    if (o.type === "reasoning" && o.encrypted_content) items.push({ type: "reasoning", id: o.id, encrypted_content: o.encrypted_content, summary: [] });
-    else if (o.type === "message") {
-      const text = ((o.content ?? []) as Json[]).map((c) => c.text ?? "").join("");
-      if (text) items.push({ type: "message", role: "assistant", content: text });
-    } else if (o.type === "function_call") items.push({ type: "function_call", call_id: o.call_id, name: o.name, arguments: o.arguments ?? "{}" });
-  }
-  return items;
 }
 
 export const messageStart = (id: string, model: string): Json => ({

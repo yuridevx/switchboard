@@ -1,18 +1,17 @@
-// Переводчик Muse на чистом входе (карточка hosta-proxy-muse-1): StreamTranslator, MessageReducer, mapUpstreamError, quotaHeaders.
+// Перевод OpenAI Responses на чистом входе: StreamTranslator, MessageReducer, mapUpstreamError.
 // Вход — зафиксированные события Responses той же формы, что шлёт модель коробки (tools/box/model.mjs: replyResponses).
-// StreamTranslator и MessageReducer проверяются напрямую; mapUpstreamError и quotaHeaders из модуля не выходят — их вход здесь
+// StreamTranslator и MessageReducer проверяются напрямую; mapUpstreamError из модуля не выходит — его вход здесь
 // вызов модели messages() с провайдером — локальным сервером. Стенда Host нет. Источник каждого свойства — нынешнее поведение кода, «чьё: код».
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Timer } from "@sb/protocol";
-import { messages } from "../src/muse/handle.ts";
-import { toMetaRequest } from "../src/muse/request.ts";
-import type { Creds } from "../src/muse/search.ts";
-import { MessageReducer, messageStart, StreamTranslator } from "../src/muse/stream.ts";
+import { type Creds, messages } from "../src/responses/handle.ts";
+import { toResponses } from "../src/responses/request.ts";
+import { MessageReducer, messageStart, StreamTranslator } from "../src/responses/stream.ts";
 
 type Json = Record<string, any>;
-const MODEL = "muse-spark-1.3";
+const MODEL = "grok-4.5";
 const ASK = { model: MODEL, max_tokens: 4096, messages: [{ role: "user", content: "привет" }] };
 
 // ── события провайдера, форма модели коробки ──
@@ -30,7 +29,7 @@ const completed = (output: Json[], usage: Json = { input_tokens: 10, output_toke
 const textReply = (...chunks: string[]) => [created, msgAdded(), ...chunks.map((c) => textDelta(c)), msgDone(chunks.join("")), completed([msgItem(chunks.join(""))])];
 
 // ── StreamTranslator и MessageReducer напрямую ──
-const translator = (req: Json = {}) => new StreamTranslator(toMetaRequest({ ...ASK, ...req }).ctx);
+const translator = (req: Json = {}) => new StreamTranslator(toResponses({ ...ASK, ...req }).ctx);
 /** События провайдера → события Anthropic, как их соберёт вызов: перевод и завершение. */
 function run(tr: StreamTranslator, events: Json[], finish = true): Json[] {
   const out = events.flatMap((e) => tr.handle(e));
@@ -245,7 +244,7 @@ async function wire(provider: Provider, creds: Partial<Creds> = {}, timer = cloc
   });
   const said: Array<string | undefined> = [];
   const gaps: string[] = [];
-  const full: Creds = { key: "k", base: `${upstream}/v1`, version: "1.4.14", dialect: "openai", author: `muse/${MODEL}`, label: "Muse", window: 200_000, ...creds };
+  const full: Creds = { key: "k", base: `${upstream}/v1`, dialect: "openai", author: `oai/${MODEL}`, label: "OAI", window: 200_000, ...creds };
   const front = await listen((res, _path, anth) => {
     void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), timer).then((r) => said.push(r));
   });
@@ -390,9 +389,9 @@ describe("вызов модели: ответ без потока и поток"
 describe("mapUpstreamError: таблица отказов провайдера", () => {
   const long = "x".repeat(2500);
   it.each([
-    [400, JSON.stringify({ error: { message: "bad field" } }), 400, "invalid_request_error", "Muse rejected the request: bad field"],
-    [422, JSON.stringify({ detail: "unprocessable" }), 400, "invalid_request_error", "Muse rejected the request: unprocessable"],
-    [401, JSON.stringify({ title: "no such key" }), 401, "authentication_error", "Muse API key rejected (no such key)"],
+    [400, JSON.stringify({ error: { message: "bad field" } }), 400, "invalid_request_error", "OAI rejected the request: bad field"],
+    [422, JSON.stringify({ detail: "unprocessable" }), 400, "invalid_request_error", "OAI rejected the request: unprocessable"],
+    [401, JSON.stringify({ title: "no such key" }), 401, "authentication_error", "OAI API key rejected (no such key)"],
     [403, "forbidden", 403, "permission_error", "forbidden"],
     [404, JSON.stringify({ error: { message: "no model" } }), 404, "not_found_error", "no model"],
     [413, "too big", 413, "request_too_large", "too big"],
@@ -412,55 +411,22 @@ describe("mapUpstreamError: таблица отказов провайдера",
     expect(w.hits).toHaveLength(1);
   });
 
-  it("400 со словами об окне → «prompt is too long» с оценкой токенов и окном модели; окно не названо — окно каталога Meta", async () => {
+  it("400 со словами об окне → «prompt is too long» с оценкой токенов и окном модели; окно не названо — известное число", async () => {
     const full = refusal(400, JSON.stringify({ error: { message: "context length exceeded" } }));
     const known = await (await wire(full)).call();
     expect(known.status).toBe(400);
     const e = ((await known.json()) as Json).error;
     expect(e.type).toBe("invalid_request_error");
-    expect(e.message).toMatch(/^prompt is too long: [1-9]\d* tokens > 200000 maximum \(Muse: context length exceeded\)$/);
+    expect(e.message).toMatch(/^prompt is too long: [1-9]\d* tokens > 200000 maximum \(OAI: context length exceeded\)$/);
     const unknown = await (await wire(full, { window: undefined })).call();
-    expect(((await unknown.json()) as Json).error.message).toMatch(/^prompt is too long: [1-9]\d* tokens > 1007997 maximum \(Muse: context length exceeded\)$/);
+    expect(((await unknown.json()) as Json).error.message).toMatch(/^prompt is too long: [1-9]\d* tokens > 1007997 maximum \(OAI: context length exceeded\)$/);
   });
 
   it("отказ потоком отвечает так же конвертом JSON, а не потоком", async () => {
     const r = await (await wire(refusal(401, JSON.stringify({ error: { message: "expired" } })))).call({ stream: true });
     expect(r.status).toBe(401);
     expect(r.headers.get("content-type")).toBe("application/json");
-    expect(await r.json()).toEqual({ type: "error", error: { type: "authentication_error", message: "Muse API key rejected (expired)" } });
-  });
-});
-
-describe("quotaHeaders: квота 429 → заголовки лимита Anthropic", () => {
-  const quota = (error: Json, headers: Record<string, string> = {}) => refusal(429, JSON.stringify({ error }), headers);
-  const limit = (r: Response) => ({
-    status: r.headers.get("anthropic-ratelimit-unified-status"),
-    claim: r.headers.get("anthropic-ratelimit-unified-representative-claim"),
-    reset: r.headers.get("anthropic-ratelimit-unified-reset"),
-    retry: r.headers.get("retry-after"),
-  });
-
-  it("rate_limit_exceeded с resets_at: rejected, окно пяти часов, сброс целым числом секунд; retry-after провайдера идёт как есть", async () => {
-    const w = await wire(quota({ code: "rate_limit_exceeded", message: "You have hit your usage limit", resets_at: 1796400000.6 }, { "retry-after": "30" }));
-    const r = await w.call();
-    expect(r.status).toBe(429);
-    expect(limit(r)).toEqual({ status: "rejected", claim: "five_hour", reset: "1796400001", retry: "30" });
-    expect(await r.json()).toEqual({ type: "error", error: { type: "rate_limit_error", message: "You have hit your usage limit" } });
-  });
-
-  it("слова о неделе в отказе — окно семи дней", async () => {
-    const r = await (await wire(quota({ code: "rate_limit_exceeded", message: "Weekly limit reached", resets_at: 1796400000 }))).call();
-    expect(limit(r)).toEqual({ status: "rejected", claim: "seven_day", reset: "1796400000", retry: null });
-  });
-
-  it.each([
-    ["нет resets_at", 429, JSON.stringify({ error: { code: "rate_limit_exceeded", message: "slow down" } })],
-    ["другой код", 429, JSON.stringify({ error: { code: "too_many_requests", message: "slow down", resets_at: 1796400000 } })],
-    ["тело не JSON", 429, "slow down"],
-    ["не 429", 503, JSON.stringify({ error: { code: "rate_limit_exceeded", message: "slow down", resets_at: 1796400000 } })],
-  ])("заголовков лимита нет: %s", async (_name, status, body) => {
-    const r = await (await wire(refusal(status, body))).call();
-    expect(limit(r)).toEqual({ status: null, claim: null, reset: null, retry: null });
+    expect(await r.json()).toEqual({ type: "error", error: { type: "authentication_error", message: "OAI API key rejected (expired)" } });
   });
 });
 
@@ -468,65 +434,26 @@ describe("число размышления в счёте ответа", () => {
   const round = (reasoning?: number) => ({ type: "response.completed", response: { status: "completed", output: [], usage: { input_tokens: 10, output_tokens: 20, ...(reasoning === undefined ? {} : { output_tokens_details: { reasoning_tokens: reasoning } }) } } });
   // чьё: закреплено 22 дек. — число размышления — часть выхода; провайдер назвал ноль — ноль, не назвал — числа нет
   it.each([
-    ["два раунда по 25 и 0 — сумма 25", [25, 0], { thinking_tokens: 25 }],
-    ["назван ноль — ноль", [0], { thinking_tokens: 0 }],
-    ["не названо — поля нет", [undefined], undefined],
-  ])("%s", (_, rounds, want) => {
-    const out = run(translator(), [created, msgAdded(), textDelta("готово"), ...rounds.map(round)]);
+    ["названо — стоит в расходе", 25, { thinking_tokens: 25 }],
+    ["назван ноль — ноль", 0, { thinking_tokens: 0 }],
+    ["не названо — поля нет", undefined, undefined],
+  ])("%s", (_, said, want) => {
+    const out = run(translator(), [created, msgAdded(), textDelta("готово"), round(said)]);
     expect((out.findLast((e) => e.type === "message_delta") as Json).usage.output_tokens_details).toEqual(want);
   });
 });
 
-describe("поиск через прокси: раунды", () => {
-  const SEARCH = { stream: false, tools: [{ type: "web_search_20250305", name: "web_search" }] };
-  const searchRound = (n: number) => [created, callAdded(`call_${n}`, "web_search"), argsDelta(`{"query":"q${n}"}`), callDone(`call_${n}`, "web_search", `{"query":"q${n}"}`), completed([callItem(`call_${n}`, "web_search", `{"query":"q${n}"}`)])];
-  /** Провайдер Meta: вызов модели просит поиск до раунда until, потом отвечает текстом; поиск отдаёт одну страницу. */
-  const meta = (until: number): Provider => (res, hit, n) => {
-    if (hit.path === "/muse-code/search") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results: [{ url: `https://example.com/${hit.body.query}`, title: hit.body.query, snippet: "найдено" }] }));
-    stream(n <= until ? searchRound(n) : textReply("готово"))(res, hit, n);
-  };
-  const paths = (hits: Hit[], path: string) => hits.filter((h) => h.path === path);
-
-  it("модель попросила поиск дважды: результаты уходят ей следующим раундом, клиент видит одно сообщение с блоками поиска и текстом", async () => {
-    const w = await wire(meta(2), { dialect: "meta" });
-    const m = (await (await w.call(SEARCH)).json()) as Json;
-    expect(m.content.map((b: Json) => b.type)).toEqual(["server_tool_use", "web_search_tool_result", "server_tool_use", "web_search_tool_result", "text"]);
-    expect(m.content[0]).toEqual({ type: "server_tool_use", id: "srvtoolu_call_1", name: "web_search", input: { query: "q1" } });
-    expect(m.content[1]).toMatchObject({ tool_use_id: "srvtoolu_call_1", content: [{ type: "web_search_result", url: "https://example.com/q1", title: "q1" }] });
-    expect(m.stop_reason).toBe("end_turn");
-    // расход раундов сложен в одну сумму
-    expect(m.usage).toEqual({ input_tokens: 30, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 15, server_tool_use: { web_search_requests: 2 } });
-    const rounds = paths(w.hits, "/v1/responses");
-    expect(rounds).toHaveLength(3);
-    expect(paths(w.hits, "/muse-code/search").map((h) => h.body.query)).toEqual(["q1", "q2"]);
-    // следующий раунд повторяет вызов функции и несёт её ответ
-    expect(rounds[1]!.body.input.slice(-2)).toEqual([callItem("call_1", "web_search", '{"query":"q1"}'), { type: "function_call_output", call_id: "call_1", output: expect.stringContaining("URL: https://example.com/q1") }]);
-    expect(rounds[0]!.headers["user-agent"]).toMatch(/^muse-build\/1\.4\.14 /);
-  });
-
-  it("предел 8 раундов поиска: модель просит поиск и на восьмом — отказ словом 400 invalid_request_error, восьмой поиск не исполнен, девятого вызова модели нет", async () => {
-    const w = await wire(meta(11), { dialect: "meta" });
-    const r = await w.call(SEARCH);
-    expect(r.status).toBe(400);
-    expect(await r.json()).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
-    expect(w.said[0]).toBe("предел 8 раундов поиска");
-    expect(paths(w.hits, "/v1/responses")).toHaveLength(8);
-    expect(paths(w.hits, "/muse-code/search")).toHaveLength(7);
-  });
-
-  it("предел раундов поиска, ответ потоком: семь поисков дошли до клиента, затем событие error с причиной, message_stop нет", async () => {
-    const w = await wire(meta(11), { dialect: "meta" });
-    const events = parse(await (await w.call({ ...SEARCH, stream: true })).text());
-    expect(events.filter((e) => e.content_block?.type === "web_search_tool_result")).toHaveLength(7);
-    expect(events.at(-1)).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
-    expect(types(events)).not.toContain("message_stop");
-  });
-
-  it("модель уложилась в предел: семь раундов поиска и текст на восьмом — обычное сообщение", async () => {
-    const w = await wire(meta(7), { dialect: "meta" });
-    const m = (await (await w.call(SEARCH)).json()) as Json;
-    expect(m.stop_reason).toBe("end_turn");
-    expect(m.content.at(-1)).toMatchObject({ type: "text", text: "готово" });
-    expect(paths(w.hits, "/muse-code/search")).toHaveLength(7);
+describe("прежний поиск в вебе из истории разговора", () => {
+  // чьё: слово code-trim 23 дек. — прошлые разговоры обязаны читаться: поиск вёл посредник для моделей Meta, его блоки лежат в идущих разговорах
+  it("запрос и находки уходят заметками, сниппет прочитан; элементов поиска у провайдера нет", () => {
+    const encrypted_content = Buffer.from(JSON.stringify({ s: "нашлось" })).toString("base64url");
+    const { body } = toResponses({ ...ASK, messages: [...ASK.messages, { role: "assistant", content: [
+      { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "погода" } },
+      { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: [{ type: "web_search_result", url: "https://example.com/a", title: "А", encrypted_content }, { type: "web_search_result", url: "https://example.com/b", title: "Б", encrypted_content: "шифр Anthropic" }] },
+    ] }] });
+    expect(body.input.slice(1)).toEqual([
+      { type: "message", role: "assistant", content: "(searched the web for: погода)" },
+      { type: "message", role: "assistant", content: "(web search results:\n[1] А\nURL: https://example.com/a\nнашлось\n\n[2] Б\nURL: https://example.com/b)" },
+    ]);
   });
 });

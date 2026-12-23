@@ -3,7 +3,7 @@
 // на отказ провайдера и строка журнала — общее: диалект о нём не знает. Новый харнес — ещё одна запись в DIALECTS.
 import type { IncomingMessage } from "node:http";
 import { AGY as AGY_HARNESS, CODEX as CODEX_HARNESS, type RuleScope as Scope } from "@sb/protocol";
-import { anthropicError } from "./muse/handle.ts";
+import { anthropicError } from "./responses/handle.ts";
 
 type Json = Record<string, any>;
 

@@ -45,7 +45,7 @@ const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 const podman = process.platform === "linux" && spawnSync("sh", ["-c", "podman info --format '{{.Host.CgroupManager}} {{.Host.CgroupControllers}}' | grep -q 'systemd.*memory' && command -v pasta"], { stdio: "ignore", timeout: 10_000 }).status === 0;
 const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"])].join(" ");
 const ACCOUNTS = ["a", "b"];
-const DIALECTS = ["openai", "meta"];
+const DIALECTS = ["openai"];
 const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
@@ -212,7 +212,7 @@ async function up() {
   await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && (m.kind === "scripts" || m.build === build)).length === MACHINES.length + 1, MACHINES_MS);
   say(`машины на связи; планом доставлено программ: ${MACHINES.map((m) => programs.delivered(path.join(state, m))).map((got, i) => `${MACHINES[i]} — ${got.length} (${got.join(", ")})`).join(", ")}`);
   await call("keys.set", { name: KEY, protocol: "anthropic", base: `http://127.0.0.1:${pModel}`, value: "box-key-0000" }, admin);
-  // ключи двух других языков провайдеров: тот же двойник, запрос и поток между языками переводит Host
+  // ключ другого языка провайдеров: тот же двойник, запрос и поток между языками переводит посредник
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);

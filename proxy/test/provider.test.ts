@@ -3,8 +3,7 @@
 // посредник узнаёт снимком, остальное — его дверь. Источник свойства — над каждым эталоном.
 import { describe, expect, it } from "vitest";
 import { proxySessions } from "@sb/protocol";
-import { channelUrl } from "../src/muse/headers.ts";
-import { encodeSignature, toMetaRequest } from "../src/muse/request.ts";
+import { encodeSignature, toResponses } from "../src/responses/request.ts";
 import { until } from "../stand/index.ts";
 import { A, ask, frames, model, reply, rung, S1, sent, session } from "./kit.ts";
 
@@ -81,7 +80,7 @@ describe("вызов ключом провайдера", () => {
     const { s, secret } = await fleet({ key: "claude", model: FABLE, protocol: "claude" });
     void ask(s, secret, body(HAIKU));
     const q1 = await reply(s, 0);
-    void ask(s, secret, body("muse-spark-1.3"));
+    void ask(s, secret, body("grok-4.5"));
     const q2 = await reply(s, 1);
     expect([q1, q2].map((q) => (JSON.parse(q.body) as Json).model)).toEqual([HAIKU, FABLE]);
     await until(() => calls(s).length === 2, "строки журнала вызовов");
@@ -91,7 +90,7 @@ describe("вызов ключом провайдера", () => {
 
 describe("путь OpenAI-протокола", () => {
   // эталоны 19 и 20 — чьё: слово пользователя 17 нояб. — матрица «Anthropic-протокол, OpenAI-протокол»; факт опыта — чужое рассуждение провайдер отклонил 1 раз из 3
-  it("19 · запрос уходит на /v1/responses с ключом провайдера и без заголовков Meta; 20 · из истории уходит только рассуждение этой же модели этого провайдера", async () => {
+  it("19 · запрос уходит на /v1/responses с ключом провайдера; 20 · из истории уходит только рассуждение этой же модели этого провайдера", async () => {
     const { s, secret } = await fleet(oai("grok-4.5"));
     const own = encodeSignature({ id: "rs_own", encrypted_content: "E1" }, "oai/grok-4.5");
     const other = encodeSignature({ id: "rs_other", encrypted_content: "E2" }, "oai/grok-5");
@@ -110,28 +109,20 @@ describe("путь OpenAI-протокола", () => {
     expect(r.status).toBe(529);
     expect(((await r.json()) as Json).error.message).toContain("upstream is down");
     const hit = JSON.parse(q.body) as Json;
-    expect([q.req.url, q.req.headers.authorization, q.req.headers["x-tbh-session-id"], hit.model]).toEqual(["/v1/responses", "Bearer sk-oai", undefined, "grok-4.5"]);
+    expect([q.req.url, q.req.headers.authorization, hit.model]).toEqual(["/v1/responses", "Bearer sk-oai", "grok-4.5"]);
     expect(hit.input.filter((i: Json) => i.type === "reasoning").map((i: Json) => i.id)).toEqual(["rs_own"]);
     expect(hit.input.map((i: Json) => i.type)).toEqual(["message", "reasoning", "message", "function_call", "function_call_output"]);
-    // поиск в вебе ведёт только диалект Meta: у OpenAI-протокола инструмента нет, о пробеле — строка журнала
+    // поиска в вебе у провайдера нет: инструмент не уходит, о пробеле — строка журнала
     expect(hit.tools.map((t: Json) => t.name)).toEqual(["Bash"]);
     const gap = await until(() => (s.journal as Json[]).find((l) => l.msg === "gap"), "строка о пробеле перевода");
     expect(gap.why).toContain("web_search");
   });
-
-  // эталон 19, диалект — чьё: код (поиск Meta через посредника)
-  it("19 · диалект Meta оставляет поиск в вебе: инструмент поиска у модели есть", () => {
-    const tools = [{ type: "web_search_20250305", name: "web_search" }];
-    const req = { model: "muse-spark-1.3", max_tokens: 64, messages: [{ role: "user", content: "найди" }], tools };
-    expect(toMetaRequest(req, { author: "muse/muse-spark-1.3", search: true }).body.tools ?? []).toHaveLength(1);
-    expect(toMetaRequest(req, { author: "oai/grok-4.5", search: false }).body.tools ?? []).toHaveLength(0);
-  });
 });
 
-describe("схема ответа для Meta", () => {
-  const format = (schema: unknown) => toMetaRequest({ model: "muse-spark-1.3", max_tokens: 64, messages: [{ role: "user", content: "ok" }], output_config: { format: { type: "json_schema", schema } } }).body.text.format;
+describe("схема ответа", () => {
+  const format = (schema: unknown) => toResponses({ model: "grok-4.5", max_tokens: 64, messages: [{ role: "user", content: "ok" }], output_config: { format: { type: "json_schema", schema } } }).body.text.format;
 
-  // чьё: факт — случай 16 нояб.: Meta отклонила 7 проверок цели из 7 — «'required' … Missing 'impossible'»
+  // чьё: факт — случай 16 нояб.: провайдер (Meta) отклонил 7 проверок цели из 7 — «'required' … Missing 'impossible'»
   it("схема с необязательным полем уходит нестрогой; схема, где required называет каждое поле на всех уровнях, — строгой", () => {
     const goal = { type: "object", additionalProperties: false, properties: { ok: { type: "boolean" }, reason: { type: "string" }, impossible: { type: "boolean" } }, required: ["ok", "reason"] };
     expect(format(goal)).toMatchObject({ type: "json_schema", strict: false, schema: goal });
@@ -139,13 +130,5 @@ describe("схема ответа для Meta", () => {
     const nested = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["a"], properties: { a: { type: "string" }, b: { type: "string" } } } } } };
     expect(format(nested).strict).toBe(false);
     expect(format({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }).strict).toBe(false);
-  });
-});
-
-describe("канал версии Meta", () => {
-  // чьё: код — адрес канала выводится из адреса ключа
-  it("адрес канала — на сервере из адреса ключа", () => {
-    expect(channelUrl("https://api.meta.ai/v1")).toBe("https://api.meta.ai/muse-code/channels/muse-stable");
-    expect(channelUrl("http://127.0.0.1:4100/v1")).toBe("http://127.0.0.1:4100/muse-code/channels/muse-stable");
   });
 });
