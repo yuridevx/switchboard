@@ -224,15 +224,19 @@ export const archive: Module = {
         ["SELECT point, at FROM points WHERE sid = ?", i.sid],
       ];
       // ссылка ложится, только если блок лежит в этот миг: на него уже есть ссылка либо его только что подтвердило хранилище и с тех пор не стирали.
-      // Иначе точка не пишется: следующая просьба о ней получит ссылку на загрузку
+      // Иначе точка не пишется: следующая просьба о ней получит ссылку на загрузку.
+      // Отрезки блоков идут по именам точек: точка раньше уже записанной (later) легла бы вне отрезка своих же блоков, и стирание забрало бы их из-под неё
       const gone: Op = [
-        `SELECT value AS hash FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)
-         AND (value NOT IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM dying WHERE hash = value AND (done IS NULL OR done >= ?3)))`,
-        named, JSON.stringify(fresh), asked,
+        `SELECT value AS hash, NULL AS later FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM refs WHERE hash = value)
+         AND (value NOT IN (SELECT value FROM json_each(?2)) OR EXISTS (SELECT 1 FROM dying WHERE hash = value AND (done IS NULL OR done >= ?3)))
+         UNION ALL SELECT NULL, max(point) FROM points WHERE sid = ?4 AND point > ?5 HAVING max(point) IS NOT NULL`,
+        named, JSON.stringify(fresh), asked, i.sid, i.point,
       ];
       const put = await d.batchUnless(gone, ops);
       // стирание могло оборваться на отказе хранилища: брошенное доделывают здесь, иначе точка ждала бы чужого удаления
       if ("stopped" in put) {
+        const later = put.stopped.find((r) => r.later)?.later;
+        if (later) throw new Refusal("out_of_order", `точка ${i.point} раньше записанной ${later}: имена точек линии только растут`);
         ctx.after(drop(ctx.env, ctx.fleet, machine, i.sid, []));
         throw new Refusal("blocks_missing", `блоков точки стёрто, пока она писалась: ${put.stopped.length} — запишите её снова`);
       }

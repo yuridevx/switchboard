@@ -1004,6 +1004,8 @@ export class Kernel {
       // кэш провайдера — тот же, что у прошлого разговора: он и продолжается
       if (rec.talk) s.past = { talk: rec.talk };
       this.sessions.set(rec.callsign, s);
+      // отметка «с человеком» приехала с документом, а журнал ведёт её по позывному, и он здесь новый: по этой строке её находит мера забытых сессий
+      if (rec.spec.human) this.log.info("update", { callsign: rec.callsign, keys: ["human"] });
       if (cut) s.cut();
       s.sync();
       return s;

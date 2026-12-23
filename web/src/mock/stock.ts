@@ -38,11 +38,11 @@ function stockBoards(T: number): WsBoard[] {
     const { by, ...rest } = o;
     return { id: `${STOCK_PROJECT}-w${n++}`, board, title, state: by ? "taken" : "free", since: T - age * HOUR, moved: T - Math.min(age, 5) * HOUR, ...(by ? { holder: `stock-${by}${AT}` } : {}), ...rest };
   };
-  const board = (name: string, title: string, owner: string, tickets: WsRow[]): WsBoard => ({ name, title, about: "", owner, tickets, closed: { done: 31, dropped: 4 } });
+  const board = (name: string, title: string, owner: string, tickets: WsRow[]): WsBoard => ({ name, title, about: title, owner, tickets, closed: { done: 31, dropped: 4 } });
   return [
     board("human", "Ждёт вас", HUMAN, [t("human", "Закрыть старые ворота на время ремонта?", 9)]),
     board("work", "Зал", "lead", [
-      t("work", "Возврат висит без места двое суток", 26, { by: "own-return", stands: T - 25 * HOUR }), t("work", "Смена не видит срочный заказ", 11, { by: "duty", stands: T - 10 * HOUR }), t("work", "Сканер ночной смены молчит", 7, { by: "duty", stands: T - 6 * HOUR }),
+      t("work", "Возврат висит без места двое суток", 26, { by: "own-return", stands: T - 25 * HOUR }), t("work", "Смена не видит срочный заказ", 11, { by: "duty", stands: T - 10 * HOUR }), t("work", "Сканер ночной смены молчит", 7, { by: "duty", stands: T - 6 * HOUR, round: 3, waits: ["acme/stock#209"] }),
       t("work", "Лишний круг по залу", 4, { by: "own-pick-lap" }), t("work", "Метка печатается на пустой полке", 8, { by: "own-dock", stands: T - 2 * HOUR }), t("work", "Полка 14 пропадает из карты", 16), t("work", "Весы не сходятся с накладной", 31),
       t("work", "Окно отгрузки по средам", 12, { by: "judge-ship", waits: ["number:ship-late"] }),
     ]),

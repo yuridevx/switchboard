@@ -286,12 +286,13 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
 /** Шаг отката: что уйдёт — видно до нажатия; после — текст ушедшего сообщения возвращается в поле ввода. */
 function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?: string): void }) {
   const [files, setFiles] = useState(false);
-  // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы»
+  // проба одна на оба варианта: число ходов от выбора не зависит, список файлов показывается при «Разговор и файлы». Пока показ не
+  // пришёл, вернутся ли файлы, неизвестно: выбранные заранее, они получили бы отказ вместе с разговором
   const dry = useCall(sessionRewind, { to: s.callsign, upto, files: true, dry: true });
   const d = dry.data;
   return (
     <Stack gap="sm">
-      <SegmentedControl value={files ? "both" : "talk"} onChange={(v) => setFiles(v === "both")} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !!dry.data?.nofiles }]} aria-label="Что откатить" />
+      <SegmentedControl value={files ? "both" : "talk"} onChange={(v) => setFiles(v === "both")} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !d || !!d.nofiles }]} aria-label="Что откатить" />
       {dry.error ? <Failed error={dry.error} /> : !d ? <Loader size="sm" /> : (
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}

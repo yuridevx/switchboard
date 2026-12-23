@@ -17,6 +17,8 @@ const closed = (ago, ticket, outcome, more = {}) => ev(ago, "close", ticket, "cl
 
 const PROJECT = "p";
 const DAY = { hours: "24" }, B = { board: "b" };
+/** Сессия с человеком, перенесённая с машины m на n: прежняя убрана, отметка названа под новым позывным при посадке. */
+const MOVED = [...talk(30 * HOUR, "moved@n"), host(40 * HOUR, "update", "", "moved@m", { keys: ["human"] }), host(35 * HOUR, "update", "", "moved@n", { keys: ["human"] }), host(35 * HOUR - MIN, "remove", "", "moved@m")];
 /** Сессии вне ролей: стоит, недавняя, с делом, с человеком, работник роли, убранная, с фоновой работой, посреди хода. С поручением: дали (kid),
  *  передали (third), вернулось поручившей (lead), передача не дошла — осталось у прежней (keep); вернувшая своё (done) стоит без дела. */
 const SESSIONS = [
@@ -42,6 +44,8 @@ const FIXES = [1, 2, 3].map((n) => closed(n * MIN, "t" + n, "done", { check: "la
 export const CASES = [
   ["idle-sessions", { hours: "24", human: "no", workers: "['worker@m']" }, SESSIONS, 2],
   ["idle-sessions", { hours: "24", human: "yes", workers: "['worker@m']" }, SESSIONS, 1],
+  ["idle-sessions", { hours: "24", human: "yes", workers: "[]" }, MOVED, 1],
+  ["idle-sessions", { hours: "24", human: "no", workers: "[]" }, MOVED, 0],
   ["urgent-free", B, [
     ev(9 * MIN, "post", "t1", "free", { urgent: true }), ev(9 * MIN, "post", "t2", "free"), ev(9 * MIN, "post", "t3", "free", { urgent: true, board: "other" }),
     ev(9 * MIN, "post", "t4", "free", { urgent: true }), ev(8 * MIN, "take", "t4", "taken", { urgent: true }), ev(9 * MIN, "post", "t5", "free", { urgent: true }), ev(8 * MIN, "urgent", "t5", "free"),
