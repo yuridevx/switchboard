@@ -243,13 +243,13 @@ async function erase(env: Env, fleet: string, name: string, label: string): Prom
   await names(env, fleet).run("DELETE FROM sites WHERE name = ?", name);
 }
 
-/** Снять сайты проекта из git — вход для службы памяти: проект убран из флота (name не назван — все: записи проекта и папки sites/) либо
- *  папки сайта в ветке больше нет. Адрес перестаёт отвечать, база сайта стирается, имя свободно. Сайт другого проекта и сайт, выложенный
- *  папкой, не трогаются. Ответ — сколько снято. */
-export async function dropGitSites(env: Env, fleet: string, project: string, name?: string): Promise<number> {
-  const mine = (await all(env, fleet, name)).filter(({ site }) => site.git && site.project === project);
-  for (const x of mine) await erase(env, fleet, x.name, x.label);
-  return mine.length;
+/** Снять сайт проекта из git — вход для службы памяти: проект убран из флота (сайт его записей) либо папки сайта в ветке больше нет. Адрес
+ *  перестаёт отвечать, база сайта стирается, имя свободно. Сайта нет, он другого проекта или выложен папкой — не трогается. Ответ — снят ли. */
+export async function dropGitSite(env: Env, fleet: string, i: { name: string; project: string }): Promise<boolean> {
+  const at = await found(env, fleet, i.name);
+  if (!at?.site.git || at.site.project !== i.project) return false;
+  await erase(env, fleet, i.name, at.label);
+  return true;
 }
 
 /** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи

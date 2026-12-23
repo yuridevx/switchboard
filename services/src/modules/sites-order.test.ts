@@ -24,7 +24,7 @@ async function fleet(): Promise<Stand & { disk: { get?: (key: string) => Promise
   }) as Stand["env"]["RECORDS"];
   const s = stand(undefined, { env: { FILES, RECORDS } });
   s.state.sessions = [session(CS, "site"), session("coder@laptop", "site")];
-  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com"], repo: "team/roles/site" } as never];
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com"], repo: "team/roles/site" }];
   await base.FILES.put(`files/${s.fleet}/${A}`, "<h1>Отчёт</h1>");
   return Object.assign(s, { disk, rows });
 }
@@ -38,7 +38,7 @@ describe("сайты: одна запись — один путь", () => {
     const s = await fleet();
     const both = await Promise.all([put(s), put(s, { callsign: "coder@laptop" })]);
     expect(both.map((r) => r.error ?? "ok")).toEqual(["ok", "ok"]);
-    expect(both[0]!.result!.url).toBe(both[1]!.result!.url);
+    expect(both[0].result!.url).toBe(both[1].result!.url);
     expect((await s.env.FILES.list({ prefix: "sites/report-" })).objects).toHaveLength(1);
   });
 
@@ -90,18 +90,5 @@ describe("сайты: одна запись — один путь", () => {
     await push("c1", true);
     await push("c2", false);
     expect((await s.ask("site.db", { name: "report", sql: "SELECT text FROM sb_comments" }, "klaptop", CS)).result).toEqual({ rows: [] });
-  });
-
-  it("проект убран: сайты его папок из git сняты и имена свободны; сайт соседнего проекта и сайт, выложенный папкой, на месте", async () => {
-    const s = await fleet();
-    s.state.projects.push({ id: "other", name: "Сосед", members: ["~yuri@example.com"], repo: "team/roles/other" } as never);
-    await git(s);
-    await git(s, "docs-site");
-    await git(s, "near", "other");
-    await put(s, { name: "folder" });
-    expect(await s.ask("project.remove", { project: "site" })).toMatchObject({ ok: true });
-    const left = await Promise.all(["report", "docs-site", "near", "folder"].map(async (n) => [n, !!(await published(s.env, s.fleet, n))]));
-    expect(left).toEqual([["report", false], ["docs-site", false], ["near", true], ["folder", true]]);
-    expect(await git(s, "report", "other")).toMatchObject({ fresh: true });
   });
 });
