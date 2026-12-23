@@ -33,7 +33,7 @@ export function plural(n: number, one: string, few: string, many: string) {
   return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
 }
 /** Сколько календарных дней от одного часа до другого: вчера — минус один. */
-const daysTo = (t: number, now: number) => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+export const daysTo = (t: number, now = Date.now()) => Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
 /** День, когда наступит: сегодня — пусто, ближайшие шесть дней — день недели, дальше — дата. Считаются дни, а не часы: через неделю день недели
  *  тот же, что сегодня, и «ср» в среду читалось бы как сегодняшнее. */
 export function dueDay(t: number, now = Date.now()) {
