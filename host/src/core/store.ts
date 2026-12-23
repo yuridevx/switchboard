@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
+import type { EngineRecord, Halt, SessionState, Spec, SpecEdit } from "@sb/protocol";
 import type { Broken } from "./broken.ts";
 import type { Store } from "./contract.ts";
 
@@ -77,7 +77,9 @@ export type CoreRecord = {
   after?: After;
   /** идущий ход: кто начал (отправитель первого взятого сообщения) и место записи разговора, с которой идут взятые им входящие.
    *  Ставится, когда ход взял сообщение; снимается концом хода и уходом процесса без конца хода */
-  turn?: { from?: string; since: number; /** ход велено прервать */ stopped?: true };
+  turn?: { from?: string; since: number; /** ход велено прервать: кем и почему */ stopped?: Halt };
+  /** остановлена или останавливается: кем и почему. Запуск снимает */
+  halt?: Halt;
   /** оборвано не по просьбе. Новому процессу об этом говорится один раз; снимается концом хода, остановкой и сбоем */
   broken?: Broken;
   /** в идущем или последнем ходе модель ответила. В записи — подмену Host переживает: конец хода, пришедший новому Host, остаётся отвеченным */

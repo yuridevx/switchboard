@@ -467,4 +467,13 @@ describe("сверка модели и «/model»", () => {
     expect(await st!.request("message", { to: CS, text: "/model opus" }, "lead@laptop")).toMatchObject({ ok: true, result: { model: "claude-opus-5-5" } });
     expect(s.rec.spec.model).toBe("claude-opus-5-5");
   });
+
+  // чьё: просьба vizmem-lead 23 дек. 2026 (pmx6r0757-w989) — о незнакомой модели процесс писал с 21 дек., а журнал говорил это тихой строкой; человек узнал через сутки
+  it("движок не знает модель аккаунта: предупреждение журнала о машине, одно на модель, в ленту сессий не идёт; чужому провайдеру — ничего", async () => {
+    await fleet();
+    st!.sdk.later = [OPUS, "qwen-3.5-coder"];
+    for (const [name, pair] of [["a", { key: "claude", model: OPUS }], ["b", { key: "claude", model: OPUS }], ["c", { key: "claude", model: FABLE }], ["d", { key: "orca", model: "qwen-3.5-coder" }]] as const) await st!.open(name, pair);
+    expect(journal("engine.model")).toMatchObject([{ level: "warn", word: "model_unknown", model: `${OPUS}[1m]` }]);
+    expect(journal("engine.model")[0]).not.toHaveProperty("callsign");
+  });
 });

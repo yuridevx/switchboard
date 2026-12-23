@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -106,7 +106,10 @@ const AGAIN_MS = 1000;
 export function useTalk(callsign: string, down?: { why: string; at: number; driver: string }): Talk {
   const { why, at, driver } = down ?? {};
   const [events, setEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [reading, setReading] = useState(true);
+  /** машина о разговоре ещё скажет: пустая история до её ответа — не «сообщений нет», первые записи в неё ещё не дошли. Сказать некому —
+   *  машина не на связи, соединение оборвалось, сессия не работает — пусто и есть пусто */
+  const [unheard, setUnheard] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [more, setMore] = useState(false);
   const [older, setOlder] = useState<Older>("idle");
@@ -175,7 +178,9 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
     whose.current = callsign;
     change((l) => (own ? l.filter(isLocal) : []));
     setAsides([]);
-    setLoading(true);
+    setReading(true);
+    const row = useFleet.getState().sessions[callsign];
+    setUnheard(online && !!row && isUp(row.state));
     setError(null);
     setMore(false);
     turn.current++;
@@ -262,6 +267,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       const a = append(kept, [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq);
       last = Math.max(a.last, r.seq);
       change(() => a.list);
+      setUnheard(false);
       sourced();
     };
     /** Недостающее прошлое — ещё раз, один запрос за раз. Живая лента его не ждёт: отрезок встаёт на своё место, когда придёт.
@@ -305,7 +311,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
 
     void sync(async () => {
       last = await read(0);
-      if (alive) setLoading(false);
+      if (alive) setReading(false);
     });
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
@@ -318,6 +324,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
       // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
       onState: (s) => {
         up = s === "open";
+        if (s === "closed" || s === "stopped") setUnheard(false);
         if (!up) return;
         const lacking = owed !== undefined;
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
@@ -405,7 +412,7 @@ export function useTalk(callsign: string, down?: { why: string; at: number; driv
   const reread = useCallback(() => missing.current(), []);
   const busy = useFleet((f) => { const s = f.sessions[callsign]; return !!s && inTurn(s.state); });
   const view = useMemo(() => behind(past, fold(events, busy)), [past, events, busy]);
-  return { view, events, loading, error, reread, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
+  return { view, events, loading: reading || (unheard && !events.length && !error), error, reread, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
 /** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */

@@ -28,6 +28,8 @@ export type Dialect = {
   sign?(headers: Record<string, string>, token: string): void;
   /** Статус ответа провайдера, каким его получит харнес. Нет — как пришёл. */
   status?(upstream: number): number;
+  /** Отказ провайдера, с которым харнес справляется сам: человеку о нём не говорят. Не справился — харнес кончает ход ошибкой, она на виду. */
+  mends?(status: number, refusal: string): boolean;
 };
 
 type Block = { type?: string; text?: string; content?: unknown };
@@ -70,6 +72,8 @@ const anthropic: Dialect = {
     const [status, type] = ANTHROPIC_SAYS[word] ?? [529, "overloaded_error"];
     return anthropicError(status, type, text);
   },
+  // разговор длиннее окна: Claude Code сжимает его и шлёт вызов заново
+  mends: (status, refusal) => status === 400 && refusal.startsWith("prompt is too long"),
 };
 
 /** agy: Cloud Code API Google. Сессия — префикс пути /agy/‹позывной›: своих заголовков сессии у agy нет, адрес ему называет Host при запуске,

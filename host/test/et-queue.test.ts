@@ -105,7 +105,7 @@ describe("очередь сессии: остановка и запуск", () =
     const { s, q } = await st.open("site");
     await helped(st, false);
     expect((await st.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
-    await until(() => logged(st, "sdk.result").length === 1, "ход кончен");
+    await until(() => logged(st, "turn_stop").length === 1, "ход кончен");
     expect(s.rec.tasks).toEqual(["a1"]);
     expect((await st.request("session.call", { to: CS, method: "taskStop", args: ["a1"] }, PULT)).ok).toBe(true);
     expect(q.calls.at(-1)).toMatchObject({ name: "stopTask", args: ["a1"] });
