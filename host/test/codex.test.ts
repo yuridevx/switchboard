@@ -348,6 +348,36 @@ describe("движок Codex", () => {
     expect(s.rec.sessionId).toBe(first.sid);
   });
 
+  // чьё: факт — дев-флот, 23 дек. 2026, Codex 0.179.0: новый процесс, продолжив тред, сам повторяет счёт последнего ответа — в разговор ложилась
+  // пустая запись, и расход считал тот же вызов дважды
+  it.each(["простой", "ждёт сообщение", "умер посреди хода"])("поднятый процесс повторил счёт прошлого ответа, %s: записи нет; следующий ответ — со своим счётом", async (when) => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const first = st!.codex(CS), outs = () => st!.talk().filter((r) => r.kind === "out");
+    await say("раз", 1);
+    first.say("ответ");
+    first.usage({ inputTokens: 40, outputTokens: 8 });
+    await until(() => outs().length === 1, "ответ записан");
+    if (when !== "умер посреди хода") first.end(), await until(() => s.state === "idle", "ход кончился");
+    first.exit(1, "упал");
+    await until(() => st!.holders.spawns.length === 2, "второй процесс");
+    if (when === "простой") {
+      await until(() => s.state === "idle", "поднята");
+      await st!.codex(CS).settle();
+      expect(outs().length).toBe(1);
+      // занятость контекста называет и повтор
+      expect(await st!.request("session.call", { to: CS, method: "contextUsage" })).toMatchObject({ ok: true, result: { used: 48 } });
+    }
+    expect(await st!.request("message", { to: CS, text: "два" }, PULT)).toMatchObject({ ok: true });
+    const second = st!.codex(CS);
+    await until(() => second.of("turn/start").length > 0, "новый ход");
+    second.say("второй ответ");
+    second.usage({ inputTokens: 60, outputTokens: 5 });
+    second.end();
+    await until(() => outs().length > 1 && s.state === "idle", "второй ход кончился");
+    expect(outs().slice(1)).toMatchObject([{ parts: [{ t: "text", text: "второй ответ" }], usage: { in: 60, out: 5 } }]);
+  });
+
   // чьё: дизайн «Паритет харнесов», решение 5 — копия у Codex: thread/fork; факт пробы 15 дек. — запрос работает
   it("копия сессии Codex: новая сессия — свой тред копией памяти исходного (thread/fork), обе сессии ведут разные треды", async () => {
     await fleet();

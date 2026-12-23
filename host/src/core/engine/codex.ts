@@ -421,8 +421,11 @@ export function codexEngine(a: CodexOpts): Engine {
             if (!u) return;
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
             const total = Number(p.tokenUsage.total?.totalTokens ?? 0);
-            if (total === counted) return;
+            // счёт до хода — не вызов модели: новый процесс, продолжив тред, повторяет счёт последнего ответа (замер 23 дек. 2026, 0.179.0) —
+            // от него считается дальше. Судит номер хода, его даёт сам Codex: «занята» движок ставит раньше, когда поднятую уже ждёт сообщение
+            const again = total === counted || !turnId;
             counted = total;
+            if (again) return;
             reply.usage = usageOf(u);
             // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
             conn.emit({ records: reply.out(), keep: keep() });
