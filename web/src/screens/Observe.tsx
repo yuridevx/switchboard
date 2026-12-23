@@ -164,6 +164,8 @@ function Health() {
   const wide = useWide();
   const [period, setPeriod] = useState("2h"), span = PERIODS.find(([id]) => id === period)![2], long = span > 24 * HOUR;
   const stats = useSpanCall(obsStats, span, {}, { refetch: period === "2h" ? 15_000 : 60_000 });
+  // на оси — ноль и наибольшее: столбик в полную высоту, а число рядом говорит, сколько это
+  const bars = stats.data?.buckets ?? [], top = Math.max(1, ...bars.map((b) => b.failed));
   // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;
@@ -177,7 +179,7 @@ function Health() {
       <div className="card" style={{ gap: 4 }}>
         <Group justify="space-between"><Text size="sm" fw={600}>Отказы флота</Text><SegmentedControl size="xs" value={period} onChange={setPeriod} data={PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период отказов" /></Group>
         {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ allowDecimals: false }} />
+          <BarChart h={100} data={bars.map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withXAxis={wide} yAxisProps={{ domain: [0, top], ticks: [0, top], interval: 0 }} barChartProps={{ margin: { bottom: wide ? 0 : 8 } }} />
         )}
       </div>
       {d?.hosts && d.hosts.length > 0 && (
