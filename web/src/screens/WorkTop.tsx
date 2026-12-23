@@ -30,4 +30,4 @@ export function useView(): [Shows, (v: Shows) => void] {
 
 /** Вопросы человеку с досок проекта — знаком в его шапке: один открывает его, несколько — доски. */
 export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
-  <Link className="asks tk stands" to={ticketsPath(project, tickets)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}><IconTicket stroke={1.9} /></Link>;
+  <Link className="asks tk stands" to={ticketsPath(project, tickets)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`} onClick={(e) => e.stopPropagation()}><IconTicket stroke={1.9} /></Link>;
