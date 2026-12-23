@@ -11,7 +11,7 @@ import { type Shows, ticketsPath } from "./WorkRow.tsx";
 
 /** Доски проектов списка, тикеты в руках у сессий и заголовки тикетов. */
 export function useBoards(projects: Project[] | undefined, sessions: Record<string, SessionRow>) {
-  const boards = useProjectBoards(projects);
+  const { boards } = useProjectBoards(projects);
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   const titles = useMemo(() => titlesOf([...boards.values()].flat()), [boards]);
   return { boards, hands, titles };

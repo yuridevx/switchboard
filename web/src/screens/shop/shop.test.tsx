@@ -46,16 +46,35 @@ describe("каркас", () => {
     // проект без тикетов — одним именем
     expect(screen.getByRole("menuitem", { name: /^Switchboard/ }).textContent).toBe("Switchboard");
   });
-  // чьё: page/d-shop, 23 дек. — у владельца 17 проектов: те, где идёт работа, стояли под пустыми, за краем экрана
-  it("в меню проекты с тикетами — первыми, пустые под ними; внутри порядок прежний", async () => {
-    let ids: string[] = [];
-    served((def, r) => (def === "people.list" ? (ids = r.projects.map((p: any) => p.name), r) : r));
+  const names = () => text(".sh-pick .mantine-Menu-itemLabel > span"), menu = () => fireEvent.click(screen.getByRole("button", { name: "Проект" }));
+  // чьё: page/d-shop, 23 дек. — у владельца 17 проектов: те, где идёт работа, стояли под пустыми, за краем экрана; порядок рукой — слово code-front
+  it("в меню проекты с тикетами — первыми; внутри обеих половин — порядок, поставленный рукой на «Работе»", async () => {
+    let read = 0;
+    served((def, r) => (def === "prefs.get" ? { values: { ...r.values, projects: ["sb", "bot", "site", "arena"] } } : def === "board.get" ? (read++, r) : r));
     seat("coder-2");
     open("/workshop/arena");
-    fireEvent.click(await screen.findByRole("button", { name: "Проект" }));
-    await waitFor(() => expect(text(".sh-pick .mantine-Menu-itemLabel > span")[0]).toBe("Арена"));
-    expect(text(".sh-pick .mantine-Menu-itemLabel > span")).toEqual(["Арена", ...ids.filter((x) => x !== "Арена")]);
-    expect(all(".sh-pick:not([data-bare])").length).toBe(1);
+    await waitFor(() => expect(text(".sh-word")).toHaveLength(1));
+    await waitFor(() => expect(read).toBeGreaterThan(1));
+    await waitFor(() => expect(reads.isFetching()).toBe(0));
+    menu();
+    await waitFor(() => expect(names()).toEqual(["Арена", "Switchboard", "Бот", "Сайт", "Инфра", "Исследования"]));
+    expect(all(".sh-pick[data-bare]").length).toBe(5);
+  });
+  // чьё: слово code-front 23 дек. — строка, переставленная под пальцем, уводит не в тот проект
+  it("доски ответили при открытом меню — строки стоят, где стояли; пустым проект до ответа не назван", async () => {
+    let free = () => {};
+    const held = new Promise<void>((ok) => (free = ok)), call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => { const r = await call(def, input, o); if (def.name === "prefs.get") return { values: { ...(r as any).values, projects: ["sb", "bot"] } }; if (def.name === "board.get" && !input.full) await held; return r; }) as never);
+    seat("coder-2", { state: "busy" });
+    open("/workshop/arena");
+    await waitFor(() => expect(text(".sh-word")).toEqual(["идёт"]));
+    menu();
+    const usual = ["Switchboard", "Бот", "Арена", "Инфра", "Исследования", "Сайт"];
+    await waitFor(() => expect(names()).toEqual(usual));
+    expect(all(".sh-pick[data-bare]")).toEqual([]);
+    free();
+    await waitFor(() => expect(all(".sh-pick b").map((x) => x.textContent)).toEqual(["1"]));
+    expect(names()).toEqual(usual);
   });
   // чьё: слово владельца 15 дек. — пауза мастерской
   it("«Пауза» ставит и снимает паузу; шапка говорит о ней после ответа службы", async () => {
