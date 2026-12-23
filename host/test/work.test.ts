@@ -204,7 +204,8 @@ describe("побудка роли", () => {
     await take(p);
     // ход идёт: десять событий ждут его конца в очереди ввода одной побудкой
     for (let n = 1; n <= 10; n++) expect(await wake(`— событие ${n}`)).toMatchObject({ ok: true, result: { queued: true } });
-    expect(p.inputs).toHaveLength(1);
+    await st.settle("coder@laptop");
+    expect([p.inputs.length, p.interrupts]).toEqual([1, 0]); // ход не прерван
     await st.turn("coder@laptop");
     await until(() => p.inputs.length === 2, "сводка после хода");
     const body = lastInput(p).split("\n");

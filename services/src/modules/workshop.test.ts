@@ -49,6 +49,10 @@ describe("мастерская: доски и тикет", () => {
     expect(got.find((r) => !r.ok)).toMatchObject({ error: "taken", why: expect.stringContaining(`держит ${winner}`) });
     expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: winner, lines: [{ by: "coder@laptop", text: "нашёл, 14 случаев" }, { by: winner, text: "взял", sys: true }] });
 
+    // тикет взят давно, а не в тот же миг: держатель прежний
+    expect(await act(s, loser, { do: "take", ticket: id })).toMatchObject({ ok: false, error: "taken", why: expect.stringContaining(`держит ${winner}`) });
+    expect((await ticket(s, id)).holder).toBe(winner);
+
     // сессию переименовали и перенесли: номер тот же — тикет у неё, и отдаёт его она
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === winner ? { ...r, callsign: "door@server", spec: { ...r.spec, name: "door" } } : r));
     expect((await ticket(s, id)).holder).toBe("door@server");

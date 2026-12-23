@@ -218,8 +218,15 @@ describe("связь с людьми: Telegram", () => {
       ["sendMessage", { chat_id: 500, text: "site@laptop спрашивает\n\nКакую ветку выкладывать?", message_thread_id: 77 }],
     ]);
 
+    // второе уведомление — в ту же тему, новой нет
+    s.seen.net.length = 0;
+    await s.ask("reach.send", NOTE, "klaptop");
+    expect(calls(s)).toEqual([["sendMessage", { chat_id: 500, text: "site@laptop спрашивает\n\nКакую ветку выкладывать?", message_thread_id: 77 }]]);
+
     await hook(s, { message: { message_id: 3, chat: { id: 500 }, message_thread_id: 77, from: { id: 9 }, text: "main" } });
     expect(s.seen.delivered).toMatchObject([{ type: "message", to: "site@laptop", from: "telegram~anya@example.com", text: "main" }]);
+    // человек видит, что дошло: реакция на его сообщение
+    expect(calls(s).at(-1)).toEqual(["setMessageReaction", { chat_id: 500, message_id: 3, reaction: [{ type: "emoji", emoji: "👀" }] }]);
     // сообщение вне темы сессии никуда не уходит
     await hook(s, { message: { message_id: 4, chat: { id: 500 }, from: { id: 9 }, text: "просто так" } });
     expect(s.seen.delivered).toHaveLength(1);

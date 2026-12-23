@@ -196,6 +196,8 @@ describe("вызов модели", () => {
     const res = ask(s, secret, { body: JSON.stringify({ model: "claude-fable-5-2", messages: [{ role: "user", content: "тут секрет" }] }) });
     expect((JSON.parse((await reply(s)).body) as { messages: Array<{ content: string }> }).messages[0]!.content).toBe("тут новое");
     await res;
+    // срабатывание правила — числом в строке вызова
+    await until(() => s.journal.some((l) => l.msg === "call" && l.rules === 1), "строка вызова со срабатыванием правила");
   });
 
   it("правила замены не прочитаны ни разу — вызов модели не уходит и места сессии не меняет", async () => {
