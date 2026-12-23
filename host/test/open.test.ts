@@ -400,7 +400,7 @@ describe("открытие из точки архива", () => {
   it("эталон 8 · перенос с другой машины: память харнеса на месте до запуска, процесс возобновляет тот же разговор харнеса, разговор флота прежний и продолжается со следующего места; прежней — session.remove", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", store = await blobs();
     st = await stand({ modules: [chat(), points(), persist()] });
-    const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Направление** — убрать дубли\n";
+    const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Задача** — убрать дубли\n";
     const files = await pointOf(store, {
       spec: { name: "docs", cwd: "~/docs", under: TOP, at: 12.5, parent: "lead@server", memory: true, pieces: ["team/kit/base"], ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
       section: { "host-persist": { rest, gave: ["sid-x"], spent: 5, seen: 7 }, "host-chat": { unread: ["~yuri@example.com"] } },

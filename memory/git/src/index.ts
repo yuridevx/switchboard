@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fixed, inRoot, keyOf, layout, placed, type Entry, type Section } from "@memory/core";
+import { inRoot, layout, placed, type Entry } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
 export type { Entry } from "@memory/core";
@@ -297,30 +297,14 @@ async function stage(g: Run, roots: string[], changed: string[]) {
   if (full.length) await g.ok(["add", "-A", ...only(full)]);
 }
 
-/** Строка слов коммита, которой в историю идёт слово человека: по ней его находят в ветке. */
-const WORD = "Слово человека: ";
-/** Строка слов коммита о том, где слово сказано: сессия и номер сообщения человека в её разговоре. */
-const SAID = "Сказано: ", SAID_AT = /^(\S+), сообщение (\S+)$/;
-/** Слова коммита записи: кто писал и что изменено — имена записей, у остальных файлов путь; со словом человека — кто сказал, его
- *  слова дословно и разговор, где они сказаны. paths — пути репозитория. */
-export function message(o: { by: string; paths: string[]; roots: string[]; word?: { who: string; words: string; at?: { session: string; id: string } } }): string {
+/** Слова коммита записи: кто писал и что изменено — имена записей, у остальных файлов путь. paths — пути репозитория. */
+export function message(o: { by: string; paths: string[]; roots: string[] }): string {
   const name = (path: string) => {
     const p = layout(placed(o.roots, path)?.path ?? path);
     return p.kind === "record" ? p.name : path;
   };
   const all = [...new Set(o.paths.map(name))], shown = all.slice(0, 6);
-  const subject = `${o.by}: ${shown.join(", ")}${all.length > shown.length ? ` и ещё ${all.length - shown.length}` : ""}`;
-  return o.word ? `${subject}\n\n${WORD}${o.word.who}\n${o.word.words.split("\n").map((l) => `> ${l}`).join("\n")}${o.word.at ? `\n${SAID}${o.word.at.session}, сообщение ${o.word.at.id}` : ""}` : subject;
-}
-
-/** Слово человека из слов коммита: кто сказал, что и где — как их положила message; коммит без слова — null. */
-export function said(words: string): { who: string; words: string; at?: { session: string; id: string } } | null {
-  const lines = words.split("\n"), at = lines.findIndex((l) => l.startsWith(WORD));
-  if (at < 0) return null;
-  const quote: string[] = [];
-  for (const l of lines.slice(at + 1)) { if (!l.startsWith(">")) break; quote.push(l.replace(/^> ?/, "")); }
-  const where = lines[at + 1 + quote.length], found = where?.startsWith(SAID) ? SAID_AT.exec(where.slice(SAID.length).trim()) : null;
-  return { who: lines[at]!.slice(WORD.length).trim(), words: quote.join("\n"), ...(found ? { at: { session: found[1]!, id: found[2]! } } : {}) };
+  return `${o.by}: ${shown.join(", ")}${all.length > shown.length ? ` и ещё ${all.length - shown.length}` : ""}`;
 }
 
 /** Папки на нынешней ветке клона: коммит ветки и файлы раскладки с текстом по папкам. Диска копий не читает. */
@@ -351,25 +335,6 @@ export async function count(r: Repo, paths: string[], signal?: AbortSignal): Pro
 
 /** Тексты файлов на коммитах — одной командой: at — «коммит:путь» (у коммита «^» — его родитель). Файла там нет — undefined. */
 export const texts = (r: Repo, at: string[], signal?: AbortSignal): Promise<(string | undefined)[]> => blobs(git(r, r.clone, signal), at);
-
-/** Сколько секций человек закрепил своим словом с часа since (мс) в папках roots — по клону, сети не трогает. Счёт — в секциях, а не
- *  в коммитах: «да» записи с четырьмя ждущими секциями — четыре. Секция идёт в счёт, когда после коммита со словом она закреплена, а до
- *  него закреплённой с тем же текстом не была. */
-export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
-  const out = (await git(r, r.clone, signal).ok(["log", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, "--format=%x01%H", "--name-status", "--no-renames", "-z", END, tip(r), ...only(roots)])).out;
-  const record = (path: string) => layout(placed(roots, path)?.path ?? path).kind === "record";
-  const at = out.split("\x01").slice(1).flatMap((c) => {
-    const [commit, ...pairs] = c.split("\0").map((x) => x.trim()).filter(Boolean) as [string, ...string[]];
-    return pairs.flatMap((path, i) => (i % 2 && pairs[i - 1] !== "D" && record(path) ? [`${commit}:${path}`, `${commit}^:${path}`] : []));
-  });
-  const got = await texts(r, at, signal), key = (s: Section) => `${keyOf(s)}\n${s.held}\n${s.body}`;
-  let n = 0;
-  for (let i = 0; i < got.length; i += 2) {
-    const was = new Set(fixed(got[i + 1] ?? "").map(key));
-    n += fixed(got[i] ?? "").filter((s) => !was.has(key(s))).length;
-  }
-  return n;
-}
 
 /* ===== Запись и получение. Своих коммитов копия не держит: её HEAD — то, что ветка из копии уже несёт, всё сверх него в папках копии —
    правка читателя, которой в ветке ещё нет. Сведение идёт деревьями, мимо файлов копии: git под читателем посреди шага не сводит. ===== */
