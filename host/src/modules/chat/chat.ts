@@ -4,11 +4,11 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isBusy, isHuman, isReady, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import { type Broken, type Ctx, goes, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
-import { questions } from "./ask.ts";
+import { askWords, questions } from "./ask.ts";
 
 /** Окно пачки ленты. */
 export const WINDOW_MS = 100;
@@ -26,7 +26,7 @@ const MODEL_COMMAND = /^\/model(?:\s+([\s\S]*))?$/;
 const MODELS_SHOWN = 12;
 
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
-type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
+type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** вопрос человеку: ждёт ответа, а с gone — ждал, когда процесс умер */ asked?: Ask; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Идущая работа: живые куски о ней, сложенные в один. */
 type Running = Extract<Live, { t: "task" }>;
 
@@ -126,7 +126,9 @@ export function make(): Module {
 
   /** Кто дал задачу: последний писавший, иначе открывший. */
   const asker = (s: SessionApi) => part(s).asker ?? s.info.by;
-  const ask = questions(() => host, asker, { viewers: (cs) => [...(viewers.get(cs) ?? [])], answered: (s, m) => s.mark({ what: "answer", ...m }) });
+  const ask = questions(() => host, asker, { viewers: (cs) => [...(viewers.get(cs) ?? [])], asked: (s, asked) => merge(s, { asked }), answered: (s, m) => s.mark({ what: "answer", ...m }) });
+  /** Вопрос умершего процесса: стоит в строке, пока сессия не начала новый ход. */
+  const gone = (s: SessionApi) => (part(s).asked?.gone && takesMessages(s.state) ? part(s).asked! : null);
   const session = (to: string) => host.session(to)!;
 
   function flush(cs: string) {
@@ -141,10 +143,16 @@ export function make(): Module {
   /** Новый процесс узнаёт, что оборвалось, — одним вводом: вложением к сообщению, которое уже ждёт, а не ждёт и сессия продолжает сама — вестью,
    *  которая начинает ход. Не дошедшее названо, а не отдано второй раз: видела ли его модель, неизвестно, а повтор команды хуже потери. */
   function revived(s: SessionApi, b: Broken): void {
-    const { why, turn, works, human, lost = [], moved } = b, from = `@${host.machine}`;
+    const { why, turn, works, human, lost = [], moved } = b, from = `@${host.machine}`, asked = human === "asked" ? part(s).asked : undefined;
+    // человека уже позвали: по уведомлению он находит вопрос в ленте и в строке сессии
+    if (asked) {
+      s.mark({ what: "answer", id: asked.id, asked: { q: asked, answer: "gone" } });
+      merge(s, { asked: { ...asked, gone: true } });
+      s.sync();
+    }
     const words = [
       moved ? MOVED : `Твой прежний процесс завершился${turn ? " посреди хода" : ""}: ${why}. Разговор цел.${/SIGKILL/.test(why) ? " SIGKILL чаще всего значит, что кончилась память: то, что её заняло, не повторяй." : ""}`,
-      ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос пропал вместе с процессом: сама ход не продолжай, а ответ ещё нужен — спроси снова."]
+      ...(human === "stopped" ? ["Твой ход велели прервать: сама его не продолжай."] : human === "asked" ? ["Твой ход ждал ответа человека, вопрос снят вместе с процессом: сама ход не продолжай.", ...(asked ? [`Спрашивала ты:\n${askWords(asked)}\nЧеловек видит этот вопрос и отвечает на него сообщением.`] : []), "Ответа в его сообщении нет, а он ещё нужен — спроси снова."]
         : turn ? ["Продолжи с места, где ход оборвался."] : []),
       ...(turn ? ["Последняя команда могла выполниться, хотя её результата ты не видела: проверь это, прежде чем повторять."] : []),
       ...(works ? [`Фоновые работы прежнего процесса (${works}) остановлены, итога не будет: ещё нужны — проверь, что они успели, и запусти снова.`] : []),
@@ -264,7 +272,7 @@ export function make(): Module {
     row(s) {
       const { unread = [], result, now } = part(s);
       const step = isBusy(s.state) ? doing.get(s.callsign)?.text : undefined;
-      return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
+      return { ask: ask.first(s.callsign) ?? gone(s), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
       async message({ to, text, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
@@ -358,6 +366,7 @@ export function make(): Module {
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
+        if (gone(session(to))?.id === id) throw new Refusal("unknown_question", "процесс сессии перезапустился, и вопрос снят: ответьте сообщением");
         ask.answer(to, id, answer, ctx.from, via);
         return {};
       },
@@ -402,7 +411,8 @@ export function make(): Module {
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
-        if (state === "starting") ask.reset(s.callsign);
+        if (state === "starting") ask.forget(s.callsign);
+        if (state === "busy" && part(s).asked?.gone) merge(s, { asked: undefined }), s.sync();
         if (!isBusy(state)) {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
