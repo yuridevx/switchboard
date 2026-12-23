@@ -5,7 +5,7 @@ import { type FeedEvent, type Frame, hireOrder, inTurn, isRecord, isUp, message,
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
-import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
+import { behind, type Event, FLEETING, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { kept } from "../lib/local.ts";
 import { onWake } from "../lib/wake.ts";
@@ -56,7 +56,9 @@ export function append(list: readonly Event[], add: readonly FeedEvent[], last: 
 export function insert(list: readonly Event[], seg: readonly FeedEvent[], after: number): Event[] {
   const end = seg.findLast(isRecord)?.seq ?? after;
   const bad = new Set(seg.map((e) => (isRecord(e) || e.t !== "trouble" ? "" : `${e.at} ${e.why}`)));
-  const rest = unsaid(list, seg).filter((e) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t !== "trouble" || !bad.has(`${e.at} ${e.why}`)));
+  // печать и слова о ходе раньше записи, которую отрезок заменил, — о ней же: после него они читались бы новым ответом
+  const shown = list.findLastIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after && e.seq <= end);
+  const rest = unsaid(list.filter((e, i) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t === "trouble" ? !bad.has(`${e.at} ${e.why}`) : i > shown || !FLEETING.has(e.t))), seg);
   const next = after ? rest.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0;
   return next < 0 ? [...rest, ...seg] : [...rest.slice(0, next), ...seg, ...rest.slice(next)];
 }

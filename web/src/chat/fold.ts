@@ -394,7 +394,7 @@ function local(w: Work, e: Local) {
 }
 
 /** Живое, которое без своих записей ничего не значит: печать, слова о ходе, подсказка ввода. */
-const FLEETING = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
+export const FLEETING: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
 
 /** turn — у сессии идёт ход: без него вызов, оставшийся без итога, уже не идёт. */
 export function fold(events: readonly Event[], turn = true): View {
