@@ -72,11 +72,13 @@ const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jp
 
 /** Строка, которую модель прочитать не может: подпись размышления, шифрованное содержимое, картинка текстом — длинная, без пробелов, из знаков кодировки. */
 const OPAQUE = /^[A-Za-z0-9+/_=-]{200,}$/;
+/** Поля, где такая строка и есть ответ: содержимое файла, который вернул скрипт, и вывод команды. */
+const CONTENT = ["base64", "out"];
 /** Ответ инструмента — только нужное модели. Одна чистка на любой инструмент; страница ходит мимо сервера инструментов и получает ответ целиком.
- *  Непрозрачные строки уходят, кроме файлов, которые скрипт вернул сам, — поле base64. Запись разговора — без служебных полей: какие они,
+ *  Непрозрачные строки уходят, кроме содержимого (CONTENT). Запись разговора — без служебных полей: какие они,
  *  знает договор разговора. */
 export function lean(v: unknown, key = ""): unknown {
-  if (typeof v === "string") return key !== "base64" && OPAQUE.test(v) ? undefined : v;
+  if (typeof v === "string") return !CONTENT.includes(key) && OPAQUE.test(v) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => lean(x)).filter((x) => x !== undefined);
   if (!v || typeof v !== "object") return v;
   return Object.fromEntries(Object.entries(forModel(v as Record<string, unknown>)).flatMap(([k, x]) => { const y = lean(x, k); return y === undefined ? [] : [[k, y]]; }));
