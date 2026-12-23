@@ -18,6 +18,9 @@
 // Харнес:
 // · Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //   точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// Стили страницы:
+// · Класс из css модуля пишут только файлы этого модуля (STYLES); общее — в web/src/styles.css. Иначе перепишут модуль — поедет чужой экран.
+//   Видно то, что стоит в className прямо; класс, собранный в стороне, правило не ищет.
 // Машины:
 // · Кадр машине службы шлют одной дорогой — services/src/machine.ts: там адрес её части, предел ожидания и отказ.
 import fs from "node:fs";
@@ -129,6 +132,40 @@ function roads(rel, text) {
   return bad;
 }
 
+/** Стили страницы и чьи они: css → файлы, которые пишут его классы. */
+const COMMON = "web/src/styles.css";
+const STYLES = {
+  [COMMON]: /./, "web/src/screens/screens.css": /^web\/src\/screens\//, "web/src/screens/work.css": /^web\/src\/screens\/Work(?!shop)/, "web/src/screens/workshop.css": /^web\/src\/screens\/Workshop/,
+  "web/src/screens/docs/docs.css": /^web\/src\/screens\/(docs\/|Docs\.)/, "web/src/screens/fleet/fleet.css": /^web\/src\/screens\/(fleet\/|Fleet\.|Machine\.)/,
+  "web/src/session/session.css": /^web\/src\/session\//, "web/src/lib/model-picker.css": /^web\/src\/lib\/ModelPicker\./,
+};
+/** Классы css: все и те, что красят сами, без соседа в селекторе, — такой достаёт до любого экрана. */
+function classesOf(text) {
+  const all = new Set(), bare = new Set();
+  for (const [, head] of text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)) {
+    if (head.trim().startsWith("@")) continue;
+    for (const [, c] of head.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) all.add(c);
+    for (const one of head.replace(/\([^()]*\)/g, "").split(",")) { const c = /^\.(-?[_a-zA-Z][\w-]*)(::?[\w-]+|\[[^\]]*\])*$/.exec(one.trim())?.[1]; if (c) bare.add(c); }
+  }
+  return { all, bare };
+}
+/** Чужой класс в className: css другого модуля красит его сам либо в своём и общем css его нет вовсе. sheets — css → его классы. */
+function styles(rel, text, sheets) {
+  if (!/^web\/src\/.*\.tsx$/.test(rel) || TEST.test(rel)) return [];
+  const bad = [], mine = (css) => STYLES[css]?.test(rel);
+  const words = (n, at) => {
+    // слово, с которым сравнивают, — не класс
+    if (ts.isBinaryExpression(n) && /^[!=]==?$/.test(n.operatorToken.getText())) return;
+    if (ts.isStringLiteralLike(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) for (const c of n.text.split(/\s+/)) {
+      const has = [...sheets].filter(([, x]) => x.all.has(c)), alien = has.find(([css, x]) => !mine(css) && x.bare.has(c)) ?? (has.some(([css]) => mine(css)) ? undefined : has[0]);
+      if (alien) bad.push(`${at(n)}: класс ${c} — из чужих стилей ${alien[0]}: заведи свой или перенеси общее в ${COMMON}`);
+    }
+    ts.forEachChild(n, (x) => words(x, at));
+  };
+  each(rel, text, (n, at) => ts.isJsxAttribute(n) && n.initializer && /class(Name|Names)$/i.test(n.name.getText()) && words(n.initializer, at));
+  return bad;
+}
+
 const moduleOf = (rel) => /^[^/]+\/src\/modules\/([^/]+)\//.exec(rel)?.[1] ?? null;
 
 /** Импорты файла пакета pkg; uses — пакеты, объявленные в его зависимостях. */
@@ -166,11 +203,13 @@ export function check(base = root) {
   const bad = [];
   const read = (rel) => fs.readFileSync(path.join(base, rel), "utf8");
   for (const rel of files(base, "tools", /\.(ts|mjs)$/)) if (among(LIVE, rel)) bad.push(...waits(rel, read(rel)));
+  const sheets = new Map(files(base, "web/src", /\.css$/).map((css) => [css, classesOf(read(css))]));
+  for (const css of sheets.keys()) if (!STYLES[css]) bad.push(`${css}: чьи это стили, не сказано — впиши хозяина в STYLES`);
   for (const pkg of PACKAGES) {
     const uses = usesOf(pkg, base);
     for (const rel of files(base, pkg, /\.(ts|tsx|mts)$/)) {
       const text = read(rel);
-      bad.push(...waits(rel, text), ...harnessHooks(rel, text), ...roads(rel, text), ...imports(rel, text, pkg, uses));
+      bad.push(...waits(rel, text), ...harnessHooks(rel, text), ...roads(rel, text), ...styles(rel, text, sheets), ...imports(rel, text, pkg, uses));
     }
   }
   return bad;
