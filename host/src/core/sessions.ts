@@ -334,7 +334,7 @@ export function coreModule(k: Kernel): CoreModule {
       // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
       s.pause("rewind", true);
       try {
-        if (!(await s.halt())) throw new Refusal("busy", `ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
+        if (!(await s.halt({ why: "rewind", by: ctx.from }))) throw new Refusal("busy", `ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
         if (changed) {
           // снимок был, а возврат сорвался — сбой: разговор ещё не тронут
           const r = await back(false);
@@ -425,8 +425,8 @@ export function coreModule(k: Kernel): CoreModule {
       return k.doze(!!force);
     },
 
-    async "session.stop"({ to }: { to: string }) {
-      await session(to).stop();
+    async "session.stop"({ to }: { to: string }, ctx) {
+      await session(to).stop({ why: "stop", by: ctx.from });
       return {};
     },
 
@@ -462,7 +462,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       // перезапуск — просьба ядру, а не харнесу: она ждёт тишины, ответ — «принято»
       if (method === "restart") return void quiet(s.restart(ctx.from)), {};
-      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
+      return harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args], ctx.from));
     },
   };
 
