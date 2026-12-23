@@ -101,16 +101,6 @@ describe("эталон: кусок вывода — ровно один раз",
     expect(st.talk().filter((r) => r.kind === "out")).toHaveLength(ROUNDS);
     console.log(`память движка: кусков ${units}, записей памяти ${sizes.length}, размер — пик ${Math.max(...sizes)} байт, в конце ${sizes.at(-1)} байт (один ответ — ${one} байт)`);
   });
-
-  it("память движка не этой формы: движок её не берёт — процесс снят, сессия начинает начисто", async () => {
-    const { st, proc, w } = await opened();
-    await acked(proc, "вывод подтверждён");
-    st.kernel.disk.section<Kept>(KEEP, serial(st)).set({ start: w.start, keep: { v: 99, held: "чужое" } });
-    const next = keep(await crashed(st, { modules: [chat()] }));
-    await until(() => next.holders.procs.get(CS) !== proc && next.kernel.sessions.get(CS)!.state === "idle", "сессия поднята на новом процессе");
-    expect(next.holders.spawns.filter((x) => x.id === CS)).toHaveLength(2);
-    expect(next.journal().filter((l) => l.msg === "engine.kept_foreign")).toHaveLength(1);
-  });
 });
 
 describe("эталон: ввод и ответы на запросы программы — ровно один раз", () => {

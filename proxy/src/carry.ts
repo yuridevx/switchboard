@@ -12,7 +12,7 @@ import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, Unreached } from "./responses/handle.ts";
+import { countTokens, messages, sendJson } from "./responses/handle.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
 import { bytesOf, HOP, refusalText, send } from "./upstream.ts";
@@ -21,8 +21,6 @@ type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
 const ANTHROPIC = "https://api.anthropic.com";
-/** Протоколы, которые посредник переводит в OpenAI Responses: у ChatGPT — тот же перевод со своим диалектом. */
-const TRANSLATED = new Set<Protocol>(["openai", "chatgpt"]);
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
 const CLAUDE_NAME = `${CLAUDE}-`;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
@@ -69,11 +67,6 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
   }
   const accountRoute = async (name: string, kind: AccountKind): Promise<Omit<Route, "fly">> => {
     const v = await o.keys.take(name), egress = v.proxy ? { proxy: v.proxy } : {};
-    // аккаунт ChatGPT: вызов переводится, как у ключа провайдера, — токен идёт ключом перевода; адрес бэкенда подписки — поле записи
-    if (kind === CHATGPT) {
-      if (!v.base) throw new Refusal("no_key", `${name}: у аккаунта ChatGPT не записан адрес`);
-      return { to: v.base, protocol: kind, account: name, kind, key: v.value, name, tail: v.tail, ...egress };
-    }
     return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
   };
 
@@ -94,8 +87,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       try {
         const route = await accountRoute(d.account, pair.key);
         d.commit();
-        // у Antigravity модель называет сам вызов; на пути Claude модели Claude идут как есть, чужое имя (вызов, начатый до смены модели) — на модель пары
-        return { ...route, fly: o.seats.fly(d.account, s.serial), ...(pair.key === CLAUDE && asked && !asked.startsWith(CLAUDE_NAME) ? { model: pair.model } : {}), ...(pair.key === CHATGPT ? { model: pair.model, ...(pair.window ? { window: pair.window } : {}) } : {}) };
+        // у Antigravity модель называет сам вызов, у ChatGPT — пара; на пути Claude модели Claude идут как есть, чужое имя (вызов, начатый до смены модели) — на модель пары
+        const named = pair.key === CHATGPT || (pair.key === CLAUDE && !!asked && !asked.startsWith(CLAUDE_NAME));
+        return { ...route, fly: o.seats.fly(d.account, s.serial), ...(named ? { model: pair.model } : {}) };
       } catch (e) {
         // значение аккаунта не прочитано: в этом вызове он пропущен, место сессии не меняется
         o.log.warn("keys", { account: d.account, callsign: s.callsign, word: (e as Refusal).word ?? "offline", why: `значение ${d.account} не прочитано: ${say(e)}` });
@@ -199,36 +193,20 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const t1 = o.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого, а оценку посредник даёт сам — одну для любого стороннего пути
         if (route.key && call && path.startsWith("/v1/messages/count_tokens")) {
-          countTokens(res, call, { key: "", base: "", dialect: "openai", author: "", label: route.name ?? "" });
+          countTokens(res, call);
           return called(200);
         }
-        // перевод — чужому харнесу: харнес, говорящий с провайдером аккаунта на его языке, идёт проходом
-        if (TRANSLATED.has(route.protocol) && !d.native) {
-          const chatgpt = route.protocol === "chatgpt", label = route.name ?? "провайдер";
+        // провайдер ключа говорит на OpenAI Responses — вызов переводится
+        if (route.protocol === "openai") {
+          const label = route.name!;
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
-          const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), dialect: chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}), ...(route.proxy ? { proxy: route.proxy } : {}) };
-          /** последний ответ провайдера этому вызову: у аккаунта его заголовки несут окна лимитов */
-          let last: { status: number; headers: Answered["headers"] } | undefined;
-          let refused: string | undefined;
-          try {
-            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock, (status, headers) => (last = { status, headers }));
-          } catch (e) {
-            if (!(e instanceof Unreached)) throw e;
-            await hop(e.why);
-            continue;
-          }
-          if (route.account && last) {
-            // ответ уже у программы модели: вердикт «следующий аккаунт» исполнит её повтор — он выберет место по лестнице, где закрытие названо
-            await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: last.status, headers: last.headers, waited: true, ...(refused ? { refusal: refused } : {}), line: line(res.statusCode, o.now() - t1, refused) });
-            if (res.statusCode < 400 && s) o.seats.touch(s.serial, route.account);
-          } else o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: route.name });
+          const refused = await messages(res, call, { key: route.key!, base: versioned(route.to), author: `${label}/${route.model}`, label, ...(route.window ? { window: route.window } : {}) }, signal, (why) => o.log.info("gap", { ...whose, why }), o.clock);
+          o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: label });
           return called(res.statusCode, refused);
         }
         const sent = out ? out.bytes : plain;
-        // у прохода своего харнеса токен аккаунта идёт только в Authorization, каким бы полем маршрута он ни пришёл
-        const token = route.token ?? (d.native ? route.key : undefined);
-        const headers = headersOf(req, token !== undefined ? { token } : route);
-        if (token !== undefined) d.sign?.(headers, token);
+        const headers = headersOf(req, route);
+        if (route.token !== undefined) d.sign?.(headers, route.token);
         if (packed) for (const name of Object.keys(headers)) if (name.toLowerCase() === "content-encoding") delete headers[name];
         let up: Awaited<ReturnType<typeof send>>;
         try {

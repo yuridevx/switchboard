@@ -242,18 +242,14 @@ export function createMock(o: MockOptions = {}) {
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
     reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000)]);
   emit("lead@laptop", [...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай помощнику.", T - 4 * MIN), reply([text("Отдал поиск помощнику `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN)]);
-  // родитель дал дочерней сессии задачу; до этого она сдала итог прошлого хода и спросила, какую ветку брать
-  // у родителя в ленте — все виды входящего от флота: вопрос, на который она ответила, итог, сообщение соседа, весть, обращение и вопрос, который ещё ждёт
+  // родитель дал дочерней сессии задачу; до этого она сдала итог прошлого хода
+  // у родителя в ленте — все виды входящего от флота: итог, сообщение соседа, весть, вернувшееся поручение, побудка
   emit("lead@laptop", [
-    peer("wing@laptop", "Трогать ли тесты старого клиента?\n· оставить — пока идут оба клиента\n· удалить — вместе со старым клиентом", T - 9 * MIN, "question", { ask: "q6" }),
-    reply([text("Тесты старого клиента пока нужны: по ним сверяем обёртку."), use("ans-q6", "mcp__fleet__answer", "other", { to: "wing@laptop", ask: "q6", answer: "оставить" })], T - 9 * MIN + 20_000),
-    got("ans-q6", "{}", T - 9 * MIN + 21_000),
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
     peer("coder-2@server", "arena-w66 «Снять запись боя с псом для разбора» — вернулось тебе: запись снята, 4 минуты.", T - 5.15 * MIN, "result", { ticket: "arena-w66" }),
     peer(".workshop", "— новый на доске «События»: site-w12 «Место на диске» · срочный", T - 5.1 * MIN, "wake"),
-    peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
   ]);
   emit("wing@laptop", [peer("lead@laptop", "Найди все оставшиеся вызовы payments/legacy после правки обёртки и пришли список файлов.", T - 3 * MIN, "task")]);
   emit("survey@laptop", [say("Перенеси сайт на новую сборку. Перед началом спроси, что нужно решить.", T - 9 * MIN), reply([text("Собрал четыре решения, без которых перенос не начать.")], T - 5 * MIN)]);
@@ -537,8 +533,8 @@ export function createMock(o: MockOptions = {}) {
     delta({ sessions: [{ callsign: c, row: patch === null ? null : sessions[c] }] });
   };
   /** Входящее от флота во ввод сессии, как у машины: отправитель — родитель адресата, значит задача; остальные виды называет отправитель. */
-  const fromFleet = (c: string, from: string, body: string, kind: Kind, attrs: { ask?: string } = {}): Rec => {
-    const rec = peer(from, body, now(), kind, attrs);
+  const fromFleet = (c: string, from: string, body: string, kind: Kind): Rec => {
+    const rec = peer(from, body, now(), kind);
     emit(c, [rec]);
     return rec;
   };
@@ -948,7 +944,7 @@ export function createMock(o: MockOptions = {}) {
     notice: (f) => {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
-      const rec = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind, f.ask ? { ask: String(f.ask) } : {});
+      const rec = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind);
       return { queued: s.state !== "idle", uuid: (rec as Extract<Rec, { kind: "in" }>).id };
     },
     /** История — запрос службы: машина сессии для чтения не нужна. Отрезок — limit записей с конца; before и after — места; после места читается от него вперёд.

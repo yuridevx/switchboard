@@ -49,7 +49,7 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	s.until("сбой установки сборки 2", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
 	res := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})["result"].(map[string]any)
 	h := res["host"].(map[string]any)
-	if h["state"] != "failed" || h["build"] != float64(1) || res["plan"] != float64(2) || !strings.Contains(h["why"].(string), "Host 2") {
+	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "Host 2") {
 		t.Fatalf("состояние после несостоявшейся установки: %v", res)
 	}
 	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q2"})

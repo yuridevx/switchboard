@@ -37,40 +37,17 @@ function textOf(content: unknown): string {
 
 const dataUrl = (mediaType: string, data: string) => `data:${mediaType};base64,${data}`;
 
-function imagePart(block: Json): Json {
-  const s = block.source ?? {};
-  if (s.type === "base64") return { type: "input_image", image_url: dataUrl(s.media_type, s.data) };
-  if (s.type === "url") return { type: "input_image", image_url: s.url };
-  return { type: "input_text", text: `[image omitted: unsupported source type ${s.type}]` };
-}
-
-function documentParts(block: Json): Json[] {
-  const s = block.source ?? {};
-  const title = block.title ? `Document: ${block.title}\n` : "";
-  if (s.type === "base64" && s.media_type === "application/pdf") return [{ type: "input_file", filename: `${block.title ?? "document"}.pdf`, file_data: dataUrl(s.media_type, s.data) }];
-  if (s.type === "base64") return [{ type: "input_text", text: title + Buffer.from(s.data, "base64").toString("utf8") }];
-  if (s.type === "text") return [{ type: "input_text", text: title + s.data }];
-  if (s.type === "content") return ((s.content ?? []) as Json[]).map((c) => (c.type === "image" ? imagePart(c) : { type: "input_text", text: title + (c.text ?? "") }));
-  if (s.type === "url") return [{ type: "input_text", text: `${title}[document at ${s.url}]` }];
-  return [{ type: "input_text", text: `${title}[document omitted: unsupported source type ${s.type}]` }];
-}
+/** Картинку и документ Claude Code шлёт содержимым: картинки — base64, документы — PDF. */
+const imagePart = ({ source: s }: Json): Json => ({ type: "input_image", image_url: dataUrl(s.media_type, s.data) });
+const pdfPart = ({ source: s, title }: Json): Json => ({ type: "input_file", filename: `${title ?? "document"}.pdf`, file_data: dataUrl(s.media_type, s.data) });
 
 /** Чего Responses не выражает — остаётся текстом, а не пропадает молча. */
 const fallbackText = (block: Json): Json => ({ type: "input_text", text: `[${block.type}] ${JSON.stringify(block)}` });
 
 function userPart(block: Json): Json[] {
-  switch (block.type) {
-    case "text":
-      return block.text ? [{ type: "input_text", text: block.text }] : [];
-    case "image":
-      return [imagePart(block)];
-    case "document":
-      return documentParts(block);
-    case "search_result":
-      return [{ type: "input_text", text: `Search result: ${block.title ?? ""} (${block.source ?? ""})\n${textOf(block.content)}` }];
-    default:
-      return [fallbackText(block)];
-  }
+  if (block.type === "text") return block.text ? [{ type: "input_text", text: block.text }] : [];
+  if (block.source?.type !== "base64") return [fallbackText(block)];
+  return [block.type === "image" ? imagePart(block) : pdfPart(block)];
 }
 
 /** Ответ инструмента: строкой, если весь текст, иначе списком input_text и input_image. */
@@ -91,21 +68,7 @@ function toolResultOutput(block: Json): string | Json[] {
   return parts;
 }
 
-/** Текст сниппета, который прежний поиск посредника клал в блок результата; у поиска самого Anthropic он зашифрован — пусто. */
-function snippetOf(result: Json): string {
-  try {
-    return JSON.parse(Buffer.from(result.encrypted_content ?? "", "base64url").toString("utf8")).s ?? "";
-  } catch {
-    return "";
-  }
-}
-/** Текст для модели из блока web_search_tool_result, вернувшегося в истории. */
-const resultsText = (found: Json[]): string => found.filter((r) => r.type === "web_search_result").map((r, i) => {
-  const s = snippetOf(r);
-  return `[${i + 1}] ${r.title ?? r.url}\nURL: ${r.url}${r.page_age ? `\nDate: ${r.page_age}` : ""}${s ? `\n${s}` : ""}`;
-}).join("\n\n");
-
-type State = { messageEffort: string | null; droppedTools: string[]; author: string };
+type State = { messageEffort: string | null; droppedTools: string[]; unknown: string[]; author: string };
 
 function convertMessages(messages: Json[] | undefined, state: State): Json[] {
   const input: Json[] = [];
@@ -113,6 +76,7 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
     if (m.output_config?.effort) state.messageEffort = m.output_config.effort;
     const blocks: Json[] = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? []);
     if (m.role === "system") {
+      state.unknown.push(...blocks.flatMap((b) => (b.type === "text" ? [] : [String(b.type)])));
       const text = textOf(blocks);
       if (text) input.push({ type: "message", role: "developer", content: text });
       continue;
@@ -121,11 +85,13 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
       const parts: Json[] = [];
       for (const b of blocks) {
         if (b.type === "tool_result") input.push({ type: "function_call_output", call_id: b.tool_use_id, output: toolResultOutput(b) });
-        else if (b.type !== "web_search_tool_result") parts.push(...userPart(b));
+        else parts.push(...userPart(b));
       }
       if (parts.length) input.push({ type: "message", role: "user", content: parts });
       continue;
     }
+    // модель уже отвечала после вставки: о ней сказал тот вызов, в котором она пришла
+    state.unknown = [];
     for (const b of blocks) {
       switch (b.type) {
         case "thinking":
@@ -140,13 +106,6 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
           break;
         case "tool_use":
           input.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) });
-          break;
-        // прошлые поиски — заметкой: такого элемента у Responses нет
-        case "server_tool_use":
-          if (b.name === "web_search" && b.input?.query) input.push({ type: "message", role: "assistant", content: `(searched the web for: ${b.input.query})` });
-          break;
-        case "web_search_tool_result":
-          if (Array.isArray(b.content) && b.content.length) input.push({ type: "message", role: "assistant", content: `(web search results:\n${resultsText(b.content)})` });
           break;
         default:
           input.push({ type: "message", role: "assistant", content: JSON.stringify(b) });
@@ -250,6 +209,8 @@ export type Turn = {
   showThinking: boolean;
   stopSequences: string[];
   droppedTools: string[];
+  /** виды новых вставок системного сообщения, которых перевод не знает */
+  unknown: string[];
   /** кто даёт рассуждение: идёт в его подпись */
   author: string;
 };
@@ -257,7 +218,7 @@ export type Turn = {
 /** Модель — как её назвал claude: какими моделями идёт ключ, говорит env ключа флота, карты моделей нет. author — кто даёт рассуждение,
  *  «провайдер/модель»: оно возвращается только ему. */
 export function toResponses(req: Json, author = ""): { body: Json; ctx: Turn } {
-  const state: State = { messageEffort: null, droppedTools: [], author };
+  const state: State = { messageEffort: null, droppedTools: [], unknown: [], author };
   const input = convertMessages(req.messages, state);
   const tools = convertTools(req.tools, state, loadedToolNames(req.messages));
   // строка учёта Claude Code в system — дело клиента
@@ -297,6 +258,7 @@ export function toResponses(req: Json, author = ""): { body: Json; ctx: Turn } {
       showThinking,
       stopSequences: ((req.stop_sequences ?? []) as unknown[]).filter((s): s is string => typeof s === "string" && s.length > 0),
       droppedTools: state.droppedTools,
+      unknown: state.unknown,
       author,
     },
   };
