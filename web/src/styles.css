@@ -211,16 +211,16 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .panes.solo .pane.list > .scroll > * { margin-inline: auto; }
 .panes.solo .pane.list > .pane-head { padding-inline: max(14px, calc((100% - 880px) / 2)); }
 
-/* действия строки — по наведению, на месте времени: строка под ними не сдвигается; закреплённая помечена всегда, рядом со временем */
+/* действия строки — по наведению, на месте времени: строка под ними не сдвигается */
 .rowwrap { position: relative; }
 .row .ago { min-width: 44px; text-align: right; }
 .row .tail { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; vertical-align: bottom; }
 .row .tail:has(> .rowacts) { min-width: 40px; min-height: 18px; }
 .rowacts { display: inline-flex; gap: 2px; }
-.rowacts:not(.on) { position: absolute; right: 0; opacity: 0; }
-.rowacts.on > :not(.pinbtn) { display: none; }
+.rowacts { position: absolute; right: 0; opacity: 0; }
+.rowgrip { display: inline-flex; align-items: center; color: var(--muted); cursor: grab; }
 .rowwrap:hover .rowacts, .rowacts:focus-within { opacity: 1; }
-.rowwrap:hover .tail:has(> .rowacts:not(.on)) .ago, .tail:has(> .rowacts:not(.on):focus-within) .ago { visibility: hidden; }
+.rowwrap:hover .tail:has(> .rowacts) .ago, .tail:has(> .rowacts:focus-within) .ago { visibility: hidden; }
 
 /* своё сообщение в очереди */
 .me.queued { background: none; border: 1px dashed var(--muted); color: var(--muted); }

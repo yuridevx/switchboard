@@ -119,7 +119,7 @@ export function createMock(o: MockOptions = {}) {
     shares.set(callsign, context);
     const name = callsign.slice(0, callsign.indexOf("@"));
     return {
-      callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
+      callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR + serials * 1000, last: T - 30 * MIN,
       spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", ...(project ? { project } : {}), ...(sessions[rest.by ?? ""] ? { under: sessions[rest.by!]!.serial } : {}) },
       account: "yuri@example.com", cache: filled(context, 0, windowOf({ key: CLAUDE, model: model ?? M })), ...rest,
     };

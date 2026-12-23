@@ -9,10 +9,11 @@ import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, useUi, useWide, wordOf } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
 import { aboveOf } from "../lib/work.ts";
+import { Place } from "./Place.tsx";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -170,7 +171,7 @@ function save(name: string, text: string) {
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
-  const { pins, toggle: pin } = usePins("pins");
+  const [placing, setPlacing] = useState(false);
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
@@ -183,7 +184,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          <Menu.Item onClick={() => pin(s.callsign)}>{pins.includes(s.callsign) ? "Открепить" : "Закрепить"}</Menu.Item>
+          <Menu.Item onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
@@ -195,6 +196,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         </Menu.Dropdown>
       </Menu>
       <SessionActs s={s} offline={offline} />
+      <Place s={placing ? s : undefined} onClose={() => setPlacing(false)} />
     </div>
   );
 }

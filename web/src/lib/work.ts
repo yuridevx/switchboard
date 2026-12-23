@@ -10,21 +10,24 @@ export type Filter = { id: string; name: string; who: "mine" | "all"; states?: s
 export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, { id: "all", name: "Все", who: "all" }];
 export const NO_PROJECT = "";
 
-/** Подходит ли сессия под фильтр. Закреплённые входят в «Мои», даже если открыл их другой. */
-export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): boolean {
-  if (f.who === "mine" && !isMine(p, s) && !pins.includes(s.callsign)) return false;
+/** Подходит ли сессия под фильтр. */
+export function matches(p: Picture, s: SessionRow, f: Filter): boolean {
+  if (f.who === "mine" && !isMine(p, s)) return false;
   if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
   return true;
 }
 
-/** Порядок имён: 2 раньше 10. Один на модуль: сортировка идёт на каждый кадр картины. */
-const names = new Intl.Collator("ru", { numeric: true });
-/** Строки списка: закреплённые выше, затем свой порядок, затем позывной. Занятость строку не двигает. */
-export function rowsOf(p: Picture, f: Filter, pins: string[], order: string[]): SessionRow[] {
-  const rank = (s: SessionRow) => order.indexOf(s.callsign) + 1 || 1e6;
-  return Object.values(p.sessions).filter((s) => matches(p, s, f, pins)).sort((a, b) => Number(pins.includes(b.callsign)) - Number(pins.includes(a.callsign)) || rank(a) - rank(b) || names.compare(a.callsign, b.callsign));
+/** Место сессии среди соседей: из её документа, не названо — час открытия. */
+export const atOf = (s: SessionRow): number => s.spec.at ?? s.since;
+/** Строки списка по местам. Место — часть документа сессии, оно одно для всех, кто смотрит; занятость его не меняет. */
+export const rowsOf = (p: Picture, f: Filter): SessionRow[] => Object.values(p.sessions).filter((s) => matches(p, s, f)).sort((a, b) => atOf(a) - atOf(b) || (a.callsign < b.callsign ? -1 : 1));
+/** Место перед соседом: среднее между ним и тем, кто выше; before нет — после последнего. peers — соседи по порядку, без самой сессии. */
+export function atBefore(peers: SessionRow[], before?: string): number {
+  const i = peers.findIndex((s) => s.callsign === before);
+  if (i < 0) return peers.length ? atOf(peers.at(-1)!) + 1 : 0;
+  return i ? (atOf(peers[i - 1]) + atOf(peers[i])) / 2 : atOf(peers[0]) - 1;
 }
 
 type Rows = { project: string; name: string; rows: SessionRow[] };
@@ -69,18 +72,18 @@ export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "
 
 /** Узел дерева: сессия и те, кто под ней. Папка списка — такой же узел: сессия, которую не запускали. */
 export type Node = { s: SessionRow; kids: Node[]; /** все под ней, на любую глубину */ all: SessionRow[]; /** свёрнута */ shut: boolean };
-/** Дерево списка: под кем сессия стоит, говорит постоянный номер верхней в её документе. Верхней в списке нет — она в корне. Закреплённые встают наверх со своей веткой.
+/** Дерево списка: под кем сессия стоит, говорит постоянный номер верхней в её документе. Верхней в списке нет — она в корне.
  *  Та, под которой стоят, свёрнута, пока человек её не раскрыл. */
-export function treeOf(rows: SessionRow[], o: { pins: string[]; closed: string[] }): Node[] {
+export function treeOf(rows: SessionRow[], closed: string[]): Node[] {
   const here = new Map(rows.map((s) => [s.serial, s])), under = new Map<string, SessionRow[]>(), roots: SessionRow[] = [], seen = new Set<SessionRow>();
   for (const s of rows) {
-    const top = o.pins.includes(s.callsign) || !s.spec.under || s.spec.under === s.serial ? undefined : here.get(s.spec.under);
+    const top = !s.spec.under || s.spec.under === s.serial ? undefined : here.get(s.spec.under);
     if (top) under.set(s.spec.under!, [...(under.get(s.spec.under!) ?? []), s]); else roots.push(s);
   }
   const node = (s: SessionRow): Node => {
     seen.add(s);
     const kids = (under.get(s.serial ?? "") ?? []).filter((k) => !seen.has(k)).map(node);
-    return { s, kids, all: kids.flatMap((k) => [k.s, ...k.all]), shut: kids.length > 0 && isShut(o.closed, s.serial ?? s.callsign, true) };
+    return { s, kids, all: kids.flatMap((k) => [k.s, ...k.all]), shut: kids.length > 0 && isShut(closed, s.serial ?? s.callsign, true) };
   };
   const out = roots.map(node);
   // кольцо «A под B под A» строк не теряет
@@ -109,13 +112,13 @@ export function litOf(rows: SessionRow[]): SessionRow[] {
   return [...lit.filter(calls), ...lit.filter((s) => !calls(s))].slice(0, 8);
 }
 
-/** Почему сессия в «Моих»: открыл я, открыла моя сессия или я её закрепил. Чужая и не закреплённая — пусто. */
-export function whyMine(p: Picture, s: SessionRow, pins: string[]): string {
+/** Почему сессия в «Моих»: открыл я, открыла моя сессия. Чужая — пусто. */
+export function whyMine(p: Picture, s: SessionRow): string {
   const me = p.you;
   if (!me) return "";
   if (openedBy(me, s)) return "вы открыли";
   const parent = p.sessions[s.by];
   if (parent && isMine(p, parent)) return `открыла ваша сессия ${parent.callsign}`;
-  return pins.includes(s.callsign) ? "вы закрепили" : "";
+  return "";
 }
 
