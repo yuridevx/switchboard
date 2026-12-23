@@ -20,7 +20,7 @@ export function useHands(project: string, def?: WorkshopDef, s?: Shop): Hand[] {
   for (const x of s.open) if (x.t.holder) held.set(x.t.holder, [...(held.get(x.t.holder) ?? []), x]);
   return crewOf(project, def.roles, Object.values(f.sessions), (r) => held.has(r.callsign)).flatMap(({ role, s: r }) => { if (!r) return []; const st = stIn(f, r); return [{ s: r, role, held: held.get(r.callsign) ?? [], st, live: LIVE.has(st) }]; });
 }
-const GROUP: Partial<Record<St, string>> = { done: "свободны", idle: "свободны", off: "без связи", stopped: "остановлены", limit: "ждут лимита", rest: "отдыхают", ask: "ждут вас", failed: "упали", other: "ждут ответа", asleep: "спят", back: "в фоне" };
+const GROUP: Partial<Record<St, string>> = { done: "свободны", idle: "свободны", off: "без связи", stopped: "остановлены", limit: "ждут лимита", rest: "отдыхают", ask: "ждут вас", failed: "упали", other: "ждут ответа", asleep: "спят", };
 /** Кто не в деле — счётом по словам. */
 export function restOf(hands: Hand[]): string { const by = new Map<string, number>(); for (const h of hands) if (!h.live) { const w = GROUP[h.st] ?? ST_WORD[h.st]; by.set(w, (by.get(w) ?? 0) + 1); } return [...by].map(([w, n]) => `${w} ${n}`).join(" · "); }
 
@@ -57,7 +57,7 @@ export function verdict(s: Shop, hands: Hand[], paused?: WsPause): { word: strin
   // стоит с последнего сделанного; за двое суток такого нет — с последнего движения на досках
   const all = [...s.items.values()], done = all.filter((x) => x.fate === "done"), last = Math.max(0, ...(done.length ? done : all).map((x) => x.t.moved)), top = s.causes[0], why = top && top.n * 2 >= s.open.length - s.you.length ? HOLD_WORD[top.hold] : undefined;
   if (paused) return { word: s.now - paused.at < 60_000 ? "на паузе" : `на паузе ${lasts(paused.at, s.now)}`, tone: "stop" };
-  if (hands.some((h) => h.live || h.st === "back")) return { word: "идёт", tone: "go" };
+  if (hands.some((h) => h.live)) return { word: "идёт", tone: "go" };
   if (!s.open.length) return { word: "всё сделано", tone: "ok" };
   if (why) return { word: `стоит — ${why}`, tone: "stop" };
   return s.now - last < HOUR ? { word: "передышка", tone: "ok" } : { word: last ? `стоит ${lasts(last, s.now)}` : "стоит", tone: "stop" };

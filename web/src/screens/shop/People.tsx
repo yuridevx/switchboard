@@ -33,7 +33,7 @@ export function People({ s, hands, def, project }: { s: Shop; hands: Hand[]; def
           {list.map((h) => {
             const { s: r, st, live, held } = h, to = `/work/${r.callsign}`, now = held.filter((x) => x.fate === "work"), wait = held.filter((x) => x.fate !== "work");
             return (
-              <div key={r.callsign} className={`rr man${live || st === "back" ? "" : " calm"}`} data-line={r.callsign}>
+              <div key={r.callsign} className={`rr man${live ? "" : " calm"}`} data-line={r.callsign}>
                 <Link to={to} className="rr-name" data-session={r.callsign}><StateMark st={st} /><b>{nameOf(r.callsign)}</b>{r.spec.human && <em title="С ней говорит человек: роль её не будит">{r.spec.human === me ? "с вами" : "с человеком"}</em>}{does(h, now, wait, s.now)}</Link>
                 <span className="rr-now"><Cell list={now} cap={3} to={to} /></span>
                 <Days list={wait} now={s.now} near={near} to={to} />

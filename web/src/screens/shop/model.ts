@@ -24,8 +24,8 @@ export type Shop = {
   /** почему тикет ещё не кончен — одной фразой; правка не удержала число — с какого он круга */ why: (x: Item) => string;
   /** та же картина одной доски: её тикеты, дела и причины */ of: (board: string) => Shop;
 };
-/** Сессия в деле; она же — вне игры. */
-export const LIVE = new Set<St>(["busy", "pack", "starting"]);
+/** Сессия в деле — и когда ход кончен, а её команды ещё идут, как в списке «Работы»; она же — вне игры. */
+export const LIVE = new Set<St>(["busy", "back", "pack", "starting"]);
 const DOWN = new Set<St>(["off", "stopped", "failed"]);
 /** Свободный тикет — и тот, что уже стоит: взять можно оба. */
 export const isFree = (x: Item) => x.fate === "free" || (x.fate === "stuck" && !x.t.holder);
