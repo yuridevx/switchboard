@@ -65,8 +65,8 @@ test("разрешение и план — подписями договора, 
   expect(said().at(-1)!.answer).toEqual({ action: "deny" });
   cleanup();
   for (const kind of ["permission", "plan"] as const) {
-    await show({ kind, text: "Удалить папку" }, "talk");
     const words = ACTION_WORD[kind];
+    await show({ kind, text: "Удалить папку", options: Object.values(words).map((label) => ({ label })) }, "talk");
     expect(buttons()).toEqual(expect.arrayContaining(Object.values(words)));
     await press(words.allow_always);
     expect(said().at(-1)!.answer).toEqual({ action: "allow_always" });
@@ -75,6 +75,10 @@ test("разрешение и план — подписями договора, 
     expect(said().at(-1)!.answer).toEqual({ action: "deny", message: "не сюда" });
     cleanup();
   }
+  // запоминать нечего — «Разрешать всегда» вопрос не называет, и кнопки нет
+  await show({ kind: "permission", text: "Удалить папку", options: [{ label: "Разрешить" }, { label: "Отклонить" }] }, "talk");
+  expect(buttons()).not.toContain(ACTION_WORD.permission.allow_always);
+  expect(buttons()).toEqual(expect.arrayContaining(["Разрешить", "Отклонить"]));
 });
 
 const schema = { type: "object", required: ["host", "kind"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "integer", title: "Порт", default: 587, description: "обычно 587" }, tls: { type: "boolean", title: "Шифрование" }, kind: { enum: ["smtp", "api"], enumNames: ["SMTP", "API"], title: "Вид" }, note: { type: "string", title: "Заметка" } } };

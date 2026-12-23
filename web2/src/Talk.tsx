@@ -1,5 +1,5 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, askActions, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, machineOf, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
@@ -226,7 +226,7 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
       <Prose text={ask.text} />
       {ask.kind === "permission" && ask.input ? <pre>{str(ask.input)}</pre> : null}
       <Field value={why} onChange={setWhy} label={ask.kind === "plan" ? "Что доработать" : "Почему нет"} />
-      <div className="acts">{ASK_ACTIONS.map((x) => <button key={x} className={x === "allow" ? "solid" : undefined} onClick={() => say({ action: x, ...(x === "deny" && why.trim() ? { message: why.trim() } : {}) })}>{words[x]}</button>)}</div>
+      <div className="acts">{askActions(ask).map((x) => <button key={x} className={x === "allow" ? "solid" : undefined} onClick={() => say({ action: x, ...(x === "deny" && why.trim() ? { message: why.trim() } : {}) })}>{words[x]}</button>)}</div>
     </div>
   );
   const single = qs.length === 1 && !qs[0].multiSelect;

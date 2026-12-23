@@ -1,5 +1,5 @@
 // Вопрос сессии человеку — чистая часть: какие вопросы внутри, как называются кнопки и что уходит ответом. Формы ответа — те, что читает Host.
-import { ACTION_WORD, type Ask, ASK_ACTIONS, type AskAction, personOf } from "@sb/protocol";
+import { ACTION_WORD, type Ask, ASK_ACTIONS, askActions, type AskAction, personOf } from "@sb/protocol";
 import { nameIn, shortPerson } from "../lib/names.tsx";
 
 export type Q = { question: string; header?: string; multi: boolean; options: Array<{ label: string; about?: string }> };
@@ -50,7 +50,9 @@ export function askedOf(q: Ask, answer: unknown): Array<{ question: string; opti
     const act = typeof a === "object" ? a?.action : a;
     const said = act === "allow" || act === "allow_always" || act === "deny" ? words[act] : "";
     const why = typeof a === "object" && a?.message ? `${said}: ${a.message}` : said;
-    return [{ question: q.text, options: ASK_ACTIONS.map((x) => (words[x] === said ? why : words[x])), chosen: why ? [why] : [] }];
+    // выбранное стоит на карточке всегда: «разрешать всегда» могло прийти и на вопрос, который его не предлагал
+    const offered = askActions(q);
+    return [{ question: q.text, options: ASK_ACTIONS.filter((x) => offered.includes(x) || x === act).map((x) => (words[x] === said ? why : words[x])), chosen: why ? [why] : [] }];
   }
   if (q.kind !== "question") return [];
   return questionsOf(q).map((x) => {

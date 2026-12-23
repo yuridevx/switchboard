@@ -1,6 +1,6 @@
 // Действия человека в разговоре, которые должны дойти до флота: прервать ход, отправить снова то, что не ушло, разрешить; и та же
 // «Работа» на узком экране. чьё: основные ветки страницы — разметка тестов pmx6r0757-w588: до неё нажатий этих кнопок не проверял никто.
-import { answer, type Ask, message, sessionCall } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, message, sessionCall } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -76,7 +76,7 @@ it("сообщение не ушло: «Убрать» снимает строк
 });
 
 it("разрешение: «Разрешить», «Разрешать всегда» и «Отклонить» уходят сессии её вопросу — своим действием", async () => {
-  const ask: Ask = { id: "p1", kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist" }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }], at: 1 };
+  const ask: Ask = { id: "p1", kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist" }, options: Object.values(ACTION_WORD.permission).map((label) => ({ label })), at: 1 };
   for (const [name, action] of [["Разрешить", "allow"], ["Разрешать всегда", "allow_always"], ["Отклонить", "deny"]] as const) {
     calls.length = 0;
     page(<AskCard callsign="deploy@server" ask={ask} />);
