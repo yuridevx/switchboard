@@ -1,10 +1,13 @@
-// «Работа»: верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова строки о деле: чем занята, на чём стоит.
+// «Работа»: выключатели вида, верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова и знаки строки: чем занята, какой тикет держит.
 import { boardGet, forHuman, linkOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
+import { IconTicket } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
-import { ago, resetWord } from "../lib/time.ts";
+import { ROW_PARTS } from "../common.tsx";
+import { useLocal } from "../lib/local.ts";
+import { resetWord } from "../lib/time.ts";
 import { askWord, phaseWord } from "../lib/work.ts";
 import { type Cell, cellOf, type Hands, handsOf } from "../lib/worklist.ts";
 import { spoken, ticketPath } from "../session/index.ts";
@@ -17,33 +20,40 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
   const got = useQueries({ queries: shops.map((project) => ({ queryKey: [boardGet.name, { project }], queryFn: () => api.call(boardGet, { project }), retry: false })) });
   const boards = useMemo(() => new Map(shops.map((p, i) => [p, got[i].data?.boards ?? []])), [shops.join(), got.map((x) => x.dataUpdatedAt).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
-  return { boards, hands, ready: !!projects && got.every((x) => !x.isPending) };
+  return { boards, hands };
 }
 export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
 
-/** Чего ждёт тикет — коротко, для строки списка. */
+/** Что показывает список: части строки и шапки проекта. Помнит устройство; о новой части записи нет — она встаёт по умолчанию. */
+const VIEW = { ...ROW_PARTS, ticket: true, nested: true, asks: true, count: false, map: false };
+export function useView(): [typeof VIEW, (v: typeof VIEW) => void] {
+  const [kept, save] = useLocal<Partial<typeof VIEW>>("work.row", VIEW);
+  return [useMemo(() => ({ ...VIEW, ...kept }), [kept]), save];
+}
+
+/** Чего ждёт тикет — коротко. */
 const waitWord = ({ waits, term }: WsRow) => {
-  if (!waits?.length) return term ? `до ${resetWord(term.at)}` : "";
+  if (!waits?.length) return term ? `ждёт до ${resetWord(term.at)}` : "";
   const { kind, name } = linkOf(waits[0]);
-  return kind === "check" ? "проверки" : kind === "pr" ? `запроса ${name.slice(name.indexOf("#"))}` : "другого тикета";
+  return `ждёт ${kind === "check" ? "проверки" : kind === "pr" ? `запроса ${name.slice(name.indexOf("#"))}` : "другого тикета"}`;
 };
-/** Дело сессии одной фразой: чего ждёт, почему упала, чем занята, чем кончила — пока человек этого не прочёл, — на каком тикете стоит. */
-export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undefined {
+/** Дело сессии одной фразой: чего ждёт, почему упала, чем занята, чем кончила — пока человек этого не прочёл. */
+export function deedOf(s: SessionRow, me: string): string | undefined {
   if (s.ask) return askWord(s.ask);
   if (s.state === "failed" && !s.wait) return s.error ?? "сбой";
   if (phaseOf(s)) return phaseWord(s);
-  const done = s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
-  if (done) return done;
-  if (hands?.stuck.length) return hands.stuck[0].title;
-  const mine = hands?.holds[0], on = mine && waitWord(mine);
-  return mine && `${on ? `ждёт ${on}` : "держит"}: ${mine.title}`;
+  return s.result && s.unread?.includes(me) ? spoken(s.result).trim() || undefined : undefined;
 }
 
-/** Знак вставшей работы: один тикет — открывает его, несколько — доски проекта. */
-export function Stuck({ project, stuck: all = [] }: { project: string; stuck?: WsRow[] }) {
+/** Тикеты в руках — знаком на строке: вставший — «стоп», остальные — тикетом. Один открывает его, несколько — доски проекта. */
+export function Held({ project, stuck = [], holds = [] }: { project: string; stuck?: WsRow[]; holds?: WsRow[] }) {
+  const all = stuck.length ? stuck : holds, n = all.length > 1 ? all.length : null;
   if (!all.length) return null;
-  return <Link className="stuck" to={all.length > 1 ? `/workshop/${project}/boards` : ticketPath(all[0].id)} title={all.map((t) => t.title).join("\n")} onClick={(e) => e.stopPropagation()}>стоп{all.length > 1 ? ` ${all.length}` : ""}</Link>;
+  return <Link className={stuck.length ? "stuck" : "held"} to={n ? `/workshop/${project}/boards` : ticketPath(all[0].id)} aria-label={stuck.length ? undefined : "Держит тикет"} title={all.map((t) => [t.title, waitWord(t)].filter(Boolean).join(" · ")).join("\n")} onClick={(e) => e.stopPropagation()}>{stuck.length ? "стоп" : <IconTicket size={13} />}{n && ` ${n}`}</Link>;
 }
+/** Вопросы человеку с досок проекта — числом в его шапке: один открывает его, несколько — доски. */
+export const Asks = ({ project, tickets }: { project: string; tickets: WsRow[] }) =>
+  <Link className="asks" to={tickets.length > 1 ? `/workshop/${project}/boards` : ticketPath(tickets[0].id)} title={tickets.map((t) => t.title).join("\n")} aria-label={`Вопросы вам: ${tickets.length}`}>? {tickets.length}</Link>;
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };
@@ -51,14 +61,13 @@ const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работ�
 const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: Cell; here: boolean; on: (c: string) => void }) =>
   <button type="button" tabIndex={-1} data-cell={cell} data-of={c} aria-current={here || undefined} aria-label={`${name} — ${CELL[cell]}`} title={`${name}\n${CELL[cell]}`} onClick={() => on(c)} />);
 /** Счёт и карта — по всем сессиям проекта, а не по фильтру. Клетка — сессия, порядок по позывному: у каждой своё место, занятость его не меняет. */
-export function Sum({ project, rows, hands, me, open, tickets, onPick }: { project: string; rows: SessionRow[]; hands: Map<string, Hands>; me: string; open?: string; tickets: WsRow[]; onPick: (c: string) => void }) {
+export function Sum({ project, rows, hands, me, open, count, map, onPick }: { project: string; rows: SessionRow[]; hands: Map<string, Hands>; me: string; open?: string; count: boolean; map: boolean; onPick: (c: string) => void }) {
   const cells = [...rows].sort((a, b) => a.callsign.localeCompare(b.callsign)).map((s) => ({ s, cell: cellOf(s, me, hands.get(s.callsign)) }));
-  const n = (c: Cell) => cells.filter((x) => x.cell === c).length + (c === "ask" ? tickets.length : 0);
+  const n = (c: Cell) => cells.filter((x) => x.cell === c).length;
   return (
     <div className="psum" data-project={project}>
-      <div className="pcount">{COUNT.map(([c, word]) => n(c) > 0 && <span key={c}><i data-cell={c} />{word} <b>{n(c)}</b></span>)}</div>
-      <div className="pmap">{cells.map(({ s, cell }) => <Dot key={s.callsign} c={s.callsign} name={s.title ?? s.spec.name} cell={cell} here={s.callsign === open} on={onPick} />)}</div>
-      {tickets.map((t) => <Link key={t.id} className="pask" to={ticketPath(t.id)}><span className="lamp waiting" /><span className="grow">{t.title}</span><span className="muted">{ago(t.since)}</span></Link>)}
+      {count && <div className="pcount">{COUNT.map(([c, word]) => n(c) > 0 && <span key={c}><i data-cell={c} />{word} <b>{n(c)}</b></span>)}</div>}
+      {map && <div className="pmap">{cells.map(({ s, cell }) => <Dot key={s.callsign} c={s.callsign} name={s.title ?? s.spec.name} cell={cell} here={s.callsign === open} on={onPick} />)}</div>}
     </div>
   );
 }
