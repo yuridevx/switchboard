@@ -351,15 +351,15 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   };
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
   // форка: страница называет только заголовок и «без родителя». Текст сообщения встаёт новой сессии черновиком поля ввода
-  const fork = async (o: { upto?: number; text?: string; from?: Element } = {}) => {
-    const title = s.spec.title ?? s.title;
+  const title = s.spec.title ?? s.title;
+  const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element } = {}) => {
     const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { ...(title ? { title } : {}), parent: null }, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);
     leave(o.from);
     go(talkHref(made).slice(1));
-  };
+  }, [s.callsign, title, leave, go]);
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;
@@ -422,16 +422,17 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   }, [talk.loading, talk.older, talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isUp(s.state) && !offline;
+  const { cancel, resend, drop: forget } = talk;
   const env = useMemo<FeedEnv>(() => ({
     canAct: live, me, waiting: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
-    cancel: (id) => void talk.cancel(id).then((text) => text && composer.current?.giveBack(text)), resend: talk.resend, drop: talk.drop,
+    cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend, drop: forget,
     edit: (text) => composer.current?.setText(text),
     rewind: setRewindAt,
     // у Antigravity копии памяти разговора нет: машина форку откажет — кнопок нет
     fork: (o) => void fork(o),
-  }), [live, me, s.ask?.id, s.callsign, s.unable, talk.cancel, talk.resend, talk.drop]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [live, me, s.ask?.id, s.callsign, s.unable, cancel, resend, forget, fork]);
   const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
   return (
     <>
