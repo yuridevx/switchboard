@@ -314,6 +314,14 @@ describe("квота Antigravity", () => {
     expect(frames(host, "proxy.seat")).toMatchObject([{ serial: S1, wait: resets }]);
   });
 
+  // чьё: факт прода 17–20 дек. 2026 — каталог моделей Codex 4 464 раза за трое суток ушёл провайдеру токеном, который тот уже отверг
+  it("вход аккаунта отвергнут: служебный запрос его токеном к провайдеру не идёт — отказ словами", async () => {
+    const { s, host } = await model([rung(G, { until: 0 }, { kind: "gemini", ok: false })], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    expect((await ask(s, entry, { body: "{}" }, `/agy/${S1}/v1internal:loadCodeAssist`)).status).toBe(403);
+    expect(s.provider.seen).toEqual([]);
+  });
+
   // чьё: замечание совета о выкладке на прод 12 дек. — служебный запрос, исчерпав аккаунты, уходил в общий выбор и записывал сессии ожидание
   it.each([
     ["agy", () => model([rung(G, {}, { kind: "gemini" })], [agy]), AGY_ENTRY, `/agy/${S1}/v1internal:loadCodeAssist`, G, 403],
