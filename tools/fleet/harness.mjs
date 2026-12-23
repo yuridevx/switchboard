@@ -59,6 +59,7 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
  *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
+ *  detached — субагент в фоне: вызов отвечает сразу, субагент идёт дальше хода.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
@@ -73,6 +74,7 @@ export const HARNESS = {
     question: (question, options) => tool("AskUserQuestion", { questions: [{ question, header: "Проверка", options: options.map((label) => ({ label, description: label })), multiSelect: false }] }),
     // без run_in_background: false вызов сразу отвечает «запущен», а слово субагента приходит уведомлением
     helper: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: false }),
+    detached: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: true }),
     written: (content) => content,
   },
   agy: {

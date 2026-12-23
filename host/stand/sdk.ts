@@ -46,7 +46,7 @@ export class FakeQuery {
       proc.on("exit", () => this.end());
       proc.on("error", () => this.end());
       const o = this.options as { sessionId?: string; resume?: string };
-      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}), session: o.sessionId ?? o.resume });
+      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}), session: o.sessionId ?? o.resume, ...(this.options.perTaskStopAffordance ? { stops: true } : {}) });
     }
     void (async () => {
       for await (const m of p.prompt) {

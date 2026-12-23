@@ -162,6 +162,22 @@ describe("откат разговора", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a2" });
   });
 
+  // чьё: факт — опыт w788: пока жив фоновый субагент, процесс claude 2.1.353 «свободна» не называет, хотя ход кончен
+  it("ход кончен, а фоновый субагент жив: откат не ждёт — прежний процесс уходит вместе с субагентом", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    withTalk(st, SIX);
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    proc.background = proc.helper = true;
+    const seq = s.rec.seq ?? 0;
+    proc.play("tool", (m) => m.type === "result");
+    await until(() => (s.rec.seq ?? 0) > seq, "ход кончен");
+    const t0 = st.clock.now();
+    expect((await st.request("session.rewind", { to: CS, upto: "h3" }, PULT)).ok).toBe(true);
+    expect([proc.alive, st.clock.now() - t0]).toEqual([false, 0]);
+  });
+
   it("сообщение, ждавшее хода, уходит вместе с разговором: новому процессу не достаётся, зрителю — отменено", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");

@@ -13,7 +13,6 @@ import { sha256, storePut } from "../files/contract.ts";
 import { randomUUID } from "node:crypto";
 import { isBusy, isUp, machineOf, type OutputOf, pointsGet, pointsList, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, type SessionRow, sessionStart, type Spec } from "@sb/protocol";
 import { envelope } from "../chat/contract.ts";
-import { waitOr } from "../../core/clock.ts";
 import { type Ctx, type HostApi, type Landing, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, HOST_DIR, isMemory, SESSION_FILE, writeFiles } from "./files.ts";
@@ -30,8 +29,6 @@ type PointFile = { path: string; blocks: string[]; size: number };
 type Blocks = Map<string, () => Buffer | Promise<Buffer>>;
 /** Идущее сохранение сессии: чьё и какого разговора флота — убранную сессию по ним находит открытие из архива. */
 type Saving = { callsign: string; talk?: string; last: Promise<unknown> };
-/** Сколько ждём конца хода после прерывания перед точкой. */
-const INTERRUPT_MS = 30_000;
 /** Раздел сессии: последняя точка, отпечаток её файлов и место в разговоре; error — причина сбоя последней точки; origin — от какой точки архива поднята: `сессия/точка`. */
 type Mark = { point?: string; digest?: string; seq?: number; error?: string; origin?: string };
 /** Ход, который шёл, когда сессию отпустили. */
@@ -105,8 +102,6 @@ export function make(): Module {
   const leaving = new Set<Saving>();
   /** Все начатые точки дописаны — и у сессий, которых уже нет. */
   const written = () => Promise.allSettled([...queue.values(), ...leaving].map((q) => q.last));
-  /** точка прервала ход и ждёт его конца */
-  const halting = new Map<string, () => void>();
   const markOf = (s: SessionApi) => s.store<Mark>();
   /** сессии уже нет — её строки базы убраны, и новых не заводится */
   const setMark = (s: SessionApi, fn: (m: Mark | undefined) => Mark) => void (host.session(s.callsign)?.serial === s.serial && markOf(s).update(fn));
@@ -242,13 +237,7 @@ export function make(): Module {
     // ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий. Оборванный перенос называет в снимке —
     // на новой машине сессия его продолжит
     const cut = o.move ? s.rows().session.turn : undefined;
-    if (o.interrupt && !o.move && isBusy(s.state)) {
-      // конец хода — событием состояния, предел — по часам машины
-      const calm = new Promise<void>((r) => halting.set(s.callsign, r));
-      await s.sdk("interrupt").catch(() => {});
-      if (isBusy(s.state)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
-      halting.delete(s.callsign);
-    }
+    if (o.interrupt && !o.move) await s.halt();
     if (o.stop || o.move) await s.stop(o.move || undefined);
     return save(s, o.label, cut);
   }
@@ -452,7 +441,6 @@ export function make(): Module {
     applied: (s) => changed(s),
     on: {
       state(s, state) {
-        if (!isBusy(s.state)) halting.get(s.callsign)?.();
         // первая точка — при открытии; у остановленной — мимо очереди: следом сессию могут убрать, и строк её в базе не будет
         if (state === "stopped") void auto(s);
         else if (!markOf(s).get()?.point && !queue.has(s.callsign)) changed(s, 0);
