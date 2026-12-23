@@ -40,7 +40,7 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
       const top = boxRect.top - box.scrollTop;
       const rows = [...box.querySelectorAll<HTMLElement>("[data-drag-id]")].map((el) => {
         const r = el.getBoundingClientRect();
-        return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom };
+        return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom, whole: el.dataset.dragWhole !== undefined };
       }).filter((r) => r.id !== id && (o.group === undefined || r.group === o.group));
       // группа одна — её несёт сам список: он тоже в счёт
       const all = o.group !== undefined ? [{ group: o.group, top: boxRect.top, bottom: boxRect.bottom, left: boxRect.left, right: boxRect.right }] : [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
@@ -60,7 +60,7 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
       const g = t && groups.find((q) => q.group === t.group);
       setSpan(g ? { left: g.left - boxRect.left, width: g.right - g.left } : null);
       live.current && (live.current.target = t);
-      setLine(t && !t.into ? t.lineY - top : null);
+      setLine(t && t.into === undefined ? t.lineY - top : null);
     };
     const scroll = () => {
       const r = box.getBoundingClientRect();
