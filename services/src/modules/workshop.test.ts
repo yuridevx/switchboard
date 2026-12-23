@@ -475,7 +475,7 @@ describe("мастерская: доски и тикет", () => {
       };
       s.pages();
       expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", key: "ask-1" }))).toBe("ok");
-      expect([notes(s), s.pages()]).toEqual([[], [{ type: "changed", from: ".workshop" }]]);
+      expect([notes(s), s.pages()]).toEqual([[], [{ type: "changed", from: ".workshop", what: "workshop/site" }]]);
     });
 
     // чьё: договор «Работа не встаёт молча» — call не назван: человек проекта — все его участники

@@ -60,7 +60,9 @@ export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRo
     const rest = words.map((w) => w.slice(k).join("-")), numbered = rest.every((r) => /^\d*$/.test(r));
     // имя без номера — первая, ей метка не нужна: у копии номер свой, и начинается он с единицы. Одно имя на двух машинах различает машина
     const alone = (i: number) => rest.indexOf(rest[i]) === rest.lastIndexOf(rest[i]);
-    twins.forEach((s, i) => out.set(s.callsign, { label, tag: !alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)! }));
+    const tags = twins.map((s, i) => (!alone(i) ? [rest[i], machineOfCall(s.callsign)].filter(Boolean).join("@") : numbered ? rest[i] && `#${rest[i]}` : rest[i] || words[i].at(-1)!));
+    // метки всё же сошлись — слово одной оказалось именем или машиной другой: тогда позывной целиком
+    twins.forEach((s, i) => out.set(s.callsign, { label, tag: new Set(tags).size === tags.length ? tags[i] : s.callsign }));
   }
   return out;
 }
@@ -72,6 +74,13 @@ export function reorder(list: string[], moved: string, before: string | null): s
   if (at < 0) next.push(moved);
   else next.splice(at, 0, moved);
   return next;
+}
+
+/** Порядок проектов, когда id встал перед before; null — под последним из тех, кого видно. order — все проекты по порядку, seen — видимые: спрятанные
+ *  фильтром своего места не теряют. */
+export function placed(order: string[], seen: string[], id: string, before: string | null): string[] {
+  const rest = order.filter((x) => x !== id), last = seen.filter((x) => x !== id).at(-1);
+  return reorder(rest, id, before ?? rest[rest.indexOf(last ?? "") + 1] ?? null);
 }
 
 /** Куда упала строка: перед какой строкой (или в конец) и в какой группе; nest — середина строки кладёт внутрь неё (into). rects — видимые строки сверху вниз, y — координата указателя. */

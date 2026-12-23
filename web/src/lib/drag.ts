@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { dropTarget } from "./work.ts";
 
-const HOLD_MS = 350, START_PX = 5, CANCEL_PX = 9, EDGE_PX = 48, SCROLL_PX = 14, REST_MS = 600;
+/** Полоса у края, где список прокручивается сам. */
+export const EDGE_PX = 48;
+const HOLD_MS = 350, START_PX = 5, CANCEL_PX = 9, SCROLL_PX = 14, REST_MS = 600;
 
 /** into — на какую строку положили (список с вложением); нет — место между строк, перед before. */
 export type Drop = { id: string; before: string | null; group: string; into?: string };
 
-export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop: (d: Drop) => void; enabled?: boolean; /** строку кладут и внутрь строки */ nest?: boolean; /** указатель постоял над строкой: раскрыть её */ onRest?: (id: string) => void; /** едет за указателем */ ghost?: React.RefObject<HTMLElement | null> }) {
+export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop: (d: Drop) => void; enabled?: boolean; /** строку кладут и внутрь строки */ nest?: boolean; /** в счёт идут строки одной этой группы, и занимает она весь список */ group?: string; /** указатель постоял над строкой: раскрыть её */ onRest?: (id: string) => void; /** едет за указателем */ ghost?: React.RefObject<HTMLElement | null> }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [line, setLine] = useState<number | null>(null);
   const [over, setOver] = useState<{ into?: string; before: string | null } | null>(null);
@@ -27,21 +29,23 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     if (!box) return;
     const touch = e.pointerType !== "mouse";
     const x0 = e.clientX, y0 = e.clientY;
-    let started = false, x = x0, y = y0, raf = 0, rest: { id?: string; at: number } = { at: 0 };
+    let started = false, free = false, armed = false, x = x0, y = y0, raf = 0, rest: { id?: string; at: number } = { at: 0 };
     const hold = touch ? setTimeout(() => begin(), HOLD_MS) : null;
 
     const measure = () => {
-      const top = box.getBoundingClientRect().top - box.scrollTop;
+      const area = box.getBoundingClientRect(), top = area.top - box.scrollTop;
       const rows = [...box.querySelectorAll<HTMLElement>("[data-drag-id]")].map((el) => {
         const r = el.getBoundingClientRect();
         return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom };
-      }).filter((r) => r.id !== id);
+      }).filter((r) => r.id !== id && (o.group === undefined || r.group === o.group));
       // группа одна — её несёт сам список: он тоже в счёт
-      const groups = [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
+      const groups = o.group !== undefined ? [{ group: o.group, top: area.top, bottom: area.bottom }] : [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
         const r = el.getBoundingClientRect();
         return { group: el.dataset.dropGroup!, top: r.top, bottom: r.bottom };
       });
-      const t = dropTarget(rows, groups, y, o.nest);
+      // взяли и отпустили, не сдвинув, — места не называли
+      armed ||= Math.hypot(x - x0, y - y0) > CANCEL_PX;
+      const t = armed && (o.group === undefined || rows.length) ? dropTarget(rows, groups, y, o.nest) : null;
       setOver((was) => (was?.into === t?.into && was?.before === t?.before ? was : t));
       if (rest.id !== t?.into) rest = { id: t?.into, at: performance.now() };
       else if (rest.id && rest.at && performance.now() - rest.at > REST_MS) (onRest.current?.(rest.id), (rest.at = 0));
@@ -51,8 +55,10 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
     };
     const scroll = () => {
       const r = box.getBoundingClientRect();
-      if (y < r.top + EDGE_PX) box.scrollTop -= SCROLL_PX;
-      else if (y > r.bottom - EDGE_PX) box.scrollTop += SCROLL_PX;
+      const edge = y < r.top + EDGE_PX ? -1 : y > r.bottom - EDGE_PX ? 1 : 0;
+      // взяли у самого края: список стоит, пока указатель не пошёл к нему
+      if (!edge || (y - y0) * edge > START_PX) free = true;
+      if (free) box.scrollTop += edge * SCROLL_PX;
       measure();
       raf = requestAnimationFrame(scroll);
     };

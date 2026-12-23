@@ -11,8 +11,9 @@ import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 type Drop = { id: string; before: string | null; group: string; into?: string };
 const dragged = vi.hoisted(() => ({ drop: null as null | ((d: Drop) => void) }));
 vi.mock("../lib/drag.ts", () => ({
-  useRowDrag: (o: { onDrop: (d: Drop) => void }) => {
-    dragged.drop = o.onDrop;
+  useRowDrag: (o: { onDrop: (d: Drop) => void; group?: string }) => {
+    // проекты тянет второй такой же жест: их держит work.order.test.tsx
+    if (!o.group) dragged.drop = o.onDrop;
     return { dragging: null, line: null, over: null, onPointerDown: () => () => {} };
   },
 }));

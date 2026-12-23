@@ -23,6 +23,11 @@ it("имени нет — имя сессии; тёзок различает т�
   const on = (s: SessionRow, m: string): SessionRow => ({ ...s, callsign: `${s.spec.name}@${m}`, serial: `s-${s.spec.name}-${m}` });
   expect(say([on(row("probe", "проба"), "lin"), on(row("probe", "проба"), "win"), row("probe-2", "проба")])).toEqual(["проба | lin", "проба | win", "проба | #2"]);
 });
+// чьё: находка совета (Astra), 23 дек. — слово одной сессии бывает именем или машиной другой
+it("метки сошлись, хотя сессии разные, — у этих тёзок позывной целиком", () => {
+  expect(say([row("probe", "проба", { on: "lin" }), row("probe", "проба", { on: "win" }), row("probe-lin", "проба", { on: "win" })])).toEqual(["проба | probe@lin", "проба | probe@win", "проба | probe-lin@win"]);
+  expect(say([row("job", "дело", { on: "m" }), row("job-job", "дело", { on: "m" })])).toEqual(["дело | job@m", "дело | job-job@m"]);
+});
 it("одно имя с номером на двух машинах — номер и машина; остальных различает имя", () => {
   expect(say([row("job-2", "кодер", { on: "a" }), row("job-2", "кодер", { on: "b" }), row("job", "кодер", { on: "a" })])).toEqual(["кодер | 2@a", "кодер | 2@b", "кодер"]);
 });

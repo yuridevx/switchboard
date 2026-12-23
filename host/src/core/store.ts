@@ -36,6 +36,8 @@ export type CoreRecord = {
   /** последнее наблюдение состояния: у процесса, пережившего подмену Host, состояние называет он сам */
   state?: SessionState;
   by: string;
+  /** постоянный номер открывшей сессии; открыл человек — нет */
+  openerSerial?: string;
   since: number;
   last?: number;
   fork?: string;
@@ -117,8 +119,9 @@ export type Cursor = { start: number; seen: number; said?: Record<string, number
  *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
 export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Убранная сессия, чья память ещё на диске, — строка своей таблицы: строки сессии, из них дописывается последняя точка, и разговоры харнесов,
- *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. */
-export type RemovedRow = { session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
+ *  чьи файлы ещё лежат, — от нынешнего к первому. Разговоров не осталось — нет и записи. later — после неё убрали другую сессию с тем же
+ *  именем: по имени поднимают ту. */
+export type RemovedRow = { later?: true; session: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]>; talks: Old[] };
 /** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
 export const SEATED = "core.seated";
 export type Kept = { start: number; keep: unknown };

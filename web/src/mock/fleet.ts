@@ -5,6 +5,7 @@ import {
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
   MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
+  changedWhat,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -530,10 +531,10 @@ export function createMock(o: MockOptions = {}) {
     for (const p of pages) p({ type: "roster.delta", ...d });
   };
   /** Хозяин записей говорит страницам «изменилось» — раз на запись: несколько правок одного шага мока уходят одним кадром. */
-  const told = new Set<string>();
-  const changed = (module: string) => {
-    if (!told.size) void Promise.resolve().then(() => { for (const m of told) for (const p of pages) p({ type: "changed", from: "." + m }); told.clear(); });
-    told.add(module);
+  const told = new Map<string, Frame>();
+  const changed = (module: string, what?: string) => {
+    if (!told.size) void Promise.resolve().then(() => { for (const f of told.values()) for (const p of pages) p(f); told.clear(); });
+    told.set(`${module} ${what}`, { type: "changed", from: "." + module, ...(what ? { what } : {}) });
   };
   const setRow = (c: string, patch: Partial<SessionRow> | null) => {
     if (patch === null) delete sessions[c];
@@ -1213,7 +1214,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!);
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!, SAYS[f.type] === "workshop" ? changedWhat("workshop", String(f.project)) : undefined);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
     return r;
   };

@@ -8,6 +8,8 @@
 .live .md > :last-child::after { content: "▍"; color: var(--st-busy); margin-left: 2px; }
 /* карточка ленты и строк над вводом */
 .attach .att, .ask-opt, .runs, .opened { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+/* сжимается текст служебной строки, а не её значок */
+.sysline > svg { flex: none; }
 .sysline.think { font-size: 12.5px; color: var(--muted); text-align: left; max-width: 100%; min-width: 0; }
 .sysline.think:hover, .pcard-act:hover, .pcard-act:focus-visible, .runs-head:hover { color: var(--mantine-color-text); }
 .think-body { margin: 4px 0 4px 20px; padding-left: 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
@@ -203,6 +205,9 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
   .docval:has(> .w.word) { width: auto; flex: none; max-width: none; }
   /* провайдер модели остаётся и в узком ряду: по нему видно, чья это модель */
   .docval .w, .cacheclock .w { display: none; }
+  /* срок непрерывного режима виден и здесь: без него смена срока не меняет на экране ничего */
+  .persist-mark .w { display: inline; }
+  .persist-mark .more { display: none; }
   .docval .mp-word { max-width: 120px; }
 }
 @container dock (max-width: 540px) { .docval .mp-word { max-width: 96px; } }
