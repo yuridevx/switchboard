@@ -4,7 +4,7 @@
 // Сессия у себя запускает одну свою проверку — через список, по названию:
 //   SB2_ONLY="смена модели" node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
 // Новая функция добавляет свою проверку строкой в list.mjs — и та идёт на каждом слиянии в коробке.
-// Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
+// Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных и со ждущими.
 // Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел;
 // «ключ/модель» чужого провайдера — SB2_FOREIGN.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
@@ -18,7 +18,7 @@ import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
-import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped } from "./list.mjs";
+import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped, WAITING } from "./list.mjs";
 import { watchLoad } from "./load.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
@@ -140,7 +140,7 @@ const crowd = (name, width = Infinity) => { const rest = lane(name); return Prom
 // тяжёлые открывают по нескольку сессий каждая на одной машине: разом — не больше, чем у неё ядер. Все сразу не помещаются нигде: 22 дек. в
 // коробке Windows память сессии готовилась 11 с вместо 0,6, 23 дек. на дев-флоте 41 запуск за десять секунд дал шесть отказов в открытии
 const HEAVY_WIDTH = lane(HEAVY).length ? await cores() : 0;
-await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY))]);
+await Promise.all([crowd(QUIET).then(() => crowd(HEAVY, HEAVY_WIDTH)), inTurn(lane(NOISY)), crowd(WAITING)]);
 
 const tight = load();
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length + absent.length - failed - unproven.length} из ${LIST.length + absent.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
