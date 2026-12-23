@@ -203,6 +203,23 @@ describe("файлы: человек загружает файл", () => {
     expect(store.gets).toEqual([f.hash]);
   });
 
+  // чьё: условие code-trim 23 дек. (w797) — повтор с тем же номером не второе сообщение, и у файла без слов тоже
+  it("файл без слов — реплика: в очереди и записью она есть, а повтор с тем же номером, пока файл ставится и после, — то же сообщение", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st), uuid = "8b0c2f1e-6c1d-4f4e-9a53-0d6a3c1e5b77";
+    const { proc } = await st.open("site");
+    const f = uploaded(store, "maket.png", "PNG-байты макета");
+    const say = () => st!.request("message", { to: CS, text: "", files: [f], uuid }, PULT);
+    expect((await Promise.all([say(), say()])).map((r) => r.ok)).toEqual([true, true]);
+    const { live = [] } = (await st.request("session.watch", { to: CS }, PULT)).result as { live?: { t: string }[] };
+    expect(live.filter((l) => l.t === "queue")).toMatchObject([{ id: uuid, text: "", files: [f] }]);
+    await until(() => proc.inputs.length === 1, "ввод");
+    await st.turn(CS);
+    expect((await say()).ok).toBe(true);
+    expect(st.talk().filter((r) => r.kind === "in")).toMatchObject([{ id: uuid, from: PULT, text: "", files: [f] }]);
+    expect(proc.inputs).toHaveLength(1);
+  });
+
   it("эталон 10 · хранилище не ответило — сообщение не принято, отказ словом: во ввод ничего не ушло, человек не записан в участники", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);

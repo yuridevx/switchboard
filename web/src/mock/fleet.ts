@@ -915,7 +915,10 @@ export function createMock(o: MockOptions = {}) {
     message: (f) => {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
-      const uuid = uid("m");
+      const uuid = String(f.uuid ?? uid("m"));
+      // повтор с номером, который у сессии уже есть, второго сообщения не даёт — как у Host
+      if (queue.get(c)?.some((q) => q.uuid === uuid)) return { queued: true, uuid };
+      if (talk(c).some((r) => r.kind === "in" && r.id === uuid)) return { queued: false, uuid };
       // файлы человека Host кладёт в папку сессии; в записи — имя, хэш и размер
       const files = (f.files ?? []) as Array<{ name: string; hash: string; size: number }>;
       // от сессии — с тегом вида: отправитель — родитель адресата, значит задача; человек пишет без тега

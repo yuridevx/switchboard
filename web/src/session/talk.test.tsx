@@ -729,6 +729,34 @@ describe("история отказала", () => {
     await waitFor(() => expect(document.querySelector(".me")?.textContent).toContain("Раньше подписки"));
     expect(asked("message")).toEqual([]);
     await act(async () => void open());
-    await waitFor(() => expect(asked("message")).toEqual([{ to: "site@laptop", text: "Раньше подписки" }]));
+    await waitFor(() => expect(asked("message")).toEqual([{ to: "site@laptop", text: "Раньше подписки", uuid: expect.any(String) }]));
+  });
+
+  // чьё: решение code-front 23 дек. (w797) — коробка: ответ на отправку потерян, сообщение дошло, в ленте стояли две строки, одна «не ушло»
+  it("ответ на отправку потерян: сообщение дошло — строка одна; не дошло — «ещё раз» идёт с тем же номером; два одинаковых слова — два сообщения", async () => {
+    await grow(3);
+    let reach = true;
+    stub = async (name, _input, real) => {
+      if (name !== "message") return real();
+      if (reach) await real();
+      throw new CallError("offline", "Failed to fetch");
+    };
+    const { result } = renderHook(() => useTalk(C)), mine = () => result.current.view.rows.filter((r) => r.k === "me" && r.text === "да").map((r) => (r as { state: string }).state);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("да"));
+    await waitFor(() => expect(asked("message")).toHaveLength(1));
+    await waitFor(() => expect(result.current.events.some((e) => "kind" in e && e.kind === "in" && e.text === "да")).toBe(true));
+    await act(async () => {});
+    expect([mine().length, mine().includes("lost")]).toEqual([1, false]);
+    reach = false;
+    act(() => void result.current.send("да"));
+    await waitFor(() => expect(mine().at(-1)).toBe("lost"));
+    stub = (_name, _input, real) => real();
+    const row = result.current.view.rows.findLast((r) => r.k === "me") as { uuid: string };
+    act(() => result.current.resend(row.uuid));
+    await waitFor(() => expect(mine()).toHaveLength(2));
+    expect(mine()).not.toContain("lost");
+    const [first, second, third] = asked("message").map((i) => i.uuid);
+    expect([second === third, first === second]).toEqual([true, false]);
   });
 });

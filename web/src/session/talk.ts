@@ -31,7 +31,7 @@ const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "i
 /** Лента без своих строк страницы, о которых эти события уже сказали. */
 const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
   const said = new Set(add.map(told).filter(Boolean));
-  return list.filter((e) => !(isLocal(e) && e.id && said.has(e.id)));
+  return list.filter((e) => !(isLocal(e) && (said.has(e.local) || (e.id && said.has(e.id)))));
 };
 
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
@@ -93,7 +93,7 @@ export type Older = "idle" | "loading" | { failed: string };
 type Past = { talk: string; events: FeedEvent[] };
 const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e) && isRecord(e));
 
-let localSeq = 0;
+let asideSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
@@ -119,7 +119,7 @@ export function useTalk(callsign: string): Talk {
   const list = useRef<Event[]>([]);
   const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
-  const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority }>());
+  const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority; voice?: Voice }>());
   /** прочитать недостающее прошлое открытого разговора */
   const missing = useRef(() => {});
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
@@ -325,14 +325,15 @@ export function useTalk(callsign: string): Talk {
     }, (e) => done({ failed: sayError(e) }));
   }, [callsign, change]);
 
-  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice) => {
-    const local = `local-${++localSeq}`;
-    sent.current.set(local, { text, files, priority });
+  /** local — номер сообщения: его даёт страница, и повтор идёт с ним же — сессия, до которой первое дошло, второго не заведёт. Машина прежней
+   *  сборки ответит своим номером — строка берёт его из ответа */
+  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice, local: string = crypto.randomUUID()) => {
+    sent.current.set(local, { text, files, priority, voice });
     const patch = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === local ? { ...e, ...p } : e)));
     change((l) => [...l, { local, text, state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) }]);
     try {
       await watching.current;
-      const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
+      const r = await api.call(message, { to: callsign, text, uuid: local, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
       sent.current.delete(local);
       const state = r.queued ? "queued" : "sent";
       if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
@@ -362,11 +363,11 @@ export function useTalk(callsign: string): Talk {
     const was = sent.current.get(id);
     if (!was) return;
     drop(id);
-    void send(was.text, was.files, was.priority);
+    void send(was.text, was.files, was.priority, was.voice, id);
   }, [drop, send]);
 
   const aside = useCallback((q: string) => {
-    const id = `aside-${++localSeq}`;
+    const id = `aside-${++asideSeq}`;
     setAsides((a) => [...a, { id, q, state: "wait" }]);
     const settle = (patch: Partial<Aside>) => setAsides((a) => a.map((x) => (x.id === id ? { ...x, ...patch } : x)));
     callSession(api, callsign, "sideQuestion", [q]).then(
