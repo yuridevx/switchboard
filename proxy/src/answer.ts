@@ -56,7 +56,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
       const gpt = c.kind === CHATGPT, window = gpt ? undefined : closed(r.headers), after = Number(r.headers["retry-after"]);
       if (window) {
         line(KIND[window.name]);
-        o.log.warn("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} выбрано${window.resets ? ` — закрыто до ${clock(window.resets)}` : ""}` });
+        o.log.warn("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} — всё потрачено${window.resets ? `, закрыто до ${clock(window.resets)}` : ""}` });
         await o.ladder.report(name, { ...fresh, [window.name]: { used: 1, resets: window.resets, at: t } });
         return { act: "next" };
       }
@@ -81,7 +81,7 @@ export function answers(o: { ladder: Ladders; keys: Keys; quota(name: string): P
     if (ok) {
       const full = Object.keys(fresh).filter((k) => fresh[k]!.used >= 1).sort(), was = spent.get(name) ?? "";
       spent.set(name, full.join());
-      if (full.length && full.join() !== was) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} выбрано, а провайдер ответил ${r.status}` });
+      if (full.length && full.join() !== was) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} — всё потрачено, а провайдер ответил ${r.status}` });
     }
     if (ok && out) {
       // выбывший аккаунт ответил: служба узнаёт сразу и снимает выбытие — без нового токена

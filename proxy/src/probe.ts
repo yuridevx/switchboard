@@ -62,7 +62,7 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
         fresh[b.bucketId] = { used: Math.max(0, 1 - b.remainingFraction), resets: b.resetTime ? Date.parse(b.resetTime) || 0 : 0, at: t };
       }
       if (!Object.keys(fresh).length) throw new Error(`в ответе ${KIND_WORD.gemini} о квоте нет окон`);
-      for (const [n, w] of Object.entries(fresh)) if (w.used >= 1) o.log.warn("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} выбрано${w.resets ? ` — закрыто до ${clock(w.resets)}` : ""}` });
+      for (const [n, w] of Object.entries(fresh)) if (w.used >= 1) o.log.warn("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} — всё потрачено${w.resets ? `, закрыто до ${clock(w.resets)}` : ""}` });
       await o.ladder.report(name, fresh, { ok: true });
     } catch (e) {
       o.log.warn("probe", { account: name, why: `квота ${name}: ${say(e)}` });
