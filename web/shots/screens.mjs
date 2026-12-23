@@ -184,6 +184,10 @@ export const SCREENS = [
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
+  ["new-session-refused", "/new?machine=laptop&cwd=~/projects/site&project=site", async (p) => {
+    await p.evaluate(() => { const t = window.__mock.transport, call = t.call.bind(t); t.call = (f, ...a) => f.type === "session.open" ? Promise.resolve({ type: "reply", id: f.id, ok: false, error: "open_failed", why: "phoenix@laptop: процесс вышел до initialize — держатель вышел с кодом 1: fork/exec claude: input/output error" }) : call(f, ...a); });
+    await p.getByLabel("Имя").first().fill("phoenix"); await p.getByLabel("Первое сообщение").fill("Собери сборку и прогони тесты"); await p.getByLabel("Имя").first().press("Enter"); await p.getByText(/^Сессия не открылась/).waitFor();
+  }],
   ["palette", "/work", async (p, quiet) => { await p.keyboard.press("Control+k"); await quiet(); await p.keyboard.type("site"); }, "wide"],
   ["keys", "/work", key("Shift+?"), "wide"],
   // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
