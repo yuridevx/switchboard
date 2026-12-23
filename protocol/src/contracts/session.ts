@@ -258,7 +258,7 @@ export const sessionUpdate = request("session.update", {
 });
 
 export const sessionNow = request("session.now", {
-  owner: "host-chat", target: "session",
+  owner: "host-chat", target: "session", atHand: true,
   tool: "Записать одной фразой, что ты делаешь сейчас и чего ждёшь. Бери, когда берёшь новое дело, меняешь его или встаёшь ждать: фразу и время записи видят соседи и люди в твоей строке fleet_list (поле now) — так двое не правят одно место. to — свой позывной: фразу пишет сама сессия; text — фраза до 150 знаков, например «правлю очередь ввода в host/src/core, жду CI #412». Новая фраза заменяет прежнюю. Ответ: at — время записи; note — замечание, если фраза длинна.", example: {"to":"site@laptop","text":"правлю очередь ввода в host/src/core, жду CI #412"},
   input: z.object({ to: Callsign, text: z.string().trim().min(1) }),
   output: z.object({ at: z.number(), note: z.string().optional() }),
@@ -348,7 +348,7 @@ export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
 
 export const message = request("message", {
-  owner: "host-chat", target: "session", wakes: true, toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
+  owner: "host-chat", target: "session", atHand: true, wakes: true, toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
   tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход: идущие вызовы обрываются на полуслове, сделанное ими адресат проверяет заново. Бери, только когда шага ждать нельзя; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата; uuid ставит страница. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт (queued без uuid — его заказанный компьютер спит и встаёт); model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
   /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил.
    *  uuid — номер сообщения от отправителя: ответ потерялся — он шлёт то же с тем же номером, и сессия получает его один раз. Без номера его даёт машина */

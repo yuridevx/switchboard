@@ -23,7 +23,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
+import { applyFrame, contract, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
@@ -55,6 +55,9 @@ export const LIVE_PROJECT = "live";
 export const LIVE_PROJECT_OTHER = "live-other";
 export const newTag = () => crypto.randomBytes(3).toString("hex");
 
+/** Объявлен ли инструмент флота модели сразу: отметка договора. */
+const atHand = (name) => contract.tools().some((d) => d.atHand && d.name.replaceAll(".", "_") === name);
+
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
  *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
@@ -82,7 +85,9 @@ export const HARNESS = {
     write: (path, content) => tool("write_file", { Path: path, Content: content, Overwrite: true }),
     read: (path) => tool("read_file", { Path: path }),
     search: (query) => tool("search_web", { query }),
-    fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
+    // не отмеченный «под рукой» agy зовёт одним своим инструментом; as — под каким именем вызов стоит в записи разговора
+    fleet: (name, fields) => atHand(name) ? tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" })
+      : { ...tool("call_mcp_tool", { ServerName: "fleet", ToolName: name, Arguments: fields }), as: `mcp_fleet_${name}` },
     asks: (path, content) => HARNESS.agy.write(path, content),
     question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     written: (content) => content,
@@ -571,27 +576,27 @@ export function kit(o) {
        *  (кончает ход, зовёт другое, задаёт вопрос человеку), её не касается. Ход останавливает сама обвязка — остановкой сессии,
        *  она годна и свободной, и занятой, и ждущей ответа; затем сессия поднята и свободна, как после обычного хода. */
       async refusal(step) {
-        const uuid = await send(script(step, say("отказано")));
-        const res = await wait(`запись результата ${step.tool} у ${cs}`, async () => {
+        const uuid = await send(script(step, say("отказано"))), name = step.as ?? step.tool;
+        const res = await wait(`запись результата ${name} у ${cs}`, async () => {
           seen = `строка сессии — ${(await row())?.state ?? "нет"}`;
           const all = await records();
           const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
           if (at < 0) return void (seen += ", сообщения среди записей ещё нет");
           const after = all.slice(at + 1);
-          const call = callsOf(after, step.tool)[0];
+          const call = callsOf(after, name)[0];
           const got = call && resultOf(after, call.id);
           if (got) return got;
           // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
           const end = after.find((r) => r.kind === "end");
           if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
-          if (end) throw new Failed(`ход ${cs} кончился без вызова ${step.tool}`);
+          if (end) throw new Failed(`ход ${cs} кончился без вызова ${name}`);
           seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
         }, () => seen);
         await must("session.stop", { to: cs });
         await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
         await must("session.start", { to: cs });
         await s.idle();
-        if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        if (!res.error) throw new Failed(`${name} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
       ended, after, alive,
