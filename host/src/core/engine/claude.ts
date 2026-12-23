@@ -9,7 +9,7 @@ import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, isKept, ruleOf, summaryText, type Kept as Translated } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, ruleOf, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -231,11 +231,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     start(o: StartOpts): Wire {
-      // память прежнего Host — своей формы или никакой: чужую движок не подбирает, процесс снимается и сессия начинает начисто
       const kept = o.kept as Kept | undefined;
-      const foreign = kept !== undefined && !(kept?.v === 1 && isKept(kept.t) && Array.isArray(kept.denied));
       /** вызовы, которые отклонил человек, и его причина — до записи результата вызова: по ним запись результата несёт denied и why */
-      const denied = new Map<string, { why?: string }>(foreign ? [] : kept?.denied);
+      const denied = new Map<string, { why?: string }>(kept?.denied);
       /** идущие вопросы о разрешении по номеру вызова: тот же вопрос, пришедший второй раз (кусок повторён, а процесс после подключения
        *  назвал его ждущим), человеку второй раз не задаётся */
       const deciding = new Map<string, Promise<unknown>>();
@@ -254,12 +252,12 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const no = denied.get(id);
         denied.delete(id);
         return no;
-      }, foreign ? undefined : kept?.t);
+      }, kept?.t);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
-      let summary = foreign ? "" : (kept?.summary ?? "");
+      let summary = kept?.summary ?? "";
       /** память движка между кусками, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
-      let stored = foreign || !kept ? "" : JSON.stringify(kept);
+      let stored = kept ? JSON.stringify(kept) : "";
       /** Память движка, если она изменилась: undefined — прежняя, null — хранить больше нечего. */
       const keep = (): Kept | null | undefined => {
         const translated = t.keep();
@@ -349,10 +347,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const hold = o.hold(p);
         hold.onUnit = tap;
         hold.gate = gate;
-        if (foreign) {
-          emit({ lines: [{ level: "warn", msg: "engine.kept_foreign", word: "lost", why: "память движка при курсоре — не этой сборки: процесс снят, сессия начинает начисто" }] });
-          hold.destroy();
-        }
         return hold;
       } } });
 
