@@ -10,7 +10,7 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Row, Task, Tool, View } from "../chat/fold.ts";
-import { FeedEnvProvider, Md, Rows, toolSecs } from "./Feed.tsx";
+import { FeedEnvProvider, Md, Rows } from "./Feed.tsx";
 import { safeHref } from "./Markdown.tsx";
 
 vi.hoisted(() => {
@@ -137,14 +137,14 @@ describe("подсказки ввода", () => {
 describe("значки и тон", () => {
   it("у инструментов и строк свои значки, а не общий ключ; тон строки и баннера — классом", () => {
     rows([
-      { k: "line", key: "1", icon: "anchor", tone: "wait", text: "Хук не сработал" },
-      { k: "line", key: "2", icon: "zap", text: "локальная команда" },
+      { k: "line", key: "1", icon: "gauge", tone: "wait", text: "Хук не сработал" },
+      { k: "line", key: "2", icon: "archive", text: "локальная команда" },
       { k: "sys", key: "3", icon: "square", tone: "wait", text: "прервано" },
       { k: "ban", key: "4", tone: "bad", icon: "shield-off", title: "Модель отказалась отвечать" },
       { k: "ban", key: "5", tone: "wait", title: "Ждёт лимита" },
     ]);
     const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
-    expect(icons).toEqual(["anchor", "zap", "square", "shield-off", "info"]);
+    expect(icons).toEqual(["gauge", "archive", "square", "shield-off", "info"]);
     expect(screen.getByText("Хук не сработал").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByText("прервано").closest(".sysline")!.className).toContain("tone-wait");
     expect(screen.getByRole("alert").className).toBe("ban bad");
@@ -228,10 +228,9 @@ describe("«Идут сейчас»: время и вид", () => {
     expect(startedOf(blind[0])).toBeUndefined();
     expect(runTime(blind[0], T0)).toBe("");
   });
-  it("идущий инструмент в ленте считает время от своего вызова на машине; времени вызова нет — берёт то, что сказал SDK", () => {
-    expect(toolSecs({ at: T0 - 5 * MIN }, T0)).toBe(300);
-    expect(toolSecs({ secs: 7 }, T0)).toBe(7);
-    expect(toolSecs({}, T0)).toBe(0);
+  it("идущий инструмент в ленте считает время от своего вызова на машине", () => {
+    feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm test" }, at: Date.now() - 5 * MIN })]);
+    expect(screen.getByText(/^идёт 5 мин/)).toBeTruthy();
   });
   it("граница панели держит пределы: панель не уже своей наименьшей, второй части остаётся её наименьшая", () => {
     expect(clampSplit(100, 1200, 280, 420)).toBe(280);

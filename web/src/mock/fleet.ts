@@ -1152,7 +1152,7 @@ export function createMock(o: MockOptions = {}) {
         const name = hire.asleep(String(f.to));
         if (!name) return message!(f);
         hire.wake(name, () => void message!(f));
-        return { queued: true, uuid: uid("m") };
+        return { queued: true };
       },
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });

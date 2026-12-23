@@ -3,8 +3,8 @@
 import { CopyButton, Text } from "@mantine/core";
 import {
   IconChevronRight,
-  IconAlertTriangle, IconAnchor, IconArchive, IconArrowsLeftRight, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
-  IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
+  IconAlertTriangle, IconArchive, IconArrowsLeftRight, IconBell, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
+  IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld,
 } from "@tabler/icons-react";
 import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
@@ -55,9 +55,9 @@ export const useFeedEnv = (): FeedEnv => useContext(Env);
 const ICONS: Record<string, typeof IconTool> = {
   terminal: IconTerminal2, "file-pen": IconFilePencil, "file-plus": IconFilePlus, "file-text": IconFileText, search: IconSearch, "folder-search": IconFolderSearch, globe: IconWorld,
   "list-checks": IconChecklist, bot: IconRobot, sparkles: IconSparkles, "message-circle-question": IconMessageQuestion, "clipboard-list": IconClipboardList, square: IconPlayerStop,
-  "refresh-cw": IconRefresh, archive: IconArchive, info: IconInfoCircle, "book-open": IconBook,
-  "notebook-pen": IconNotebook, radar: IconRadar, "calendar-clock": IconCalendarClock, bell: IconBell, "git-branch": IconGitBranch, "shield-off": IconShieldOff, anchor: IconAnchor,
-  "arrow-left-right": IconArrowsLeftRight, gauge: IconGauge, "triangle-alert": IconAlertTriangle, zap: IconBolt, "rotate-ccw": IconRotate, "messages-square": IconMessages, x: IconX, "circle-check": IconCircleCheck,
+  "refresh-cw": IconRefresh, archive: IconArchive, info: IconInfoCircle,
+  "notebook-pen": IconNotebook, radar: IconRadar, "calendar-clock": IconCalendarClock, bell: IconBell, "git-branch": IconGitBranch, "shield-off": IconShieldOff,
+  "arrow-left-right": IconArrowsLeftRight, gauge: IconGauge, "triangle-alert": IconAlertTriangle, "rotate-ccw": IconRotate, "messages-square": IconMessages, "circle-check": IconCircleCheck,
 };
 const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
   const I = (name && ICONS[name]) || IconTool;
@@ -164,10 +164,9 @@ export function TodoList({ todos, fold }: { todos: Todo[]; fold?: boolean }) {
   );
 }
 
-/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же; времени вызова нет — то, что сказал харнес. */
-export const toolSecs = (tool: Pick<Tool, "at" | "secs">, now: number): number => (tool.at !== undefined ? Math.max(0, Math.floor((now - tool.at) / 1000)) : (tool.secs ?? 0));
+/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же. */
 function Running({ tool }: { tool: Tool }) {
-  const n = toolSecs(tool, useNow());
+  const now = useNow(), n = Math.floor((now - (tool.at ?? now)) / 1000);
   return n >= 3 ? <span className="muted">идёт {duration(n * 1000)}</span> : null;
 }
 
@@ -432,13 +431,9 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "sys":
     case "line":
       return <div className={`sysline${r.tone ? ` tone-${r.tone}` : ""}`}><Icon name={r.icon} size={14} /><span>{r.text}{"dim" in r && r.dim}</span></div>;
-    case "task": {
-      // идущая задача стоит строкой в блоке «Идут сейчас» над полем ввода; в ленте — только законченная
-      const t = view.tasks[r.id];
-      return t?.end ? (
-        <div className="sysline"><IconRobot size={14} /><span>{t.desc}{t.summary ? ` — ${t.summary}` : ""}{t.steps ? ` · ${nSteps(t.steps)}` : ""}</span></div>
-      ) : null;
-    }
+    case "task":
+      // идущая работа стоит в блоке «Идут сейчас» над полем ввода; кончилась — на её месте строка итога (свёртка)
+      return null;
     case "ban":
       return (
         <div className={`ban ${r.tone}`} {...(r.tone === "bad" ? { role: "alert" } : {})}>
