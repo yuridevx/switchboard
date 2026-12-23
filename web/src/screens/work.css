@@ -44,3 +44,78 @@
 .stuck { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--st-waiting-weak); color: var(--mantine-color-text); box-shadow: inset 0 0 0 1px var(--st-waiting); font-size: 11px; font-weight: 600; text-decoration: none; }
 /* «Вид списка»: полоса выключателей над списком */
 .viewbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+
+/* ===== дерево с нуля: одна сессия — одна строка одной высоты ===== */
+.pane.list { --rh: 26px; --step: 14px; }
+.scroll.dragbox { padding-bottom: 40px; }
+.proj > .grp { min-height: 28px; padding: 5px 8px 3px 5px !important; font-size: 12px !important; letter-spacing: 0; gap: 8px; }
+.proj > .grp .grp-name { gap: 4px !important; }
+.proj > .grp .lit { margin-left: auto; }
+.proj > .grp .lit ~ .grp-acts { margin-left: 0; }
+.proj > .grp:has(.lit) .grp-acts { position: absolute; right: 6px; background: var(--surface); }
+.pane.list .dragbox [data-drop-group] + [data-drop-group] { margin-top: 2px; }
+.cl { position: relative; display: flex; align-items: center; gap: 5px; height: var(--rh); padding: 0 8px 0 calc(3px + var(--d) * var(--step)); font-size: 13px; line-height: 18px; cursor: pointer; color: color-mix(in srgb, var(--mantine-color-text) 74%, var(--surface)); }
+.cl.top { color: var(--mantine-color-text); }
+.cl.warm { color: var(--mantine-color-text); }
+.cl.cold { color: var(--muted); }
+.cl:hover, .rowwrap:has(.handle[aria-expanded="true"]) > .cl { background: var(--surface-2); }
+.cl.sel { background: var(--st-busy-weak); color: var(--mantine-color-text); }
+.cl.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--st-busy); }
+.cl:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+.cl > .chev { position: static; flex: none; width: 14px; height: var(--rh); padding: 0; display: grid; place-items: center; color: var(--muted); }
+.st { flex: none; display: block; overflow: visible; }
+.st.fold { color: var(--muted); margin: 0; }
+.f-wait { fill: var(--st-waiting); } .f-fail { fill: var(--st-failed); } .f-idle { fill: var(--st-idle); } .f-busy { fill: var(--st-busy); } .f-mute { fill: var(--st-stopped); } .f-on { fill: var(--surface); }
+.s-wait { stroke: var(--st-waiting); } .s-busy { stroke: var(--st-busy); } .s-mute { stroke: var(--st-stopped); } .s-on { stroke: var(--surface); }
+/* имя — первым; слова состояния — на том месте, что от него осталось: не влезли — уходят целиком, а имя не сжимается */
+.cl > .nm { flex: 1 1 0; min-width: 0; height: 18px; display: flex; flex-wrap: wrap; column-gap: 8px; overflow: hidden; }
+.cl .who { display: flex; max-width: 100%; min-width: 0; }
+.cl .name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl .name b { font-weight: 600; }
+.cl.top .name { font-weight: 600; }
+.cl.calls .name { font-weight: 600; }
+.cl .tag { flex: none; margin-left: 5px; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.cl .said { flex: 1 1 56px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; font-weight: 400; }
+.cl > .end { flex: none; display: flex; align-items: center; gap: 5px; color: var(--muted); }
+.cl .modelmark { margin: 0; opacity: .7; }
+.cl .tm { flex: none; width: 32px; text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cl .tm.till { color: var(--mantine-color-text); }
+.cl.calls .tm { color: var(--mantine-color-text); }
+.cl .tk { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); text-decoration: none; }
+.cl .tk.stands { color: var(--st-waiting); font-weight: 600; }
+.lit { display: inline-flex; align-items: center; gap: 6px; }
+.lit > span { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--mantine-color-text); font-variant-numeric: tabular-nums; }
+.cl > .rowacts { right: 4px; top: 2px; }
+.cl .handle { width: 26px; height: 22px; border-radius: 6px; }
+.rowwrap:is(:hover, :has(.handle:focus-visible), :has(.handle[aria-expanded="true"])):has(.rowacts) .cl > .end { visibility: hidden; }
+/* ветвь — одна тонкая черта на уровень; у открытой сессии её путь темнее */
+.kids { position: relative; background: none !important; }
+.kids::before { content: ""; position: absolute; z-index: 1; left: calc(9.5px + var(--d) * var(--step)); top: 0; bottom: 6px; border-left: 1px solid var(--line); pointer-events: none; }
+.kids > .branch::before, .kids > .branch::after { content: none !important; }
+.branch:has(.cl.sel) > .kids::before { border-color: var(--muted); }
+.branch:has(> .over:hover) > .kids::before { border-color: var(--st-busy); }
+.rowwrap.dragging { opacity: .4; }
+.rowwrap.target > .cl { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); border-radius: 6px; }
+/* пульс: кто зовёт и работает во всём списке */
+.pulse { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.pulse > * { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; border-radius: 7px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mantine-color-text); text-decoration: none; }
+.pulse > :hover:not(:disabled) { background: var(--surface-2); }
+.pulse > :disabled, .pulse > .none { opacity: .32; font-weight: 400; }
+/* карточка строки — над разговором, список не закрывает */
+.peek { position: fixed; z-index: 300; width: 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 28px rgb(0 0 0 / 14%); font-size: 12.5px; line-height: 17px; display: grid; gap: 6px; }
+.pk-path { color: var(--muted); font-size: 11.5px; }
+.pk-name { font-size: 14px; line-height: 19px; font-weight: 600; }
+.pk-st { display: flex; align-items: center; gap: 6px; }
+.pk-says { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.pk-tk { display: flex; gap: 5px; align-items: center; color: inherit; } .pk-tk.stands { color: var(--st-waiting); }
+.pk-foot { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11.5px; }
+@media (max-width: 860px) { .pane.list { --rh: 38px; --step: 15px; } .cl { font-size: 14.5px; line-height: 20px; gap: 7px; } .cl > .nm { height: 20px; } .cl > .chev { width: 20px; margin-left: -3px; } .cl .said { font-size: 13px; } .proj > .grp { min-height: 36px; } }
+/* лист состояний */
+.states { padding: 22px 26px 60px; overflow: auto; height: 100%; background: var(--bg); }
+.states h1 { font-size: 20px; margin: 0 0 14px; } .states h2 { font-size: 12.5px; color: var(--muted); font-weight: 600; margin: 20px 0 6px; }
+.states .sh { display: grid; grid-template-columns: 190px 360px minmax(0, 1fr); align-items: center; column-gap: 18px; }
+.states .sh > .cap { font-size: 13px; font-weight: 500; } .states .sh > .why { font-size: 12.5px; color: var(--muted); }
+.states .cell { --rh: 26px; --step: 14px; background: var(--surface); border-inline: 1px solid var(--line); position: relative; }
+.states .sh:first-of-type .cell { border-top: 1px solid var(--line); }
+.states .force .rowacts { opacity: 1; } .states .force .end { visibility: hidden; } .states .force .cl { background: var(--surface-2); }
+@media (max-width: 860px) { .states { padding: 14px 10px 60px; } .states .sh { grid-template-columns: 1fr; padding: 5px 0; } .states .sh > .why { display: none; } .states .cell { --rh: 38px; } }

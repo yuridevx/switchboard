@@ -24,6 +24,7 @@ import { lazyScreen } from "./lib/chunk.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
 import { eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
+import { WorkStates } from "./screens/WorkStates.tsx";
 import { Work } from "./screens/Work.tsx";
 import { Loading } from "./shell/Busy.tsx";
 import { Consent } from "./shell/Consent.tsx";
@@ -70,6 +71,7 @@ const router = createHashRouter([
       { path: "observe/:tab?", element: late(<Observe />) },
       { path: "settings/:tab?", element: late(<Settings />) },
       { path: "new", element: <NewSession /> },
+      { path: "states", element: <WorkStates /> },
       { path: "find", element: <Find /> },
       { path: "more", element: <More /> },
       { path: "keys", element: <Keys /> },

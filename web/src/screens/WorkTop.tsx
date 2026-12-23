@@ -5,7 +5,6 @@ import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
-import { ROW_PARTS } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { resetWord } from "../lib/time.ts";
 import { askWord, phaseWord } from "../lib/work.ts";
@@ -25,9 +24,9 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
 export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
 
 /** Что показывает список: части строки и шапки проекта. Помнит устройство; о новой части записи нет — она встаёт по умолчанию. */
-const VIEW = { ...ROW_PARTS, call: false, ticket: true, asks: true, count: false, map: false };
+const VIEW = { doing: true, ticket: true, model: true, when: true, call: false };
 export function useView(): [typeof VIEW, (v: typeof VIEW) => void] {
-  const [kept, save] = useLocal<Partial<typeof VIEW>>("work.row", VIEW);
+  const [kept, save] = useLocal<Partial<typeof VIEW>>("work.view2", VIEW);
   return [useMemo(() => ({ ...VIEW, ...kept }), [kept]), save];
 }
 
