@@ -107,15 +107,15 @@ export function useSessionCall<M extends SdkMethod>(to: string | null, method: M
   return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: to !== null, retry: false, refetchInterval: refetch });
 }
 
-/** Нынешнее время, пока оно на экране нужно: раз в секунду. */
-export function useNow(on = true): number {
-  const [now, setNow] = useState(Date.now());
+/** Нынешнее время, пока оно на экране нужно: рисует заново раз в секунду или в every мс. */
+export function useNow(on = true, every = 1000): number {
+  const [, tick] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => tick((n) => n + 1), every);
     return () => clearInterval(t);
-  }, [on]);
-  return now;
+  }, [on, every]);
+  return Date.now();
 }
 
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
