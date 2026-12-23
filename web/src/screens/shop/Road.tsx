@@ -34,7 +34,7 @@ const Bar = ({ n, most }: { n: number; most: number }) => (n > 0 ? <><b>{n}</b><
 const isOut = (x: Item, prod: number) => x.t.merged === undefined || x.t.merged <= prod;
 
 /** Открытое у доски: всё в одном состоянии — так и сказано, иначе счётом. */
-const openWord = (l: Item[], whole?: boolean) => (whole ? count(l.length, "тикет", "тикета", "тикетов") : l.length && l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}`);
+const openWord = (l: Item[]) => (l.length && l.every((x) => x.fate === l[0].fate) && l[0].fate !== "wait" ? `${l.length} — ${FATE_WORD[l[0].fate]}` : `открыто ${l.length}`);
 
 function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number; /** самая длинная полоса сделанного за сутки */ most: number; home: string; /** начало имени не одно на список — делить нечего */ whole: boolean }) {
   const d = l.deed, { now, prod } = s, held = l.open.filter((x) => x.fate === "work"), rest = l.open.filter((x) => x.fate !== "work"), to = d ? ticketPath(d.t.id) : `${home}/boards${l.board ? `?b=${l.id}` : ""}`, at = d?.at;
@@ -49,7 +49,7 @@ function Row({ l, s, most, home, whole, near }: { l: Line; s: Shop; near: number
       <span className="rr-done">{d ? made.map((x) => <Mark key={x.t.id} x={x} />) : prod === undefined ? <Bar n={fresh(made).length} most={most} /> : <Cell list={fresh(made)} cap={3} to={`${home}/boards?${l.board ? `b=${l.id}&` : ""}p=done`} />}</span>
       <span className="rr-now"><Cell list={held} cap={3} to={to} /></span>
       <Days list={[...rest, ...own]} now={now} near={near} to={to} />
-      <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open, !l.board) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>
+      <span className={`rr-when${slow && slow === block ? " hot" : ""}`}><span className={slow ? "clamp2" : undefined}>{!d ? openWord(l.open) : at !== undefined ? dueWord(at, now) : slow ? s.why(slow) : "готово"}</span>{(at !== undefined || !d) && lead.length > 0 && <small>{lead[0]}{lead.length > 1 && ` +${lead.length - 1}`}</small>}</span>
     </div>
   );
 }
