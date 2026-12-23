@@ -143,7 +143,7 @@ async function up() {
   harnesses.catch(() => {});
   buildPage(root);
   say("страница собрана");
-  const [pModel, pServices, iServices, pGithub, pTelegram, pSocks, pCloud] = await freePorts(7);
+  const [pModel, pServices, iServices, pGithub, pTelegram, pSocks] = await freePorts(6);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
@@ -232,9 +232,9 @@ async function up() {
   // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы. Размер own — даром, paid — за
   // деньги: предел флота вмещает час такого, но не месяц
   if (!win) {
-    cloudApi = await cloud.serve(pCloud, { dir: path.join(state, "cloud"), fleet: FLEET, place: (home) => programs.place(path.join(state, "programs"), home), group: groupOf, env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig }, log: (line) => fs.appendFileSync(path.join(state, "cloud.log"), line + "\n") });
+    cloudApi = await cloud.serve({ dir: path.join(state, "cloud"), fleet: FLEET, place: (home) => programs.place(path.join(state, "programs"), home), group: groupOf, env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig }, log: (line) => fs.appendFileSync(path.join(state, "cloud.log"), line + "\n") });
     await call("keys.set", { name: cloud.DRIVER, protocol: "cloud", value: cloud.TOKEN }, admin);
-    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${pCloud}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 }, paid: { price: 1, cpu: 2, ram: 4 } } } }, limit: { month: 10 } }, admin);
+    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${cloudApi.address().port}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 }, paid: { price: 1, cpu: 2, ram: 4 } } } }, limit: { month: 10 } }, admin);
   }
   // определение проекта — workshop.json в папке проекта; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);

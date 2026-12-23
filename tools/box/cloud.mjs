@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { openPort } from "@sb/protocol";
 import { killHolders, killTree } from "./holders.mjs";
 
 /** Имя провайдера и его ключ — как их знает флот коробки. */
@@ -14,7 +15,7 @@ const HOUR = 3_600_000;
 
 /** dir — папка компьютеров; fleet — имя флота; place(home) — положить программы харнесов, чтобы не качать; group(name) — группа процессов компьютера;
  *  env — окружение первой команды. Ответ — сервер; clear() снимает все компьютеры. */
-export function serve(port, { dir, fleet, place, group, env, log = () => {} }) {
+export async function serve({ dir, fleet, place, group, env, log = () => {} }) {
   /** имя → процесс первой команды и час, когда компьютер создан */
   const up = new Map(), count = { create: 0, destroy: 0 };
   const homeOf = (name) => path.join(dir, name);
@@ -63,5 +64,7 @@ export function serve(port, { dir, fleet, place, group, env, log = () => {} }) {
       say(500, { why: e.message });
     }
   });
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(Object.assign(server, { clear: () => { for (const name of [...up.keys()]) acts.destroy({ name }); } }))));
+  // встаёт после машин, поэтому порт берёт сам и сразу держит: выбранный заранее успевала занять дверь машины
+  await openPort(server, 0);
+  return Object.assign(server, { clear: () => { for (const name of [...up.keys()]) acts.destroy({ name }); } });
 }
