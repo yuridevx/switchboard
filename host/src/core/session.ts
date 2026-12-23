@@ -1025,9 +1025,9 @@ export class Session {
     this.wake();
   }
 
-  /** Дождаться, пока сессия выйдет из starting: у запуска свои пределы — готовности и ступеней снятия. */
-  settled(): Promise<boolean> {
-    return this.events.when(() => this.state !== "starting");
+  /** Дождаться, пока сессия выйдет из starting: у запуска свои пределы — готовности и ступеней снятия, но до него он ждёт посредника. false — не вышла за ms. */
+  settled(ms?: number): Promise<boolean> {
+    return this.events.when(() => this.state !== "starting", ms);
   }
 
   // ───────────────────────── ввод и вызовы харнеса ─────────────────────────
