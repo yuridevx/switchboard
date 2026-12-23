@@ -924,7 +924,7 @@ export class Kernel {
       // неназванные ключи документа ставят их хозяева: значение записано в документ, а не подразумевается.
       // Правило одно для всех ключей: хозяин видит документ открываемой сессии и документ сессии, которая её открывает
       const opener = await o.opener?.();
-      if (opener?.serial) s.rec.bySerial = opener.serial;
+      if (opener?.serial) s.rec.openerSerial = opener.serial;
       for (const [key, owner] of this.own.specs) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
         const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, opener?.spec));

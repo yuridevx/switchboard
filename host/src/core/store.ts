@@ -37,7 +37,7 @@ export type CoreRecord = {
   state?: SessionState;
   by: string;
   /** постоянный номер открывшей сессии; открыл человек — нет */
-  bySerial?: string;
+  openerSerial?: string;
   since: number;
   last?: number;
   fork?: string;

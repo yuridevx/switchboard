@@ -54,7 +54,7 @@ describe("под кем стоит", () => {
     expect((await open("free", { place: { under: null } }, at("lead"))).ok).toBe(true);
     expect([under("own"), under("free"), doc("free").project]).toEqual([null, null, "site"]);
     // открывшая записана и номером: адрес у неё сменится, номер — нет. Человеку номера не положено
-    expect(["one", "free", "own", "lead"].map((n) => one(n).row().bySerial)).toEqual([one("lead").rec.serial, one("lead").rec.serial, undefined, undefined]);
+    expect(["one", "free", "own", "lead"].map((n) => one(n).row().openerSerial)).toEqual([one("lead").rec.serial, one("lead").rec.serial, undefined, undefined]);
     // прежнего поля нет ни у кого
     for (const n of ["one", "own", "free"]) expect(doc(n)).not.toHaveProperty("parent");
   });

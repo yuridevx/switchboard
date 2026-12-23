@@ -122,8 +122,8 @@ describe("сессия убирает себя", () => {
     const { proc, s } = await design(st), { serial } = s.rec, spec = { name: "x", cwd: "~", project: "site", under: serial };
     st.services.handlers["fleet.list"] = () => ({
       machines: [], people: [], sessions: [
-        { callsign: "kid@server", serial: serialOf("kid"), state: "idle", since: 1, by: "design@server", bySerial: serial, spec },
-        { callsign: "alien@server", serial: serialOf("alien"), state: "idle", since: 1, by: "design@laptop", bySerial: serialOf("namesake"), spec },
+        { callsign: "kid@server", serial: serialOf("kid"), state: "idle", since: 1, by: "design@server", openerSerial: serial, spec },
+        { callsign: "alien@server", serial: serialOf("alien"), state: "idle", since: 1, by: "design@laptop", openerSerial: serialOf("namesake"), spec },
       ],
     });
     expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: LEAVE })).deny).toBe(

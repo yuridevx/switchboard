@@ -143,7 +143,7 @@ export const SessionRow = z.object({
   /** кто открыл: человек или сессия — адрес на миг открытия */
   by: z.string(),
   /** постоянный номер открывшей сессии: переехала она или переименована — своих узнаёт по нему. Открыл человек — поля нет */
-  bySerial: Serial.optional(),
+  openerSerial: Serial.optional(),
   /** когда открыта и когда кончился последний ход, мс */
   since: z.number(),
   last: z.number().optional(),

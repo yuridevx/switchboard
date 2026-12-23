@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
+import { asks, applyFrame, bySerial, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -65,6 +65,8 @@ export function waitsYou(p: Picture): boolean {
 
 /** Открыл сессию сам этот человек — с любого своего устройства. */
 export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
+/** Строка сессии, которая открыла эту. Она могла переехать: её находят по номеру, а у открытых до него — по адресу. */
+export const openerOf = (p: Pick<Picture, "sessions">, s: SessionRow): SessionRow | undefined => (s.openerSerial ? bySerial(Object.values(p.sessions), s.openerSerial) : p.sessions[s.by]);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
 export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
@@ -72,8 +74,7 @@ export function isMine(p: Pick<Picture, "sessions" | "you">, s: SessionRow, seen
   if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
-  // открывшая могла переехать: её находят по номеру, а у открытых до него — по адресу
-  const parent = s.bySerial ? Object.values(p.sessions).find((x) => x.serial === s.bySerial) : p.sessions[s.by];
+  const parent = openerOf(p, s);
   return parent ? isMine(p, parent, seen) : false;
 }
 

@@ -313,9 +313,9 @@ describe("перенос занятой сессии", () => {
   // чьё: договор «Машины и места» — «запись сессии с очередью ввода»; находка чтением кода 23 дек.: остановка перед снимком очередь стирала
   it("очередь приехала целиком, по порядку и по разу; прежняя машина сессию убрала", async () => {
     const { was, now, s, ids, move } = await busy(), { calls } = was.sdk.last(CS)!, mother = serialOf("мать");
-    s.rec.bySerial = mother;
+    s.rec.openerSerial = mother;
     expect(await move()).toMatchObject({ ok: true, result: { callsign: MOVED_CS } });
-    expect(now.kernel.sessions.get(MOVED_CS)!.row()).toMatchObject({ serial: s.rec.serial, bySerial: mother });
+    expect(now.kernel.sessions.get(MOVED_CS)!.row()).toMatchObject({ serial: s.rec.serial, openerSerial: mother });
     // отданное процессу заранее отозвано до прерывания: иначе он начал бы с него новый ход, и тот оборвался бы
     const order = calls.map((x) => x.name), back = order.indexOf("cancelAsyncMessage");
     expect(back).toBeGreaterThanOrEqual(0);
