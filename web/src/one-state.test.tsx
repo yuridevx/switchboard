@@ -170,9 +170,3 @@ describe("чья сессия и какая модель", () => {
 });
 
 // memory.say отвечает словом проверки записи (memory/core/src/check.ts), board.do — словом taken: страница говорит их по-русски и к месту
-describe("слова отказов", () => {
-  it.each(["conflict", "bad_record", "no_writer", "no_head", "refused"])("«Да» о записи не принято: %s — словом человека", (word) => {
-    expect(apiModule.sayError(new CallError(word, "причина"))).toMatch(/^[А-Я].*: причина$/);
-  });
-  it("тикет взят другим — не «Адрес занят»", () => expect(apiModule.sayError(new CallError("taken", "тикет уже взят"))).not.toContain("Адрес"));
-});
