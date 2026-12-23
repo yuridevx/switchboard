@@ -421,11 +421,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, clock: Clock): Eng
       /** о ненайденном счёте строка журнала уже есть: одна на процесс */
       let uncounted = false;
       /** Шаг с дочитанным счётом ответов субагентов. Итог их вызовов SDK сообщением не шлёт, а кладёт в файл разговора субагента — раньше, чем
-       *  тот отвечает снова. Итога нет (вызов оборван, файла нет) — запись идёт без счёта. */
+       *  тот отвечает снова. Итога нет (вызов оборван, файла нет) — запись идёт без счёта. Папку не называем: см. ask. */
       async function settled({ open, ...st }: Raw): Promise<Step> {
         if (!open) return st;
         const read = async (agent: string): Promise<Said[]> => {
-          const all = await waitOr<unknown>(clock, Promise.resolve(sdk.functions.getSubagentMessages!(current, agent, { dir: o.cwd })).catch(() => undefined), READ_MS, () => undefined);
+          const all = await waitOr<unknown>(clock, Promise.resolve(sdk.functions.getSubagentMessages!(current, agent)).catch(() => undefined), READ_MS, () => undefined);
           return Array.isArray(all) ? all : [];
         };
         const agents = [...new Set(open.flatMap((x) => x.agent ?? []))], said = new Map(await Promise.all(agents.map(async (a) => [a, await read(a)] as const)));

@@ -335,7 +335,7 @@ describe("счёт ответов субагента Claude", () => {
     const base = { in: 2, cached: 0, written: 33_473 };
     expect(outs()).toEqual([undefined, { ...base, out: 223, think: 114 }, { ...base, out: 412, think: 0 }]);
     expect(st.talk().findLast((r) => r.kind === "out" && !r.under)).toMatchObject({ usage: { in: 2, cached: READ(40_000), written: 6400 } });
-    expect(st.sdk.fnCalls.find((c) => c.name === "getSubagentMessages")!.args).toEqual([s.rec.sessionId, AGENT, { dir: s.rec.cwd }]);
+    expect(st.sdk.fnCalls.find((c) => c.name === "getSubagentMessages")!.args).toEqual([s.rec.sessionId, AGENT]);
     expect(journal("subagent_usage")).toEqual([]);
   });
 

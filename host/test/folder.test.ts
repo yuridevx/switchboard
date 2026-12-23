@@ -263,4 +263,18 @@ describe("папка и то, что меняют рядом", () => {
     await tell("Назови оба");
     expect(heard()).toContain("Второе");
   });
+
+  // чьё: приёмка pmx6r0757-w980 и проба agy 1.6.1 — продолженный разговор держит рабочие папки прежней машины рядом с новой
+  it.each([["папка другая — разговор продолжается копией", "other", "fork"], ["папка та же — продолжается сам", "", "resume"]])("Gemini поднята на другом компьютере · %s", async (_name, folder, how) => {
+    const { s } = await begin(GEMINI), { ran: _ran, ...was } = s.rec, memory = was.sessionId, cwd = join(st.dir, folder);
+    // строки прежней машины: какую папку помнит разговор, Host до этого поля не записал
+    const rows = structuredClone({ session: was, section: st.kernel.disk.sections(was.serial), input: [] });
+    const { holders } = st;
+    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => !st.kernel.sessions.get(CS), "прежняя убрана");
+    const [again] = await st.kernel.seat([{ rows, cwd, memory, moved: true }] as Parameters<typeof st.kernel.seat>[0]);
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => again!.state === "idle" && holders.spawns.at(-1)!.cwd === cwd, "поднята");
+    expect(opened()).toEqual([how, memory]);
+  });
 });
