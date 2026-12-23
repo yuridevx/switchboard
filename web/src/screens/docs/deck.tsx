@@ -14,7 +14,7 @@ import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconMessage, IconP
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
-import { follow, onPage, sayOf, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
+import { follow, onPage, sayOf, useDocs, useStill, type FromPage, type ListSpec } from "./shared.tsx";
 
 /** Готовые слова о секции: комментарий, который человек иначе писал бы руками. */
 const REDRAW = "перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи";
@@ -65,7 +65,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
   const frame = useRef<HTMLIFrameElement>(null);
   const [h, setH] = useState(0);
   const tell = useCallback((m: object) => frame.current?.contentWindow?.postMessage(m, "*"), []);
-  const url = useMemo(() => {
+  const fresh = useMemo(() => {
     const base = doc?.page ? t.urlOf(doc.page) : undefined;
     if (!base || !cur) return undefined;
     const u = new URL(base);
@@ -73,6 +73,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
     if (!whole) for (const s of cur.parts) u.searchParams.append("part", onPage(s));
     return u.href;
   }, [doc?.page, cur?.id, cur?.parts.map((s) => s.id).join(), whole, t.urlOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { url, hash } = useStill(frame, cur?.id, { url: fresh, hash: doc?.hash });
   useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** «Да» — всем ждущим секциям карточки одним словом. */
@@ -126,8 +127,10 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
     return true;
   };
   // то, что зовут слушатели, — всегда нынешнее
-  const live = useRef({ key, said, lean, drop });
-  live.current = { key, said, lean, drop };
+  /** Пишут комментарий — карточка остаётся на виду, какой бы порядок ни пришёл с новым реестром. */
+  const stay = () => { if (cur) setOn(cur.id); };
+  const live = useRef({ key, said, lean, drop, stay });
+  live.current = { key, said, lean, drop, stay };
   // Палец на самой карточке (не на её странице). Жест вбок экран забирает у браузера: иначе тот счёл бы его прокруткой
   // и съел следующее касание кнопки как её остановку.
   const stage = useRef<HTMLDivElement>(null);
@@ -159,6 +162,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "size" && m.h) setH(m.h);
       else if (m.sb === "notes" && m.new) live.current.said(m.part);
+      else if (m.sb === "write" && m.on) live.current.stay();
       else if (m.sb === "key" && m.code) live.current.key(m.code);
       else if (m.sb === "drag") live.current.lean(m.dx ?? 0);
       else if (m.sb === "drop") live.current.drop(m.dx ?? 0);
@@ -207,7 +211,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind
               </div>
             )}
             <div className="dkpage">
-              {url && <iframe ref={frame} key={`${url}#${doc.hash}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
+              {url && <iframe ref={frame} key={`${url}#${hash}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
             </div>
             {/* печать слова проступает, пока карточку ведут: по ней видно, что скажет жест */}
             <span className="dkstamp yes" aria-hidden="true">Да</span>
