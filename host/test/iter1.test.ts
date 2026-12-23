@@ -74,21 +74,19 @@ describe("ядро: открытие и документ", () => {
     expect(st.link.rows("t@laptop").at(-1)!.row).toMatchObject({ title: "Почини шапку сайта" });
   });
 
-  it("session.update: fast, style, thinking — настройками Claude сразу; title — переименованием; cwd — после хода; ответ называет now и later", async () => {
+  it("session.update: fast, style, thinking — настройками Claude сразу; title — переименованием; cwd — новым процессом, и он встаёт с ними же; ответ называет now и later", async () => {
     st = await stand();
     const { s } = await st.open("site");
     const other = join(st.dir, "other");
     mkdirSync(other);
     const first = st.sdk.last(CS)!;
     const r = await st.request("session.update", { to: CS, patch: { model: "m2", fast: true, style: "short", thinking: false, title: "Новый заголовок", cwd: other } });
-    expect(r.result).toMatchObject({ later: ["cwd"] });
-    expect((r.result as any).now.sort()).toEqual(["fast", "model", "style", "thinking", "title"]);
+    expect(r.result).toMatchObject({ later: [] });
+    expect((r.result as any).now.sort()).toEqual(["cwd", "fast", "model", "style", "thinking", "title"]);
     expect(first.calls.find((c) => c.name === "applyFlagSettings")!.args[0]).toEqual({ fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false });
     // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
     expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
-    // папка встаёт с новым процессом: его просят отдельно
-    await s.restart(PULT);
     // пересказ размышления просят всегда (слово владельца 22 дек.) — рядом с настройками сессии, а не вместо них
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false, showThinkingSummaries: true } });
   });

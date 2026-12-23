@@ -61,7 +61,8 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     restart: { state: "idle", spawns: 1 },
     rewind: { state: "idle", spawns: 1 },
     remove: { state: "gone", spawns: 0 },
-    edit: { state: "idle", spawns: 0, later: true },
+    // папка — просьба о новом процессе в ней: свободная сессия переходит сразу, занятая — после хода
+    edit: { state: "idle", spawns: 1, later: false },
     ready: null,
     turn: { state: "busy", spawns: 0 },
     end: null,
@@ -87,7 +88,7 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     restart: { state: "stopped", spawns: 0, stopped: true, step: "limit" },
     rewind: { state: "stopped", spawns: 0, word: "stopped", step: "limit" },
     remove: { state: "gone", spawns: 0, step: "limit" },
-    edit: { state: "stopped", spawns: 0, later: false, step: "limit" },
+    edit: { state: "stopped", spawns: 0, later: true, step: "limit" },
     ready: null, turn: null, end: null,
     exit: { state: "stopped", spawns: 0, stopped: true },
     os_stop: { state: "stopped", spawns: 0, stopped: true },
