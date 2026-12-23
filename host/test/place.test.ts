@@ -98,15 +98,15 @@ describe("под кем стоит", () => {
     expect(doc("kid").under).toBe(lead);
   });
 
-  it("верхняя другого проекта — отказ bad_input; сменили проект — сессия в корне нового; место и проект одной правкой — под верхней нового", async () => {
+  it("верхняя другого проекта — отказ not_found; сменили проект — место в записи прежнее, и ветка, доехав, складывается снова; место и проект одной правкой — под верхней нового", async () => {
     await fleet();
     await st!.open("lead", { project: "site" }, PULT);
     await st!.open("chief", { project: "docs" }, PULT);
     await st!.open("kid", { project: "site" }, PULT);
-    expect(await move("kid", { under: at("chief") })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await move("kid", { under: at("chief") })).toMatchObject({ ok: false, error: "not_found" });
     await move("kid", { under: at("lead") });
     expect(await st!.request("session.update", { to: at("kid"), patch: { project: "docs" } }, PULT)).toMatchObject({ ok: true });
-    expect([doc("kid").project, under("kid")]).toEqual(["docs", null]);
+    expect([doc("kid").project, under("kid")]).toEqual(["docs", "lead"]);
     expect(await st!.request("session.update", { to: at("kid"), patch: { project: "site" }, place: { under: at("lead") } }, PULT)).toMatchObject({ ok: true });
     expect([doc("kid").project, under("kid")]).toEqual(["site", "lead"]);
   });

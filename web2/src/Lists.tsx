@@ -1,5 +1,12 @@
 // Списки: «Сегодня» — ждёт вас и идёт; сессии проекта папками; найденное; сделанное за сутки.
-import { ACTION_WORD, answer, type WsRow }
+import { ACTION_WORD, answer, type WsRow } from "@sb/protocol";
+import { type ReactNode, useState } from "react";
+import { act } from "./api.ts";
+import { questionsOf } from "./ask.ts";
+import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
+import { go, href, useRoute } from "./route.ts";
+import { heldBy, type Ticket, useShop } from "./shop.ts";
+import { Ago, LampDot, modelWord, pauseOf, plain } from "./ui.tsx";
 
 /** Складка списка: раскрытое человеком помнит устройство. */
 function Fold({ id, word, n, open = false, more, children }: { id: string; word: string; n: number; open?: boolean; more?: ReactNode; children: ReactNode }) {
@@ -11,14 +18,6 @@ function Fold({ id, word, n, open = false, more, children }: { id: string; word:
     </details>
   );
 }
- from "@sb/protocol";
-import { type ReactNode, useState } from "react";
-import { act } from "./api.ts";
-import { questionsOf } from "./ask.ts";
-import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
-import { go, href, useRoute } from "./route.ts";
-import { heldBy, type Ticket, useShop } from "./shop.ts";
-import { Ago, LampDot, modelWord, pauseOf, plain } from "./ui.tsx";
 
 type Seat = Room["sessions"][number];
 

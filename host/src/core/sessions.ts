@@ -63,7 +63,7 @@ export function coreModule(k: Kernel): CoreModule {
   }
   type Spot = Pick<Spec, "under" | "at">;
   /** Место запроса — в поля документа. me — сессия, которую ставят; у новой её нет. Верхняя и сосед — того же проекта; под саму себя и под тех, кто стоит
-   *  под ней, не ставят. Названы одни соседи — верхняя их же. Сосед не назван — последней. */
+   *  под ней, не ставят. Верхняя не названа — нынешняя. Сосед не назван — последней. */
   async function spotOf({ under, before }: Place, project: string | undefined, me?: Session): Promise<Spot> {
     const rows = await mates(project), over = overOf(rows), self = rows.find((x) => x.serial === me?.rec.serial);
     const find = (callsign: string): SessionRow => {
@@ -71,8 +71,8 @@ export function coreModule(k: Kernel): CoreModule {
       if (!row) throw new Refusal("not_found", `${callsign}: такой сессии в ${project ? `проекте ${project}` : "корне без проекта"} нет — место бывает только в своём проекте`);
       return row;
     };
-    const next = before ? find(before) : undefined, top = under ? find(under) : under === null ? undefined : next ? over(next) : self && over(self);
-    if (next && (next === self || over(next) !== top)) throw new Refusal("bad_input", next === self ? `${before}: перед самой собой не встать` : `${before} стоит не под ${under ?? "корнем проекта"}`);
+    const next = before ? find(before) : undefined, top = under ? find(under) : self && under === undefined ? over(self) : undefined;
+    if (next && (next === self || over(next) !== top)) throw new Refusal("bad_input", next === self ? `${before}: перед самой собой не встать` : `${before} стоит ${over(next) ? `под ${over(next)!.callsign}` : "в корне проекта"}, а место названо ${top ? `под ${top.callsign}` : "в корне"}`);
     if (self && top && (top === self || aboveOf(rows, top).includes(self))) throw new Refusal("bad_input", `${under ?? top.callsign} стоит под ${self.callsign}: кольца в дереве не бывает`);
     const peers = rows.filter((x) => x !== self && over(x) === top);
     return { ...(top ? { under: top.serial } : {}), at: next ? atBefore(peers, next) : atLast(peers) };
@@ -354,7 +354,7 @@ export function coreModule(k: Kernel): CoreModule {
       const mother = () => (row ??= rowOf(ctx.from)), opener = async () => (await mother())?.spec, ask = bySession ? { opener } : {};
       // место: названное; у копии — рядом с исходной; у дочери — под открывшей, последней; у переезжающей — прежнее
       const copyOf = source && !source.move ? source.session : undefined;
-      const spot: Spot = place ? await spotOf(place, spec.project ?? (bySession ? (await opener())?.project : undefined)) : copyOf ? await besides(copyOf, spec.project) : bySession && !source ? { under: (await mother())?.serial } : {};
+      const spot: Spot = place ? await spotOf(bySession && place.under === undefined ? { ...place, under: ctx.from } : place, spec.project ?? (bySession ? (await opener())?.project : undefined)) : copyOf ? await besides(copyOf, spec.project) : bySession && !source ? { under: (await mother())?.serial } : {};
       const child: Partial<Spec> = { ...spec, ...spot };
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
