@@ -11,6 +11,7 @@ import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
+import { useOf } from "./registry.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
 import { hireMock } from "./hire.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
@@ -1073,6 +1074,7 @@ export function createMock(o: MockOptions = {}) {
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "use.add": () => ({}),
+    "use.get": () => ({ of: 30, rows: useOf(T, ME, false) }),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
       if (f.value === null) delete prefs[f.name];

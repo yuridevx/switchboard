@@ -264,6 +264,8 @@ export const SCREENS = [
   ["docs", "/docs/sb/at"],
   ["docs-record", "/docs/sb/page/d-memory", inRecord("sb-doc")],
   ["docs-wait", "/docs/sb/page/wait", inRecord("sb-card")],
+  ["docs-use", "/docs/sb/page/use", async (p) => void (await p.locator("[data-sign]").first().waitFor())],
+  ["docs-use-record", "/docs/sb/page/rewind", async (p) => void (await p.locator("[data-use-line]").waitFor())],
   ["docs-refused", "path:/?still&nomemory#/docs/sb/page/charter", async (p) => void (await p.locator(".tmain .hole").getByRole("button", { name: "Повторить" }).waitFor())],
   ["settings-fleet", "/settings/fleet"],
   ["settings-device", "/settings/device"],
