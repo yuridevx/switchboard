@@ -91,6 +91,9 @@ async function again(file: string, hash: string, at: number, len: number): Promi
   }
 }
 
+/** Что модуль отдаёт соседям: точка сессии сейчас; ответ — архив её принял. */
+export type PointsApi = { save(s: SessionApi): Promise<unknown> };
+
 export function make(): Module {
   let host: HostApi;
   let down = false;
@@ -239,14 +242,8 @@ export function make(): Module {
     return turn;
   }
 
-  /** Память разговора — харнеса, который называет ключ документа: точка несёт документ, и поднимают её по его ключу. У живого процесса
-   *  прежней сборки харнес другой — его память под этим ключом не поднять. */
-  const own = (s: SessionApi) => s.harness === host.harness(s.spec.key);
-
   /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
   async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean }> {
-    // отказ до остановки и до точки: перенос такой сессии встал бы на другой машине пустым разговором, а исходную убрали бы
-    if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
     // ход прерывает сама остановка: прерванный раньше неё, он кончился бы, и очередь начала бы следующий. Оборванный перенос называет в снимке —
     // на новой машине сессия его продолжит
     const moving = o.move ? { turn: s.rows().session.turn } : undefined;
@@ -257,7 +254,7 @@ export function make(): Module {
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
   async function auto(s: SessionApi): Promise<void> {
-    if (down || !own(s)) return calm(s.callsign);
+    if (down) return calm(s.callsign);
     await save(s).catch(() => {});
   }
 
@@ -460,7 +457,7 @@ export function make(): Module {
       by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
       ...(bare
         ? { opened: { way: "history" as const, ...(foreign ? { was: host.harness(got.session.spec?.key) } : {}), ...place } }
-        : { memory: { id: memory!, copy: !same }, opened: { way: "memory" as const, ...place } }),
+        : { memory: { id: memory!, copy: !same, laid: true as const }, opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;
@@ -513,6 +510,7 @@ export function make(): Module {
     requests: {
       "points.save": ({ to, ...o }: { to: string } & SaveOpts) => saveNow(host.session(to)!, o),
     },
+    api: { save: (s) => save(s) } satisfies PointsApi,
     start(h) {
       host = h;
       // прежний Host ушёл, не сохранив разговор до конца, или места точки не записал: снимок — тем же сроком
@@ -525,8 +523,6 @@ export function make(): Module {
       await written();
       for (const s of host.sessions()) {
         if (!isBusy(s.state) && !due.has(s.callsign) && markOf(s).get()?.point) continue;
-        // под ключом документа память прежнего харнеса не поднять: новый процесс ей нужен здесь
-        if (!own(s)) throw new Refusal("not_saved", `${s.callsign} идёт на прежнем харнесе — ей нужен перезапуск`);
         await save(s);
       }
     },

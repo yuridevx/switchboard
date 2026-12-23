@@ -116,4 +116,28 @@ describe("вход на флот", () => {
     act(() => (useLink.setState({ why: "revoked" }), useFleet.setState({ link: "stopped" })));
     expect(screen.queryByText("экран «Работа»")).toBeNull();
   });
+
+  // чьё: находка 23 дек. — подтверждение рисовалось только в оболочке, а на входе её нет: кнопка молчала, а вопрос вставал уже после входа
+  it.each([
+    ["нужно приглашение", "Нужно приглашение", () => {}],
+    ["пропуск отозван", "Пропуск больше не действует", () => { fleet.key = "home:k1a2b3:secretsecretsecret"; fleet.whoami = async () => { throw new CallError("revoked", ""); }; }],
+    ["связь остановлена", "Связь остановлена", () => { fleet.key = "home:k1a2b3:secretsecretsecret"; fleet.whoami = async () => { throw new CallError("forbidden", ""); }; }],
+  ])("6 · «Стереть данные» на экране входа — %s: спрашивает на месте экрана, «Отмена» возвращает, «Стереть» убирает пропуск и открывает страницу заново", async (_, title, set) => {
+    const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+    localStorage.setItem("sb2.key", "home:k1a2b3:secretsecretsecret");
+    set();
+    // вход стоит вне маршрутов, как у настоящей страницы (main.tsx)
+    render(<MantineProvider><Gate><p>экран «Работа»</p></Gate></MantineProvider>);
+    await screen.findByText(title);
+    fireEvent.click(screen.getByRole("button", { name: "Стереть данные" }));
+    await screen.findByText(/^Стереть данные Switchboard/);
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    expect(screen.queryByText(/^Стереть данные Switchboard/)).toBeNull();
+    expect(localStorage.getItem("sb2.key")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Стереть данные" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Стереть" }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+    expect(localStorage.getItem("sb2.key")).toBeNull();
+    replace.mockRestore();
+  });
 });

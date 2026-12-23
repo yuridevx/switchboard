@@ -299,8 +299,7 @@ func TestSettleStaysWhenJobForbids(t *testing.T) {
 }
 
 // Задание отпускает (--detach-children), программа вышла сама: обычный потомок остался — он в left — и живёт после закрытия задания, как на
-// Linux: обычный выход Host его потомков не снимает (скрипты shell_run переживают смену сборки Host). Источник: условие приёмки тикета
-// pmx6r0757-382 — снятие потомства обычным выходом включается одним местом, exitKillsAll.
+// Linux: обычный выход Host его потомков не снимает (скрипты shell_run переживают смену сборки Host). Чьё: код.
 func TestPlainExitLeavesKin(t *testing.T) {
 	tree, err := NewTree("", "", true)
 	if err != nil {

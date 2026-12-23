@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
-import type { Ctx, HostApi, Module } from "../../core/contract.ts";
+import type { Ctx, HostApi, Module, Shipped } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
 import { storePut } from "../files/contract.ts";
 
@@ -70,9 +70,6 @@ const TALK_KEEP_DAYS = 3;
 /** Пачка строк, байты файла: в кадр она идёт строками JSON (экранирование удлиняет), служба держит её в памяти Worker'а несколько раз. */
 const BATCH = MAX_FRAME / 8;
 
-/** Места отправки: файл журнала → сколько его байт пройдено отправкой. skipped — файлы, где пройденное в историю флота ушло не всё:
- *  строка длиннее пачки осталась только на диске. */
-type Shipped = { sent: Record<string, number>; skipped?: string[] };
 /** Кусок файла в пачке. */
 type Part = { file: string; pos: number; lines: string[]; next: number };
 
@@ -242,8 +239,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (b.more) continue;
         if (b.unread) throw new Error(b.unread);
         // отправлено всё — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
-        await sweep(places.get() ?? { sent });
-        host.memory.clean();
+        const done = places.get() ?? { sent };
+        await sweep(done);
+        host.memory.clean(done);
         if (!again) break;
         again = false;
       }

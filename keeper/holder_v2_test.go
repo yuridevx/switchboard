@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"switchboard/keeper/wire"
 )
@@ -690,5 +692,48 @@ func TestSessionEnvHasNoMachineVars(t *testing.T) {
 		if !slices.Contains(names, "KEEPER_TEST_ENV") {
 			t.Errorf("%s: своё окружение до программы не дошло", owner)
 		}
+	}
+}
+
+// napConn — соединение с держателем у вставшего Keeper: первое чтение начинается, когда его срок уже вышел, а ответ в сокете лежит.
+type napConn struct {
+	net.Conn
+	once sync.Once
+	till time.Time
+}
+
+func (c *napConn) SetDeadline(t time.Time) error     { c.till = t; return c.Conn.SetDeadline(t) }
+func (c *napConn) SetReadDeadline(t time.Time) error { c.till = t; return c.Conn.SetReadDeadline(t) }
+func (c *napConn) Read(b []byte) (int, error) {
+	c.once.Do(func() { time.Sleep(time.Until(c.till) + time.Millisecond) })
+	return c.Conn.Read(b)
+}
+
+// Источник: опыт w838, 23 дек. 2026 — Keeper, вставший на 11 и на 20 секунд при подхвате, живых Host и посредника не принял: без присмотра
+// остались оба, и новая сборка на машину не вставала.
+func TestKeeperStalledAtAdoptTakesParts(t *testing.T) {
+	s := newStand(t)
+	ln, port := freePort(t)
+	ln.Close()
+	s.f.setPlan(proxyPlan(s.f, 1, 1, port))
+	k := s.start()
+	s.until("Host и посредник готовы", func() bool { return s.n("host_ready") == 1 && s.n("proxy_ready") == 1 })
+	h, _ := heldOf(s.home, "host")
+	p, _ := heldOf(s.home, "proxy")
+	k.Stop()
+	dial := dialHold
+	dialHold = func(port int64) (net.Conn, error) {
+		c, err := dial(port)
+		return &napConn{Conn: c}, err
+	}
+	t.Cleanup(func() { dialHold = dial })
+	k = s.start()
+	s.until("подхват кончен", func() bool { return s.n("adopt") == 2 })
+	if s.n("adopt", "name", "host", "level", "info") != 1 || s.n("adopt", "name", "proxy", "level", "info") != 1 {
+		t.Fatalf("вставший Keeper живых частей не принял: %v", s.lines)
+	}
+	s.until("части в состоянии Keeper", running(k, 1))
+	if s.n("host_start") != 1 || s.n("proxy_start") != 1 || !alive(h.Pid) || !alive(p.Pid) {
+		t.Fatal("рядом с живой частью запущена вторая")
 	}
 }

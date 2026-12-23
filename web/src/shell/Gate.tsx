@@ -9,6 +9,7 @@ import { isIos, standalone } from "../lib/push.ts";
 import { sayWord } from "../lib/words.ts";
 import { useFleet } from "../store/fleet.ts";
 import { closePage, openPage, useLink } from "./link.ts";
+import { HOST, Steps } from "./Page.tsx";
 
 export type GateView =
   | { screen: "connecting" } | { screen: "ready" } | { screen: "install" }
@@ -39,14 +40,19 @@ export function gateOf(o: { mock: boolean; key: string; invite: string; ios: boo
   return { screen: "connecting" };
 }
 
+/** Экран входа. Оболочки здесь ещё нет: место страницы подтверждения у него своё. */
 function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="hole" style={{ height: "100%" }}>
-      <Stack align="center" gap="sm" maw={440} w="100%">
-        <Text fw={700} size="lg" ta="center">{title}</Text>
-        {children}
-      </Stack>
-    </div>
+    <main className="main" style={{ height: "100%" }}>
+      <div id={HOST} className="pagehost" />
+      <div className="screen"><div className="hole">
+        <Stack align="center" gap="sm" maw={440} w="100%">
+          <Text fw={700} size="lg" ta="center">{title}</Text>
+          {children}
+        </Stack>
+      </div></div>
+      <Steps />
+    </main>
   );
 }
 

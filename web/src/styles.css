@@ -90,7 +90,7 @@ body { overflow: hidden; }
 .feed { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 18px 22px 8px; }
 .feed-in { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .me { align-self: flex-end; max-width: 86%; background: var(--surface-2); border-radius: 12px 12px 3px 12px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.peer { border-left: 3px solid var(--st-busy); padding: 4px 0 4px 12px; overflow-wrap: anywhere; }
+.peer { border-left: 3px solid var(--st-waiting); padding: 4px 0 4px 12px; overflow-wrap: anywhere; }
 .md { overflow-wrap: anywhere; line-height: 1.55; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
