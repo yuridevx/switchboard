@@ -182,6 +182,13 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+    // карта проекта: корень областей и место доски — из словаря мест
+    const places = [{ path: "system", title: "Система" }, { path: "system/page", title: "Страница" }];
+    put({ ...DEF, places, map: "sistem", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/links" } } }, "c6");
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "map: места sistem нет в словаре places; boards.problems.place: места system/links нет в словаре places" });
+    put({ ...DEF, places, map: "system", boards: { ...DEF.boards, problems: { ...DEF.boards.problems, place: "system/page" } } }, "c7");
+    expect((await apply(s)).ok).toBe(true);
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ def: { map: "system", boards: { problems: { place: "system/page" } } } });
   });
 
   // чьё: договор поручения, правило 12 (дизайн принят по умолчанию, у владельца вето)
@@ -511,6 +518,22 @@ describe("мастерская: доски и тикет", () => {
       await close(s, b);
       await close(s, deed);
       expect(row(await read(s, { full: true }), deed)).toMatchObject({ state: "closed", pieces: { done: 2, all: [a, b] } });
+    });
+
+    // чьё: page/d-project-map, «Договор» — тикет ложится на карту сам, по именам в своём тексте
+    it("full: что названо в тикете — файлы кода и записи из всех его частей, каждое один раз; адреса и пути на диске — нет; правка меняет ответ; без full имён нет", async () => {
+      const { s } = await shop();
+      await apply(s);
+      const id = await post(s, "Форк прыгает: talk.ts", { gist: "Смотри web/src/session/talk.ts и page/session-fork.", machine: "Кадр ~/vizmem/kept/a.png, журнал /tmp/b.log, https://site.app/docs/c.html; доска web/src/session/talk.ts:12", line: "Держит host/src/core/kernel.ts." });
+      const none = await post(s, "Проверить связь", { gist: "Версия 1.5.28 и т.д." });
+      const refs = async (x: string) => row(await read(s, { full: true }), x)!.refs;
+      expect([...(await refs(id))!].sort()).toEqual(["host/src/core/kernel.ts", "page/session-fork", "talk.ts", "web/src/session/talk.ts"]);
+      expect(await refs(none)).toBeUndefined();
+      // дописали строку — имя в ответе; повтор чтения без правки — тот же ответ
+      await s.ask("board.do", { do: "add", ticket: none, line: "Виновата services/src/env.ts" });
+      expect([await refs(none), await refs(none)]).toEqual([["services/src/env.ts"], ["services/src/env.ts"]]);
+      expect((await s.ask("board.get", { project: "site", ticket: id, full: true })).result).toMatchObject({ ticket: { refs: expect.arrayContaining(["page/session-fork"]) } });
+      expect(row(await read(s), id)).not.toHaveProperty("refs");
     });
 
     it("full: у вопроса человеку — о чём, кто завёл и кто спросил; у своего дела человека спросившей нет; срок — числом, без full — прежние поля", async () => {

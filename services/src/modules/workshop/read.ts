@@ -5,6 +5,7 @@ import type { Db } from "../../records.ts";
 import { applied, bare, boardIn, full, holderName, idOf, LINE, ownOf, parse, placeIn, type Row, ROW, shop, shopOfTicket, type Stored, waiting, type Waits } from "./base.ts";
 import type { Errand } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
+import { namesOf } from "./names.ts";
 import { type Deed, deedsOf, type Stand, standings } from "./standing.ts";
 
 export const rowOf = (project: string, s: Row, sessions: SessionRow[], errand?: Errand): WsRow => ({
@@ -36,15 +37,15 @@ type Linked = Row & { links: string };
 async function pageOf(d: Db, def: WorkshopDef, rows: Linked[], sessions: SessionRow[]): Promise<(s: Linked) => Partial<WsRow>> {
   const prs = (s: Linked) => (JSON.parse(s.links) as string[]).flatMap((l) => prOf(l) ?? []), mine = rows.filter((s) => s.state !== "closed" && forHuman({ owner: def.boards[s.board]?.owner ?? "" }, s));
   const ns = JSON.stringify(mine.map((s) => s.n));
-  const [asks, facts, words] = await d.batch([
+  const [refs, [asks, facts, words]] = await Promise.all([namesOf(d, rows.map((s) => s.n)), d.batch([
     ["SELECT t.n, t.by, q.asker FROM tickets t LEFT JOIN questions q ON q.n = t.n WHERE t.n IN (SELECT value FROM json_each(?))", ns],
     ["SELECT link, min(at) AS at FROM facts WHERE word = 'merged' AND link IN (SELECT value FROM json_each(?)) GROUP BY link", JSON.stringify(rows.filter((s) => s.state === "closed").flatMap(prs))],
     [`SELECT n, at, by, text FROM lines WHERE rowid IN (SELECT max(l.rowid) FROM lines l JOIN tickets t ON t.n = l.n WHERE l.n IN (SELECT value FROM json_each(?)) AND l.sys = ${LINE.words} AND l.by NOT LIKE '.%' AND l.at > t.since GROUP BY l.n)`, ns],
-  ]) as unknown as [{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[]];
+  ]) as unknown as Promise<[{ n: number; by: string; asker: string | null }[], { link: string; at: number }[], (WsLine & { n: number })[]]>]);
   const askOf = new Map(asks.map((a) => [a.n, a])), mergedAt = new Map(facts.map((x) => [x.link, x.at])), saidOf = new Map(words.map(({ n, ...said }) => [n, said]));
   return (s) => {
     const a = askOf.get(s.n), at = s.state === "closed" ? prs(s).flatMap((l) => mergedAt.get(l) ?? []) : [];
-    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}) };
+    return { ...(a ? { by: a.by, ...(s.gist ? { gist: s.gist } : {}), ...(a.asker ? { asker: holderName(a.asker, sessions) } : {}), ...(saidOf.has(s.n) ? { said: saidOf.get(s.n)! } : {}) } : {}), ...(at.length ? { merged: Math.max(...at) } : {}), ...(refs.has(s.n) ? { refs: refs.get(s.n)! } : {}) };
   };
 }
 
