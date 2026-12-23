@@ -2,7 +2,7 @@
 // (секции «Машина для скриптов — один Keeper» и «Запускает тот, кто достаёт до машины», слово владельца 5 дек.).
 import { afterEach, describe, expect, it } from "vitest";
 import type { Frame, MachineRow } from "@sb/protocol";
-import { ANYA, api, ask, boot, connect, hangUp, newFleet, page, redeem, trio } from "./kit.ts";
+import { ANYA, OLEG, api, ask, boot, connect, hangUp, newFleet, page, redeem, trio } from "./kit.ts";
 
 afterEach(async () => {
   await hangUp();
@@ -79,6 +79,8 @@ describe("машина для скриптов", () => {
     // пометка ownerOnly действует как прежде
     expect(await api.gate(t.fleet, ANYA, "part.restart", "laptop")).toMatchObject({ word: "forbidden" });
     expect(await api.gate(t.fleet, ANYA, "part.restart", "mac")).toBeNull();
+    // правило «достаёт» — здесь же: у чата Telegram пропуска нет, есть только человек
+    expect(await api.gate(t.fleet, OLEG, "message", "anya-pc")).toEqual({ word: "forbidden", why: "до машины anya-pc вы не достаёте" });
   });
 });
 
