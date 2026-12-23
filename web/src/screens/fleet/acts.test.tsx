@@ -29,6 +29,14 @@ const step = () => document.querySelector<HTMLElement>("[data-step]")!;
 const press = (name: string | RegExp, where: HTMLElement = document.body) => fireEvent.click(within(where).getByRole("button", { name }));
 const asked = (title: string) => waitFor(() => expect(step()?.textContent).toContain(title));
 
+// чьё: слово code-chief 23 дек. — «„на связи, но сборка старая“ видно словами»; в моке отстала anya-pc, base2 без связи
+it("список машин называет ту, что на связи и не на назначенной сборке, — только её", async () => {
+  page(<Machines />, "/fleet/machines");
+  await screen.findByText("на связи, но стоит сборка 411, назначена 412");
+  const said = screen.getAllByText(/, назначена \d+$/);
+  expect(said.map((x) => within(x.closest(".card") as HTMLElement).getByText("anya-pc").textContent)).toEqual(["anya-pc"]);
+});
+
 describe("«Выпуски»", () => {
   const rowOf = (text: string) => screen.getByText(text).closest("tr")!;
   /** Сборки и закрепления флота, как их отдаёт служба: показ начинается с них. */
