@@ -647,7 +647,7 @@ export class Kernel {
       return;
     }
     if (f.id) {
-      const work = this.begun(f).then((r) => {
+      const work = this.begun(f, true).then((r) => {
         // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
         if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
         if (this.dozing === "saved") this.link?.close();
@@ -675,7 +675,8 @@ export class Kernel {
   }
 
   /** Снимок живых сессий посреднику: сессии, у которых есть или поднимается процесс и известна пара. Обещание — посредник применил снимок,
-   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Места из ответа — хозяину кадра proxy.seat:
+   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Строку сессии даёт и выключенный в ней хозяин
+   *  пары: без строки посредник перестал бы пускать живой процесс. Места из ответа — хозяину кадра proxy.seat:
    *  форма та же, что у кадра. Канала нет или посредник молчит — отказ словом. */
   snapshot(): Promise<void> {
     if (!this.snapping) return (this.snapping = this.snap().finally(() => (this.snapping = null)));
@@ -686,7 +687,7 @@ export class Kernel {
     if (!this.via) throw new Refusal("no_proxy", "посредник машины не на связи");
     const m = this.sole("proxied");
     const sessions: ProxySession[] = [...this.sessions.values()].filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => {
-      const line = m && this.guard(m, "proxied", s, () => m.proxied!(s.facade(m)));
+      const line = m && this.guard(m, "proxied", undefined, () => m.proxied!(s.facade(m)));
       return line ? [{ serial: s.rec.serial, callsign: s.callsign, ...(s.rec.spec.project ? { project: s.rec.spec.project } : {}), harness: s.harness, pair: line.pair, ...(line.seat ? { seat: line.seat } : {}), ...(line.wait !== undefined ? { wait: line.wait } : {}) }] : [];
     });
     const { seats } = await this.via.call(proxySessions, { sessions });
@@ -704,15 +705,16 @@ export class Kernel {
   }
 
   /** Начатый запрос — из соединения и от модуля: остановка ждёт его раньше stop модулей. */
-  private begun(f: Frame): Promise<Reply> {
-    const work = this.serve(f);
+  private begun(f: Frame, fresh = false): Promise<Reply> {
+    const work = this.serve(f, fresh);
     this.inflight.add(work);
     void work.finally(() => this.inflight.delete(work));
     return work;
   }
 
-  /** Запрос хозяину на этой машине: из соединения и от модуля — одна дорога. На каждый — строка журнала и отрезок host. */
-  async serve(f: Frame): Promise<Reply> {
+  /** Запрос хозяину на этой машине: из соединения и от модуля — одна дорога. На каждый — строка журнала и отрезок host. fresh — просьба пришла
+   *  соединением: уходящий Host и засыпающий компьютер новых не берут, а начатое доводят со всем, что оно просит у этой же машины. */
+  private async serve(f: Frame, fresh: boolean): Promise<Reply> {
     const id = f.id ?? newId("r");
     const lap = stopwatch();
     const to = typeof f.to === "string" ? f.to : undefined;
@@ -721,8 +723,9 @@ export class Kernel {
       this.log[replyLevel(r)]("request", { type: f.type, from: f.from, to, ms, ok: r.ok, word: r.error, why: r.why, trace: f.trace, module });
       return { ...r, ...(f.trace ? { trace: f.trace } : {}), spans: [{ part: "host", ms }] };
     };
-    if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
-    if (this.dozing) return done(fail(id, "offline", "компьютер засыпает"));
+    if (fresh && this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
+    // сохранено — перемен на этом компьютере уже никто не увидит
+    if (this.dozing && (fresh || this.dozing === "saved")) return done(fail(id, "offline", "компьютер засыпает"));
     const def = contract.request(f.type);
     const m = this.own.requests.get(f.type);
     const handler = m?.requests?.[f.type];
@@ -973,7 +976,7 @@ export class Kernel {
       await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
       // сессия создана и ведёт свой сбой сама: отказ называет её — открывший знает позывной
-      throw new OpenFailed(errFields(e).why, s);
+      throw new OpenFailed(say(e), s);
     }
     return s;
   }

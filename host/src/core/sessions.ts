@@ -112,7 +112,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, { remove, move }: After): void => {
-    if (remove) return void quiet(s.remove(remove.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
+    if (remove) return void quiet(s.remove(remove.by ?? `@${k.machine}`).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: say(e) })));
     // перевод на другой харнес, переход в папку и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const op = move!, ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
     quiet(Promise.resolve().then(() => {
@@ -291,7 +291,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (later.size || s.rec.waits) s.await(keys.includes("model") || keys.includes("key") ? [...keys, "model", "key"] : keys, [...later]);
     } else later.clear();
     // новый харнес не встал — сессия уже продолжает на прежнем: просивший получает причину
-    await launched?.catch((e: Error) => { throw new Refusal("open_failed", e.message); });
+    await launched;
     s.sync();
     // dropped — снятые ключи: по строке журнала история флота знает, стоит ли ключ (отметку «с человеком» читает мера мастерской)
     ctx.log.info("update", { callsign: to, keys, ...(dropped.length ? { dropped } : {}) });
@@ -330,11 +330,7 @@ export function coreModule(k: Kernel): CoreModule {
           await step("clear", s.act("clear", []));
           return out;
         }
-        try {
-          await s.rewind(kept, upto, at ?? 1, ctx.from);
-        } catch (e) {
-          throw new Refusal("open_failed", (e as Error).message);
-        }
+        await s.rewind(kept, upto, at ?? 1, ctx.from);
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : nofiles !== undefined ? ` · файлы не возвращены: ${nofiles}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(at, ctx.from, words);
@@ -444,12 +440,7 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     async "session.start"({ to }: { to: string }, ctx) {
-      try {
-        await session(to).start(ctx.from);
-      } catch (e) {
-        if (e instanceof Refusal && e.word === "no_proxy") throw e;
-        throw new Refusal("open_failed", `${to}: ${(e as Error).message}`);
-      }
+      await session(to).start(ctx.from);
       return {};
     },
 
