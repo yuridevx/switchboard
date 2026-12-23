@@ -12,7 +12,7 @@ import { docsPath, ticketPath } from "../../session/index.ts";
 import { RoutePage } from "../../shell/Page.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { Act } from "./Act.tsx";
-import { FATE_WORD, type Item, type Shop } from "./model.ts";
+import { downWord, FATE_WORD, type Item, type Shop } from "./model.ts";
 import { Peek } from "./Peek.tsx";
 import { TicketRow, Who } from "./Row.tsx";
 import { useShop } from "./useShop.ts";
@@ -51,7 +51,7 @@ export function WorkshopTicket() {
   // чего ждёт и из чего состоит, уже нарисовано выше: здесь — остальное, на что тикет ссылается
   const drawn = new Set([...parts.map((x) => x.t.id), ...(closed ? [] : t.waits ?? []).map((w) => w.split(" ")[0])]), links = linksIn(t), refs = t.links.filter((l) => !drawn.has(l)).map(linkOf), shown = [...t.lines].reverse(), spoken = shown.find((l) => !l.sys && !l.by.startsWith(".")), asker = t.asker ?? me.t.asker;
   /** почему не движется: держатель не продолжит сам, а стоит — чего ждёт и что с держателем */
-  const because = closed ? "" : me.down ? s.why(me) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, human, seat }) : "";
+  const because = closed ? "" : me.down ? (me.down.hold === "stopped" && t.holder ? s.why(me) : downWord(me.down)) : me.since !== undefined ? whyStands(t, titlesOf(boards), { checks: def.checks, human, seat }) : "";
   return (
     <RoutePage home={home} whole wide title={t.title}>
       <Peek s={s}>

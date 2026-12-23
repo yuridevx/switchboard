@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Человек действует сам, и мок отвечает по правилам службы: слово закрывает вопрос сессии, дело — «сделано».
-import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, isQuestion, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { MEMORY_WRITERS, type boardDo, type boardGet, type bookGet, type bookHistory, type Dictionary, forHuman, hasWords, HUMAN, type InputOf, kindOf, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPause, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -260,7 +260,7 @@ export function workshopHandlers(c: MockCtx): H {
       if (!x) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
       if (x.state === "closed") throw new Refusal("closed", `тикет ${x.id} закрыт`);
       const over = (outcome: "done" | "dropped", fact?: string) => { Object.assign(x, { state: "closed", outcome, holder: undefined, ...(fact ? { fact } : {}) }); delete waits[x.id]; delete x.term; };
-      const asks = forHuman({ owner: def.boards[x.board]!.owner }, x) && isQuestion({ asker: askerOf(x) });
+      const asks = forHuman({ owner: def.boards[x.board]!.owner }, x) && !!askerOf(x);
       if (f.do === "urgent") { x.urgent = f.urgent !== false; say(x, x.urgent ? "пометил срочным" : "снял срочность", true); }
       if (f.do === "close") { say(x, `закрыл: ${f.outcome === "done" ? "сделано" : "снято"}${f.line ? ` — ${f.line}` : ""}`, true); over(f.outcome as "done" | "dropped", f.outcome === "done" ? `подтвердил человек ${c.ME}` : undefined); }
       if (f.do === "add") {

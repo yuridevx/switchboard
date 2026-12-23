@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow } from "./session.ts";
 import { goalOf, inGoal } from "./book.ts";
-import { checkOutcome, crewOf, isQuestion, RoleDef, termMs } from "./workshop.ts";
+import { checkOutcome, crewOf, RoleDef, termMs } from "./workshop.ts";
 
 describe("сроки и исход команды — правила договора мастерской", () => {
   const check = { run: "npm test", for: "5m" };
@@ -49,8 +49,4 @@ describe("работники мастерской: роли по порядку 
   it("работник с тикетом стоит один раз — под своей ролью", () => {
     expect(who([row("lead@laptop")], ["lead@laptop"])).toEqual([["lead", "lead@laptop"], ["coder", undefined]]);
   });
-});
-
-it("вопрос или дело: человека спросила сессия — его слово закрывает; спросившей нет — нет", () => {
-  expect([isQuestion({ asker: "coder@laptop" }), isQuestion({})]).toEqual([true, false]);
 });

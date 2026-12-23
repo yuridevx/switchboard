@@ -271,6 +271,12 @@ describe("файлы: сессия поднимает сайт", () => {
     expect(r).toEqual({ url: "https://report-secret-t.fleet.test/", notes: [], files: 3, size: whole });
     expect(store.puts.sort()).toEqual(list.files.map((f: { hash: string }) => f.hash).sort());
     expect(journal("site_publish")).toMatchObject([{ callsign: CS, site: "report", url: r.url, files: 3, size: whole, sent: 3 }]);
+    // чьё: page/d-shop — «Посмотреть» собирает выложенное по проекту из строк журнала; у сессии без проекта поля нет
+    expect(journal("site_publish")[0]).not.toHaveProperty("project");
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "shop", name: "Лавка", members: [] }] });
+    await st.open("shopper", { project: "shop" });
+    await st.request("site.publish", { to: "shopper@laptop", dir: "out/site", name: "second" }, "shopper@laptop");
+    expect(journal("site_publish").at(-1)).toMatchObject({ callsign: "shopper@laptop", site: "second", project: "shop" });
   });
 
   it("эталон 12 · повтор с одним изменённым файлом и после очистки разговора: загружен 1 файл — число в строке журнала; адрес тот же", async () => {

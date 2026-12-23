@@ -38,8 +38,8 @@ export async function ringless(sh: Pick<Shop, "d" | "project" | "def">, self: nu
 }
 
 /** Исход запроса на слияние — один на все тикеты с этой ссылкой: лёг — запроса они больше не ждут; запрос открыт снова (null) — ждут опять.
- *  Слитый открытым не бывает: «открыт» о нём — прежний ответ GitHub в первые секунды, и исход остаётся. */
-export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, word, Date.now()];
+ *  Час исхода — первый: запрос спрашивают и после. Слитый открытым не бывает: «открыт» о нём — прежний ответ GitHub в первые секунды, и исход остаётся. */
+export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET at = iif(word = ?2, at, ?3), word = ?2", link, word, Date.now()];
 
 /** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; кольца ожиданий ссылка не замыкает. Запрос читается у GitHub в
  *  момент записи; у слитого и закрытого исход — ответом: события о нём уже не будет, и тикет ждал бы вечно. Исход ложится сразу и остаётся,

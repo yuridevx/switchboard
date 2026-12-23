@@ -3,8 +3,9 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type Reply, type SessionRow, type WsBoard, type WsPause } from "@sb/protocol";
+import { fail, type Frame, ok, type Reply, type SessionRow, utcWord, type WsBoard, type WsPause, type WsTicket } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
+import { exact } from "./workshop/wake.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { alike, FILE, movedAt, outside, serviceLine, storedDef, storedKnock } from "../../test/workshop.ts";
@@ -715,6 +716,28 @@ describe("мастерская: будильники роли", () => {
     expect((await row(job)).road!.pace).toBeGreaterThanOrEqual(0);
     // тикет без ссылок на тикеты счёта не несёт
     expect((await row(again)).pieces).toBeUndefined();
+  });
+
+  // чьё: page/d-shop, «Договор» → «Чтение досок»: час называет и проверка
+  it("проверка назвала час: странице он идёт сроком, из слов уходит; сессиям ответ прежний; до этого часа тикет не «стоит»", async () => {
+    const { s } = await shop({ ...DEF, checks: { after: { title: "неделя прошла", at: "@laptop", run: "node tools/after.mjs {id}", for: "60s", every: "10m" } } });
+    await apply(s);
+    const t0 = Date.now(), at = Math.ceil((t0 + 6 * 60 * MIN) / MIN) * MIN, said = `до ${utcWord(at)}: прошло 4 ч из 10`, answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: "failed", code: 75, out: said }) : answer(f));
+    const id = await post(s, "coder@laptop", "Меряем неделю", { links: ["check:after"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    const one = async (more = {}) => ((await s.ask("board.get", { ticket: id, ...more })).result as { ticket: WsTicket }).ticket;
+    const page = await one({ full: true }), plain = await one();
+    expect([page.waits, page.due]).toEqual([["check:after — рано: прошло 4 ч из 10"], at]);
+    expect([plain.waits, plain.due]).toEqual([[`check:after — рано: ${said}`], undefined]);
+    // два дня без движения: до названного часа не стоит, после — стоит
+    nudges(s);
+    await movedAt(s, id, t0 - 48 * 60 * MIN);
+    await fire(s.env, s.fleet, outside(s), t0 + 3 * 60 * MIN);
+    expect(nudges(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), at + 3 * 60 * MIN);
+    expect(nudges(s).flatMap((x) => x.lines).join()).toContain(id);
   });
 
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
@@ -1580,6 +1603,73 @@ describe("мастерская: роль называет семейство м�
     expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
     expect(models(s, "role.wake")).toEqual([[expect.stringMatching(/^coder/), "claude-opus-5-6"]]);
     expect(asked(s)).toBe(2);
+  });
+
+  // чьё: просьба ведущей проекта 23 дек. — новый Claude Code пускает Opus 5.6 на среднем усилии, уровень должна называть роль, а не рука
+  describe("усилие — полем роли", () => {
+    const LEVELS = ["low", "medium", "high"];
+    /** Роли на семействе opus, у кодера — уровень effort; каталог называет уровни моделей ids. */
+    async function leveled(effort: string | undefined, ids: string[]) {
+      const got = await family("opus", { ids: [] }), { s, repo } = got, net = s.state.net;
+      const can = Object.fromEntries(LEVELS.map((l) => [l, { supported: true }]));
+      s.state.net = (url, init) => (url.startsWith(CATALOG) ? Response.json({ data: ids.map((id) => ({ id, capabilities: { effort: { supported: true, ...can, max: { supported: false } } } })) }) : net(url, init));
+      const def = JSON.parse(repo.files[FILE]!) as { roles: Record<string, object> };
+      repo.files[FILE] = JSON.stringify({ ...def, roles: { ...def.roles, coder: { ...def.roles.coder, ...(effort ? { effort } : {}) } } });
+      return got;
+    }
+    const worker = (o: object) => WORKERS.map((r) => ({ ...r, spec: { ...r.spec, key: "claude", model: "claude-opus-5-5", ...o } }));
+    const updates = (s: Stand) => sent(s, "session.update").map((f) => [f.to, (f as unknown as { patch: unknown }).patch]);
+
+    it("новый работник открыт с уровнем роли; роль без уровня — без него; уровня у модели нет — определение не принято, отказ называет её уровни", async () => {
+      const { s, repo } = await leveled("high", ["claude-opus-5-5"]);
+      expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+      expect(sent(s, "session.open").map((f) => [f.spec?.name, f.spec?.effort])).toEqual([["coder", "high"], ["coder-2", "high"], ["move-owner", undefined]]);
+      repo.files[FILE] = repo.files[FILE]!.replace('"high"', '"max"');
+      const r = await apply(s);
+      expect(r).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.effort: у claude-opus-5-5 уровни: low, medium, high — max нет") });
+    });
+
+    it("живому уровень ставится перед побудкой, вторая побудка правки не несёт; роль без уровня вписанное рукой не трогает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5"]);
+      await apply(s);
+      s.state.sessions = worker({ effort: "low" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      const [to] = updates(s).map((x) => x[0]);
+      expect(updates(s)).toEqual([[to, { effort: "high" }]]);
+      expect(s.seen.delivered.filter((f) => f.type === "session.update" || f.type === "role.wake").map((f) => f.type)).toEqual(["session.update", "role.wake"]);
+      s.state.sessions = worker({ effort: "high" });
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" });
+      expect([updates(s), sent(s, "role.wake").length]).toEqual([[], 1]);
+      s.state.sessions = worker({ effort: "low" });
+      await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" });
+      expect(updates(s)).toEqual([]);
+    });
+
+    it("работник ещё на прежней модели — эта побудка меняет модель, уровень встаёт следующей; отказ машины побудке не мешает", async () => {
+      const { s } = await leveled("high", ["claude-opus-5-5", "claude-opus-5-6"]);
+      await apply(s);
+      s.state.sessions = worker({});
+      s.seen.delivered.length = 0;
+      await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" });
+      expect([updates(s), models(s, "role.wake").map((m) => m[1])]).toEqual([[], ["claude-opus-5-6"]]);
+      s.state.sessions = worker({ model: "claude-opus-5-6" });
+      const answer = s.state.answer;
+      s.state.answer = (f) => (f.type === "session.update" ? fail(f.id!, "bad_effort", "уровня нет") : answer(f));
+      s.seen.delivered.length = 0;
+      expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "ещё работа" })).toMatchObject({ ok: true });
+      expect([updates(s).length, sent(s, "role.wake").length]).toEqual([1, 1]);
+    });
+
+    it("у линии Antigravity уровень — модель линии: параметра в документе нет; уровня у линии нет — отказ", async () => {
+      const list = ["high", "low"].map((level) => ({ id: `gemini-4-neon-${level}`, line: { name: "Neon", level } }));
+      const role = (r: object) => exact({ models: new Map([["gemini", Promise.resolve(list)]]) } as never, { key: "gemini", model: "neon", ...r });
+      expect(await role({ effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "low" })).toEqual({ model: "gemini-4-neon-low", effort: undefined });
+      expect(await role({ model: "gemini-4-neon-high", effort: "max" })).toMatchObject({ bad: "effort", why: expect.stringContaining("high, low — max нет") });
+      expect(await role({ effort: "max" })).toMatchObject({ bad: "model", why: expect.stringContaining("с уровнем max") });
+    });
   });
 
   it("6 · каталог не ответил: определение принято, работники роли-семейства не открыты с причиной, живого побудка будит без документа; роль с точным именем версии каталога не ждёт", async () => {

@@ -636,6 +636,56 @@ describe("книга метрик: числа — условия побудки 
     expect(events).toEqual([["post", hot, true], ["post", calm, false], ["add", hot, true], ["urgent", calm, true], ["urgent", hot, false]]);
   });
 
+  // чьё: page/d-shop, «Договор» → «Книга»: «готово ли и в проде ли» — 39 вопросов владельца за 13 суток
+  it("час прода: число в днях и в часах дают один час; снимка или отметки нет — поля нет; двух отметок и чужой единицы определение не принимает", async () => {
+    const n = (goal: string, more = {}) => ({ title: "Ждёт прода", owner: "fight", check: { at: "@laptop", run: "true", for: "30s" }, goal, every: "15m", ...more });
+    const def = (numbers: object) => ({ ...DEF, connections: {}, numbers });
+    const { s, repo } = await shop(def({ days: n("≤ 2 дн", { prod: true }), hours: n("≤ 48 ч") }), {});
+    const answer = s.state.answer;
+    let out = "1.5";
+    s.state.answer = (f: Frame) => (f.type === "shell.run" ? ok(f.id!, { state: "done", code: 0, out }) : answer(f));
+    const prod = async () => ((await s.ask("book.get", { project: "site" })).result as { prod?: number }).prod;
+    await apply(s);
+    expect(await prod()).toBeUndefined();
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await prod()).toBe(t0 - 36 * HOUR);
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 дн"), hours: n("≤ 48 ч", { prod: true }) }));
+    await apply(s);
+    out = "36";
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(await prod()).toBe(t0 + STEP - 36 * HOUR);
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 дн", { prod: true }), hours: n("≤ 48 ч", { prod: true }) }));
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.days.prod, numbers.hours.prod: число о часе прода у проекта одно") });
+    repo.files[FILE] = JSON.stringify(def({ days: n("≤ 2 %", { prod: true }) }));
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.days.prod: единица цели — ч или дн, а не «%»") });
+  });
+
+  it("история чисел: точки от старых к новым только у чисел определения; база не ответила или не подключена — отказ, а книга отвечает; не участнику — отказ", async () => {
+    const { s, base } = await shop();
+    base.answer = () => rows([7, 14, 2]);
+    await apply(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000);
+    const history = (as?: string) => s.ask("book.history", { project: "site" }, as);
+    expect(await history()).toMatchObject({ ok: false, error: "analytics_unavailable" });
+    const CH = "https://ch.fleet:8443/", net = s.state.net, asked: URL[] = [];
+    let down = false;
+    s.env.CH_URL = CH;
+    s.state.net = (url, init) => {
+      if (!url.startsWith(CH) || !String(init?.body ?? "").includes("snapshot'")) return net(url, init);
+      asked.push(new URL(url));
+      return down ? new Response("Code: 159. DB::Exception: Timeout exceeded", { status: 500 }) : Response.json({ data: [["deaths", "3000", 9], ["deaths", "2000", 8.5], ["gone", "2000", 1]] });
+    };
+    expect(await history()).toMatchObject({ ok: true, result: { points: { deaths: [[2000, 8.5], [3000, 9]] } } });
+    expect(((await history()).result as { points: object }).points).not.toHaveProperty("gone");
+    expect(Object.fromEntries(asked[0]!.searchParams)).toMatchObject({ readonly: "1", param_fleet: s.fleet, param_project: "site" });
+    down = true;
+    expect(await history()).toMatchObject({ ok: false, error: "analytics_unavailable", why: expect.stringContaining("Timeout exceeded") });
+    expect(await number(s)).toMatchObject({ value: 7 });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, members: ["~yuri@example.com"] }));
+    expect(await history("kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+  });
+
   it("подключение: когда последний раз ответило мере; база не ответила — silent с причиной, время ответа прежнее; «рано» — ответ", async () => {
     const { s, base } = await shop();
     const conn = async () => ((await s.ask("book.get", { project: "site" })).result as { connections: BookConnection[] }).connections[0]!;

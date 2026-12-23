@@ -1,6 +1,6 @@
 // Что человек делает с тикетом сам, без сессии-посредника: одно поле и кнопки рядом. Набранное — слово к делу, ответ на вопрос или причина
 // закрытия. Ответ и закрытие уходят через пять секунд: столько их можно отменить, как ответ на вопрос в разговоре.
-import { boardDo, CallError, type InputOf, isQuestion, type WsRow } from "@sb/protocol";
+import { boardDo, CallError, type InputOf, type WsRow } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { IconArrowUp, IconCheck, IconFlag, IconFlagFilled, IconX } from "@tabler/icons-react";
 import { create } from "zustand";
@@ -18,7 +18,7 @@ const told = (e: unknown) => { const say = e instanceof CallError ? REFUSED[e.wo
 
 /** human — тикет ждёт человека: вопрос сессии закрывает слово, дело — «сделано». done — ответ ушёл: свернуть карточку. */
 export function Act({ t, human, auto, done }: { t: Pick<WsRow, "id" | "gist" | "asker" | "term" | "urgent" | "holder">; human?: boolean; auto?: boolean; done?: () => void }) {
-  const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = usePending((p) => t.id in p.items), line = text.trim(), asked = human && isQuestion(t);
+  const text = useSaid((s) => s.said[t.id] ?? ""), put = useSaid((s) => s.put), waits = usePending((p) => t.id in p.items), line = text.trim(), asked = human && !!t.asker;
   const now = async (f: Do, word?: string) => { const ok = await act(boardDo, { ticket: t.id, ...f }, word, told); if (ok && f.line) put(t.id, ""); return ok; };
   const soon = (f: Do, label: string) => (later({ key: t.id, label, run: () => now(f) }), done?.());
   const answer = (said: string) => soon({ do: "add", line: said }, `Ответ: ${said}`);
