@@ -91,14 +91,36 @@ describe("спящая машина", () => {
       expect(screen.getAllByText("Проверь ещё раз")).toHaveLength(1);
     });
 
-    it("не проснулся — «не ушло» с причиной и «Отправить ещё раз»; в шапке — «не встал»", async () => {
+    const FELL = /не ушло: компьютер не встал: за 10 минут не вышел на связьОтправить ещё раз/;
+    // чьё: слово code-front 23 дек. — сам служба невставшего больше не поднимает: кнопка заказывает его снова, а не показывает отказ для сессии
+    it("не проснулся — «не ушло» с причиной; «Отправить ещё раз» заказывает его снова один раз и шлёт то же письмо", async () => {
       await say("не проснётся");
       await vi.advanceTimersByTimeAsync(5000);
-      await waitFor(() => expect(mine().textContent).toMatch(/не ушло: компьютер не встал: за 10 минут не вышел на связьОтправить ещё раз/));
+      await waitFor(() => expect(mine().textContent).toMatch(FELL));
       expect(head()).toContain("компьютер не встал");
-      const spy = vi.spyOn(apiModule.api, "call");
+      const spy = vi.spyOn(apiModule.api, "call"), sent = (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1]), again = screen.getByRole("button", { name: "Отправить ещё раз" });
+      fireEvent.click(again);
+      fireEvent.click(again);
+      await waitFor(() => expect(sent(message)).toEqual([{ to: "audit@p-m4xc", text: "не проснётся", uuid: expect.any(String) }]));
+      expect(sent(hireOrder)).toEqual([{ driver: "box", name: "p-m4xc" }]);
+      await waitFor(() => expect([head().includes("компьютер просыпается"), mine().textContent.includes("компьютер просыпается")]).toEqual([true, true]));
+      await vi.advanceTimersByTimeAsync(7500);
+      await waitFor(() => expect(mine().getAttribute("data-state")).toBeNull());
+      expect(screen.getAllByText("не проснётся")).toHaveLength(1);
+    });
+
+    it("заказать снова отказали — строка «не ушло» со словами отказа, письмо не идёт; новое сообщение называет причину, а не слова для сессии", async () => {
+      const field = await say("не проснётся");
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(mine().textContent).toMatch(FELL));
+      const real = apiModule.api.call.bind(apiModule.api);
+      const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: never, input: never) => ((def as unknown) === hireOrder ? Promise.reject(new CallError("over_limit", "флот — $50 в месяц: потрачено $50")) : real(def, input))) as never);
       fireEvent.click(screen.getByRole("button", { name: "Отправить ещё раз" }));
-      await waitFor(() => expect(spy.mock.calls.filter((c) => c[0] === message).map((c) => (c[1] as { text: string }).text)).toEqual(["не проснётся"]));
+      await waitFor(() => expect(mine().textContent).toMatch(/не ушло: .*\$50 в месяц.*Отправить ещё раз/));
+      expect(spy.mock.calls.filter((c) => c[0] === message)).toHaveLength(0);
+      fireEvent.change(field, { target: { value: "Второе" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() => expect(mine().textContent).toMatch(new RegExp("^Второе" + FELL.source)));
     });
 
     it("«Отменить» снимает письмо: строки нет, текст снова в поле, до сессии оно не дойдёт", async () => {

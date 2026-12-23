@@ -239,13 +239,13 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
   return <button type="button" className="namebtn trunc" title="Назвать сессию" onClick={() => setV(s.spec.title ?? "")}>{shown}</button>;
 }
 
-/** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 /** Заказанный компьютер сессии, пока он не на связи: заказы читают только тогда. at — час, когда страница это узнала. */
-function usePower(callsign: string): { power?: Power; at: number } {
-  const name = machineOfCall(callsign), away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true });
-  return { power: away ? powerOf(got.data?.orders.find((o) => o.name === name), false, true) : undefined, at: got.dataUpdatedAt };
+function usePower(callsign: string): { power?: Power; at: number; driver?: string } {
+  const name = machineOfCall(callsign), away = useFleet((f) => f.machines[name]?.kind === "hired" && !f.machines[name].online), got = useCall(hireGet, away ? {} : null, { quiet: true }), order = got.data?.orders.find((o) => o.name === name);
+  return { power: away ? powerOf(order, false, true) : undefined, at: got.dataUpdatedAt, driver: order?.driver };
 }
 
+/** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, power, onBack, title, more }: { s: SessionRow; power?: Power; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   const offline = useOut(s.callsign);
   const tree = s.spec.parent ? `задача от ${s.spec.parent}` : "";
@@ -436,7 +436,7 @@ export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.React
 
 /** Один разговор: шапка и лента. */
 function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
-  const { power, at } = usePower(s.callsign), own = useTalk(s.callsign, power?.why ? { why: power.why, at } : undefined);
+  const { power, at, driver } = usePower(s.callsign), own = useTalk(s.callsign, power?.why && driver ? { why: power.why, at, driver } : undefined);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   return (
