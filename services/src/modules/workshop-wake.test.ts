@@ -575,6 +575,63 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
+  // чьё: переезд проекта 23 дек. — первая побудка на новой машине пересказала сессиям все прежние строки их тикетов, а стук себе ушёл другой
+  describe("сессия переехала: позывной новый, номер прежний", () => {
+    const MOVED = { ...WORKERS[0]!, callsign: "coder@server" }, HEIR = { ...WORKERS[0]!, serial: "s-00000000-0000-4000-8000-000000000009" };
+    const said = (s: Stand, to: string) => wakes(s).filter((w) => w.to === to).flatMap((w) => w.lines).join("\n");
+    /** Кодер держит тикет и уже слышал строку «первая»; add — ещё строка в него: она будит держателя. */
+    async function heard() {
+      const { s } = await shop();
+      expect((await apply(s)).ok).toBe(true);
+      const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены"), add = async (line: string) => expect((await act(s, "move-owner@laptop", { do: "add", ticket: id, line })).ok).toBe(true);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id })).ok).toBe(true);
+      wakes(s);
+      await add("первая");
+      expect(said(s, "coder@laptop")).toContain("первая");
+      return { s, id, add, seat: (row: SessionRow) => void (s.state.sessions = [row, ...WORKERS.slice(1)]) };
+    }
+
+    it("сказанное на прежней машине не пересказывается", async () => {
+      const { s, add, seat } = await heard();
+      seat(MOVED);
+      await add("вторая");
+      const got = said(s, MOVED.callsign);
+      expect(got).toContain("вторая");
+      expect(got).not.toContain("первая");
+    });
+
+    it("новый работник под прежним именем продолжает с места прежнего", async () => {
+      const { s, id, add, seat } = await heard();
+      seat(HEIR);
+      expect((await act(s, HEIR.callsign, { do: "take", ticket: id })).ok).toBe(true);
+      wakes(s);
+      await add("вторая");
+      const got = said(s, HEIR.callsign);
+      expect(got).toContain("вторая");
+      expect(got).not.toContain("первая");
+    });
+
+    it("новая машина отказала — отметка вернулась на место: следующая побудка говорит несказанное, и только его", async () => {
+      const { s, add, seat } = await heard(), answer = s.state.answer;
+      seat(MOVED);
+      s.state.answer = (f) => (f.type === "role.wake" ? fail(f.id!, "open_failed", "не поднялась") : answer(f));
+      await add("вторая");
+      s.state.answer = answer;
+      wakes(s);
+      await add("третья");
+      const got = said(s, MOVED.callsign);
+      expect(["первая", "вторая", "третья"].filter((x) => got.includes(x))).toEqual(["вторая", "третья"]);
+    });
+
+    it("отложенный стук себе приходит ей, а не соседу по роли", async () => {
+      const { s, seat } = await heard();
+      expect((await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь выкладку" })).ok).toBe(true);
+      seat(MOVED);
+      await fire(s.env, s.fleet, outside(s), Date.now() + 21 * MIN);
+      expect(wakes(s).filter((w) => w.lines.some((l) => l.includes("проверь выкладку"))).map((w) => [w.to, w.lines.filter((l) => l.includes("проверь"))])).toEqual([[MOVED.callsign, ["— ты просила разбудить: проверь выкладку"]]]);
+    });
+  });
+
   // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии», секция «Дизайн — дело с пунктами») — эталон 5
   it("эталон 5 · дело с пятью кусками: чтение дела отвечает счётом — 2 сделано, 1 ждёт, 1 в работе, 1 можно брать с отметкой круга; «да» меры дело при открытых кусках не закрывает", async () => {
     const check = (name: string) => ({ title: name, at: "@laptop", run: `node tools/${name}.mjs {id}`, for: "60s", every: "10m" });

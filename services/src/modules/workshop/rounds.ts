@@ -119,17 +119,17 @@ export const knockHandlers: Bound[] = [
   handle(roleKnock, async (i, ctx) => {
     const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
     const { def } = await applied(ctx.env, ctx.fleet, project);
-    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh;
+    const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person, sh = shopOf(placeIn(ctx, project), def), { d } = sh, row = (await sh.sessions()).find((s) => s.callsign === me);
     // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
     const role = i.role ?? roleOf(def.roles, me);
-    if (!role && (i.in === undefined || !ours(project, (await sh.sessions()).find((s) => s.callsign === me))))
+    if (!role && (i.in === undefined || !ours(project, row)))
       throw new Refusal("bad_input", "назовите роль: role; без неё стук идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
     if (role && !def.roles[role]) throw new Refusal("no_role", `роли ${role} нет в определении мастерской; есть: ${Object.keys(def.roles).join(", ") || "ролей нет"}`);
     if (i.ticket !== undefined) {
       const t = parse(i.ticket);
       if (t.project !== project || !(await d.first("SELECT n FROM tickets WHERE n = ?", t.n))) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
     }
-    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
+    const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me, ...(row?.serial ? { serial: row.serial } : {}) } : {}) };
     if (i.in !== undefined) {
       if (i.ticket !== undefined && i.role === undefined) throw new Refusal("bad_input", `срок тикета — в самом тикете: board_do {do: "add", ticket: "${i.ticket}", in, or}`);
       const at = Date.now() + termMs(i.in), k = newId("k");
