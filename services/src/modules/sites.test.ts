@@ -146,6 +146,24 @@ describe("сайты: адрес", () => {
     expect(await list(CS)).toEqual([]);
   });
 
+  // чьё: приёмка code-front 23 дек. — тот же список из журнала читал 4,8 млн строк на каждый показ
+  it("sites.fresh — что проект выложил за три дня: свежее первым, сайт один раз, удалённого и чужого нет; не участнику — отказ", async () => {
+    const T0 = Date.UTC(2026, 11, 20, 12), s = await fleet(), ask = async (from = "kyura1") => s.ask("sites.fresh", { project: "site" }, from), list = async () => ((await ask()).result as { sites: { name: string; title?: string; url: string; by: string }[] }).sites;
+    vi.spyOn(Date, "now").mockReturnValue(T0);
+    await put(s, { name: "old" });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 2 * 86_400_000);
+    const { url } = (await put(s, { name: "map", title: "Карта" })).result!;
+    await put(s, { name: "bare" });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 2 * 86_400_000 + 1000);
+    await put(s, { name: "map", title: "Карта зала" });
+    expect((await list()).map((x) => x.name)).toEqual(["map", "bare", "old"]);
+    expect((await list())[0]).toMatchObject({ title: "Карта зала", url, by: CS });
+    vi.spyOn(Date, "now").mockReturnValue(T0 + 4 * 86_400_000);
+    expect((await list()).map((x) => x.name)).toEqual(["map", "bare"]);
+    expect(await s.ask("site.remove", { name: "map" }, "kyura1")).toMatchObject({ ok: true });
+    expect((await list()).map((x) => x.name)).toEqual(["bare"]);
+  });
+
   // чьё: код — адрес записей проекта ведёт служба памяти: выкладка папкой на имя с началом docs- не проходит
   it("имя docs-… занято записями проекта: sites.put — отказ taken, сайта под именем нет", async () => {
     const s = await fleet();
@@ -314,6 +332,20 @@ describe("сайты: база и панель", () => {
     const none = await page(s, url, "/_sb/kit.js");
     expect(none.status).toBe(404);
     await none.text();
+  });
+
+  // чьё: решение code-design-shop 23 дек. — вид страниц записей один и лежит у сайта: правка вида не трогает страниц
+  it("общий вид страниц: стиль и его шрифты отдаёт каждый сайт файлами сборки; повтор с отпечатком — 304; чужого имени нет", async () => {
+    const s = await fleet(), seen: string[] = [];
+    const assets = { fetch: async (r: Request) => { seen.push(new URL(r.url).pathname); return r.headers.get("if-none-match") === '"c1"' ? new Response(null, { status: 304, headers: { etag: '"c1"' } }) : new Response("body {}", { headers: { etag: '"c1"' } }); } } as unknown as Fetcher;
+    const w = stand(s.fleet, { env: { ASSETS: assets } }), { url } = (await put(s)).result!;
+    const css = await w.http(new URL("/_sb/page.css", url).href);
+    expect([css.status, css.headers.get("content-type"), css.headers.get("etag"), await css.text()]).toEqual([200, "text/css; charset=utf-8", '"c1"', "body {}"]);
+    expect((await w.http(new URL("/_sb/page.css", url).href, { headers: { "if-none-match": '"c1"' } })).status).toBe(304);
+    const font = await w.http(new URL("/_sb/onest-latin-wght-normal.woff2", url).href);
+    expect([font.headers.get("content-type"), await font.text()]).toEqual(["font/woff2", "body {}"]);
+    const no = await w.http(new URL("/_sb/other.css", url).href);
+    expect([no.status, await no.text(), seen]).toEqual([404, "такого адреса нет\n", ["/_sb/page.css", "/_sb/page.css", "/_sb/onest-latin-wght-normal.woff2"]]);
   });
 
   it("эталон 8 · отправить: 3 черновика — одно сообщение с 3 пунктами сессии, которая выложила сайт, строки помечены его номером; черновиков нет — сообщения нет", async () => {

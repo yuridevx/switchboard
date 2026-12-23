@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, type Ask, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, type Ask, contextOf, type FeedEvent, type FileNote, GIST, gistOf, hiddenBy, isHuman, isRecord, type Live, machineOf, modelName, type Priority, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
 import { haltSays } from "../lib/names.tsx";
 import { askedOf, askOutcome } from "./answers.ts";
@@ -9,7 +9,7 @@ import { harnessWord, TASK_END } from "./words.ts";
 
 /** Своя строка страницы: сообщение, которое ещё уходит или не ушло. id — номер сообщения у сессии, когда она его приняла:
  *  дальше о нём говорит машина — куском очереди и записью входящего. since — с какого часа оно ждёт, пока проснётся компьютер сессии. */
-export type Local = { local: string; id?: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice };
+export type Local = { local: string; id?: string; text: string; state: "sending" | "waking" | "queued" | "sent" | "lost"; since?: number; why?: string; files?: FileNote[]; voice?: Voice; priority?: Priority };
 /** Событие ленты страницы: запись разговора, живой кусок или своя строка. */
 export type Event = FeedEvent | Local;
 export const isLocal = (e: Event): e is Local => "local" in e;
@@ -21,7 +21,7 @@ type Input = Record<string, any>;
 export type Part = { k: "text"; text: string; live?: boolean } | { k: "think"; text: string; live?: boolean } | { k: "tool"; id: string };
 export type Row =
   | { k: "me"; key: string; uuid?: string; /** номер записи разговора: у сообщения, которое сессия получила */ seq?: number; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
-  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина; у прежних записей бывает и снятый */ kind?: string; /** поручение, с которым входящее пришло */ ticket?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled" }
+  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина; у прежних записей бывает и снятый */ kind?: string; /** поручение, с которым входящее пришло */ ticket?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled"; /** письмо «к сведению»: ждёт ближайшего хода, своего не начинает */ quiet?: true }
   | { k: "reply"; key: string; parts: Part[]; /** номер записи ответа */ seq?: number; /** ответ кончает ход: копия разговора «вместе с ним» — до записи upto; без upto — весь разговор */ end?: { upto?: number } }
   | { k: "cmd"; key: string; name: string; args: string; out?: string }
   | { k: "sys"; key: string; icon: string; text: string; tone?: "wait" | "swap"; retry?: boolean }
@@ -103,13 +103,13 @@ const strip = (model: string) => model.replace(/\[.*$/, "");
 const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "service" : "session");
 
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
-function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
+function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice; quiet?: true }, state?: "queued" | "cancelled") {
   const files = m.files?.length ? { files: m.files } : {};
   // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
   const at = !state && w.at !== undefined ? { seq: w.at } : {};
   if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
   const ticket = m.tag?.ticket;
-  return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ticket ? { ticket } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
+  return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ticket ? { ticket } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}), ...(m.quiet ? { quiet: true } : {}) });
 }
 
 /** Ход просьбы о сути взял чужое сообщение — это обычный ход (gistOf договора): его ответы, которые ждали конца, встают в ленту на свои места. */
@@ -394,7 +394,7 @@ function local(w: Work, e: Local) {
 }
 
 /** Живое, которое без своих записей ничего не значит: печать, слова о ходе, подсказка ввода. */
-const FLEETING = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
+export const FLEETING: ReadonlySet<Live["t"]> = new Set<Live["t"]>(["delta", "note", "status", "hint"]);
 
 /** turn — у сессии идёт ход: без него вызов, оставшийся без итога, уже не идёт. */
 export function fold(events: readonly Event[], turn = true): View {

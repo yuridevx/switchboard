@@ -8,11 +8,11 @@ import { Hash } from "./session.ts";
 export const sitesPut = request("sites.put", {
   owner: "sites", target: "service", machineOnly: true,
   input: z.object({
-    name: SiteName, address: SiteName.optional(), callsign: Callsign,
+    name: SiteName, address: SiteName.optional(), callsign: Callsign, /** как сайт зовут для человека */ title: z.string().optional(),
     files: z.array(z.object({ path: z.string(), hash: Hash, size: z.number() })),
     commit: z.string().optional(), dirty: z.boolean().optional(), comments: z.boolean().optional(), marks: z.boolean().optional(), feedback: z.string().optional(),
-    /** замечания к страницам, с путём страницы: их считает машина, служба — только сколько выкладок подряд каждое стоит */
-    notes: z.array(z.object({ path: z.string(), note: Note })).default([]),
+    /** замечания к страницам, с путём страницы: их считает машина, служба — только сколько выкладок подряд каждое стоит; нет — машина их не посчитала */
+    notes: z.array(z.object({ path: z.string(), note: Note })).optional(),
   }),
   /** notes — те же замечания; у стоящего не первую выкладку сказано, которую; выкладка прошла */
   output: z.object({ url: z.string(), notes: z.array(Note) }),
@@ -41,6 +41,12 @@ export const siteList = request("site.list", {
   owner: "sites", target: "service", reads: true,
   input: z.object({ to: z.string().min(1) }),
   output: z.object({ sites: z.array(z.object({ name: SiteName })) }),
+});
+/** Что сессии проекта выложили за последние дни: свежее первым, по строке на сайт. Удалённого сайта здесь нет. */
+export const sitesFresh = request("sites.fresh", {
+  owner: "sites", target: "service", reads: true,
+  input: z.object({ project: z.string() }),
+  output: z.object({ sites: z.array(z.object({ name: SiteName, title: z.string().optional(), url: z.string(), by: Callsign, at: z.number() })) }),
 });
 export const siteDb = request("site.db", {
   owner: "sites", target: "service",

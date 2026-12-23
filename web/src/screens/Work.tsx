@@ -12,6 +12,7 @@ import { act } from "../api.ts";
 import { NONE, ownerOf, Undo, useCall, useMyPrefs, useWide } from "../common.tsx";
 import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
+import { humanOf } from "../lib/boards.ts";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { type St, stateOf } from "../lib/state.tsx";
@@ -24,10 +25,10 @@ import { branchId, folded, type Hands, isShut, seenOf, toggled } from "../lib/wo
 import { belowOf, Conversation, dropFolder, moveBranch, newFolder, Place, putAt, shift } from "../session/index.ts";
 import { linkOf, useFleet } from "../store/fleet.ts";
 import { ORDER, useProjectOrder } from "./WorkOrder.tsx";
-import { Peek, usePeek } from "./WorkPeek.tsx";
+import { Peek, useRowPeek } from "./WorkPeek.tsx";
 import { type ProjectActs, ProjectHead } from "./WorkProject.tsx";
 import { alike, Row, type RowActs, saysOf, ticketsPath, timeOf } from "./WorkRow.tsx";
-import { humanOf, useBoards, useView } from "./WorkTop.tsx";
+import { useBoards, useView } from "./WorkTop.tsx";
 
 /** Проект списка со своим деревом: root — его корневая, она в заголовке; rows — остальные. */
 type Block = { id: string; name: string; root?: SessionRow; rows: SessionRow[]; shut: boolean; nodes: Array<Branch<SessionRow>> };
@@ -224,7 +225,7 @@ export function Work() {
 
   const stOf = (s: SessionRow): St => stateOf(s, me, linkOf(machines, s.callsign));
   const stands = (list: SessionRow[]) => view.ticket && list.some((s) => !!hands.get(s.callsign)?.stuck.length);
-  const { card, watch } = usePeek(wide), carded = card ? sessions[card.c] : undefined;
+  const { card, watch } = useRowPeek(wide), carded = card ? sessions[card.c] : undefined;
 
   // свёрнутое — одним списком: проект или сессия, под которой стоят
   const toggle = (id: string, self?: boolean) => setClosed(toggled(closed, id, self));
@@ -301,7 +302,7 @@ export function Work() {
   };
 
   return (
-    <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
+    <div ref={split.box} className={`panes${callsign || pick ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <Head q={q} setQ={setQ} field={find} found={asked ? rows.length : undefined} filters={filters} filter={filter} pickFilter={on.filter} editFilters={setEditFilters} openFirst={on.first} />
         <div className="scroll dragbox" ref={box} {...watch}>
@@ -321,9 +322,10 @@ export function Work() {
       {taken && <div ref={ghost} className="dragghost">{nameOfRow(taken)}{along > 0 && <span className="n">и {along} под ней</span>}</div>}
       {lift.lifted && <div ref={ghost} className="dragghost">{names?.[lift.lifted] ?? lift.lifted}</div>}
       {split.edge}
-      {callsign && (
+      {/* сессия вот-вот откроется — место разговора уже занято: список не встаёт на миг посреди экрана */}
+      {(callsign || pick) && (
         <section className="pane detail">
-          <Talk callsign={callsign} onBack={on.back} />
+          {callsign && <Talk callsign={callsign} onBack={on.back} />}
         </section>
       )}
       <Page name="filters" opened={editFilters} onClose={() => setEditFilters(false)} title="Свои фильтры"><Filters filters={custom} save={(next) => void prefs.save("filters", next)} onClose={() => setEditFilters(false)} /></Page>

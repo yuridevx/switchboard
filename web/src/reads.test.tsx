@@ -21,7 +21,7 @@ import type { Mock } from "./mock/fleet.ts";
 import { reads, staleBy } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { People } from "./screens/settings/People.tsx";
-import { Workshop } from "./screens/Workshop.tsx";
+import { Workshop } from "./screens/shop/Shop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
 

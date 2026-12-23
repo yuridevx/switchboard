@@ -144,6 +144,22 @@ describe("копия своей памятью харнеса", () => {
     expect(recordsOf(st, T).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
+  // чьё: приёмка code-trim, 23 дек. — «Форк отсюда» и «Откатить сюда» у сообщения, запись которого с машины уже ушла в историю
+  it("записи с машины ушли в историю: копия до записи и откат к сообщению находят место там, лента после отката лишнего не показывает", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    const words = ["Почини меню", "Теперь подвал", "И шапку"], ids = await talk(st, words), T = s.rec.talk!, all = recordsOf(st, T), log = st.kernel.talk;
+    withMemory(st, ids.flatMap((id, n) => [user(id, words[n]), bot(`a${n + 1}`, "сделано")]));
+    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: all.filter((r) => r.talk === f.talk && r.seq < (f.before ?? Infinity)), cut: false });
+    log.sent([...log.unsent()].at(-1)!.n, []);
+    log.drop("9999");
+    expect(recordsOf(st, T)).toEqual([]);
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: 3 } }, PULT)).toMatchObject({ ok: true });
+    expect(st.sdk.last("copy@laptop")!.options).toMatchObject({ resumeSessionAt: "a1" });
+    expect(await st.request("session.rewind", { to: CS, upto: ids[1] }, PULT)).toMatchObject({ ok: true });
+    expect(recordsOf(st, T)).toMatchObject([{ seq: 10, kind: "mark", what: "open", upto: 3 }]);
+  });
+
   // чьё: тикет pmx6r0757-223 (hostcore-session-10) — очищенный разговор копии не возвращается
   it("копия → очистка → остановка до первого хода → запуск: разговор пустой, не копия снова", async () => {
     st = await stand({ modules: [chat()] });
@@ -314,6 +330,26 @@ describe("открытие из точки архива", () => {
     expect(st.services.of("board.turn")).toEqual([]);
   });
 
+  // чьё: приёмка code-trim, 23 дек. — отметка сорванной посадки занимала место записи, и второй переезд машина не принимала
+  it("перенос сорвался на запуске и повторён: вторая посадка проходит, от первой в разговоре ничего нет", async () => {
+    const store = await blobs();
+    st = await stand({ modules: [chat(), points()] });
+    const files = await pointOf(store, { spec: { name: "docs", cwd: st.dir }, rec: { seq: 7 }, text: `${JSON.stringify(user("u1", "привет"))}\n` }), query = st.sdk.query;
+    st.services.handlers["points.save"] = () => ({ point: "p9" });
+    for (const what of ["session.start", "session.remove"]) st.services.handlers[what] = () => ({});
+    st.services.handlers["points.get"] = () => ({
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
+      files,
+    });
+    const move = () => st!.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT);
+    (st.sdk as any).query = () => { throw new Error("программа не поднялась"); };
+    expect(await move()).toMatchObject({ ok: false, error: "open_failed" });
+    (st.sdk as any).query = query;
+    expect(await move()).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
+    expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open" }]);
+  });
+
   // чьё: приёмка w658, 22 дек. — прежняя машина сессию уже остановила: чем бы перенос ни кончился, она запускает её снова
   it.each([
     ["архив не отдал свежую точку", { get: true }, { error: "no_memory", why: expect.stringContaining("архив молчит") }, ["start docs@server"]],
@@ -364,7 +400,7 @@ describe("открытие из точки архива", () => {
   it("эталон 8 · перенос с другой машины: память харнеса на месте до запуска, процесс возобновляет тот же разговор харнеса, разговор флота прежний и продолжается со следующего места; прежней — session.remove", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", store = await blobs();
     st = await stand({ modules: [chat(), points(), persist()] });
-    const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Направление** — убрать дубли\n";
+    const rest = { until: st.clock.now() + 3_600_000, text: "проверить сборку" }, sheet = "- **Задача** — убрать дубли\n";
     const files = await pointOf(store, {
       spec: { name: "docs", cwd: "~/docs", under: TOP, at: 12.5, parent: "lead@server", memory: true, pieces: ["team/kit/base"], ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
       section: { "host-persist": { rest, gave: ["sid-x"], spent: 5, seen: 7 }, "host-chat": { unread: ["~yuri@example.com"] } },

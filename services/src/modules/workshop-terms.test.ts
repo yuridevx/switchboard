@@ -117,7 +117,7 @@ describe("ожидания тикета", () => {
     const net = s.state.net;
     s.state.net = (url, init) => {
       const n = /\/repos\/team\/site\/pulls\/(\d+)$/.exec(new URL(url).pathname)?.[1];
-      return n ? Response.json({ merged: n === "7", state: n === "9" ? "open" : "closed" }) : net(url, init);
+      return n ? Response.json({ merged: n === "7", merged_at: "2026-12-10T10:00:00Z", closed_at: "2026-12-10T10:00:00Z", state: n === "9" ? "open" : "closed" }) : net(url, init);
     };
     const id = await taken(s, "Свести ветку в ствол", { links: ["team/site#7"] });
     const posted = await post(s, "coder@laptop", "Ветку закрыли", { links: ["team/site#8"] }), open = await post(s, "coder@laptop", "Ветка идёт", { links: ["team/site#9"] });

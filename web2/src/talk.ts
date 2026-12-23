@@ -12,7 +12,7 @@ export type Step = { id: string; kind: Extract<OutPart, { t: "call" }>["kind"] |
 /** Отправленное сессией человеку: файл из хранилища или сайт. */
 export type Sent = { title?: string } & ({ file: FileNote } | { url: string });
 export type Item =
-  | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string }
+  | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string; quiet?: true }
   | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; halt?: Halt; why?: string }
   | { t: "said"; key: string; q: string; a: string }
   | { t: "mark"; key: string; text: string; bad?: boolean; /** текст, который раскрывают */ more?: string };
@@ -77,7 +77,7 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
         out.push({ t: "mark", key: `n${out.length}`, text: e.text });
       } else if (e.t === "queue") {
         unqueue(e.id);
-        if (e.status === "queued" && e.tag?.kind !== GIST) queue.push({ t: "in", key: e.id, from: e.from ?? "", text: e.text ?? "", tag: e.tag, files: e.files, at: e.at, wait: "queued" });
+        if (e.status === "queued" && e.tag?.kind !== GIST) queue.push({ t: "in", key: e.id, from: e.from ?? "", text: e.text ?? "", tag: e.tag, files: e.files, at: e.at, wait: "queued", quiet: e.quiet });
       }
       continue;
     }

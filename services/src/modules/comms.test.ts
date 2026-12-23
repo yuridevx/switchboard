@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, toolText, z } from "@sb/protocol";
+import { ANSWER_MAX, buildsList, contract, logQuery, RECORD_SERVICE, type RequestDef, sessionHistory, toolName, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
@@ -65,7 +65,6 @@ describe("знание о флоте", () => {
     const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
     const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
     for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
-    expect(rules).toContain("memory_word");
     expect(page).toContain("сообщением памяти");
     expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
   });
@@ -93,15 +92,14 @@ describe("знание о флоте", () => {
   });
 
   // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
-  // чьё: сверка закреплённого 12 дек. — четыре указания дизайнов документов, не сказанные сессии на памяти
-  it("сессии на памяти страница «Память» и описание memory_word говорят: строка «нарушена», адрес записи, слово у предложения, сайт — папка памяти", () => {
+  // чьё: сверка памяти 12 дек. — указания, не сказанные сессии на памяти; слово владельца 24 дек. — «видение или направление… не директивные и гибкие»
+  it("страница «Память» говорит об адресе записи, папке сайта и направлении; строка о необратимом — в инструкциях", () => {
     const page = GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text;
-    expect(page).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»");
     expect(page).toContain("page/имя файла без «.md»");
-    expect(page).toContain("Пишешь предложение с его слов — тоже сначала memory_word");
     expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
     expect(page).not.toContain("site_publish");
-    expect(toolText(contract.tools().find((d) => d.name === "memory.word")!)).toContain("перед предложением (секция 🟡), которое пишешь с его слов");
+    expect(page).toContain("одна запись, memory/direction.md в папке памяти");
+    expect(RULES).toContain("- Необратимое — по слову человека об этом самом деле или по обязанности твоей роли");
   });
 
   it("страница «Память»: три слоя, пути к сырью и правило «пишут семейства из списка мастерской» без имён моделей; инструкции ведут на неё одной строкой", async () => {
@@ -162,8 +160,7 @@ describe("ответ инструмента — только нужное мод
   });
 
   // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
-  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
-    expect(RECORD_SERVICE).toContain("src");
+  it("история записями: любое служебное поле из списка договора пропадает из ответа", () => {
     const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
     expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
@@ -227,7 +224,7 @@ describe("ответ инструмента — только нужное мод
 
   it("список, который укорачивают, есть в ответе своего запроса", () => {
     const long = contract.tools().filter((d) => d.long);
-    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "obs.recent", "points.list", "session.history"]);
+    expect(long.map((d) => d.name).sort()).toEqual(["builds.list", "ledger.read", "log.query", "machine.journal", "points.list", "session.history"]);
     for (const d of long) for (const name of [d.long!.list, d.long!.beside ?? d.long!.list]) expect((d.output as unknown as { shape: object }).shape, d.name).toHaveProperty(name);
   });
 

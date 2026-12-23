@@ -553,6 +553,36 @@ func TestKeeperSweepsRecordOfKilledHostHolder(t *testing.T) {
 	}
 }
 
+// Запись о живом держателе пропала с диска: второй с тем же id не встаёт — слово locked, программа не запущена, живой цел. Программа первого
+// вышла — место свободно раньше её кадра выхода, и записью владеет новый. чьё: тикет pmx6r0757-w1145 — рядом с живым вставал второй процесс.
+func TestSecondHolderDoesNotStartNextToOneWithoutRecord(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	first, firstExited := holdApp(t, home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
+	if err := os.Remove(filepath.Join(home, "procs", sessID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	second, exited, said := holdWith(t, home, []string{"--id", sessID, "--owner", "host"})
+	waitChan(t, "второй держатель вышел", exited)
+	if _, ok := heldOf(home, sessID); second.Port != 0 || ok || !strings.Contains(said(), "locked") || !alive(first.Pid) {
+		t.Fatalf("второй держатель рядом с живым: запись %+v, слова %q, первый жив: %v", second, said(), alive(first.Pid))
+	}
+	o, _ := attachHeld(t, first)
+	o.quiet = true
+	writeFrame(o.c, 'c', nil)
+	_, exit := o.read("")
+	if exit == nil {
+		t.Fatal("нет кадра выхода")
+	}
+	third, _, said := holdWith(t, home, []string{"--id", sessID, "--owner", "host"})
+	if rec := recordOf(t, home, sessID); third.Port == 0 || rec.Holder != third.Holder {
+		t.Fatalf("после выхода программы первого место занято: %s", said())
+	}
+	// записи о первом давно нет — уборка стенда его не найдёт
+	o.ack(exit.Seq)
+	waitChan(t, "первый держатель вышел", firstExited)
+}
+
 // Замок «один на папку»: второй держатель с тем же файлом — слово locked, процесс не запущен; процесс первого вышел — замок свободен уже к
 // его кадру выхода, хотя сам держатель ещё ждёт подтверждения.
 func TestLockOnePerFolder(t *testing.T) {

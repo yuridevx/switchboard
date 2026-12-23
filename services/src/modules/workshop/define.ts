@@ -1,5 +1,5 @@
 // Определение мастерской: файл проверен целиком, применён — работники открыты, правила часов поставлены; словарь проекта и пауза.
-import { actingDef, CALL_MS, canReach, type Dictionary, HUMAN, kindOf, NAME_FITS, type Note, openSpec, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, termMs, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
+import { actingDef, CALL_MS, canReach, type Dictionary, goalUnit, HUMAN, kindOf, NAME_FITS, type Note, openSpec, PROD_UNITS, Refusal, roleSessions, roleWorkers, sessionName, splitFolder, termMs, within, workDictionary, WORKSHOP, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet, workshopPause } from "@sb/protocol";
 import { type Bound, type Ctx, type Env, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -52,6 +52,9 @@ export function check(text: string, project: string, open: Record<string, number
   // главное число проекта одно: его называет владелец
   const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
   if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);
+  const prods = Object.entries(def.numbers).filter(([, x]) => x.prod);
+  if (prods.length > 1) errors.push(`${prods.map(([name]) => `numbers.${name}.prod`).join(", ")}: число о часе прода у проекта одно`);
+  for (const [name, x] of prods) if (!PROD_UNITS[goalUnit(x.goal)]) errors.push(`numbers.${name}.prod: единица цели — ${Object.keys(PROD_UNITS).join(" или ")}, а не «${goalUnit(x.goal)}»: значение — сколько ждёт прода самое старое слитое`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
     const asks = x.query !== undefined || x.measure !== undefined;
@@ -97,7 +100,7 @@ export const onApply = (run: Applying): void => void APPLYING.push(run);
 /** Словарь документов проекта из его определения. Копии нет: читается в момент вопроса. */
 export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
   const { def } = await applied(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
-  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}) };
+  return { kinds: def.kinds, places: def.places, tags: def.tags, asks: def.asks, writers: def.writers, ...(own ? { persist: own.text } : {}), ...(def.compact ? { compact: def.compact } : {}) };
 }
 
 export const defineHandlers: Bound[] = [
@@ -193,7 +196,7 @@ export const defineHandlers: Bound[] = [
     const got = await saved(ctx.env, ctx.fleet, project);
     if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено, действует встроенное — доска «Задачи»: применить своё — workshop_apply {project}`);
     const { def, row } = got;
-    return { project, repo: row.repo, commit: row.sha, at: row.at, paused: await paused(db(ctx.env, ctx.fleet, project)), def };
+    return { project, repo: row.repo, commit: row.sha, at: row.at, paused: (await paused(db(ctx.env, ctx.fleet, project))) ?? undefined, def };
   }),
 
   handle(workDictionary, async (i, ctx) => dictionary(ctx.env, ctx.fleet, await shop(ctx, i.project))),

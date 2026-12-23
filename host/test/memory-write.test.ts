@@ -34,7 +34,9 @@ const WEAK = { key: "claude", model: HAIKU };
 const GEMINI = { key: "gemini", model: NEON };
 const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
-const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799\n\n## Прод\nпорт 443");
+const PORTS = record("ports", ["ui"], "## Порт стенда {#port}\nпорт 8799\n\n## Прод\nпорт 443");
+/** Запись, которой судья отказывает: шапки нет. */
+const BARE = "порт 9000\n";
 
 /** Ответ модели с вызовом инструмента и его результат — как их даёт Claude Code. */
 const called = (id: string, name: string, input: Record<string, unknown>) => ({ type: "assistant", uuid: `a-${id}`, message: { id: `msg-${id}`, model: FABLE, content: [{ type: "tool_use", id, name, input }] } });
@@ -120,9 +122,9 @@ describe("запись сессии уходит в ветку и приходи
     // в ветке — коммит от имени сессии со словами о записи
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(since(was)).toEqual([{ author: `${a.cs} <${a.cs}>`, words: `${a.cs}: stand` }]);
-    // службе — сигнал о коммите с исходом проверки
+    // службе — сигнал о коммите
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
-    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
+    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [] });
     // B на другой машине получает ветку по кадру службы: запись — разницей по её тегу
     await until(() => b.at() === tip(), "B получила правки");
     expect(b.told("changed")[0]).toMatchObject({ from: was });
@@ -347,7 +349,7 @@ describe("судья записи: кто вправе писать и слов�
     await a.turn("поправь порт");
     a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
     await written(a, "refused");
-    // чьё: закреплённое «Память пишут семейства из списка мастерской» — «в журнале — строка с моделью»
+    // чьё: слово владельца — «Память пишут семейства из списка мастерской» — «в журнале — строка с моделью»
     expect(a.told("write", { state: "refused" })).toMatchObject([{ word: "no_writer", model: WEAK.model }]);
     await until(() => a.letters().length === 1, "отказ у автора");
     expect(a.letters()[0]).toContain("Запись памяти не принята и в ветку не ушла: папка site: писать в память проекта на твоей модели нельзя");
@@ -377,23 +379,18 @@ describe("судья записи: кто вправе писать и слов�
     expect(a.letters()[2]).toContain("сайт cafe: https://cafe-secret.sites.test/");
   });
 
-  it("закреплённая секция изменена без слова — отказ, в ветке прежний текст; слово названо инструментом в ходе с сообщением человека — принято, в коммите его слова дословно", async () => {
+  it("запись без шапки — отказ, в ветке прежний текст; шапка возвращена — новый текст в ветке", async () => {
     const st = await machine();
     const a = await open(st, "a");
-    const was = tip(), WORDS = "Порт стенда теперь 9000.\nПоправь закреплённое.", NEXT = PORTS.replace("порт 8799", "порт 9000");
-    await a.turn(WORDS);
-    a.edit("site/memory/ports.md", NEXT);
+    await a.turn("поправь порт");
+    a.edit("site/memory/ports.md", BARE);
     await written(a, "refused");
     await until(() => a.letters().length === 1, "отказ у автора");
-    expect(a.letters()[0]).toContain("закреплённая секция изменена — её текст или «чем держится» (held): «Порт стенда» (memory/ports.md#port)");
+    expect(a.letters()[0]).toContain("у записи нет шапки или её полей: memory/ports.md");
     expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
-    // слово — инструментом: сообщение человека взято в этот ход, слова — из него самого
-    expect(await st.request("memory.word", { to: a.cs }, a.cs)).toMatchObject({ ok: true, result: { who: "~yuri@example.com", words: WORDS } });
+    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
     await written(a, "sent");
     expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
-    // коммит называет и разговор, где слово сказано: эта сессия и номер его сообщения в её разговоре
-    expect(since(was)[0]!.words).toMatch(new RegExp(`^${a.cs}: ports\n\nСлово человека: ~yuri@example\\.com\n> Порт стенда теперь 9000\\.\n> Поправь закреплённое\\.\nСказано: ${a.cs}, сообщение \\S+$`));
-    expect(st.services.of("memory.pushed")[0]).toMatchObject({ word: { who: "~yuri@example.com", words: WORDS, at: { session: a.cs, id: expect.any(String) } }, fixed: [{ path: "site/memory/ports.md", name: "port", title: "Порт стенда" }] });
     expect(a.letters()).toHaveLength(1);
   });
 
@@ -403,7 +400,7 @@ describe("судья записи: кто вправе писать и слов�
     const a = await open(st, "a");
     const was = tip();
     await a.turn("поправь порт и запиши стенд");
-    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+    a.edit("site/memory/ports.md", BARE);
     await written(a, "refused");
     a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
     await written(a, "refused", 2);
@@ -429,58 +426,16 @@ describe("судья записи: кто вправе писать и слов�
     mkdirSync(hooks, { recursive: true });
     writeFileSync(join(hooks, "post-index-change"), `#!/bin/sh\nprintf x >> '${mark.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
     let then: number | undefined;
-    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+    a.edit("site/memory/ports.md", BARE);
     await until(() => a.letters().length === 1 && ((then ??= touched()), true), "отказ у автора");
     await st.settle(a.cs);
     expect(then).toBeGreaterThan(0);
     expect(touched()).toBe(then);
   });
-
-  // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
-  it("слово действует на записи одного хода: запись в конце хода со словом его несёт, запись следующего хода — ни посреди, ни в конце — нет, и закреплённое в ней — отказ", async () => {
-    const st = await machine();
-    const a = await open(st, "a");
-    const was = tip(), PORT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`);
-    /** Правка инструментом без общего рода: в ветку её несёт только конец хода. */
-    const late = async (path: string, text: string) => (writeFileSync(join(a.dir, path), text), await a.end());
-    await a.turn("Порт стенда теперь 9000.");
-    expect((await st.request("memory.word", { to: a.cs }, a.cs)).ok).toBe(true);
-    await late("site/memory/ports.md", PORT(9000));
-    await written(a, "sent");
-    expect(since(was)[0]!.words).toContain("> Порт стенда теперь 9000.");
-    await a.turn("сделай сама", "boss@laptop");
-    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
-    await written(a, "sent", 2);
-    await late("site/memory/ports.md", PORT(9001));
-    await written(a, "refused");
-    expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
-    expect(since(was).map((c) => c.words).filter((w) => w.includes("Слово человека"))).toHaveLength(1);
-  });
-
-  it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {
-    const st = await machine();
-    const a = await open(st, "a");
-    const was = tip();
-    await a.turn("сделай сама", "boss@laptop");
-    expect(await st.request("memory.word", { to: a.cs }, a.cs)).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("в идущий ход не взято сообщение человека") });
-    st.services.handlers["talk.word"] = (f: any) => {
-      if (f.at.id !== "m-7") throw Object.assign(new Error("нет"), { word: "no_word", why: `в истории флота нет сообщения человека с номером ${f.at.id} в разговоре сессии ${f.at.session}` });
-      return { who: "~yuri@example.com", words: "Да, порт 9000." };
-    };
-    expect(await st.request("memory.word", { to: a.cs, at: { session: "lead@desk", id: "m-0" } }, a.cs)).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("нет сообщения человека с номером m-0") });
-    expect(await st.request("memory.word", { to: a.cs, at: { session: "lead@desk", id: "m-7" } }, a.cs)).toMatchObject({ ok: true, result: { who: "~yuri@example.com", words: "Да, порт 9000." } });
-    expect(st.services.of("talk.word").at(-1)).toMatchObject({ project: "site", at: { session: "lead@desk", id: "m-7" } });
-    // слово принято до правки: запись закреплённого идёт с ним с первого раза
-    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
-    await written(a, "sent");
-    expect(since(was)[0]!.words).toContain("Слово человека: ~yuri@example.com\n> Да, порт 9000.\nСказано: lead@desk, сообщение m-7");
-    // чужая сессия слова за неё не называет
-    expect(await st.request("memory.word", { to: a.cs }, "other@laptop")).toMatchObject({ ok: false, error: "not_self" });
-  });
 });
 
 describe("гонка правок и остановка", () => {
-  // чьё: закреплённая секция «Работает как память Claude» — «Не свёл — автор получает сообщение и сводит файл в своей копии»; «один раз» — код.
+  // чьё: слово владельца «Работает как память Claude» — «Не свёл — автор получает сообщение и сводит файл в своей копии»; «один раз» — код.
   // Сведение двух копий и отправка после убранных меток — свойства пакета git (memory/git/src/git.test.ts); здесь — ответ автору
   it("правка не свелась с веткой: автору приходит список файлов с метками — один раз, пока метки в тех же файлах", async () => {
     const st = await machine();
@@ -576,7 +531,8 @@ describe("гонка правок и остановка", () => {
     const NEXT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`), apart = () => a.letters().filter((l) => l.includes("правки не свелись")), FILE = "site/memory/ports.md";
     /** Чужой коммит и сигнал о нём. */
     const theirs = (files: Record<string, string>) => (commit(["seed", "чужая правка", files]), st.link.deliver({ type: "changed", what: `memory/${REPO}` }));
-    const refuse = async (text: string, n: number) => (a.edit(FILE, text), await written(a, "refused", n));
+    /** Правка, которой судья отказал: в шапке нет вида. */
+    const refuse = async (text: string, n: number) => (a.edit(FILE, text.replace("type: fact\n", "")), await written(a, "refused", n));
     await a.turn("сделай сама", "boss@laptop");
     await refuse(NEXT(9000), 1);
     theirs({ [FILE]: NEXT(9100) });
@@ -587,7 +543,7 @@ describe("гонка правок и остановка", () => {
       await until(() => b.at() === tip(), `правка ${n} у соседки`);
     }
     await st.settle(a.cs);
-    // берёт ли копия, пока спор идёт, чужие правки других файлов — не закреплено
+    // берёт ли копия, пока спор идёт, чужие правки других файлов, — не названо
     expect(apart()).toHaveLength(1);
     // спор чужих правок других файлов не держит: обе уже в копии
     expect(a.at()).toBe(tip());
@@ -814,7 +770,7 @@ describe("гонка правок и остановка", () => {
 it("на один отказ — одно письмо, сколько бы ни писали другие: та же правка второй раз не судится, чужие в копию приходят", async () => {
   const st = await machine(), a = await open(st, "a");
   await a.turn("сделай сама", "boss@laptop");
-  a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+  a.edit("site/memory/ports.md", BARE);
   await written(a, "refused");
   await a.end();
   // правка другого доходит до копии очередью, за записью конца прошлого хода: последняя закрывает последнюю
@@ -831,7 +787,7 @@ it("на один отказ — одно письмо, сколько бы ни
 it("ветка ушла вперёд, пока сессия стояла: после запуска о прежнем отказе второго письма нет", async () => {
   const st = await machine(), a = await open(st, "a");
   await a.turn("сделай сама", "boss@laptop");
-  a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+  a.edit("site/memory/ports.md", BARE);
   await written(a, "refused");
   await a.end();
   expect((await st.request("session.stop", { to: a.cs }, PULT)).ok).toBe(true);
