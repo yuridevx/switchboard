@@ -276,8 +276,9 @@ it("папку живой сессии сменили, процесс пишет
   expect(existsSync(file)).toBe(false);
 });
 
-// чьё: код — точка прошлого разговора без своей сессии встала бы в архиве позже её последней
-it("прошлый разговор сессии, до очистки: архив его подтвердил — ушёл вместе с ней; не весь — остался на диске с причиной, а нынешний ушёл", async () => {
+// чьё: решение code-chief, 23 дек. 2026 (pmx6r0757-w827) — разговор хранит флот, память модели на машине — ускорение; факт — дев-флот, 55 разговоров
+// из 291 остались на диске: перед сменой прежняя модель дописывает суть, и в архиве её файла уже нет
+it("прошлые разговоры сессии, до очистки: ушли вместе с ней, хоть архив и видел не всё", async () => {
   const f = new Fleet(), st = await f.up(), { s, proc } = await st.open("site"), ids = [s.rec.sessionId];
   const files = [HARNESS.claude.talk(st, ids[0]!, "первый")];
   expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
@@ -291,9 +292,59 @@ it("прошлый разговор сессии, до очистки: архи�
   }
   HARNESS.claude.add(files[1]!, "хвост, которого архив не видел");
   await remove(f, st);
-  await gone(st, ids[0]!);
-  await stayed(st, ids[1]!);
-  expect(files.map(existsSync)).toEqual([false, true, false]);
+  for (const id of ids) await gone(st, id);
+  expect(files.map(existsSync)).toEqual([false, false, false]);
+});
+
+describe.each(ALL)("сессия сменила программу и убрана · с %s", (h: H) => {
+  const M = HARNESS[h], next = ALL[(ALL.indexOf(h) + 1) % ALL.length]!, N = HARNESS[next];
+  /** Сессия начала на h и перешла на следующую программу; прежний файл архив не видел. */
+  const moved = async (f: Fleet) => {
+    const st = await f.up(), { s } = await st.open("site", M.doc), was = s.rec.sessionId, old = M.talk(st, was, "начало");
+    s.record({ kind: "in", from: PULT, text: "кодовое слово ГРАНАТ" });
+    s.record({ kind: "end", stop: "done" });
+    expect((await st.request("session.update", { to: CS, patch: { key: "claude", model: "claude-fable-5-2", ...N.doc } }, PULT)).ok).toBe(true);
+    await until(() => s.harness === next && s.state === "idle", "новая программа");
+    const file = N.talk(st, s.rec.sessionId, "дальше");
+    expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+    return { st, s, was, old, file };
+  };
+
+  it("памяти обоих разговоров на диске нет; поднята из архива — на нынешней программе, а возврат к прежней начинается с сути, без ошибки", async () => {
+    const f = new Fleet(), { st, s, was, old, file } = await moved(f), id = s.rec.sessionId;
+    await remove(f, st);
+    for (const x of [was, id]) await gone(st, x);
+    expect([old, file].map(existsSync)).toEqual([false, false]);
+    f.bin = CODEX_BIN;
+    expect((await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, move: true } }, PULT)).result).toEqual({ callsign: CS });
+    const live = st.kernel.sessions.get(CS)!;
+    await until(() => live.state === "idle", "поднята");
+    expect(live.harness).toBe(next);
+    // ответ о смене приходит, когда ход о сути начат
+    const back = st.request("session.update", { to: CS, patch: { key: "claude", model: "claude-fable-5-2", ...M.doc } }, PULT);
+    // суть пишет нынешняя модель: разговора прежней на диске нет, и отдать его ей больше неоткуда
+    const asked = () => JSON.stringify(next === "claude" ? st.proc(CS).inputs : next === "agy" ? st.agy(CS).prompts : st.codex(CS).turns).includes("gist");
+    await until(asked, "просьба о сути");
+    if (next === "claude") await st.turn(CS, [{ type: "assistant", uuid: "g1", message: { id: "m1", model: "claude-fable-5-2", content: [{ type: "text", text: "СУТЬ: слово ГРАНАТ" }] } }], "СУТЬ: слово ГРАНАТ");
+    else for (const p of [next === "agy" ? st.agy(CS) : st.codex(CS)]) p.say("СУТЬ: слово ГРАНАТ"), p.end();
+    expect((await back).ok).toBe(true);
+    await until(() => live.harness === h && live.state === "idle", "прежняя программа");
+    expect(live.rec.sessionId).not.toBe(was);
+    expect((await st.request("message", { to: CS, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    const given = () => JSON.stringify(h === "claude" ? st.proc(CS).inputs : h === "agy" ? st.agy(CS).prompts : st.codex(CS).turns);
+    await until(() => given().includes("Какое слово?"), "первый ввод прежней программы");
+    expect(given()).toContain("СУТЬ: слово ГРАНАТ");
+    expect(st.journal().filter((l: any) => l.level === "error")).toEqual([]);
+  });
+
+  it("история флота приняла разговор не до конца — прежняя память на месте, причина в журнале", async () => {
+    const f = new Fleet(), { st, s, was, old } = await moved(f), seq = s.rec.seq!;
+    st.services.handlers["session.history"] = (q: any) => ({ talk: q.talk, records: [{ talk: q.talk, seq: seq - 1, at: 1, session: CS, kind: "end", stop: "done" }], cut: false });
+    await remove(f, st);
+    await stayed(st, was);
+    expect(existsSync(old)).toBe(true);
+    expect(logged(st).find((l) => l.why.includes(was)).why).toContain(`последняя запись ${seq - 1}, а у сессии была ${seq}`);
+  });
 });
 
 // чьё: факт — `codex delete` отказывает, пока на разговор ссылается более поздний, чей бы он ни был (опыт 22 дек. 2026)

@@ -1,5 +1,5 @@
 // Удаление сессии: уходят процесс и строки базы. Когда с диска уходит память её разговоров — wipe.test.ts; здесь архива нет, подтвердить её
-// некому, и файлы остаются.
+// некому, и файлы разговора, на котором сессия кончила, остаются.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -170,7 +170,7 @@ describe("память разговора ушедшей сессии", () => {
     expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
   });
 
-  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, и после удаления сессии тоже", async () => {
+  it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
     const first = s.rec.sessionId, kept = memory(st, first);
@@ -184,7 +184,8 @@ describe("память разговора ушедшей сессии", () => {
     expect(kept.filter(existsSync)).toEqual(kept);
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
     await passed(st, kept.at(-1)!);
-    expect(kept.filter(existsSync)).toEqual(kept);
+    await until(() => !existsSync(kept[0]!), "первый разговор убран");
+    expect(kept.filter(existsSync)).toEqual(kept.slice(-4));
   });
 
   it("эталон «срок харнеса» · Host на старте ставит в настройки своей папки Claude срок очистки 36500 дней; остальные ключи файла целы", async () => {

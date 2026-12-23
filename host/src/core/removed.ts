@@ -1,5 +1,6 @@
-// Память убранных сессий на диске машины: какие разговоры харнесов ещё лежат, чьи они и когда уходят. Уходят, только когда архив подтвердил
-// каждый файл; не подтвердил — файлы на месте, причина в журнале, пробует следующий проход.
+// Память убранных сессий на диске машины: какие разговоры харнесов ещё лежат, чьи они и когда уходят. Разговор, на котором сессия кончила, уходит,
+// только когда архив подтвердил каждый файл; прошлые её разговоры — когда история флота приняла разговор до последней записи: поднимают сессию не
+// на них. Не подтвердили — файлы на месте, причина в журнале, пробует следующий проход.
 import { READ_MS, Refusal, say, sessionHistory, within } from "@sb/protocol";
 import type { MemoryFile, Store } from "./contract.ts";
 import type { Kernel } from "./kernel.ts";
@@ -114,13 +115,16 @@ export class Removed {
   private async wipe(r: RemovedRow, { id, key }: Old): Promise<string[] | undefined> {
     const busy = () => (this.laying ? (this.owing = true) : this.k.disk.records().some((s) => s.sessionId === id || s.base === id || s.old?.some((o) => o.id === id)));
     if (busy()) return undefined;
-    const { talk, seq } = r.session;
+    const { talk, seq, sessionId, old } = r.session;
     if (talk && seq) {
       const { records } = await within(this.k.call(sessionHistory, { talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.k.clock);
       const at = records.at(-1)?.seq ?? 0;
       if (at < seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${seq}`);
     }
-    await this.kept(r, { id, key });
+    // прошлый разговор: сессия сменила харнес или очистилась, и в последней точке его нет. Разговор хранит флот, а память харнеса — ускорение:
+    // вернётся поднятая сессия к прежней модели — та начнёт с сути и истории
+    const past = !!talk && !!seq && id !== sessionId && !!old?.some((o) => o.id === id);
+    if (!past) await this.kept(r, { id, key });
     // пока архив отвечал, на этой памяти могли начать открывать
     if (busy()) return undefined;
     const drop = this.k.engine({ key }).memory.drop(id);
