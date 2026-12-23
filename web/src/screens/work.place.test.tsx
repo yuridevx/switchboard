@@ -14,7 +14,7 @@ vi.mock("../lib/drag.ts", () => ({
   useRowDrag: (o: { onDrop: (d: Drop) => void; group?: string }) => {
     // проекты тянет второй такой же жест: их держит work.order.test.tsx
     if (!o.group) dragged.drop = o.onDrop;
-    return { dragging: null, line: null, over: null, span: null, onPointerDown: () => () => {} };
+    return { dragging: null, line: null, over: null, onPointerDown: () => () => {} };
   },
 }));
 vi.hoisted(() => {

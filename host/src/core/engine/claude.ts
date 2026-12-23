@@ -3,14 +3,14 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
+import { COMPACT_ASK, Refusal, type EngineRecord, type Live, type Logger, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, ruleOf, summaryText, type Held, type Kept as Translated } from "./translate.ts";
-import { troubles, type Line } from "./troubles.ts";
+import { troubles, unfit, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
 export type ClaudeSdk = {
@@ -36,10 +36,10 @@ const textOf = (m: Said): string => {
 function rewindPoint(all: Said[], at: string | undefined): Cut {
   const said = all.filter((m) => !m.parent_tool_use_id);
   const i = at ? said.findIndex((m) => m.uuid === at) : 0;
-  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (i < 0) throw new Refusal("not_found", "в памяти Claude этого сообщения нет: выберите соседнее");
   if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
-  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", "это сообщение — до сжатия разговора, а память модели теперь начинается со сводки: выберите сообщение после сжатия или очистите разговор");
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => spoken(m) && !m.isCompactSummary).length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
@@ -184,6 +184,15 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
   };
 }
 
+/** Сжатие разговора: до него программе говорят, что удержать в сводке, после — забирают сводку: поток SDK её не несёт, а хук приходит раньше итога хода
+ *  сжатия. Слова хука PreCompact программа ставит в свою просьбу о сводке, и к сжатию самому по себе тоже; в типах SDK этого нет — держит эталон
+ *  на настоящей программе (compact-ahead.test.ts). Сжатие субагента, у события его номер, — не сжатие разговора сессии.
+ *  Порядок имён держать: SDK нумерует хуки по нему, а процесс, переживший подмену Host, зовёт их прежними номерами. Новый — всегда последним. */
+export const compactHooks = (compacted: (summary: string) => void): Record<string, unknown[]> => ({
+  PostCompact: [{ hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }],
+  PreCompact: [{ hooks: [async (i: { agent_id?: unknown }) => (i?.agent_id ? {} : { systemMessage: COMPACT_ASK })] }],
+});
+
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
 function launchOptions(o: StartOpts): Record<string, unknown> {
   if (o.start === "spawn") return { sessionId: o.id, ...(o.title ? { title: o.title } : {}) };
@@ -213,9 +222,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
     onElicitation: o.elicit,
-    // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
-    // сжатие субагента (у события его номер) — не сжатие разговора сессии; хуки точек модулей на том же событии остаются
-    hooks: ((h) => ({ ...h, PostCompact: [...(h.PostCompact ?? []), { hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }] }))(hooksOf(o.points)),
+    hooks: { ...hooksOf(o.points), ...compactHooks(compacted) },
   };
 }
 
@@ -387,6 +394,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string, log: Pick<Logger, 
         // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
         if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
         if (m.type === "result") out.ended = true;
+        const big = unfit(m);
+        if (big) out.unfit = big;
         // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
         const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
         if (taken.length) out.taken = taken;

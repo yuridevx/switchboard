@@ -327,6 +327,24 @@ describe("книга метрик", () => {
     expect(JSON.parse(lines[0]!.data)).toEqual({ project: "site", number: "deaths", goal: "≤ 7.7 в час", commit: "c1", value: 8.6, out: true, ticket: "site-w1" });
   });
 
+  // чьё: разбор ошибок рабочего флота 23 дек. — 2 052 строки «мера молчит» о выключенной машине за неделю
+  it("мера молчит — одна строка истории на смену, а не на каждый проход; заговорила — строка снимка, замолчала снова — новая строка", async () => {
+    const { s, base } = await shop();
+    const CH = "https://ch.fleet:8443/", said = () => s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"file":"book"')).map((n) => { const l = JSON.parse(String(n.init!.body)); return `${l.level} ${l.kind}`; });
+    s.env.CH_URL = CH;
+    await apply(s);
+    let t = Date.now() + 1000;
+    const pass = async (answer: () => Response, times = 1) => { base.answer = answer; for (let k = 0; k < times; k++) await fire(s.env, s.fleet, outside(s), (t += STEP)); };
+    const mute = () => new Response("Code: 159. Timeout exceeded", { status: 500 });
+    await pass(mute, 3);
+    expect(said()).toEqual(["warn silent"]);
+    await pass(() => rows([null, 0, 0]), 2);
+    expect(said()).toEqual(["warn silent", "info early"]);
+    await pass(() => rows([5, 1, 1]));
+    await pass(mute, 2);
+    expect(said()).toEqual(["warn silent", "info early", "info snapshot", "warn silent"]);
+  });
+
   // чьё: устав — кодовых миграций нет; замечание приёмки 10 дек.: срок числа на определении прежней формы не падает сбоем модуля
   it("сохранённое определение прежней формы: чтение книги отвечает словом с workshop_apply, проход числа тихий; после применения проход идёт", async () => {
     const { s, base } = await shop();

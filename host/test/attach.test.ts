@@ -188,6 +188,28 @@ describe("вложение — строка очереди ввода, кото�
     expect(st!.proc(CS).inputs[2]!.message.content).toBe("дальше");
   });
 
+  // чьё: находка 23 дек. — вложение, ушедшее вместе со сжатием, новому контексту дают второй раз
+  it("процесс занят приказом: вложение не уходит ни само, ни с сообщением, пришедшим за приказом; ход взял сообщение — вложение уходит ему, один раз", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    attach("Правило А", "att-1");
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await st!.settle(CS);
+    state("running");
+    await until(() => s.state === "busy", "приказ исполняется");
+    await told("Что в правиле?");
+    const sent = () => st!.proc(CS).inputs.map((i) => i.message.content);
+    expect(sent()).toEqual(["/compact", "Что в правиле?"]);
+    // процесс взял сообщение, не назвав «свободна» между сжатием и ходом
+    const { uuid, message } = st!.proc(CS).inputs[1]!;
+    st!.proc(CS).send({ type: "user", uuid, message, isReplay: true, parent_tool_use_id: null });
+    await until(() => sent().length === 3, "вложение у процесса");
+    expect(sent()[2]).toBe(memo("Правило А"));
+    await st!.turn(CS);
+    await told("ещё раз");
+    expect(sent().slice(3)).toEqual(["ещё раз"]);
+  });
+
   it("вложение переживает перезапуск Host: процесс тот же, оно уходит со следующим сообщением один раз", async () => {
     const old = await fleet();
     await old.open("site", CLAUDE);

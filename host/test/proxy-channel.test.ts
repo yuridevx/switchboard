@@ -110,6 +110,9 @@ describe("канал к посреднику", () => {
     await st!.clock.due(REDIAL_MS);
     await until(() => st!.proxy.open && st!.proxy.calls.length > before, "канал открыт заново");
     expect(st!.proxy.dials).toBe(2);
+    // чьё: разбор журнала 23 дек. — плановая остановка посредника не беда
+    st!.proxy.drop("bye — новая сборка", true);
+    expect(st!.journal().filter((l) => l.msg === "proxy_closed").map((l) => l.level)).toEqual(["warn", "info"]);
     expect(st!.proxy.calls[before]!.type).toBe("proxy.sessions");
     expect((st!.proxy.calls[before] as unknown as { sessions: Array<{ callsign: string }> }).sessions.map((x) => x.callsign)).toEqual([CS]);
   });
@@ -164,7 +167,7 @@ describe("канал к посреднику", () => {
   it("посредник перезапущен — новый порт и новый ключ в файле двери: следующее подключение читает файл заново и называет новый ключ", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sb2-door-")), file = join(dir, "door.json");
     /** Канал посредника: слушатель на свободном порту; отдаёт ключ, которым назвалось соединение. */
-    const listen = (key: string) => new Promise<{ port: number; hello: Promise<string>; close(): void }>((ready) => {
+    const listen = (key: string) => new Promise<{ port: number; hello: Promise<string>; close(): void; bye(): void }>((ready) => {
       let got = (_: string) => {};
       const hello = new Promise<string>((r) => (got = r));
       const all = new Set<net.Socket>();
@@ -178,22 +181,24 @@ describe("канал к посреднику", () => {
       srv.listen(0, "127.0.0.1", () => {
         const port = (srv.address() as net.AddressInfo).port;
         writeFileSync(file, JSON.stringify({ door: `http://127.0.0.1:${port + 1}`, channel: { port, key }, pid: process.pid }));
-        ready({ port, hello, close });
+        ready({ port, hello, close, bye: () => { for (const sock of all) sock.end('{"type":"bye","word":"bye","why":"стоп"}\n'); srv.close(); } });
       });
     });
     const dial = fileDial(file);
-    const lost = () => { let done = () => {}; return { on: { frame() {}, closed: () => done() }, gone: new Promise<void>((r) => (done = r)) }; };
+    const lost = () => { let done = (_planned?: boolean) => {}; return { on: { frame() {}, closed: (_why: string, planned?: boolean) => done(planned) }, gone: new Promise<boolean | undefined>((r) => (done = r)) }; };
     const first = await listen("k1".repeat(16)), one = lost();
     const a = await dial(one.on);
     expect(await first.hello).toBe("k1".repeat(16));
     expect(a.door).toBe(`http://127.0.0.1:${first.port + 1}`);
-    first.close();
-    await one.gone;
+    // попрощался словом — остановка плановая; оборвал молча — нет
+    first.bye();
+    expect(await one.gone).toBe(true);
     const second = await listen("k2".repeat(16));
-    const b = await dial(lost().on);
+    const two = lost(), b = await dial(two.on);
     expect(await second.hello).toBe("k2".repeat(16));
     expect(b.door).toBe(`http://127.0.0.1:${second.port + 1}`);
-    b.wire.close();
+    second.close();
+    expect(await two.gone).toBe(false);
   });
 });
 

@@ -75,7 +75,7 @@ await check(async (t) => {
     await reader.turn(script(say("прочитано")));
     const no = await told(reader, "write", (l) => l.state === "refused" || l.state === "sent");
     if (no.state !== "refused" || no.word !== "no_writer") throw new Failed(`запись модели ${row.spec.model}: ${no.state}${no.word ? ` (${no.word})` : ""}`);
-    const log = (await t.must("memory.project.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
+    const log = (await t.must("memory.log", { project: PROJECT, record: `${NAME}-${t.tag}` })).log;
     if (log.length !== 1 || log[0].who !== writer.callsign) throw new Failed(`в журнале записи не одна правка писателя: ${JSON.stringify(log).slice(0, 300)}`);
     return `${row.spec.model}: ${no.word}`;
   });

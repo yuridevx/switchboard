@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, ACTION_WORD, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, byPlace, overOf, type Place,
+  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type Mode, modeOn, aboveOf, atBefore, atLast, overOf, peersOf, type Place,
   changedWhat,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -165,7 +165,7 @@ export function createMock(o: MockOptions = {}) {
     ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: buttons("plan") }, 22) }));
   add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
   add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
-  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
+  add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", halt: { why: "stop", by: "lead@laptop" }, archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
   add(row("landing@anya-pc", "busy", "site", { title: "Новый первый экран", doing: "Собирает снимки на 390 и 1440", by: ANYA, last: T - 2 * MIN, account: "anya@example.com" }));
   add(row("design@anya-pc", "idle", "site", { title: "Палитра и сетка", by: ANYA, unread: [ME, ANYA], result: "Тёмный вариант готов: фон #0F1413, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один.", last: T - 41 * MIN, account: "anya@example.com" }));
   add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com",
@@ -276,7 +276,7 @@ export function createMock(o: MockOptions = {}) {
   // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const REJECTED = "вызов модели отклонён (400): xai rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
   emit("cipher@server", [
-    trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
+    trouble("error", "sdk.init", "серверы инструментов не поднялись: fleet", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
     // модели Meta из флота ушли, а прошлые разговоры с ними читаются и называют модель
     reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),
@@ -681,8 +681,8 @@ export function createMock(o: MockOptions = {}) {
       // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
       // документ копии — документ источника с названными отличиями; место — рядом с исходной, сразу после неё
-      const { title: _title, under: _under, at: _at, ...same } = here.spec, mates = rowsIn(here.spec.project), up = overOf(mates), next = mates[mates.indexOf(here) + 1 + mates.slice(mates.indexOf(here) + 1).findIndex((x) => up(x) === up(here))];
-      const place: Place = f.place ?? (next && next !== here && up(next) === up(here) ? { before: next.callsign } : { under: up(here)?.callsign ?? null });
+      const { title: _title, under: _under, at: _at, ...same } = here.spec, mates = rowsIn(here.spec.project), top = overOf(mates)(here), peers = peersOf(mates, top), next = peers[peers.indexOf(here) + 1];
+      const place: Place = f.place ?? (next ? { before: next.callsign } : { under: top?.callsign ?? null });
       const c = seat(m, { ...same, ...given, ...spotOf(place, given.project ?? here.spec.project), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
       // как на флоте: история нового разговора отстаёт от событий машины — первое чтение истории копии пусто
@@ -724,8 +724,8 @@ export function createMock(o: MockOptions = {}) {
   };
 
   /* Место в дереве — теми же правилами договора, что у Host */
-  /** Сессии проекта по местам. */
-  const rowsIn = (project?: string) => Object.values(sessions).filter((s) => s.spec.project === project).sort(byPlace);
+  /** Сессии проекта. */
+  const rowsIn = (project?: string) => Object.values(sessions).filter((s) => s.spec.project === project);
   /** Место запроса — в поля документа. me — кого ставят; у новой её ещё нет. */
   const spotOf = (place: Place, project?: string, me?: SessionRow): { under?: string; at: number } => {
     if ((place.under === undefined) === (place.before === undefined)) throw new Refusal("bad_input", "place: назовите одно из двух — under или before");
@@ -733,7 +733,7 @@ export function createMock(o: MockOptions = {}) {
     if (named && !mate) throw new Refusal("not_found", `${named}: такой сессии в ${project ? `проекте ${project}` : "корне без проекта"} нет`);
     const top = place.before ? up(mate!) : mate;
     if (me && (mate === me || (top && (top === me || aboveOf(rows, top).includes(me))))) throw new Refusal("bad_input", `${named} стоит под ${me.callsign}: кольца в дереве не бывает`);
-    const peers = rows.filter((s) => s !== me && up(s) === top);
+    const peers = peersOf(rows, top).filter((s) => s !== me);
     return { ...(top ? { under: top.serial } : {}), at: place.before ? atBefore(peers, mate!) : atLast(peers, now()) };
   };
 
@@ -859,8 +859,8 @@ export function createMock(o: MockOptions = {}) {
       if (spot) { const { under: _under, at: _at, ...spec } = sessions[c]!.spec; setRow(c, { spec: { ...spec, ...spot } }); }
       return { now: [...keys.filter((k) => !slow.includes(k)), ...(spot ? ["place"] : [])], later: slow };
     },
-    "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined, fresh: undefined }), {}),
+    "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", halt: { why: "stop", by: MY_ADDR }, doing: undefined, ask: null }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", halt: undefined, error: undefined, later: undefined, fresh: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
       if (f.after_turn && sessions[c] && inTurn(sessions[c].state)) return removeAfter.add(c), { after_turn: true };
@@ -894,7 +894,7 @@ export function createMock(o: MockOptions = {}) {
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
       if (f.method === "interrupt") {
         live.delete(c);
-        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
+        emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "asked", by: MY_ADDR }, at: now() }]);
         setRow(c, { state: "idle", doing: undefined, ask: null });
         turnover(c);
         return {};
@@ -960,7 +960,7 @@ export function createMock(o: MockOptions = {}) {
       const waits = s.state === "busy";
       if (waits) {
         live.delete(c);
-        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
+        emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "message", by: MY_ADDR }, at: now() }]);
       }
       emit(c, [rec]);
       startLive(c, String(f.text).slice(0, 40), undefined, String(f.text));
@@ -1248,7 +1248,7 @@ export function createMock(o: MockOptions = {}) {
     /** процесс сессии умер, пока ждал ответа человека: вопрос остаётся в строке и в ленте */
     die(c: string) {
       const q = sessions[c].ask!;
-      emit(c, [{ kind: "end", stop: "interrupted", why: "код null, сигнал SIGKILL", at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
+      emit(c, [{ kind: "end", stop: "interrupted", halt: { why: "died", by: `@${machineOf(c)}`, text: "код null, сигнал SIGKILL" }, at: now() }, { kind: "mark", what: "answer", id: q.id, asked: { q, answer: "gone" }, at: now() }]);
       setRow(c, { state: "idle", ask: { ...q, gone: true }, doing: undefined });
     },
     /** память проекта в git не отвечает: нет машины на связи */

@@ -82,9 +82,14 @@ const shipped = async (c: Cloud, st: Stand, what: string) => {
   st.clock.advance(SHIP_MS);
   await until(() => c.told.some((r) => JSON.stringify(r).includes(what)), `в истории «${what}»`);
 };
-/** Снимок сессии с её нынешним местом разговора и памятью: снимок при открытии сюда не подходит. */
+/** Срок снимка настал у всех, кто изменился; ждём снимок сессии. */
 const snapshot = async (c: Cloud, st: Stand, cs = CS) => {
   await st.clock.due(SAVE_MS);
+  await caught(c, st, cs);
+};
+/** В архиве снимок сессии с её нынешним местом разговора и памятью. Снимок при открытии не подходит: он ждёт очереди машины и под нагрузкой
+ *  застаёт сессию уже посреди хода. */
+const caught = async (c: Cloud, st: Stand, cs: string) => {
   const { serial, seq } = st.kernel.sessions.get(cs)!.rec;
   await until(() => c.saved.some((p) => p.serial === serial && (p.seq ?? 0) === seq && p.files.length > 1), `снимок ${cs}`);
 };
@@ -173,7 +178,7 @@ describe("новый компьютер под прежним именем", () 
     s.edit(() => (s.rec.turn = { from: PULT, since: 1 }));
     for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
     await snapshot(c, was);
-    await until(() => new Set(c.saved.filter((p) => p.files.length > 1).map((p) => p.serial)).size === 2, "оба снимка с памятью");
+    await caught(c, was, "calm@laptop");
     await shipped(c, was, "начни");
     await c.dead(was);
     const now = await c.computer();

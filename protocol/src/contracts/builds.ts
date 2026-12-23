@@ -62,7 +62,7 @@ export type BuildProgram = z.infer<typeof BuildProgram>;
 /** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки. */
 export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), digest: z.string().optional(), parts: z.array(BuildFile) });
 export const buildsList = request("builds.list", {
-  owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
+  owner: "builds", target: "service", tool: "Сборки флота, новые первыми: какая стоит (stable) и какие машины закреплены на другой. cut: true — старые сборки в ответ не вошли.", example: {}, reads: true, long: { list: "builds" },
   input: Empty,
   // programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
   output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),

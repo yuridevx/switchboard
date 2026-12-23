@@ -158,7 +158,7 @@ describe("память разговора ушедшей сессии", () => {
     expect(st.kernel.sessions.has(CS)).toBe(false);
     expect(rows(st, s.rec.serial)).toBe(0);
     expect(logged(st, "session_failed")).toEqual([]);
-    expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
+    expect(logged(st, "left")).toMatchObject([{ level: "info", left: 1 }]);
   });
 
   it("эталон «отделённый потомок» · остановка: сессия «остановлена», а не в сбое", async () => {
@@ -167,7 +167,7 @@ describe("память разговора ушедшей сессии", () => {
     proc.wire.left = 1;
     expect(await st.request("session.stop", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect(s.state).toBe("stopped");
-    expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
+    expect(logged(st, "left")).toMatchObject([{ level: "info", left: 1 }]);
   });
 
   it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия есть; убрали её — на диске только нынешний", async () => {
