@@ -22,6 +22,7 @@ vi.mock("@mantine/charts", () => {
 });
 
 import * as apiModule from "./api.ts";
+import { HostSeries } from "./lib/metrics.tsx";
 import { reads } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { Observe } from "./screens/Observe.tsx";
@@ -116,7 +117,7 @@ describe("форма настроек не копирует ответ", () => {
 describe("окно времени едет с запросом", () => {
   it("прошло 30 минут: obs.stats ушёл с новым until, и новая точка obs.series стоит на графике чисел машины", async () => {
     const calls = spyCalls();
-    show(<Routes><Route path="/observe/:tab?" element={<Observe />} /></Routes>, "/observe/series");
+    show(<><Routes><Route path="/observe/:tab?" element={<Observe />} /></Routes><HostSeries machine="server" /></>, "/observe");
     /** Время последней точки на графиках чисел машины. */
     const last = () => Math.max(...[...document.querySelectorAll<HTMLElement>("[data-chart] li[data-at]")].map((li) => Number(li.dataset.at)));
     await waitFor(() => expect(last()).toBeGreaterThan(0));

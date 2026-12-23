@@ -1025,8 +1025,6 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
 
-    "shell.info": (f) => ({ os: machines[mach(f)].os, shells: ["bash", "node"], home: "/home/yuri" }),
-    "shell.run": (f) => (mach(f), { run: "r" + newId().slice(0, 5), state: "done", code: 0, out: "ok", started: now() - 800, ended: now() }),
     "machine.dirs": (f) => {
       mach(f);
       const path = f.path ?? "~/projects";
@@ -1047,10 +1045,8 @@ export function createMock(o: MockOptions = {}) {
       }, 1500 * (i + 1)));
       return { told, rev: ++rev };
     },
-    "ledger.add": () => ({}),
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
-    "reach.send": () => ({ online: true, devices: [] }),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
       if (f.value === null) delete prefs[f.name];
