@@ -1254,7 +1254,7 @@ export class Session {
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. Состояние и конец хода — события очереди. */
   private step(run: Run, step: Step): void {
     const start = run.held?.greet?.start;
-    const { seq } = this.rec;
+    const { seq, lone, broken } = this.rec;
     try {
       // всё, что шаг куска породил в базе, и курсор — одной операцией: упал до неё — кусок придёт снова и будет разобран целиком
       this.k.disk.tx(() => {
@@ -1271,8 +1271,8 @@ export class Session {
         if (step.upto !== undefined) this.boundary.seen(start, step.upto);
       });
     } catch (e) {
-      // база отступила — и место последней записи с ней
-      this.rec.seq = seq;
+      // база отступила — и место последней записи с ней, и слово о том, что ход взял весть
+      Object.assign(this.rec, { seq, lone, broken });
       throw e;
     }
     // порядок закреплён: база, подтверждение держателю
