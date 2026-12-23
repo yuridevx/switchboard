@@ -151,6 +151,16 @@ describe("план v2: процесс сессии", () => {
   const killed = (n: number) => st!.holders.ops.filter((o) => o.op === "kill" && o.id === CS).length === n;
   const why = () => logged("launch").map((l) => l.why);
 
+  // чьё: факт 22 дек. 2026, дев-флот — проба выкладки приняла неудачное открытие за снятый живой процесс и остановила выкладку
+  it("харнес отказал запуску: вторая попытка — «вышел сам», а не «снят Host»; после неё сессия стоит с его словами", async () => {
+    st = await stand();
+    st.holders.agyFailNew = "Unknown model ID";
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, key: "gemini", model: "gemini-4-neon-high" } }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { failed: expect.stringContaining("Unknown model ID") } });
+    await until(() => st!.kernel.sessions.get(CS)?.state === "failed", "вторая попытка кончилась");
+    expect(why()).toEqual(["open", "died"]);
+  });
+
   // договор session.stop: «Остановить процесс сессии»; остановка отменяет и подъём после сбоя
   it("стоп, пока молчащий процесс снимают: новый не поднят, запоздалое «готов» сессию не оживляет, открытие отвечает «остановили»", async () => {
     const { opening, p, s } = await dropping();
