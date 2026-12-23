@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { useFleet } from "../store/fleet.ts";
+import { groupOf, lampOf, useFleet, waitsYou } from "../store/fleet.ts";
 import { AskCard, typed } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -183,5 +183,47 @@ describe("разговор на моке", () => {
     await waitFor(() => expect(screen.getByText("Сессия не запустилась")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Почему" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Журнал" }).getAttribute("aria-selected")).toBe("true"));
+  });
+});
+
+// чьё: слово code-chief и code-front 23 дек. — «по первому уведомлению он должен найти то, ради чего пришёл»: вопрос остаётся в ленте без кнопок, ответ — сообщением
+describe("процесс умер, пока ждал ответа человека", () => {
+  const WHY = "Процесс сессии перезапустился — ответьте сообщением";
+  const gone = () => document.querySelector<HTMLElement>("[data-ask]")!;
+  const row = (c: string) => useFleet.getState().sessions[c];
+
+  it("вопрос стоит в ленте с вариантами и без единой кнопки, сессия — в «Ждёт вас»; ответ уходит сообщением, а с новым ходом зова уже нет", async () => {
+    const C = "site-tests@laptop", spy = vi.spyOn(apiModule.api, "call"), me = useFleet.getState().you!.person;
+    page(<Conversation callsign={C} />, `/work/${C}`);
+    await screen.findByRole("button", { name: "main" });
+    act(() => mock.die(C));
+    await screen.findByText(WHY);
+    expect(document.querySelectorAll("[data-ask]")).toHaveLength(1);
+    expect(gone().querySelectorAll("button, input, a, [role=button]")).toHaveLength(0);
+    expect(gone().textContent).toContain("Какую ветку выкладывать");
+    expect([...gone().querySelectorAll("li b")].map((x) => x.textContent)).toEqual(row(C).ask!.options!.map((o) => o.label));
+    // лента, открытая заново, встаёт на него так же, как на живой вопрос
+    expect(gone().dataset.open).toBe("");
+    expect([row(C).state, lampOf(row(C)), groupOf(row(C), me), waitsYou({ ...useFleet.getState(), sessions: { [C]: row(C) } })]).toEqual(["idle", "waiting", "wait", true]);
+    const box = screen.getByLabelText("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "main" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(row(C).ask ?? null).toBeNull());
+    const sent = spy.mock.calls.map(([def, f]) => [(def as { name: string }).name, (f as { text?: string }).text]);
+    expect(sent.filter(([n]) => n === "message" || n === "answer")).toEqual([["message", "main"]]);
+    // вопрос остаётся историей: без зова и без просьбы ответить
+    await waitFor(() => expect(screen.queryByText(WHY)).toBeNull());
+    expect(gone().textContent).toContain("Процесс сессии перезапустился");
+    expect(gone().dataset.open).toBeUndefined();
+  });
+
+  it.each([["разрешение", "deploy@server"], ["план", "api@server"], ["форма", "forms@anya-pc"]])("%s: текст вопроса на месте, действий нет", async (_, C) => {
+    page(<Conversation callsign={C} />, `/work/${C}`);
+    await waitFor(() => expect(gone()).toBeTruthy());
+    act(() => mock.die(C));
+    await screen.findByText(WHY);
+    expect(document.querySelectorAll("[data-ask]")).toHaveLength(1);
+    expect(gone().querySelectorAll("button, input, a, [role=button]")).toHaveLength(0);
+    expect(gone().textContent.length).toBeGreaterThan(WHY.length + 20);
   });
 });

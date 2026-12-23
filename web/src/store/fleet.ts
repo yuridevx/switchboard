@@ -29,8 +29,8 @@ export const useOut = (c: string): boolean => useFleet((f) => outOf(f, c));
 /** Что с сессией прямо сейчас — порядок один на все экраны: ждёт сброса лимита (упёршейся в него машина тоже ставит отдых), работает — ходом или
  *  фоном, — отдыхает до своего часа. Иначе — её состояние. */
 export const phaseOf = (s: SessionRow): "limit" | "works" | "rest" | null => (s.wait ? "limit" : works(s) ? "works" : s.rest ? "rest" : null);
-/** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя. */
-export const lampOf = (s: SessionRow): SessionState | "rest" => { const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
+/** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя; вопрос умершего процесса ждёт человека, как живой. */
+export const lampOf = (s: SessionRow): SessionState | "rest" => { if (s.ask?.gone) return "waiting"; const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
 
 /** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
 export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);

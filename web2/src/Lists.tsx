@@ -31,14 +31,14 @@ export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Sea
 function Card({ seat: { s, lamp }, room }: { seat: Seat; room: Room }) {
   const r = useRoute(), ask = s.ask;
   // одним нажатием — разрешение и единственный вопрос с одним выбором; остальное отвечают в разговоре
-  const qs = ask?.kind === "question" ? questionsOf(ask) : [], q = qs.length === 1 && !qs[0].multiSelect ? qs[0] : undefined;
+  const qs = ask?.kind === "question" && !ask.gone ? questionsOf(ask) : [], q = qs.length === 1 && !qs[0].multiSelect ? qs[0] : undefined;
   const say = (a: unknown) => act(answer, { to: s.callsign, ask: ask!.id, answer: a });
   return (
     <article className="card" data-lamp={lamp} aria-current={r.id === s.callsign ? "page" : undefined}>
       <a className="cover" href={href({ at: "session", id: s.callsign })}><b>{titleOf(s)}</b></a>
       <Ago at={ask?.at ?? s.last} />
       <p>{ask?.text ?? s.error}</p>
-      {ask?.kind === "permission" && <div className="picks">{(["allow", "deny"] as const).map((x) => <button key={x} onClick={() => say({ action: x })}>{ACTION_WORD.permission[x]}</button>)}</div>}
+      {ask?.kind === "permission" && !ask.gone && <div className="picks">{(["allow", "deny"] as const).map((x) => <button key={x} onClick={() => say({ action: x })}>{ACTION_WORD.permission[x]}</button>)}</div>}
       {q && <div className="picks">{q.options?.map((o) => <button key={o.label} title={o.description} onClick={() => say({ answers: { [q.question]: o.label } })}>{o.label}</button>)}</div>}
       <span className="meta">{room.name}</span>
     </article>

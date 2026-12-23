@@ -234,6 +234,7 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 }
 
 /* отвеченный вопрос остаётся карточкой: что спросили, выбранное выделено, кто и когда ответил */
+.gone-opts { margin: 0; padding-left: 18px; font-size: 13.5px; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 .askcard.answered { gap: 6px; background: var(--surface); border-color: var(--line); }
 .asked-q { max-height: 7.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
 .asked-q:not(:has(p + p, ul, ol, pre)) { -webkit-mask-image: none; mask-image: none; }

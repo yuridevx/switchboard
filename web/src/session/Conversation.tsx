@@ -350,14 +350,14 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   const live = isUp(s.state) && !offline;
   const { cancel, resend, drop: forget } = talk;
   const env = useMemo<FeedEnv>(() => ({
-    canAct: live, me, waiting: s.ask?.id, unable: s.unable,
+    canAct: live, me, [s.ask?.gone ? "gone" : "waiting"]: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
     cancel: (id) => void cancel(id).then((text) => text && composer.current?.giveBack(text)), resend, drop: forget,
     edit: (text) => composer.current?.setText(text),
     rewind: setRewindAt,
     fork: (o) => void fork(o),
-  }), [live, me, s.ask?.id, s.callsign, s.unable, cancel, resend, forget, fork]);
+  }), [live, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork]);
   const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
   return (
     <>
@@ -387,7 +387,7 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
             <StateCards s={s} onWhy={onWhy} />
-            {s.ask && !offline && <AskCard key={s.ask.id} callsign={s.callsign} ask={s.ask} />}
+            {s.ask && !s.ask.gone && !offline && <AskCard key={s.ask.id} callsign={s.callsign} ask={s.ask} />}
           </div>
         </div>
         {!stuck && <Button className="to-last" size="compact-sm" variant="default" leftSection={<IconArrowDown size={14} />} onClick={toLast}>К последнему</Button>}

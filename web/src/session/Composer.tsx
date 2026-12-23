@@ -88,8 +88,8 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     send(said, priority, mark) {
       const body = [typed.current.trim(), said].filter(Boolean).join(" ");
       setText("");
-      // сессия ждёт ответа на вопрос — сказанное и есть ответ
-      if (s.ask?.kind === "question") return void act(answer, { to: s.callsign, ask: s.ask.id, answer: body });
+      // сессия ждёт ответа на вопрос — сказанное и есть ответ; ждавший процесс умер — отвечают сообщением
+      if (s.ask?.kind === "question" && !s.ask.gone) return void act(answer, { to: s.callsign, ask: s.ask.id, answer: body });
       void talk.send(body, undefined, turn ? priority : undefined, mark);
     },
   });
