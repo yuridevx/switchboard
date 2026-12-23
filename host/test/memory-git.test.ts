@@ -336,12 +336,16 @@ describe("после сжатия и когда ветка ушла вперёд
     await st!.open("site", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
     const reads = screen(24);
     await until(() => reads.done >= 1, "экран читает ветку");
-    const from = reads.done;
+    const from = st!.journal().length;
     await st!.open("late", { project: "site", tags: ["ui"], ...CLAUDE }, PULT);
-    // у открытия в очереди три действия: получение ветки, копия, чтение папок; на каждое — не больше одного идущего чтения впереди
-    expect(reads.done - from).toBeLessThanOrEqual(3);
+    // у открытия в очереди три действия: получение ветки, копия, чтение папок; на каждое — не больше одного идущего чтения впереди. Счёт — по
+    // порядку строк журнала до «память собрана»: ею кончается последнее действие, дальше сессия поднимает процесс, а чтения идут
+    const lines = st!.journal().slice(from), ready = lines.findIndex((l) => l.why === "prepared" && l.callsign === "late@laptop");
+    expect(ready).toBeGreaterThan(-1);
+    expect(lines.slice(0, ready).filter((l) => l.msg === "request" && l.type === "memory.log").length).toBeLessThanOrEqual(3);
     await reads.all;
     expect(reads.done).toBe(24);
+    expect(st!.journal().filter((l) => l.msg === "request" && l.type === "memory.log")).toHaveLength(24);
   });
 
   // чьё: факт 23 дек. 2026, дев-флот — страница бросала чтение на каждый кадр «изменилось» и слала новое; машина доделывала все
