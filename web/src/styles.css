@@ -70,21 +70,21 @@ body { overflow: hidden; }
 .row:focus-visible, .rail a:focus-visible, .kidsbtn:focus-visible, .ftile:focus-visible, .tnode.tfile:focus-visible, .tname:focus-visible, .tchev:focus-visible, .chan .pull:focus-visible, .uselever button:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .row .t { font-weight: 500; }
 /* высота строки одна: приходит дело, знак или ничего — соседние строки стоят */
-.row > .t, .row > .when { height: 21px; line-height: 21px; }
+.row > .t, .row > .when { height: 21px; line-height: 21px; padding-top: 0; }
 .row .sub { color: var(--muted); font-size: 12.5px; }
 .row > .sub { display: flex; height: 19px; line-height: 19px; }
 /* дело — целиком, пока влезает; место уступает позывной; знаки стоят в конце */
 .row > .sub > .said { flex: 0 1 auto; }
 .aged { flex: none; white-space: pre; }
 .undername { display: flex; min-width: 0; font-size: 12.5px; }
-.row > .sub > .who { flex: 0 1000000 auto; white-space: pre; }
+.row > .sub > .who, .undername > .who { flex: 0 1000000 auto; white-space: pre; }
 .row .marks { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 6px; }
 .row .marks:empty { display: none; }
 .row .when > .marks { display: inline-flex; min-width: 18px; justify-content: flex-end; margin-right: 6px; padding: 0; vertical-align: bottom; height: 21px; }
 .row .marks > * { margin-right: 0; }
 /* вторая строка сессии — до правого края: время и знаки стоят строкой выше */
 .row > .sub { grid-column: 2 / -1; min-width: 0; }
-.row .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.row .when { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
 .lamp { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; background: var(--st-stopped); display: inline-block; }
 .lamp.busy, .lamp.starting { background: var(--st-busy); box-shadow: 0 0 0 3px var(--st-busy-weak); }
 .lamp.waiting { background: var(--st-waiting); box-shadow: 0 0 0 3px var(--st-waiting-weak); }

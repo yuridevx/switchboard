@@ -59,6 +59,9 @@ export function phaseWord(s: SessionRow): string | undefined {
   return p === "limit" ? limitWait(s.wait!) : p === "rest" ? restWord(s.rest!) : p === "works" ? s.doing ?? (s.state === "idle" ? "идёт фоновая работа" : undefined) : undefined;
 }
 
+/** Её собственная фраза «сейчас», когда её пора показать: вопрос, сбой, лимит и отдых говорят сами. Правило одно на список и шапку разговора. */
+export const ownWord = (s: SessionRow): SessionRow["now"] => (s.ask || s.state === "failed" || ["limit", "rest"].includes(phaseOf(s) ?? "") ? undefined : s.now);
+
 /** Чего ждёт сессия от человека, словами; у плана текст — он сам целиком, и в строку он не идёт. lead — слова перед текстом вопроса. */
 export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "ждёт решения по плану" : lead + ask.text);
 

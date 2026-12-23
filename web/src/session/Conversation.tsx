@@ -11,7 +11,8 @@ import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
 import { ago, day, hhmm, kilo } from "../lib/time.ts";
-import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
+import { ownWord } from "../lib/work.ts";
+import { lampOf, isPlace, machineOfCall, notUp, phaseOf, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running, Switching } from "./Dock.tsx";
@@ -244,14 +245,15 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
 function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   const offline = useOut(s.callsign);
-  const tree = s.spec.parent ? `задача от ${s.spec.parent}` : "";
+  // фраза «сейчас»: в ходе — вместо слов о нём, у стоящей — за словом состояния; возраст — вплотную за ней
+  const own = offline || s.compacting ? undefined : ownWord(s), words = own && phaseOf(s) === "works" ? own.text : [nowWord(s, offline), own?.text].filter(Boolean).join(" · ");
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
       <Lamp state={lampOf(s)} offline={offline} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
-        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}{s.now && !s.ask ? ` · ${s.now.text}` : ""}</span>{s.now && !s.ask && <span className="aged"> · {ago(s.now.at)}</span>}</div>
+        <div className="muted undername"><span className="trunc"><span className="mono">{s.callsign}</span> · {words}</span>{own && <span className="aged"> · {ago(own.at)}</span>}{s.spec.parent && <span className="trunc who"> · задача от {s.spec.parent}</span>}</div>
       </div>
       {!title && !isUp(s.state) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}

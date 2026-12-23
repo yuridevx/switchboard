@@ -28,7 +28,7 @@ export const SCREENS = [
   ["work-row-short", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Позывной", "Чем занята"]) await p.getByRole("switch", { name: x }).click(); await p.keyboard.press("Escape"); await p.locator('[data-call="docs@laptop"]').hover(); return "hover"; }, "wide"],
   // большой проект: папки и знаки строк; свёрнут — точка непрочитанного и вопросы с доски; счёт и карта включены
   ["work-stock", "path:/?still&stock#/work/stock-own-dock@server"],
-  ["session-now", "path:/?still&stock#/work/stock-arch@server"],
+  ["session-now", "path:/?still&stock#/work/stock-arch-plan@server"],
   ["work-stock-shut", "path:/?still&stock#/work/site@laptop", async (p) => void (await p.locator('[data-drop-group="stock"] .grp-name').first().click()), "wide"],
   ["work-stock-map", "path:/?still&stock#/work/stock-own-dock@server", async (p) => { await p.getByLabel("Вид списка").first().click(); for (const x of ["Счёт по занятости", "Карта сессий"]) await p.getByRole("switch", { name: x }).click(); await p.keyboard.press("Escape"); }, "wide"],
   ["work-search", "/work", async (p) => { await p.getByLabel("Поиск сессии").first().fill("e"); }],

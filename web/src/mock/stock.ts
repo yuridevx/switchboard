@@ -13,13 +13,14 @@ const BUSY: Array<[string, string, string, string?]> = [
   ["judge-dock", "Судья: приёмка", "смотрит 40 случаев"], ["judge-pick", "Судья: сборка", "смотрит 25 случаев"], ["judge-pack", "Судья: упаковка", "пересчитывает число"],
   ["test-night", "Испытатель: ночь", "прогон 3 из 5"], ["arch", "Архитектор", "Правит src/stock/index.ts"], ["arch-plan", "План деления остатков", "пишет куски", "arch"], ["data", "Остатки: сверка", "61 полка из 90"],
 ];
+const NOW: Record<string, string> = { arch: "делю модуль остатков, жду ответа по весам", "arch-plan": "режу план на куски: весы, полки, ночная сверка — жду слова по весам" };
 const FREE: Array<[string, string]> = [["critic", "Критик"], ["sage", "Совет: первый"], ["elder", "Совет: второй"], ["nightshift", "Оператор ночи"], ["design", "Дизайн процесса"], ["talk", "Разговор с владельцем"]];
 const CROWD: Array<[string, string, number]> = [["own-old", "Прежний круг", 22], ["job", "Кодер", 16], ["judge-old", "Судья прежних смен", 11], ["delo", "Дело", 11]];
 
 export function stockSeats(T: number, me: string): Seat[] {
   const last = (i: number) => T - (20 + ((i * 37) % 900)) * MIN;
   const seats: Seat[] = [
-    ...BUSY.map(([name, title, doing, under], i): Seat => ({ name, title, doing, state: "busy", ...(name === "arch" ? { now: { text: "делю модуль остатков, жду ответа по весам", at: T - 9 * MIN } } : {}), last: T - (1 + i) * MIN, ...(under ? { under } : {}) })),
+    ...BUSY.map(([name, title, doing, under], i): Seat => ({ name, title, doing, state: "busy", ...(NOW[name] ? { now: { text: NOW[name], at: T - 9 * MIN } } : {}), last: T - (1 + i) * MIN, ...(under ? { under } : {}) })),
     { name: "duty", title: "Дежурная", state: "idle", last: T - 11 * HOUR, now: { text: "сдала смену, жду утреннего расписания машин", at: T - 11 * HOUR } }, { name: "own-return", title: "Хозяин: возвраты", state: "idle", last: T - 26 * HOUR },
     { name: "job", title: "Кодер", state: "idle", last: T - 3 * HOUR }, 
     // ход кончен, а прогон идёт: признака фоновой работы у строки сессии ещё нет (w595) — мок держит её работающей

@@ -206,16 +206,29 @@ it("подпись сессии: вопрос, сбой, лимит и отды�
   expect([deedOf(read, me), deedOf({ ...read, ...busy }, me)]).toEqual([read.now, read.now]);
   expect([deedOf({ ...read, now: undefined, ...busy }, me), deedOf({ ...read, now: undefined }, me).text]).toEqual([{ text: busy.doing }, undefined]);
 });
-it("в шапке разговора фраза «сейчас» стоит под именем со своим возрастом; ждёт ответа — шапка говорит о вопросе", async () => {
+it("шапка разговора: фраза «сейчас» с возрастом — в ходе вместо слов о нём, у стоящей — за словом состояния; вопрос, сбой, лимит, отдых, сжатие и нет связи говорят сами", async () => {
   open(PLAIN);
-  const head = () => document.querySelector<HTMLElement>(".conv-head .h-title")!;
-  await waitFor(() => expect(head()).toBeTruthy());
-  expect(head().textContent).not.toContain("жду весов");
-  set(PLAIN, { now: { text: "жду весов", at: Date.now() - 7 * 60_000 } });
-  expect(head().textContent).toContain("жду весов · 7 мин");
-  expect(head().querySelector(".aged")!.textContent).toBe(" · 7 мин");
-  set(PLAIN, { state: "waiting", ask: { id: "q", kind: "question", text: "Куда?", at: 1, to: row(PLAIN).by } });
-  expect(head().textContent).not.toContain("жду весов");
+  const under = () => document.querySelector<HTMLElement>(".conv-head .undername")!, hour = Date.now() + HOUR;
+  await waitFor(() => expect(under()).toBeTruthy());
+  const calm = { state: "idle", doing: undefined, ask: undefined, error: undefined, wait: undefined, rest: undefined, compacting: undefined, background: undefined };
+  const says = (o: object) => (set(PLAIN, { ...calm, ...o }), under().textContent);
+  expect(says({ now: undefined })).toBe(`${PLAIN} · свободна`);
+  expect(says({ now: { text: "жду весов", at: Date.now() - 7 * 60_000 } })).toBe(`${PLAIN} · свободна · жду весов · 7 мин`);
+  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин`);
+  expect(says({ background: true })).toBe(`${PLAIN} · жду весов · 7 мин`);
+  expect(says({ state: "stopped" })).toBe(`${PLAIN} · остановлена · жду весов · 7 мин`);
+  const ask = { id: "q", kind: "question", text: "Куда?", at: 1, to: row(PLAIN).by };
+  for (const o of [{ state: "waiting", ask }, { state: "failed", error: "нет входа" }, { wait: hour }, { rest: { until: hour, text: "держится ли" } }, { state: "busy", compacting: true }]) {
+    expect(says(o)).not.toContain("весов");
+    expect(under().querySelector(".aged")).toBeNull();
+  }
+  expect(says({ wait: hour })).toContain(`ждёт сброса лимита до ${till(hour)}`);
+  // слова о родителе — последними: места мало — обрезаются первыми
+  set(PLAIN, { spec: { ...row(PLAIN).spec, parent: WORKS } });
+  expect(says({ state: "busy", doing: "правит src/a.ts" })).toBe(`${PLAIN} · жду весов · 7 мин · задача от ${WORKS}`);
+  expect([...under().children].map((x) => x.className)).toEqual(["trunc", "aged", "trunc who"]);
+  act(() => useFleet.setState((f) => ({ machines: { ...f.machines, laptop: { ...f.machines.laptop, online: false } } })));
+  expect(under().textContent).toBe(`${PLAIN} · нет связи · было: правит src/a.ts · задача от ${WORKS}`);
 });
 it("счёт и карта: отдыхающие — своим числом и своей клеткой, среди работающих их нет", () => {
   page(<Sum project="site" rows={[RESTS, WORKS, CUT].map(row)} hands={new Map()} me="~me@x.y" count map onPick={() => {}} />);
