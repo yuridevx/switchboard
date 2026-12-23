@@ -2,7 +2,7 @@
 // её везёт та же отправка, что журнал, она же убирает доставленный файл через трое суток после его дня. Индекс в базе Host — производный: указатель
 // «разговор, номер записи → файл, место, длина». Чтение идёт по указателю и сверяет прочитанное; на старте индекс достраивается по файлам.
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
 import { srcKey, type CoreRecord, type Disk, type TalkPtr } from "./store.ts";
@@ -182,9 +182,10 @@ export class TalkLog {
     return [...new Set(this.disk.ptrs(talk, 0).map((p) => p.file))];
   }
 
-  /** Последняя запись разговора в файлах машины: место и где её строка лежит. */
+  /** Последняя запись разговора в файлах машины: место и где её строка лежит. Файл убран — история приняла его целиком, и здесь записи нет. */
   end(talk: string): TalkPtr | undefined {
-    return this.disk.ptr(talk, this.last(talk));
+    const p = this.disk.ptr(talk, this.last(talk));
+    return p && existsSync(join(this.dir, p.file)) ? p : undefined;
   }
 
   /** Место последней записи разговора в файлах машины; записей нет — 0. */

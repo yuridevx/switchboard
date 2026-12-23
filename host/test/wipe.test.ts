@@ -608,3 +608,22 @@ it.each(["agy", "codex"] as const)("перенос сессии с субаге�
   await gone(st, id);
   expect([kid.filter(existsSync), f.saved.length]).toEqual([[], n]);
 });
+
+// чьё: проба code-3, 23 дек. 2026 — файл дня убран через трое суток, а указатель на запись жив до старта Host: проход считал её неотправленной вечно
+it.each(ALL)("сессия молчала пять суток, файла её последней записи на машине уже нет, и её убрали: память уходит · %s", async (h: H) => {
+  const f = new Fleet(), st = await f.up(), M = HARNESS[h], { s } = await st.open("site", M.doc), id = s.rec.sessionId, file = M.talk(st, id, "начало");
+  s.record({ kind: "in", from: PULT, text: "привет" });
+  s.record({ kind: "end", stop: "done" });
+  expect((await st.request("points.save", { to: CS }, PULT)).ok).toBe(true);
+  const { s: near } = await st.open("near", M.doc), day = st.kernel.disk.ptrs(s.rec.talk!, 0).at(-1)!.file, path = join(st.kernel.journalDir, day);
+  const tick = (what: () => boolean, name: string) => until(() => what() || (st.clock.advance(SHIP_MS), false), name);
+  st.clock.advance(5 * 86_400_000);
+  near.record({ kind: "end", stop: "done" });
+  await tick(() => !existsSync(path), "файл дня убран");
+  // место отправки убранного файла уходит со следующей пачкой
+  near.record({ kind: "end", stop: "done" });
+  await tick(() => !((st.kernel.disk.section("host-machine").get() as any)?.sent ?? {})[day], "места убранного файла нет");
+  await remove(f, st);
+  await gone(st, id);
+  expect(existsSync(file)).toBe(false);
+});
