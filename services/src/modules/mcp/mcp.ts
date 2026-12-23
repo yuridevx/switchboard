@@ -28,7 +28,7 @@ function schemaOf(def: RequestDef): unknown {
 }
 
 /** Инструменты из договора: описание — текст хозяина запроса и пример вызова; читающим — пометка «только чтение» (Claude Code зовёт такие параллельно и повторяет после обрыва). */
-export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}) }));
+export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}), ...(d.atHand ? { _meta: { "anthropic/alwaysLoad": true } } : {}) }));
 
 /** Инструменты в пределе клиента, байт: все инструменты остаются, длинные описания режутся одной меркой — наибольшей длиной,
  *  с которой объявления входят в предел. Без предела и когда всё входит — описания целиком. */
