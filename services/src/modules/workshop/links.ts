@@ -37,8 +37,9 @@ export async function ringless(sh: Pick<Shop, "d" | "project" | "def">, self: nu
   if (path) throw new Refusal("bad_input", `ссылка ${path[1]} замыкает кольцо ожиданий: ${path.join(" → ")} — тикеты ждали бы друг друга вечно. Справку о тикете пиши в часть для машин (machine), а не в ссылки; нужно именно это ожидание — сними встречную ссылку: do "add", ticket "${path[path.length - 2]}", unlink ["${path[0]}"]`);
 }
 
-/** Исход запроса на слияние — один на все тикеты с этой ссылкой: лёг — запроса они больше не ждут; запрос открыт снова (null) — ждут опять. */
-export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ?", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, word, Date.now()];
+/** Исход запроса на слияние — один на все тикеты с этой ссылкой: лёг — запроса они больше не ждут; запрос открыт снова (null) — ждут опять.
+ *  Слитый открытым не бывает: «открыт» о нём — прежний ответ GitHub в первые секунды, и исход остаётся. */
+export const decide = (link: string, word: "merged" | "closed" | null): Op => !word ? ["DELETE FROM facts WHERE link = ? AND word = 'closed'", link] : ["INSERT INTO facts (n, link, word, at) VALUES (0, ?1, ?2, ?3) ON CONFLICT (n, link) DO UPDATE SET word = ?2, at = ?3", link, word, Date.now()];
 
 /** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; кольца ожиданий ссылка не замыкает. Запрос читается у GitHub в
  *  момент записи; у слитого и закрытого исход — ответом: события о нём уже не будет, и тикет ждал бы вечно. Исход ложится сразу и остаётся,

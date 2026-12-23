@@ -211,6 +211,10 @@ describe("мастерская: сосед ответил отказом", () =>
     // открыли снова, а событие не дошло: GitHub говорит «открыт» тому, кто дал ссылку третьему тикету
     await post(s, "coder@laptop", "Описать в памяти", { links: ["team/site#12"] });
     expect(await both()).toEqual([["team/site#12"], ["team/site#12"]]);
+    // слит, а GitHub в первые секунды отвечает по-старому: слитый остаётся слитым у всех, и у нового тикета тоже
+    await github(s, 12, true);
+    const late = await post(s, "coder@laptop", "Сказать владельцу", { links: ["team/site#12"] });
+    expect([...(await both()), await waits(s, late)]).toEqual([[], [], []]);
   });
 
   it("доска, где хозяин — человек: событие на адрес с ключом ложится тикетом, машинам ничего не уходит", async () => {
