@@ -511,7 +511,7 @@ export function make(o: { /** адрес репозитория для git; те
       if (r.base) set(settled);
       return;
     }
-    host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git: cost.git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word } : {}), ...(word ? { by: word.who } : {}) });
+    host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git: cost.git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word, ...(r.verdict.refusal.word === "no_writer" ? { model: s.spec.model } : {}) } : {}), ...(word ? { by: word.who } : {}) });
     if (r.state === "race") return answer(s, `Запись памяти: ${r.why}.`);
     if (r.state !== "sent") set({ held: r.held === undefined ? undefined : { tree: r.held, ...(word ? { word: word.words } : {}) } });
     if (r.state === "conflict") return set({ torn: r.held && MARKED }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
