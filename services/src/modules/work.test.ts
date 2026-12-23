@@ -156,6 +156,17 @@ describe("словарь проекта — из определения маст
     expect(await text()).toBeUndefined();
   });
 
+  // чьё: решение code-chief 24 дек. (pmx6r0757-w1104) — порог сжатия — число в определении мастерской
+  it("окно сжатия — число определения: названо — в словаре, снято — поля нет; уже 200 тысяч и дробное — определение не принято", async () => {
+    const { s, repo } = await shopOf();
+    const put = (compact?: number) => (repo.files[FILE] = JSON.stringify({ ...DEF, ...(compact ? { compact } : {}) }), s.ask("workshop.apply", { project: "site" }));
+    const now = async () => result<{ compact?: number }>(await dictionary(s)).compact;
+    expect([await put(400_000), await now()]).toMatchObject([{ ok: true }, 400_000]);
+    for (const bad of [100_000, 1_500_000, 300_000.5]) expect(await put(bad)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("compact") });
+    expect(await now()).toBe(400_000);
+    expect([await put(), await now()]).toMatchObject([{ ok: true }, undefined]);
+  });
+
   it("определение не применено: словарь пуст, отказа нет", async () => {
     const s = await bare();
     expect(result(await dictionary(s))).toEqual({ kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });

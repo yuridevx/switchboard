@@ -533,6 +533,24 @@ describe("процесс умер посреди хода", () => {
     await until(() => st.kernel.sessions.get(CS)!.state === "failed", "второй обрыв хода — стоит");
   });
 
+  // чьё: приёмка code-triage 23 дек. (pmx6r0757-w1094) — стык письма «к сведению» со счётом обрывов: взятое ходом — слова сессии, как любое сообщение
+  it.each([["ход его не взял — счёт прежний, сессия стоит", false], ["ход его взял — счёт заново, сессия продолжает", true]])("продолжение идёт, пришло письмо «к сведению», процесс умер снова: %s", async (_, taken) => {
+    const st = await working(), next = await killed(st), s = st.kernel.sessions.get(CS)!;
+    await until(() => next.inputs.length === 1, "весть у нового процесса");
+    await busy(st, next);
+    await tell(st, "ветка слита", BOSS, { priority: "quiet" });
+    await until(() => next.inputs.length === 2, "письмо у процесса");
+    if (taken) {
+      next.send({ type: "assistant", uuid: randomUUID(), user_message_uuids: [next.inputs[1]!.uuid], message: { content: [] } });
+      await until(() => st.talk().some((r) => r.kind === "in" && r.text === "ветка слита"), "письмо взято");
+    }
+    await st.settle(CS);
+    next.exit(null, "", "SIGKILL");
+    await until(() => (taken ? st.holders.procs.get(CS) !== next && st.holders.procs.get(CS)?.inputs.length === 1 : s.state === "failed"), "второй обрыв разобран");
+    if (taken) expect(texts(st.proc(CS))[0]).toContain("Продолжи с места");
+    else expect(s.row().error).toMatch(/второй раз подряд/);
+  });
+
   it("продолжение кончилось само, и компьютер погиб посреди следующего хода: счёт с начала — сессия продолжает", async () => {
     let st = await working();
     const next = await killed(st);

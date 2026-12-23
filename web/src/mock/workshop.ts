@@ -13,7 +13,7 @@ const DAY = 24 * 60;
 export const WORKSHOP_PROJECT = "arena";
 /** Словарь документов «Арены» — часть определения мастерской: по нему кладутся её документы и строится структура на экране «Документы». */
 export const ARENA_WORDS: Dictionary = {
-  kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
+  kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Как принято в этом месте" }],
   places: [{ path: "fight", title: "Бой", about: "Как бот бьётся и чем бьёт" }, { path: "move", title: "Движение", about: "Как бот ходит по карте" }, { path: "farm", title: "Ферма", about: "Окна, сборка и числа" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
   tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены" }],
   asks: ["Какое число за это отвечает"],

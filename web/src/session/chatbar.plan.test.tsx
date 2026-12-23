@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Низ разговора»: пока идёт ход, срочностей две и обе — кнопками; ждущее сообщение помечено «в очереди»;
 // значения сессии — ряд значков; панель сессии открывается кнопкой.
-import { message, Priority } from "@sb/protocol";
+import { message } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
@@ -53,15 +53,13 @@ describe("эталоны страницы «Низ разговора»", () => 
   });
 
   it("3 · сообщение отправлено стрелкой и ждёт в ленте — пометка «в очереди» и «Отменить»; слов «после хода» в пометке нет", async () => {
-    // чьё: слово пользователя — «слишком долго держит»: третьей срочности нет ни в договоре, ни в словах страницы
+    // чьё: слово пользователя — «слишком долго держит»: третьей срочности у человека нет
     await typed("site@laptop", "И подвал тоже");
     fireEvent.click(screen.getByRole("button", { name: "Отправить следующим" }));
     await waitFor(() => expect(screen.getAllByText("в очереди").length).toBeGreaterThan(0));
     const note = screen.getAllByText("в очереди")[0];
     expect(within(note).getByRole("button", { name: "Отменить" })).toBeTruthy();
     expect(note.textContent).not.toMatch(/после хода/);
-    // набор срочностей объявлен один раз — в договоре: их две
-    expect(Priority.options).toEqual(["now", "next"]);
   });
 
   it("5 · разговор открыт на широком экране — панели справа нет; кнопка открывает её, ещё раз — закрывает", async () => {
