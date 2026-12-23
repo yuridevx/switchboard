@@ -490,7 +490,7 @@ export class Kernel {
         this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
         continue;
       }
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.end(rec.talk).seq);
+      if (rec.talk) this.talk.cut(rec.talk, (rec.seq = Math.max(rec.seq ?? 0, this.talk.end(rec.talk).seq)));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются

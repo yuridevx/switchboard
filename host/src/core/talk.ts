@@ -46,6 +46,7 @@ export class TalkLog {
       src: "select value from record where src = ? and talk = ?",
       end: "select n, seq from record where talk = ? order by seq desc limit 1",
       cut: "delete from record where talk = ? and seq > ?",
+      leave: "delete from record where talk = ? and lost is null",
       unsent: "select n, day, value from record where n > ? order by n",
       lose: "update record set lost = 1 where n = ?",
       lost: "select seq from record where talk = ? and lost = 1",
@@ -127,9 +128,12 @@ export class TalkLog {
     return { seq: r?.seq ?? 0, sent: (r?.n ?? 0) <= this.sentTo };
   }
 
-  /** Разговор садится на эту машину с местом seq: записи после него — след прежней, сорванной посадки. */
+  /** Разговор идёт на этой машине с места seq. Записи после него — след сорванной посадки. Кончаются раньше него — дальше разговор вели не здесь: в другой
+   *  сборке или на другой машине; начало без продолжения выдало бы себя за весь разговор, и целиком его отдаёт история. */
   cut(talk: string, seq: number): void {
     this.q.cut.run(talk, seq);
+    const end = this.end(talk);
+    if (end.seq < seq && end.sent) this.q.leave.run(talk);
   }
 
   private get sentTo(): number {
