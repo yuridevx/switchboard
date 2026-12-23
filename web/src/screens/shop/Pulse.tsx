@@ -138,7 +138,7 @@ const top2 = (names: string[], more: (n: number) => string) => { const by = new 
 function sayHold(c: Cause): string {
   const word = plural(c.n, "тикет", "тикета", "тикетов"), stand = `${word} ${plural(c.n, "стоит", "стоят", "стоят")}`, wait = `${word} ${plural(c.n, "ждёт", "ждут", "ждут")}`;
   const down = `${stand}: ${downWord(c)}`;
-  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${wait} тикет`, hour: `${wait} своего часа` }[c.hold];
+  return { you: `${stand}: ${count(new Set(c.list.map((x) => x.root)).size, "вопрос", "вопроса", "вопросов")} без ответа`, pause: down, off: down, stopped: down, free: `${word} никто не берёт`, silent: `${word} взяли и молчат`, ticket: `${plural(c.n, "ждёт", "ждут", "ждут")} одного тикета`, hour: `${wait} своего часа` }[c.hold];
 }
 /** Кто сдвинет: чья пауза, сколько сессий на машине, чья доска, у кого в руках, чего ждёт сам. */
 function sayWho(c: Cause, s: Shop, hands: Hand[], def: WorkshopDef, owner: string, paused?: WsPause): string {
@@ -163,7 +163,7 @@ export function Holds({ s, home, hands, def, paused }: { s: Shop; home: string; 
     <section className="ps" aria-label="Стоит">
       {!c ? <h2><b className="ok">Ничего</b> не стоит</h2> : <h2 className={c.hot ? "hot" : undefined}><Link to={to(c)}><b className={c.hot ? "hot" : undefined}>{c.n}</b> {sayHold(c)}</Link>{!c.x && <small>{whenOf(c, s.now)}</small>}</h2>}
       {c && <div className="ps-why">
-        <Link to={to(c)} className="why top" data-ticket={c.x?.t.id}>{c.x && <><span className="clamp2">«{nameParts(c.x.t.title)[0]}»</span><span className="why-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
+        <Link to={to(c)} className="why top" data-ticket={c.x?.t.id}>{c.x && <><span className="clamp2">{nameParts(c.x.t.title)[0]}</span><span className="why-when">{whenOf(c, s.now)}</span></>}<small className="clamp2">{sayWho(c, s, hands, def, whose, paused)}</small></Link>
         {more.map((y) => <Link key={y.key} to={to(y)} className={`why${y.hot ? " hot" : ""}`} data-ticket={y.x?.t.id}><b><i>ещё</i> {y.n}</b><span className="trunc">{line(y)}</span><span className="why-when">{whenOf(y, s.now)}</span></Link>)}
       </div>}
     </section>
