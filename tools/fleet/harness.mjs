@@ -173,6 +173,9 @@ const OURS = [400, 413, 422];
  *  неподключённая база — не окружение. Не о ней — null. */
 const historyDown = (why) =>
   /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
+/** Запрос проверки оборвался по дороге: соединение сброшено, закрыто другой стороной или не встало за срок. Код называет отказ провода
+ *  (protocol/src/client.ts). Отказ в соединении, ненайденное имя и негодный сертификат — не дорога, а наш адрес: по ним слова нет — null. */
+const wireDown = (why) => /\boffline fetch failed: .*?\b(ECONNRESET|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)\b/.exec(why)?.[1] ?? null;
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -742,6 +745,8 @@ export function kit(o) {
     if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
     const down = historyDown(fallen.why);
     if (!fallen.cause && down) fallen.cause = `${ENVIRONMENT} (история: ${down})`;
+    const cut = wireDown(fallen.why);
+    if (!fallen.cause && cut) fallen.cause = `${ENVIRONMENT} (сеть: ${cut})`;
     // чужой бесплатный провайдер: его отказ и пропажа модели — не о нас. Упавшее утверждение при принятых вызовах остаётся красным
     if (!fallen.cause && o.outer) {
       const gone = /\bno_model у провайдера (\S+) нет модели ([^\s;]+)/.exec(fallen.why);

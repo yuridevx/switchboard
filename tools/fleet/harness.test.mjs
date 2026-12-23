@@ -635,6 +635,27 @@ test("слово причины «окружение» — история фло
   for (const why of ["ClickHouse ответил 400: Code: 62. DB::Exception: Syntax error", "ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier", "аналитика не подключена"]) assert.equal(await cause(why), "причина не установлена", why);
 });
 
+// чьё: решение хозяйки проверок 23 дек. 2026 — выкладка 51215025466: три запроса раннера оборваны по дороге, причина вышла «не установлена»
+test("слово причины «окружение» — запрос проверки оборвался по дороге; наш адрес не отвечает и отказ самого флота — нет", async () => {
+  const cause = async (word, why) => {
+    const s = stand({ mode: "never", journal: [] });
+    assert.equal(await s.finish(s.t.run(async (t) => {
+      await t.session({ name: "eng" });
+      await t.step("строка пришла", () => { throw new Refused("log.query", word, why); });
+    }), 5000), 1);
+    assert.equal(s.sent("log.query").length, 0); // запроса обвязка не повторяет
+    return s.lines.at(-1).cause;
+  };
+  assert.equal(await cause("offline", "fetch failed: read ECONNRESET"), "окружение (сеть: ECONNRESET)");
+  assert.equal(await cause("offline", "fetch failed: UND_ERR_SOCKET other side closed"), "окружение (сеть: UND_ERR_SOCKET)");
+  for (const [word, why] of [
+    ["offline", "fetch failed: connect ECONNREFUSED 127.0.0.1:8787"],
+    ["offline", "fetch failed: getaddrinfo ENOTFOUND fleet.example.com"],
+    ["offline", "машина m1 не на связи"],
+    ["module_failed", "fetch failed: read ECONNRESET"],
+  ]) assert.equal(await cause(word, why), "причина не установлена", why);
+});
+
 // чьё: решение хозяйки проверок и code-dev 22 дек. 2026 — «провайдер» только по его отказу в журнале: сломанный переводчик обязан быть красным
 test("строка о чужом провайдере (outer): его отказ и пропажа модели — «окружение»; негодный запрос и упавшее утверждение — красные", async () => {
   const cs = "eng-abc123@m1", call = (status, by) => ({ t: 0, part: "proxy", level: "warn", msg: "call", callsign: cs, status, ...by });
