@@ -8,7 +8,7 @@ import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions, usd } from "../../lib/time.ts";
-import { hostDown, isPlace, keeperOn, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
+import { hostDown, isPlace, keeperOn, machineOfCall, powerOf, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
 const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
@@ -117,19 +117,18 @@ const placed = (o: HireOrder) => isPlace({ name: o.name, kind: "hired" });
 /** Заказанный компьютер: у кого, сколько держать, цена часа и трата за месяц. Без связи он спит или встаёт — это не беда. */
 function OrderRow({ o, price }: { o: HireOrder; price: number }) {
   const go = useNavigate(), sessions = useFleet((f) => f.sessions), m = useFleet((f) => f.machines[o.name]);
-  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === o.name), place = placed(o), gone = o.state === "up" && !m?.online, why = notUp(o);
-  const word = why ? undefined : o.state === "rising" ? "поднимается" : o.state === "asleep" ? "спит" : gone ? `без связи ${ago(m?.since ?? o.since)}` : undefined;
+  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === o.name), place = placed(o), power = powerOf(o, !!m?.online, !!here.length), gone = power?.state === "gone";
   return (
     <div className="card mline" data-order={o.name} data-state={o.state}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
-        <span className={`lamp ${why || gone ? "failed" : o.state === "up" ? "idle" : o.state === "rising" ? "starting" : "rest"}`} style={{ marginTop: 0 }} />
+        <span className={`lamp ${power ? { failed: "failed", gone: "failed", rising: "starting", asleep: "rest" }[power.state] : "idle"}`} style={{ marginTop: 0 }} />
         <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? here[0].title ?? here[0].spec.name : o.name}</NameLink>
       </Group>
-      {why && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>не встал: {why}</Text>}
-      {word && <Text size="sm" c={gone ? "red" : undefined} style={{ whiteSpace: "nowrap" }}>{word}</Text>}
+      {power?.why && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>{power.word}: {power.why}</Text>}
+      {power && !power.why && <Text size="sm" c={gone ? "red" : undefined} style={{ whiteSpace: "nowrap" }}>{power.word}{gone ? ` ${ago(m?.since ?? o.since)}` : ""}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{o.driver} · {o.size}{place ? "" : ` · ${KEEP[o.keep]}`}</Text>
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>{price ? <>{usd(price)} в час · <b>{usd(o.spent)}</b></> : "бесплатно"}</Text>
-      {!why && o.why && <Text size="sm" className="muted" style={{ overflowWrap: "anywhere" }}>{o.why}</Text>}
+      {!power?.why && o.why && <Text size="sm" className="muted" style={{ overflowWrap: "anywhere" }}>{o.why}</Text>}
       {place ? <div className="grow" /> : <Here machine={o.name} sessions={here} />}
       {!place && <Button size="compact-xs" variant="default" onClick={() => go(newPath({ machine: o.name }))}>Новая сессия</Button>}
     </div>

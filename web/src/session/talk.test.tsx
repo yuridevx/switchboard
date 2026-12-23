@@ -714,6 +714,27 @@ describe("история отказала", () => {
     expect(asked("session.watch").map((i) => i.to)).toEqual(["site@laptop"]);
   });
 
+  // чьё: факт — 23 дек. (w857), компьютер вышел на связь, и лента, собранная заново, стёрла ждущее сообщение; так же пропало бы и «не ушло» с набранным
+  it("машина ушла и вернулась — неушедшее сообщение осталось в ленте; в другом разговоре его нет", async () => {
+    stub = (name, _input, real) => (name === "message" ? Promise.reject(new Error("отказ")) : real());
+    const { result, rerender } = renderHook(({ to }) => useTalk(to), { initialProps: { to: C } });
+    const lost = () => result.current.view.rows.filter((r) => r.k === "me" && r.state === "lost").length;
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    act(() => void result.current.send("не потеряй"));
+    await waitFor(() => expect(lost()).toBe(1));
+    const name = C.split("@")[1], link = (online: boolean) => act(() => useFleet.setState((f) => ({ machines: { ...f.machines, [name]: { ...f.machines[name], online } } })));
+    link(false);
+    await act(() => vi.runAllTimersAsync());
+    link(true);
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(2));
+    await act(() => vi.runAllTimersAsync());
+    const rows = result.current.view.rows;
+    expect([lost(), rows.length > 1 && rows.at(-1)!.k]).toEqual([1, "me"]);
+    rerender({ to: "site@laptop" });
+    await act(() => vi.runAllTimersAsync());
+    expect(lost()).toBe(0);
+  });
+
   // чьё: факт — коробка на Windows без истории (прогон ci 46811418376): страница отправила сообщение раньше подписки и его записей не увидела
   it("своё сообщение уходит после подписки на ленту: пока её нет, запрос message не идёт", async () => {
     mock.setAnalyticsDown(true);

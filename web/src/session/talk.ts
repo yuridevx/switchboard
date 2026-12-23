@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
+import { type FeedEvent, type Frame, hireOrder, isRecord, message, messageCancel, NO_REPLY, type Priority, callSession, copiedFrom, READ_MS, Refusal, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice, within } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -27,6 +27,8 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
 
 /** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
 const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
+
+const fell = (why: string) => `компьютер не встал: ${why}`;
 
 /** Лента без своих строк страницы, о которых эти события уже сказали. */
 const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
@@ -100,7 +102,9 @@ const CATCH_UP = 200;
 /** Пауза перед новой просьбой о подписке, мс. */
 const AGAIN_MS = 1000;
 
-export function useTalk(callsign: string): Talk {
+/** down — почему не встал заказанный компьютер сессии, каким часом страница это узнала и у кого он заказан. */
+export function useTalk(callsign: string, down?: { why: string; at: number; driver: string }): Talk {
+  const { why, at, driver } = down ?? {};
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -120,6 +124,8 @@ export function useTalk(callsign: string): Talk {
   const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
   const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority; voice?: Voice }>());
+  /** чей разговор в ленте */
+  const whose = useRef("");
   /** прочитать недостающее прошлое открытого разговора */
   const missing = useRef(() => {});
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
@@ -164,7 +170,10 @@ export function useTalk(callsign: string): Talk {
     let busy = 0;
     let line: Promise<void> = Promise.resolve();
     const waiting: Frame[] = [];
-    change(() => []);
+    // машина ушла или вернулась — лента того же разговора собирается заново, а свои строки остаются: о неушедшем и ждущем больше сказать некому
+    const own = whose.current === callsign;
+    whose.current = callsign;
+    change((l) => (own ? l.filter(isLocal) : []));
     setAsides([]);
     setLoading(true);
     setError(null);
@@ -334,37 +343,53 @@ export function useTalk(callsign: string): Talk {
     try {
       await watching.current;
       const r = await api.call(message, { to: callsign, text, uuid: local, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
+      // принято без номера — компьютер сессии спит, и письмо ждёт у службы: не проснётся — его слать снова
+      if (r.queued && !r.uuid) return patch(useFleet.getState().machines[machineOfCall(callsign)]?.online ? { state: "queued" } : { state: "waking", since: Date.now() }), true;
       sent.current.delete(local);
       const state = r.queued ? "queued" : "sent";
       if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
       else patch({ state });
       return true;
     } catch (err) {
-      patch({ state: "lost", why: sayError(err) });
+      // служба отказывает невставшему словами для сессии; человеку — причина, и поднимет его «Отправить ещё раз»
+      patch({ state: "lost", why: why && err instanceof Refusal && err.word === "asleep" ? fell(why) : sayError(err) });
       return false;
     }
-  }, [callsign, change]);
+  }, [callsign, change, why]);
 
+  // компьютер проснулся — письмо идёт сессии, дальше о нём скажет она; не встал — письмо снято вместе с просьбой о подъёме
+  const woken = useCallback((to: (e: Local) => Partial<Local> | undefined) => {
+    if (list.current.some((e) => isLocal(e) && e.state === "waking")) change((l) => l.map((e) => (isLocal(e) && e.state === "waking" ? { ...e, ...to(e) } : e)));
+  }, [change]);
+  useEffect(() => { if (online) woken(() => ({ state: "queued" })); }, [online, woken]);
+  useEffect(() => { if (why && at) woken((e) => (at > e.since! ? { state: "lost", why: fell(why) } : undefined)); }, [why, at, woken]);
+
+  const drop = useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const cancel = useCallback(async (id: string) => {
     try {
       const r = await api.call(messageCancel, { to: callsign, uuid: id });
       if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
       // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
-      const was = list.current.find((e) => (isLocal(e) ? e.id === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as { text?: string } | undefined;
+      const was = list.current.find((e) => (isLocal(e) ? (e.id ?? e.local) === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as Local | { text?: string } | undefined;
+      // письмо спящему сняла служба: машина о нём не знала и не скажет
+      if (was && "local" in was && !was.id) drop(id);
       return was?.text || null;
     } catch (err) {
       notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });
       return null;
     }
-  }, [callsign]);
+  }, [callsign, drop]);
 
-  const drop =useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const resend = useCallback((id: string) => {
-    const was = sent.current.get(id);
-    if (!was) return;
-    drop(id);
-    void send(was.text, was.files, was.priority, was.voice, id);
-  }, [drop, send]);
+    const was = sent.current.get(id), put = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === id ? { ...e, ...p } : e)));
+    // второе нажатие приходит раньше, чем строка перерисуется: просьба одна
+    if (!was || !list.current.some((e) => isLocal(e) && e.local === id && e.state === "lost")) return;
+    const go = () => (drop(id), void send(was.text, was.files, was.priority, was.voice, id));
+    if (!driver) return go();
+    // компьютер не встал, и сама служба его больше не поднимает: сначала он заказан снова под своим именем — размер, срок и сессии прежние
+    put({ state: "sending", why: undefined });
+    api.call(hireOrder, { driver, name: machineOfCall(callsign) }).then(go, (e) => put({ state: "lost", why: sayError(e) }));
+  }, [callsign, change, drop, send, driver]);
 
   const aside = useCallback((q: string) => {
     const id = `aside-${++asideSeq}`;

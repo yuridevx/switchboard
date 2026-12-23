@@ -573,9 +573,9 @@ describe("сверка с провайдером", () => {
 
   // чьё: договор, раздел 4 — «новый не встал за 10 минут — уничтожить, второй попытки нет»
   it("не встал за 10 минут — уничтожен, второй попытки нет; кто ждал и кто заказал — узнали; закажут снова — встанет", async () => {
-    const w = await world();
+    const w = await world({}, 2000);
     w.row("boss@laptop");
-    expect(await w.s.ask("hire.order", { driver: "cloud", name: "box" }, "klaptop", "boss@laptop")).toMatchObject({ ok: true });
+    expect(await w.s.ask("hire.order", { driver: "cloud", name: "box", size: "big", keep: "sessions" }, "klaptop", "boss@laptop")).toMatchObject({ ok: true });
     await w.s.ask("session.open", { to: "@box", spec: { name: "site", cwd: "~", key: "k", model: "m" } }, "klaptop", "boss@laptop");
     await w.tick(9 * MIN);
     expect(w.did()).toEqual(["create box"]);
@@ -586,6 +586,8 @@ describe("сверка с провайдером", () => {
     expect(await w.s.ask("session.open", { to: "@box", spec: { name: "site", cwd: "~" } })).toMatchObject({ error: "asleep", why: expect.stringContaining("не встал") });
     expect(await w.order({ name: "box" })).toMatchObject({ ok: true });
     expect(w.did().at(-1)).toBe("create box");
+    // размер и срок не названы — прежние
+    expect((await w.get()).orders).toMatchObject([{ name: "box", size: "big", keep: "sessions", state: "rising" }]);
   });
 });
 

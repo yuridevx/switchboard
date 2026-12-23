@@ -1134,7 +1134,7 @@ export function createMock(o: MockOptions = {}) {
   // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
   if (o.hired) {
     const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });
-    const { "session.open": open, message } = H;
+    const { "session.open": open, message, "message.cancel": cancel } = H;
     Object.assign(H, hire.handlers, {
       "session.open": (f: Frame) => {
         const name = hire.asleep(String(f.to));
@@ -1148,8 +1148,13 @@ export function createMock(o: MockOptions = {}) {
       message: (f: Frame) => {
         const name = hire.asleep(String(f.to));
         if (!name) return message!(f);
-        hire.wake(name, () => void message!(f));
+        hire.wake(name, () => void message!(f), undefined, { id: String(f.uuid), text: String(f.text) });
+        // номера в ответе нет: письмо приняла служба, а не сессия
         return { queued: true };
+      },
+      "message.cancel": (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        return name ? { cancelled: hire.unsay(name, String(f.uuid)) } : cancel!(f);
       },
     });
   } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
