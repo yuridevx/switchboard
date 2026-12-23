@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
 import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
-import { day, hhmm, kilo } from "../lib/time.ts";
+import { ago, day, hhmm, kilo } from "../lib/time.ts";
 import { lampOf, isPlace, machineOfCall, notUp, useFleet, useOut } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
