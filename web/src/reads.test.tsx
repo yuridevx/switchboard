@@ -108,6 +108,21 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect(asked).toHaveLength(1);
   });
 
+  // чьё: факт 23 дек. 2026, рабочий флот — открытый список сессий читал доски 65 раз в минуту: любая перемена перечитывала все 14 проектов
+  it("мастерская изменилась у одного проекта — перечитаны чтения этого проекта и те, что проекта не называют; у других проектов ничего", async () => {
+    const READS: Array<[string, { project?: string; ticket?: string } | undefined]> = [["board.get", { project: "bot" }], ["board.get", { project: "site" }], ["panel.get", { project: "site" }], ["work.dictionary", { project: "bot" }], ["board.get", { ticket: "site-w1" }], ["workshop.get", undefined], ["people.list", {}]];
+    const word = ([name, input]: (typeof READS)[number]) => `${name} ${input?.project ?? input?.ticket ?? "—"}`, asked: string[] = [];
+    const Open = () => (READS.forEach((r) => useQuery({ queryKey: r[1] ? r : [r[0]], queryFn: async () => (asked.push(word(r)), 1), staleTime: Infinity, retry: false })), null);
+    show(<Open />);
+    await waitFor(() => expect(asked).toHaveLength(READS.length));
+    await settled();
+    asked.length = 0;
+    staleBy({ type: "changed", from: ".workshop", what: "workshop/bot" }, false);
+    await settled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect([...asked].sort()).toEqual(["board.get bot", "board.get site-w1", "work.dictionary bot", "workshop.get —"]);
+  });
+
   it.each([
     ["мастерской", "/workshop/arena/boards", <Routes key="f"><Route path="/workshop/:project?/:tab?" element={<Workshop />} /><Route path="*" element={null} /></Routes>],
     ["документов", "/docs/bot", <Routes key="d"><Route path="/docs/:project?" element={<Docs />} /><Route path="*" element={null} /></Routes>],
