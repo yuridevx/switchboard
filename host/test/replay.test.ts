@@ -60,12 +60,12 @@ async function replay(name: Scenario): Promise<void> {
         });
       },
       functions: {},
-    }, "0.0.0", realClock);
+    }, "0.0.0", realClock, { warn() {} });
     const wire = engine.start({
       callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", proxy: "http://127.0.0.1:9", secrets: { "s-00000000-0000-4000-8000-000000000001": "секрет" }, id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
       env: {}, servers: {}, mode: "ask", options: { permissionMode: "default" }, points: {}, input: input.stream(), stepInput: () => [], mark: () => {}, answer: (unit, seq) => void answers.push({ q, unit, seq }), answered: () => false, hold: player.hold as never, sent: () => false, now: () => 0,
       decide: (tool, given, opts) => new Promise((answer) => asks.push({ ask: { at: "ask", q, tool, input: given, toolUseID: opts.toolUseID }, answer })),
-      elicit: async () => ({}),
+      filed: (r) => r, elicit: async () => ({}),
     });
     const over = (async () => {
       for await (const s of wire.steps) (steps.push(s), stepped?.());

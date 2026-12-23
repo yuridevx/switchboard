@@ -21,12 +21,13 @@ export function standing(tickets: WsRow[], sessions: Sessions): Array<{ t: WsRow
     .sort((a, b) => heavier(a.t, b.t) || (a.since ?? Infinity) - (b.since ?? Infinity));
 }
 
-/** Знаки тикета, на котором держится работа, — одни на «Обзоре», плашке доски и странице тикета: с какого часа стоит (красным) и сколько за ним. */
-export function Marks({ t }: { t: WsRow }) {
+/** Знаки тикета, на котором держится работа, — одни на «Обзоре», плашке доски и странице тикета: с какого часа стоит (красным) и сколько за ним.
+ *  why — и почему: на плашке и в «Обзоре» это говорит своя строка. */
+export function Marks({ t, why }: { t: WsRow; why?: string }) {
   const since = standsNow(t, useFleet((f) => f.sessions[t.holder ?? ""]));
   return (
     <>
-      {since !== undefined && <span className="why" data-since>стоит с {today(since) ? "" : `${day(since)} `}{hhmm(since)}</span>}
+      {since !== undefined && <span className="why" data-since>стоит с {today(since) ? "" : `${day(since)} `}{hhmm(since)}{why && `: ${why}`}</span>}
       {!!t.behind && <span className="fnote" data-behind>за ним {t.behind}</span>}
     </>
   );

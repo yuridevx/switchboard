@@ -122,7 +122,7 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
       const done = new Promise<void>((r) => (idle = r));
       server.close();
       server.closeIdleConnections();
-      if (calls.size) await within(done, ms, "вызовы не кончились", o.clock).catch(() => o.log.info("door", { stop: true, why: `незаконченных вызовов ${calls.size}: оборваны — программа модели повторит их` }));
+      if (calls.size) await within(done, ms, "вызовы не кончились", o.clock).catch(() => o.log.info("door", { stop: true, by: ".proxy", why: `незаконченных вызовов ${calls.size}: оборваны — программа модели повторит их` }));
       for (const c of calls) c.abort();
       for (const s of sockets) s.destroy();
     },
