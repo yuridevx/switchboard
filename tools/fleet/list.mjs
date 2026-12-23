@@ -32,8 +32,8 @@ const seatOf = (e) => `${e.SB2_KEY}/${e.SB2_MODEL}`;
 /** Матрица смены харнеса, одно направление: длинная проверка идёт частями, у каждой свои сессии и свой бюджет. */
 const moves = (name, args, env, where, needs) => [["", "talk"], [": ждёт", "wait"], [": прошлое", "past"]].map(([word, part]) => [`смена: ${name}${word}`, "live-matrix.mjs", args, { ...env, SB2_PART: part }, where, HEAVY, needs]);
 
-/** Поручения: дочь, три дочери разом, кто ушёл — по строке: у каждой свои сессии и свой бюджет. Харнес — окружением env. */
-const errands = (name, args, env, needs = []) => [["дочь", "child"], ["три дочери", "three"], ["кто ушёл", "gone"]].map(([word, part]) => [`поручение${name}: ${word}`, "live-errand.mjs", args, { ...env, SB2_PART: part }, "коробка руками", HEAVY, needs]);
+/** Поручения: дочь, дочь ждёт и спрашивает, три дочери разом, кто ушёл — по строке: у каждой свои сессии и свой бюджет. Харнес — окружением env. */
+const errands = (name, args, env, needs = []) => [["дочь", "child"], ["дочь ждёт и спрашивает", "wait"], ["три дочери", "three"], ["кто ушёл", "gone"]].map(([word, part]) => [`поручение${name}: ${word}`, "live-errand.mjs", args, { ...env, SB2_PART: part }, "коробка руками", HEAVY, needs]);
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  foreign — «ключ/модель» чужого провайдера, не названа — строки о нём нет; bigMb — размер большого файла «файлов сессии». */
