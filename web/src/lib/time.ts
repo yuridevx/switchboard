@@ -74,4 +74,4 @@ export function byDay<T>(list: T[], at: (x: T) => number, now = Date.now()): Arr
   return out;
 }
 /** Байты словами. */
-export const bytesWord = (n: number) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1).replace(".", ",")} МБ` : n >= 1024 ? `${Math.round(n / 1024)} КБ` : `${n} Б`);
+export const bytesWord = (n: number) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1).replace(".", ",")} ГБ` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1).replace(".", ",")} МБ` : n >= 1024 ? `${Math.round(n / 1024)} КБ` : `${n} Б`);
