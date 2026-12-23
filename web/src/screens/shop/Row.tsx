@@ -1,5 +1,6 @@
 // Строка тикета — одна на досках и у частей дела: знак, название с причиной, кто ведёт и до какого часа.
 import { IconFlagFilled } from "@tabler/icons-react";
+import { memo } from "react";
 import { Link } from "react-router";
 import { StateMark, stIn } from "../../lib/state.tsx";
 import { back, lasts } from "../../lib/time.ts";
@@ -14,7 +15,7 @@ export function Who({ holder }: { holder?: string }) {
   const st = useFleet((f) => { const r = f.sessions[holder ?? ""]; return r && stIn(f, r); });
   return <span className="who" data-session={st && holder}>{st && <StateMark st={st} />}{holder && <span className="trunc">{nameOf(holder)}</span>}</span>;
 }
-export function TicketRow({ x, s }: { x: Item; s: Shop }) {
+export const TicketRow = memo(function TicketRow({ x, s }: { x: Item; s: Shop }) {
   const { t, fate, at } = x, closed = t.state === "closed", hot = fate === "stuck" || fate === "held" || !!t.round, why = [
     // короткое — впереди причины: в конце строки оно уходило под многоточие. У вопроса человеку asker — кто спросил, а не поручение
     !closed && !!t.behind && `за ним ${t.behind}`, !closed && fate !== "you" && t.asker && (t.asker === t.holder ? "принимает" : `поручил ${nameOf(t.asker)}`),
@@ -28,4 +29,4 @@ export function TicketRow({ x, s }: { x: Item; s: Shop }) {
       <span className="tr-when">{closed ? back(at!, s.now) : <>{fate === "wait" && at !== undefined && <small>{lasts(t.since, s.now)} · </small>}{at !== undefined ? dueWord(at, s.now) : lasts(t.since, s.now)}</>}</span>
     </Link>
   );
-}
+});

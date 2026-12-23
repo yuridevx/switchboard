@@ -1,6 +1,6 @@
 // «Ждёт вас»: вопросы и дела проекта, которые ждут человека. Открыл — прочёл суть, ответил тут же.
 import { IconX } from "@tabler/icons-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Link } from "react-router";
 import { usePending } from "../../common.tsx";
 import { count, lasts, plural, resetWord } from "../../lib/time.ts";
@@ -17,7 +17,7 @@ const silent = (gist = "") => /(?:^|[.\n] ?)((?:Без|Не ответите) [^
 const last = ({ t }: Item) => t.said && `${nameOf(t.said.by)}: ${t.said.text}`;
 const cost = ({ t }: Item, now: number) => (t.term ? `без ответа — ${t.term.or}, ${resetWord(t.term.at, now)}` : silent(t.gist) ?? (t.behind ? `без ответа ${plural(t.behind, "стоит", "стоят", "стоят")} ${count(t.behind, "тикет", "тикета", "тикетов")}` : t.gist?.split(/(?<=[.!?])\s|\n/)[0] || `ждёт ${lasts(t.since, now)}`));
 
-export function You({ list, now, home }: { list: Item[]; now: number; home: string }) {
+export const You = memo(function You({ list, now, home }: { list: Item[]; now: number; home: string }) {
   // отвеченный уходит сразу; пока ответ можно отменить, о нём говорит уведомление
   const sent = usePending((p) => p.items), all = list.filter((x) => !sent[x.t.id]), [open, set] = useState<string>(), at = all.find((x) => x.t.id === open), show = useNear() < WIDE ? 12 : 3;
   if (!all.length) return null;
@@ -42,4 +42,4 @@ export function You({ list, now, home }: { list: Item[]; now: number; home: stri
       </div>
     </section>
   );
-}
+});

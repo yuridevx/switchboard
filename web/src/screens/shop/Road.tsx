@@ -1,5 +1,6 @@
 // Роадмап: одна сетка на дела, доски и сессии. Слева от «сейчас» — сделанное, кусок за куском: в проде и ещё нет; справа — оставшееся по дням, раньше
 // которых оно не кончится; в последнем столбце — то, у чего часа нет. Прямоугольник — тикет, цвет — что с ним; янтарное — только стоит или ждёт человека.
+import { memo } from "react";
 import { Link } from "react-router";
 import { count } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
@@ -40,7 +41,7 @@ export const sumOf = (s: Shop) => ({ done: s.deeds.reduce((n, d) => n + d.done.l
 export function Sum({ s, short }: { s: Shop; /** без последнего часа */ short?: boolean }) { const { left, last } = sumOf(s); return <><b>{count(s.deeds.length, "дело", "дела", "дел")}</b>{left > 0 && ` · осталось ${count(left, "часть", "части", "частей")}`}{last > 0 && !short && ` · не раньше ${dueWord(last, s.now)}`}</>; }
 
 /** Первой строкой — весь проект: что в руках сейчас, видно сразу, хотя в дела входит не вся работа. Под ним дела, за ними доски. */
-export function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean }) {
+export const Road = memo(function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** страница одной доски: строка самой доски лишняя */ deedsOnly?: boolean }) {
   const near = useNear(), boards = deedsOnly ? [] : s.boards.filter((b) => b.open.length || b.done.length), heads = [...s.deeds, ...boards].map((l) => nameParts(l.title)[0]), twice = new Set(heads.filter((h, i) => heads.indexOf(h) !== i));
   const all: Line[] = s.deeds.length && boards.length ? [{ id: "all", title: "Весь проект", done: boards.flatMap((b) => b.done), open: s.open.filter((x) => x.fate !== "you") }] : [], most = Math.max(1, ...[...all, ...boards].map((b) => b.done.filter((x) => x.at! > s.now - DAY).length));
   const rows = (list: Line[]) => list.map((l) => <Row key={l.id} l={l} s={s} near={near} most={most} home={home} whole={twice.has(nameParts(l.title)[0])} />);
@@ -52,4 +53,4 @@ export function Road({ s, home, deedsOnly }: { s: Shop; home: string; /** стр
       {boards.length > 0 && <>{s.deeds.length > 0 && <div className="rr-sep"><b>Доски</b></div>}{rows(boards)}</>}
     </div>
   );
-}
+});
