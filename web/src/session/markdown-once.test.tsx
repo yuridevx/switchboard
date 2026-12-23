@@ -31,7 +31,7 @@ it("модель печатает ответ: прошлые ответы зан
   page(<Routes><Route path="/work/:c" element={<Conversation callsign={C} />} /></Routes>, `/work/${C}`);
   await screen.findByLabelText("Сообщение сессии");
   const feed = async (events: unknown[], seq: number) => act(async () => {
-    push({ type: "session.events", callsign: C, seq, events } as unknown as Frame);
+    push({ type: "session.events", callsign: C, seq, events });
     await vi.advanceTimersByTimeAsync(100);
   });
   let seq = 0;
