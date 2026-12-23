@@ -263,19 +263,30 @@ export function useTalk(callsign: string): Talk {
     if (!online) return () => void (alive = false);
     let subscribed = () => {};
     watching.current = new Promise<void>((r) => (subscribed = r));
-    const link = api.transport.open("watch", {
+    /** соединение зрителя стоит */
+    let up = false;
+    const open = () => api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame,
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
       // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
       onState: (s) => {
-        if (s !== "open") return;
+        up = s === "open";
+        if (!up) return;
         const lacking = owed !== undefined;
         void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
       },
     });
+    let link = open();
+    // картина ожила — своим ли ходом или кнопкой «Сейчас» — оживает и лента: у её соединения своя пауза, до которой она молчала бы без слов
+    const off = useFleet.subscribe((f, was) => {
+      if (f.link !== "open" || was.link === "open" || up) return;
+      link.close();
+      link = open();
+    });
     return () => {
       alive = false;
+      off();
       subscribed();
       link.close();
       quietly(sessionUnwatch, { to: callsign });

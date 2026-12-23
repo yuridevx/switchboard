@@ -260,3 +260,41 @@ describe("файлы: сессия отправила", () => {
     expect([...new Set(calls.map((c) => c.name))]).toEqual(["files.get"]);
   });
 });
+
+// чьё: слово code-front 23 дек. — пока файл грузится, вторую отправку не пускать, набранное не стирать (w797)
+describe("файл грузится", () => {
+  const at = async () => {
+    const talk = fakeTalk(), c = "docs@laptop", waits: Array<{ ok(): void; no(e: unknown): void; stop?: AbortSignal }> = [];
+    vi.spyOn(apiModule, "putBytes").mockImplementation((_url, _body, stop) => new Promise((ok, no) => { waits.push({ ok, no, stop }); stop?.addEventListener("abort", () => no(new DOMException("снят", "AbortError"))); }));
+    page(<Composer s={session(c)} talk={talk} />);
+    const field = screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии"), say = (value: string) => fireEvent.change(field, { target: { value } });
+    fireEvent.paste(field, { clipboardData: { files: [new File([`файл ${Math.random()}`], "note.txt", { type: "text/plain" })] } });
+    say("вот файл");
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(waits).toHaveLength(1));
+    return { talk, waits, field, say };
+  };
+  it("текст стоит в поле, второй Enter ничего не шлёт; загрузился — ушло один раз, дописанное следом осталось", async () => {
+    const { talk, waits, field, say } = await at();
+    expect(field.value).toBe("вот файл");
+    fireEvent.keyDown(field, { key: "Enter" });
+    say("вот файл и ещё слово");
+    waits[0].ok();
+    await waitFor(() => expect(talk.send).toHaveBeenCalledTimes(1));
+    expect((talk.send as ReturnType<typeof vi.fn>).mock.calls[0].slice(0, 2)).toEqual(["вот файл", [expect.objectContaining({ name: "note.txt" })]]);
+    expect([waits.length, field.value, screen.queryByText("note.txt")]).toEqual([1, "вот файл и ещё слово", null]);
+  });
+  it("не загрузился — слова причины, текст и файл на месте, набранное следом не затёрто; крестик прерывает загрузку без слов", async () => {
+    const { talk, waits, field, say } = await at();
+    say("вот файл, исправлено");
+    waits[0].no(new TypeError("Failed to fetch"));
+    expect(await screen.findByText("Файл не загружен: нет связи с хранилищем")).toBeTruthy();
+    expect([field.value, !!screen.getByText("note.txt")]).toEqual(["вот файл, исправлено", true]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(waits).toHaveLength(2));
+    fireEvent.click(screen.getByLabelText("Убрать note.txt"));
+    expect(waits[1].stop!.aborted).toBe(true);
+    await waitFor(() => expect(screen.queryByText("note.txt")).toBeNull());
+    expect([field.value, (talk.send as ReturnType<typeof vi.fn>).mock.calls.length, screen.getAllByText(/^Файл не загружен/).length]).toEqual(["вот файл, исправлено", 0, 1]);
+  });
+});

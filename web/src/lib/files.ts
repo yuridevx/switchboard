@@ -10,10 +10,10 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 export const sha256 = async (file: Blob): Promise<string> => hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
 
 /** Файл человека — в хранилище: хэш считает браузер; содержимое, которое там уже лежит, не грузится второй раз. */
-export async function upload(file: File): Promise<FileRef> {
+export async function upload(file: File, stop?: AbortSignal): Promise<FileRef> {
   const hash = await sha256(file);
   const { upload: links } = await api.call(filesPut, { files: [{ hash, size: file.size }] });
-  if (links[hash]) await putBytes(links[hash], file);
+  if (links[hash]) await putBytes(links[hash], file, stop);
   return { name: file.name, hash, size: file.size };
 }
 

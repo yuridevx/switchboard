@@ -1,11 +1,12 @@
 // Разговор с сессией на моке флота: вопрос, ввод, лента и шапка — как их видит человек.
-import type { Ask, SessionRow } from "@sb/protocol";
+import { type Ask, CallError, type SessionRow } from "@sb/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { usePending } from "../common.tsx";
+import * as apiModule from "../api.ts";
+import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
-import { AskCard } from "./Ask.tsx";
+import { AskCard, typed } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
@@ -22,7 +23,7 @@ vi.hoisted(() => {
 const T = Date.now();
 let mock: Mock;
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => (typed.clear(), void (mock = await fleetUp("sample"))));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const ask = (a: Partial<Ask>): Ask => ({ id: "q1", kind: "question", text: "Какую ветку?", at: T, ...a });
@@ -52,6 +53,33 @@ describe("вопрос сессии", () => {
     fireEvent.change(screen.getByLabelText("Свой ответ"), { target: { value: "hotfix" } });
     fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
     expect(pending()).toEqual(["site@laptop: отвечено «hotfix»"]);
+  });
+  // чьё: слово code-front 23 дек. — набранное не стирать, пока ответ не принят (w797)
+  it("ответ не ушёл — карточка снова на месте с набранным, и об этом сказано; ушёл — набранное забыто", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), got: unknown[] = [];
+    let cut = true;
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: { name: string }, input: { answer: unknown }) => {
+      if (def.name !== "answer") return real(def as never, input as never);
+      if (cut) throw new CallError("offline", "Failed to fetch");
+      return got.push(input.answer), {};
+    }) as never);
+    const q = ask({ id: "q-cut", options: [{ label: "main" }] }), field = () => screen.getByLabelText<HTMLInputElement>("Свой ответ");
+    useFleet.getState().setLink("closed");
+    page(<AskCard callsign="site@laptop" ask={q} />);
+    fireEvent.change(field(), { target: { value: "hotfix, вторая ветка" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 10));
+    expect((await screen.findByText("Ответ не ушёл")).parentElement!.textContent).toContain("Нет связи с флотом");
+    expect(field().value).toBe("hotfix, вторая ветка");
+    // ушли с экрана и вернулись — тоже
+    cleanup();
+    cut = false;
+    page(<AskCard callsign="site@laptop" ask={q} />);
+    expect(field().value).toBe("hotfix, вторая ветка");
+    fireEvent.click(screen.getByRole("button", { name: "Ответить" }));
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 10));
+    expect(JSON.stringify(got)).toContain("hotfix, вторая ветка");
+    await waitFor(() => expect(field().value).toBe(""));
   });
   it("разрешение: слова для человека; отказ — с причиной; «Весь ввод» раскрывает ввод инструмента", () => {
     page(<AskCard callsign="deploy@server" ask={ask({ kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist", timeout: 5 }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] })} />);

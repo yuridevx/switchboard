@@ -29,9 +29,9 @@ export let mock: Mock | null = null;
 export let api: Api;
 
 /** Байты в хранилище по ссылке загрузки. */
-export async function putBytes(url: string, body: Blob): Promise<void> {
+export async function putBytes(url: string, body: Blob, stop?: AbortSignal): Promise<void> {
   if (mock) return mock.put(url, body);
-  const res = await fetch(url, { method: "PUT", body });
+  const res = await fetch(url, { method: "PUT", body, signal: stop });
   if (!res.ok) throw new Error(`хранилище ответило ${res.status}`);
 }
 
@@ -79,7 +79,9 @@ export async function acceptInvite(invite: string): Promise<void> {
 
 /** Слова отказов — человеку: словарь один, в lib/words.ts. */
 export { sayWord };
-export const sayError = (e: unknown): string => (e instanceof CallError ? `${sayWord(e.word)}${e.why ? `: ${e.why}` : ""}` : e instanceof Error ? e.message : String(e));
+/** До флота запрос не дошёл или ответ потерялся: отказал не вход, а связь этой страницы — ответа частей в нём нет. */
+const cutOff = (e: unknown): boolean => e instanceof CallError && e.word === "offline" && !e.spans;
+export const sayError = (e: unknown): string => (cutOff(e) ? "Нет связи с флотом" : e instanceof CallError ? `${sayWord(e.word)}${e.why ? `: ${e.why}` : ""}` : e instanceof Error ? e.message : String(e));
 
 /** Действие — запрос вне кэша чтений: отказ — красным тостом с запросом, адресатом и причиной; ответа тогда нет.
  *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: тем, кому важно, отказ это

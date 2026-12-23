@@ -36,7 +36,8 @@ export const UNDO_MS = 5000;
 export function later(o: { key: string; label: string; run: () => unknown; ms?: number }) {
   const id = "later:" + o.key;
   const done = () => (notifications.hide(id), usePending.getState().put(o.key, null));
-  const timer = setTimeout(() => (done(), void o.run()), o.ms ?? UNDO_MS);
+  // отменить уже нельзя, а действие ещё идёт: пометка стоит до его конца — второй раз его не нажмут
+  const timer = setTimeout(() => (notifications.hide(id), void Promise.resolve(o.run()).finally(done)), o.ms ?? UNDO_MS);
   usePending.getState().put(o.key, o.label);
   notifications.show({
     id, autoClose: false, withCloseButton: false,

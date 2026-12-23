@@ -3,7 +3,8 @@
 import { ACTION_WORD, answer, type Ask, type AskAction, formAnswer, formFields, formReady } from "@sb/protocol";
 import { Button, Checkbox, Group, NumberInput, Select, Switch, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
-import { act } from "../api.ts";
+import { notifications } from "@mantine/notifications";
+import { act, sayError } from "../api.ts";
 import { later, usePending } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { actionAnswer, questionAnswer, questionSaid, questionsOf, seenWord } from "../chat/answers.ts";
@@ -13,11 +14,19 @@ const KIND: Record<Ask["kind"], string> = { question: "Вопрос", permission
 
 type Send = (value: unknown, said: string) => void;
 
+/** Набранное в карточке вопроса, пока на него не ответили: ответ, который не дошёл, и уход с экрана его не стирают. Ключ начинается с номера вопроса. */
+export const typed = new Map<string, unknown>();
+function useTyped<T>(key: string, init: () => T): [T, (v: T) => void] {
+  const [v, set] = useState<T>(() => (typed.has(key) ? (typed.get(key) as T) : init()));
+  return [v, (next) => (typed.set(key, next), set(next))];
+}
+const forget = (ask: string) => [...typed.keys()].forEach((k) => k.startsWith(ask + ":") && typed.delete(k));
+
 /** Вопросы с вариантами: карточка на вопрос. Один вопрос с одним выбором уходит нажатием варианта; несколько — выбираются на местах и уходят вместе. */
 function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: string; seen: string }) {
   const qs = questionsOf(ask);
-  const [picked, setPicked] = useState<string[][]>(() => qs.map(() => []));
-  const [own, setOwn] = useState<string[]>(() => qs.map(() => ""));
+  const [picked, setPicked] = useTyped<string[][]>(ask.id + ":picked", () => qs.map(() => []));
+  const [own, setOwn] = useTyped<string[]>(ask.id + ":own", () => qs.map(() => ""));
   const one = qs.length === 1;
   const all = picked.map((p, i) => [...p, ...(own[i].trim() ? [own[i].trim()] : [])]);
   const answered = all.filter((a) => a.length).length;
@@ -68,8 +77,8 @@ function Questions({ ask, send, head, seen }: { ask: Ask; send: Send; head: stri
 /** Разрешение и план: три действия; отказ — с причиной, которую увидит модель. */
 function Actions({ ask, send }: { ask: Ask; send: Send }) {
   const words = ACTION_WORD[ask.kind === "plan" ? "plan" : "permission"];
-  const [deny, setDeny] = useState(false);
-  const [why, setWhy] = useState("");
+  const [deny, setDeny] = useTyped(ask.id + ":deny", () => false);
+  const [why, setWhy] = useTyped(ask.id + ":why", () => "");
   const go = (a: AskAction) => send(actionAnswer(a, why), a === "deny" && why.trim() ? `${words[a]}: ${why.trim()}` : words[a]);
   if (deny) {
     return (
@@ -91,8 +100,8 @@ function Actions({ ask, send }: { ask: Ask; send: Send }) {
 
 function Form({ ask, send }: { ask: Ask; send: Send }) {
   const fields = formFields(ask.schema);
-  const [v, setV] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map((f) => [f.key, f.initial])));
-  const set = (k: string, x: unknown) => setV((o) => ({ ...o, [k]: x }));
+  const [v, setV] = useTyped<Record<string, unknown>>(ask.id + ":form", () => Object.fromEntries(fields.map((f) => [f.key, f.initial])));
+  const set = (k: string, x: unknown) => setV({ ...v, [k]: x });
   return (
     <Group gap="xs" align="end">
       {fields.map((f) =>
@@ -112,7 +121,10 @@ export function AskCard({ callsign, ask }: { callsign: string; ask: Ask }) {
   const sent = usePending((p) => p.items[key]);
   const me = useFleet((f) => f.you?.person);
   const seen = seenWord(ask, me);
-  const send: Send = (value, said) => later({ key, label: `${callsign}: отвечено «${said}»`, run: () => act(answer, { to: callsign, ask: ask.id, answer: value }) });
+  const send: Send = (value, said) => later({ key, label: `${callsign}: отвечено «${said}»`, run: async () => {
+    // не дошёл — карточка снова на месте вместе с набранным, и человек знает, что ответа не было
+    if (await act(answer, { to: callsign, ask: ask.id, answer: value }, undefined, (e) => !!notifications.show({ title: "Ответ не ушёл", message: sayError(e), color: "red", autoClose: 15_000 }))) forget(ask.id);
+  } });
   // у плана заголовок — имя инструмента, а не слово человеку
   const head = ask.title && ask.kind !== "plan" && ask.title !== KIND[ask.kind] ? `${KIND[ask.kind]} · ${ask.title}` : KIND[ask.kind];
   if (sent) return <div className="askcard" data-ask={ask.id}><Text size="sm" className="muted">{sent.replace(/^[^:]*: /, "")} — уходит сессии</Text></div>;
