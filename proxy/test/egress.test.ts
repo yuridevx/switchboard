@@ -12,7 +12,7 @@ import { AGY, FETCH_MS, keysValue, proxyFetch } from "@sb/protocol";
 import { fakeServer, signal, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { send, textOf } from "../src/upstream.ts";
-import { A, ask, asked, B, by, frames, live, model, rung, S1, session } from "./kit.ts";
+import { A, ask, asked, B, by, changed, fleetOf, frames, live, model, rung, S1, S2, session } from "./kit.ts";
 
 const open: Array<{ close(): void }> = [];
 afterEach(() => {
@@ -72,19 +72,19 @@ describe("статический прокси аккаунта", () => {
   });
 
   it("у каждого аккаунта свой прокси: вызовы двух сессий на разных аккаунтах приходят каждый на свой", async () => {
-    const S2 = "s-0a1b2c3d-0000-4000-8000-000000000002";
-    // второй аккаунт — другого вида: сессия ChatGPT садится только на него
-    const { s, secrets } = await model([rung(A), rung(B, {}, { kind: "chatgpt" })], [session(S1, "site@laptop"), session(S2, "gpt@laptop", { pair: { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" } })]);
+    // вторая сессия — на аккаунте другого пула
+    const { s, host, secrets } = await model([rung(A), rung(B)], [session(S1, "site@laptop"), session(S2, "night@laptop", { project: "night" })]);
+    fleetOf(s, [rung(A), rung(B)], [{ project: "site", pools: ["day"] }, { project: "night", pools: ["night"] }], [{ name: "day", accounts: [A] }, { name: "night", accounts: [B] }]);
+    await changed(s, host, "keys");
     const pa = await proxy(), pb = await proxy();
     s.fleet.values[A]!.proxy = pa.url;
     s.fleet.values[B]!.proxy = pb.url;
-    const one = ask(s, secrets[0]!), two = ask(s, secrets[1]!, { body: JSON.stringify({ model: "gpt-6.3-astra", max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    const one = ask(s, secrets[0]!), two = ask(s, secrets[1]!);
     const qa = await via(pa), qb = await via(pb);
     qa.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
-    qb.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
+    qb.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
     await Promise.all([one, two]);
-    // вызов аккаунта ChatGPT идёт переводом — и тоже через прокси своего аккаунта
-    expect([by(qa), qb.req.url, qb.req.headers.authorization]).toEqual([A, "/responses", `Bearer tok:${B}:AAAA`]);
+    expect([by(qa), by(qb)]).toEqual([A, B]);
     expect([pa.seen.length, pb.seen.length, s.provider.seen.length]).toEqual([1, 1, 0]);
   });
 
@@ -135,22 +135,6 @@ describe("статический прокси аккаунта", () => {
     ac.abort();
     await until(() => closed, "соединение с прокси закрыто");
     expect(await call).not.toBe("ответ");
-  });
-
-  it("прокси аккаунта ChatGPT не отвечает: вызов, который идёт переводом, тоже уходит на следующий аккаунт", async () => {
-    const pair = { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" as const };
-    const { s, secret } = await model([rung(A, {}, { kind: "chatgpt" }), rung(B, { pressure: 2 }, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { pair })]);
-    const dead = await proxy(), live = await proxy();
-    dead.close();
-    s.fleet.values[B]!.proxy = dead.url;
-    s.fleet.values[A]!.proxy = live.url;
-    const res = ask(s, secret, { body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
-    const q = await via(live);
-    q.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
-    await res;
-    expect([q.req.url, q.req.headers.authorization]).toEqual(["/responses", `Bearer tok:${A}:AAAA`]);
-    expect(s.journal.filter((l) => l.msg === "account.proxy")).toMatchObject([{ level: "error", account: B }]);
-    expect(s.provider.seen).toHaveLength(0);
   });
 
   it("прокси единственного аккаунта не отвечает: отказ словами — годных аккаунтов нет и почему: аккаунт и адрес прокси без пароля; напрямую — 0", async () => {

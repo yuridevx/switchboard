@@ -22,8 +22,6 @@ export type Dialect = {
   walk(body: Json, edit: (scope: Scope, text: string) => string): void;
   /** Отказ прокси словом word: статус выбирается так, чтобы харнес повёл себя как надо — показал причину, повторил или ждал. */
   refuse(word: string, text: string): Refused;
-  /** Харнес говорит с провайдером аккаунта на его языке: вызов идёт проходом и там, где чужому харнесу нужен перевод. */
-  native?: true;
   /** От какого адреса считается путь двери: base — адрес аккаунта. Нет — от самого адреса аккаунта. */
   root?(base: string): string;
   /** Заголовки вызова, которые харнес взял из своей заглушки входа, — по настоящему токену аккаунта, на месте. */
@@ -38,9 +36,8 @@ type Block = { type?: string; text?: string; content?: unknown };
  *  тексты сообщений — по роли; текст ответа инструмента — tool_result. */
 const MESSAGES = /^\/v1\/messages(\/count_tokens)?(\?|$)/;
 const ANTHROPIC_SAYS: Record<string, [number, string]> = {
-  // чужому процессу маршрута нет; вход ключа умер — 401: claude сразу показывает причину (замер 18 нояб.: на 401 — 2 вызова за 3 с, на 529 — 11 за 185 с);
   // годных аккаунтов нет — отказ лимита: сессия ждёт сброса
-  unknown_session: [403, "permission_error"], bad_token: [401, "authentication_error"], no_account: [429, "rate_limit_error"],
+  no_account: [429, "rate_limit_error"],
   bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found_error"], upstream: [502, "api_error"],
 };
 const anthropic: Dialect = {
@@ -83,7 +80,7 @@ const AGY = /^\/agy\/([^/?]+)(\/.*)$/;
 const GENERATE = /:(stream)?[gG]enerateContent(\?|$)/;
 const GOOGLE_SAYS: Record<string, [number, string]> = {
   // годных аккаунтов нет — 403: на 429 agy сам повторяет ход (факт 2 дек.: 9 вызовов за 145 с), на 403 — один вызов и причина в ленте
-  unknown_session: [403, "PERMISSION_DENIED"], bad_token: [401, "UNAUTHENTICATED"], no_account: [403, "PERMISSION_DENIED"],
+  no_account: [403, "PERMISSION_DENIED"],
   bad_json: [400, "INVALID_ARGUMENT"], not_supported: [404, "NOT_FOUND"], upstream: [502, "INTERNAL"],
 };
 /** Строки ответа инструмента — на любой глубине: форму ответа задаёт инструмент. */
@@ -127,7 +124,7 @@ const RESPONSES = /\/responses(\?|$)/;
 const OPENAI_SAYS: Record<string, [number, string]> = {
   // статуса 401 у двери нет: по нему Codex идёт обновлять свою заглушку входа у OpenAI — мимо посредника. Годных аккаунтов нет — отказ
   // лимита подписки: Codex показывает его и кончает ход, сессия ждёт сброса
-  unknown_session: [403, "forbidden"], bad_token: [403, "forbidden"], no_account: [429, "usage_limit_reached"],
+  no_account: [429, "usage_limit_reached"],
   bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found"], upstream: [502, "server_error"],
 };
 /** Номер аккаунта ChatGPT из токена доступа: его Codex шлёт заголовком рядом с токеном. */
@@ -143,7 +140,6 @@ function accountOf(token: string): string | undefined {
 const ACCOUNT_ID = "chatgpt-account-id";
 const codex: Dialect = {
   name: "codex",
-  native: true,
   enter(req) {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;

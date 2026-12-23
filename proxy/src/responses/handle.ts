@@ -1,15 +1,15 @@
-// Вызов модели по OpenAI Responses — ключ провайдера и подписка ChatGPT: запрос Anthropic → Responses → поток Anthropic (перенос из museclaude).
+// Вызов модели по OpenAI Responses — ключ провайдера: запрос Anthropic → Responses → поток Anthropic (перенос из museclaude).
 import type { ServerResponse } from "node:http";
 import type { Readable } from "node:stream";
 import type { Timer } from "@sb/protocol";
 import { estimateTokens, toResponses } from "./request.ts";
 import { MessageReducer, messageId, messageStart, StreamTranslator } from "./stream.ts";
-import { AUTH_DOWN, send, textOf } from "../upstream.ts";
+import { send, textOf } from "../upstream.ts";
 
 type Json = Record<string, any>;
-/** С кем говорит переводчик: dialect — ключ провайдера или подписка ChatGPT; window — окно модели по каталогу; author — «провайдер/модель»:
- *  идёт в подпись рассуждения; label — как назвать провайдера в словах отказа. */
-export type Creds = { key: string; base: string; dialect: "openai" | "chatgpt"; author: string; label: string; window?: number; /** статический прокси аккаунта */ proxy?: string };
+/** С кем говорит переводчик: window — окно модели по каталогу; author — «провайдер/модель»: идёт в подпись рассуждения; label — как назвать
+ *  провайдера в словах отказа. */
+export type Creds = { key: string; base: string; author: string; label: string; window?: number };
 
 /** Окно, когда каталог провайдера его не назвал: число нужно словам «prompt is too long», по ним claude сжимает разговор. */
 const UNKNOWN_WINDOW = 1007997;
@@ -30,8 +30,6 @@ function mapUpstreamError(status: number, text: string, sent: Json, creds: Creds
   msg = String(msg || `HTTP ${status}`).slice(0, 2000);
   if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(sent)} tokens > ${creds.window ?? UNKNOWN_WINDOW} maximum (${who}: ${msg})`);
   if (status === 400 || status === 422) return anthropicError(400, "invalid_request_error", `${who} rejected the request: ${msg}`);
-  // сбой сервера входа провайдера — не отказ входу: программа модели повторяет вызов, как на перегрузку
-  if (status === 401 && creds.dialect === "chatgpt" && AUTH_DOWN.test(msg)) return anthropicError(529, "overloaded_error", msg);
   if (status === 401) return anthropicError(401, "authentication_error", `${who} API key rejected (${msg})`);
   if (status === 403) return anthropicError(403, "permission_error", msg);
   if (status === 404) return anthropicError(404, "not_found_error", msg);
@@ -73,23 +71,14 @@ export async function* sseEvents(body: Readable): AsyncGenerator<Json> {
 }
 
 /** count_tokens: у Responses счёта нет — оценка. */
-export function countTokens(res: ServerResponse, anth: Json, creds: Creds): void {
-  const { body } = toResponses({ ...anth, max_tokens: anth.max_tokens ?? 1024 }, creds.author);
+export function countTokens(res: ServerResponse, anth: Json): void {
+  const { body } = toResponses(anth);
   sendJson(res, 200, { input_tokens: estimateTokens(body) });
 }
 
-/** Вызов через прокси аккаунта до провайдера не дошёл, ответа программе модели ещё нет: тот же вызов можно послать другим аккаунтом. */
-export class Unreached extends Error {
-  readonly why: Error;
-  constructor(why: Error) {
-    super(why.message);
-    this.why = why;
-  }
-}
-
-/** Вызов модели. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping; heard — каждый ответ провайдера: статус и заголовки.
+/** Вызов модели. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping.
  *  Ответ — текст отказа, если вызов кончился отказом. */
-export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Timer, heard?: (status: number, headers: Record<string, string | string[] | undefined>) => void): Promise<string | undefined> {
+export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Timer): Promise<string | undefined> {
   /** Отказ — claude конвертом Anthropic; его текст — вызывающему, в строку журнала. */
   const refuse = (e: ReturnType<typeof anthropicError>, headers?: Record<string, string>): string => (sendJson(res, e.status, e.body, headers), e.body.error.message);
   let made;
@@ -100,9 +89,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   }
   const { body, ctx } = made;
   if (ctx.droppedTools.length) gap(`инструменты без пары у ${creds.label}: ${ctx.droppedTools.join(", ")}`);
-  const plain = { authorization: `Bearer ${creds.key}`, accept: "text/event-stream", "content-type": "application/json" };
-  // бэкенд подписки ChatGPT читает кэш разговора только с заголовком session_id, равным ключу кэша тела (замер 18 нояб.: без него 0 токенов из 8413, с ним 8192)
-  const headers = creds.dialect === "chatgpt" && typeof body.prompt_cache_key === "string" ? { ...plain, session_id: body.prompt_cache_key } : plain;
+  const headers = { authorization: `Bearer ${creds.key}`, accept: "text/event-stream", "content-type": "application/json" };
   const ac = new AbortController();
   const abort = () => ac.abort();
   signal.addEventListener("abort", abort);
@@ -123,14 +110,11 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   try {
     let up;
     try {
-      up = await send(`${creds.base}/responses`, { method: "POST", headers, body: Buffer.from(JSON.stringify(body)), signal: ac.signal, decode: true, proxy: creds.proxy });
+      up = await send(`${creds.base}/responses`, { method: "POST", headers, body: Buffer.from(JSON.stringify(body)), signal: ac.signal, decode: true });
     } catch (err) {
       if (res.destroyed) return;
-      // вызов аккаунта не дошёл до провайдера через его прокси, а программе модели ещё ничего не отдано: что с ним делать, решает провоз
-      if (creds.proxy) throw new Unreached(err as Error);
       return refuse(anthropicError(502, "api_error", `cannot reach ${creds.label}: ${(err as Error).message}`));
     }
-    heard?.(up.status, up.headers);
     if (up.status < 200 || up.status >= 300) {
       const e = mapUpstreamError(up.status, await textOf(up).catch(() => ""), body, creds), retry = up.headers["retry-after"];
       return refuse(e, typeof retry === "string" ? { "retry-after": retry } : {});
