@@ -5,13 +5,13 @@
 // Прошлые и будущие окна — без заливки. У Claude на ленте — шаги цикла оплаты из плана: «5x» в час конца 10x и «10x» в час повышения; окна фазы 5x —
 // своим цветом. У ChatGPT и Gemini подписка продлевается сама — один знак дня продления. Наведение на блок — что это, начало и конец, длина; нажатие — пояснение
 // под календарём. Окна считает служба плана из часа сброса, который называет провайдер: страница их только рисует.
-import { CLAUDE, KIND_WORD, resourceLabel, type PlanAccount, type PlanStep } from "@sb/protocol";
+import { CLAUDE, resourceLabel, type PlanAccount, type PlanStep } from "@sb/protocol";
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
 import { barRows, closedWord, labelOf, type BarRow, type Column } from "../../lib/accounts.ts";
 import { day, leftWord } from "../../lib/time.ts";
-import { KindIcon } from "./Resources.tsx";
+import { KindIcon, Who } from "./Resources.tsx";
 import { WindowMeter } from "./WindowMeter.tsx";
 
 const DAY = 24 * 60 * 60_000;
@@ -64,7 +64,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
   const today = new Date(now).setHours(0, 0, 0, 0), seen = now >= from && now < to;
   /** наведение: время под указателем и, если указатель на блоке, что это */
   const [hover, setHover] = useState<number | null>(null);
-  const [over, setOver] = useState<string | null>(null);
+  const [over, setOver] = useState<{ word: string; c?: Column } | null>(null);
   /** где указатель на экране: подпись наведения держится рядом с ним */
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   /** выбор: блок, о котором показано пояснение */
@@ -79,12 +79,13 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
     if (!head) return;
     const r = head.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
     setHover(f >= 0 && f <= 1 ? from + f * (to - from) : null);
-    setOver((e.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.dataset.word ?? null);
+    const mark = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]"), account = mark?.closest<HTMLElement>("[data-account]")?.dataset.account;
+    setOver(mark?.dataset.word ? { word: mark.dataset.word, c: rows.find((r) => r.c.name === account)?.c } : null);
     setAt({ x: e.clientX, y: e.clientY });
   };
   const picked = (account: string, f: number, kind: Kind, bar?: string) => sel?.account === account && sel.from === f && sel.kind === kind && sel.bar === bar;
   const selRow = sel && rows.find((r) => r.c.name === sel.account);
-  const selWho = selRow && labelOf(selRow.c);
+  const selWho = selRow && <Who c={selRow.c} />;
   /** «платёж был»: час платежа руками — записывается с тарифом кнопки */
   const paidForm = (c: Column, tiers: Tier[]) => (
     <>
@@ -93,9 +94,11 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
       {admin && tiers.map((t) => <Button key={t} size="compact-xs" data-act="paid-set" data-tier={t} disabled={!until || Number.isNaN(Date.parse(until))} onClick={() => (onPaid(c, Date.parse(until), t), setSel(null))}>Записать {t}</Button>)}
     </>
   );
+  /** Подсказка знака под курсором и его подпись для чтения с экрана: в подсказке имя стоит со значком, в подписи — словом. */
+  const told = (c: Column, word: string) => ({ "data-word": word, "aria-label": `${labelOf(c)} · ${word}` });
   /** Окна одной полосы на отрезке: блок стоит на видимой части окна, индикатор в нём — на всей длине окна. */
   const lane = (c: Column, p: PlanAccount | undefined, b: BarRow, i: number) => {
-    const who = labelOf(c), used = b.row?.used ?? 0, all = p?.lanes.find((l) => l.name === b.name)?.windows ?? [], why = closedWord(c, b);
+    const used = b.row?.used ?? 0, all = p?.lanes.find((l) => l.name === b.name)?.windows ?? [], why = closedWord(c, b);
     if (why && seen && !all.some((w) => w.from <= now && w.to > now)) return <i className={`gl-why${c.ok ? "" : " bad"}`} style={{ left: pct(x(now)), top: 6 + i * 21 }}>{why}</i>;
     return all.filter((w) => w.to > from && w.from < to).map((w) => {
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
@@ -104,13 +107,13 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
       const on = w.from <= now && w.to > now, closed = on ? why : undefined;
       const live = on && !closed && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
       const wait = live && !!b.row?.full;
-      const what = `${who} · ${b.word}${w.tier ? ` · ${w.tier}` : ""}${closed ? ` · ${closed}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
+      const what = `${b.word}${w.tier ? ` · ${w.tier}` : ""}${closed ? ` · ${closed}` : ""}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
       return (
-        <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span={b.name}
+        <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick {...told(c, word)} data-span={b.name}
           data-tier={w.tier} className={`gl-win${w.tier === "5x" ? " five" : ""}${live ? " live" : ""}${wait ? " wait" : ""}${closed ? (c.ok ? " closed" : " closed bad") : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
           style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: closed ? `${b.word} · ${closed}` : b.word, tier: w.tier })}>
           <span className="gl-meter" style={{ left: `${((w.from - a) / wide) * 100}%`, width: `${(len / wide) * 100}%` }}>
-            <WindowMeter used={live ? used : 0} full={wait} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
+            <WindowMeter used={live ? used : 0} full={wait} lagTo={live ? b.row?.pace : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={`${labelOf(c)} · ${what}`} />
           </span>
           {closed && <em>{closed}</em>}
           {live && <em>{wait ? `ждёт ${leftWord(w.to, now)}` : `${Math.round(used * 100)}%`}</em>}
@@ -129,7 +132,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </span>
         </div>
         {rows.map(({ c, p }) => {
-          const who = labelOf(c), bars = barRows(c), cancel = c.kind === CLAUDE, past = p?.paid !== undefined && p.paid <= now;
+          const bars = barRows(c), cancel = c.kind === CLAUDE, past = p?.paid !== undefined && p.paid <= now;
           const due = p?.paid ? (cancel ? (past ? "кончилась " : "до ") : past ? "продление было " : "продление ") + day(p.paid) : "нужен срок";
           /** ориентир суммы шага «10x» — прошлый платёж за 10x; счёт 5x цену повышения не называет */
           const sum = sumOf(p);
@@ -138,7 +141,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
               <span className="cal-name">
                 <span className="cal-who">
                   <KindIcon c={c} />
-                  <b className="trunc" title={c.name}>{resourceLabel(c.name)}</b>{c.twin && <i className="cal-kind">{KIND_WORD[c.kind]}</i>}
+                  <b className="trunc" title={c.name}>{resourceLabel(c.name)}</b>
                   {/* у Claude срок записывают и руками; у остальных день продления называет только счёт */}
                   {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (cancel && past ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
                     onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{due}</i>}
@@ -149,21 +152,21 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                 {days.map((d, i) => <i key={d} className={`cal-cell${[0, 6].includes(new Date(d).getDay()) ? " rest" : ""}`} style={{ left: pct(i / n), width: pct(1 / n) }} />)}
                 {bars.map((b, i) => lane(c, p, b, i))}
                 {!cancel && p?.paid !== undefined && p.paid > from && p.paid < to && (() => {
-                  const word = `${who} · продление подписки\n${whenWord(p.paid)}`;
-                  return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
+                  const word = `продление подписки\n${whenWord(p.paid)}`;
+                  return <i role="button" tabIndex={0} data-pick {...told(c, word)} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
                     onClick={() => pick({ account: c.name, kind: "renew", from: p.paid!, to: p.paid! })}><b>↻</b></i>;
                 })()}
                 {/* платежи отрезка — знаком в дне начала периода записи подписки или в часе платежа, и на прошлых неделях тоже */}
                 {paysOf(p).filter(({ at }) => at >= from && at < to).map(({ at, what, tier, when, invoice }) => {
-                  const word = `${who} · ${what} · ${tier}\n${when}`;
-                  return <i key={`${at}-${invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
+                  const word = `${what} · ${tier}\n${when}`;
+                  return <i key={`${at}-${invoice ?? ""}`} role="button" tabIndex={0} data-pick {...told(c, word)} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
                     onClick={() => pick({ account: c.name, kind: "bill", from: at, to: at })}><b>✓</b></i>;
                 })}
                 {/* шаги цикла: шаг в отрезке стоит в своём часе; прошедший — «пора» — у левого края, пока его не закрыла запись покупки;
                     пришёл и час следующего шага — «пора» только у него: 5x перед самым повышением не покупают */}
                 {p?.steps?.filter((st, i, all) => st.at < to && (st.at >= from || (st.at <= now && seen)) && !(all[i + 1] && all[i + 1].at <= now)).map((st) => {
-                  const late = st.at <= now, word = `${who} · ${STEP[st.tier]}${st.tier === "10x" ? sum : ""}\n${late ? "пора" : whenWord(st.at)}\nкенсел сразу`;
-                  return <i key={st.tier} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark={st.tier} className={`gl-mark step t${st.tier}${late ? " late" : ""}${picked(c.name, st.at, "step") ? " sel" : ""}`} style={{ left: pct(x(Math.max(st.at, from))) }}
+                  const late = st.at <= now, word = `${STEP[st.tier]}${st.tier === "10x" ? sum : ""}\n${late ? "пора" : whenWord(st.at)}\nкенсел сразу`;
+                  return <i key={st.tier} role="button" tabIndex={0} data-pick {...told(c, word)} data-mark={st.tier} className={`gl-mark step t${st.tier}${late ? " late" : ""}${picked(c.name, st.at, "step") ? " sel" : ""}`} style={{ left: pct(x(Math.max(st.at, from))) }}
                     onClick={() => pick({ account: c.name, kind: "step", from: st.at, to: st.at, tier: st.tier })}><b>{st.tier}</b></i>;
                 })}
                 {seen && <i className="cal-now" style={{ left: pct(x(now)) }} />}
@@ -173,7 +176,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           );
         })}
       </div>
-      {hover !== null && at && <i className={`cal-tip${at.x > window.innerWidth - 260 ? " left" : ""}`} data-cross style={{ left: at.x, top: at.y }}>{over ?? whenWord(hover)}</i>}
+      {hover !== null && at && <i className={`cal-tip${at.x > window.innerWidth - 260 ? " left" : ""}`} data-cross style={{ left: at.x, top: at.y }}>{over ? <>{over.c && <><Who c={over.c} /> · </>}{over.word}</> : whenWord(hover)}</i>}
       <div className={`cal-info${sel ? " on" : ""}`} data-card="info">
         {sel?.kind === "window" ? (
           <>
