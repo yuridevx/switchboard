@@ -6,7 +6,8 @@ import { count, lasts, plural } from "../../lib/time.ts";
 import { ticketPath } from "../../session/index.ts";
 import type { Item, Shop } from "./model.ts";
 import { type Feat, inPlace, levelOf, onFeat, type Place as At, uses, type Whole } from "./whole.ts";
-import { dueWord, nameOf } from "./words.ts";
+import { useNear } from "./Road.tsx";
+import { dueWord, nameOf, WIDE } from "./words.ts";
 
 /** Тикет в узкой колонке: имя в две строки, под ним — кто и когда. */
 const Mini = ({ x, s }: { x: Item; s: Shop }) => <Link to={ticketPath(x.t.id)} className="mini" data-ticket={x.t.id}><i className={`tmk ${x.fate}`} /><span><b className="clamp2">{x.t.title}</b><small>{x.fate === "done" ? [nameOf(x.t.holder), `${lasts(x.at!, s.now)} назад`].filter(Boolean).join(" · ") : x.fate === "work" ? `${nameOf(x.t.holder)} · ${lasts(x.t.moved, s.now)}` : x.at !== undefined ? `не раньше ${dueWord(x.at, s.now)}` : s.why(x)}</small></span></Link>;
@@ -46,17 +47,19 @@ export function News({ w, home }: { w: Whole; home: string }) {
   );
 }
 
-export function PlacePage({ at, s, w, home }: { at: At; s: Shop; w: Whole; home: string }) {
+export function PlacePage({ at, s, w, home, title }: { at: At; s: Shop; w: Whole; home: string; title: string }) {
+  const more = useNear() < WIDE ? 3 : 8;
   const { open, done } = inPlace(s, w, at.path), busy = new Set(live(open).flatMap((x) => w.at[x.t.id]?.f ?? [])), rank = (f: Feat) => (busy.has(f.id) ? 0 : f.drawn ? 1 : 2);
   const feats = w.feats.filter((f) => f.place === at.path || f.place.startsWith(`${at.path}/`)).sort((a, b) => rank(a) - rank(b) || uses(b) - uses(a)), now = live(open), hot = open.filter((x) => x.fate === "stuck"), next = open.filter((x) => x.fate !== "work" && x.fate !== "stuck").sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
   return (
     <div className="pl">
+      <nav className="rec-up"><Link to={home}>{title}</Link></nav>
       <header className="pl-head"><h1>{at.title}</h1><p>{at.about}</p>{at.to && <p className="pl-to"><small>куда идём</small>{at.to}</p>}</header>
       <div className="pl-two">
         <section aria-label="Что есть"><h2><b>{feats.length}</b> {count(feats.length, ...w.unit).replace(/^\d+ /, "")}</h2><div className="fcs">{feats.map((f) => <Card key={f.id} f={f} s={s} w={w} home={home} />)}</div></section>
         <aside aria-label="Что делается">
           <h2><b>{open.length}</b> {count(open.length, "тикет открыт", "тикета открыто", "тикетов открыто").replace(/^\d+ /, "")}</h2>
-          {([["В руках", now], ["Стоит", hot], ["Дальше", next.slice(0, 8)], ["Сделано за сутки", done.filter((x) => x.at! > s.now - 86_400_000).sort((a, b) => b.at! - a.at!).slice(0, 6)]] as const).map(([word, l]) => l.length > 0 && <div key={word} className="pl-g"><h3>{word}</h3>{l.map((x) => <Mini key={x.t.id} x={x} s={s} />)}</div>)}
+          {([["В руках", now], ["Стоит", hot], ["Дальше", next], ["Сделано за сутки", done.filter((x) => x.at! > s.now - 86_400_000).sort((a, b) => b.at! - a.at!)]] as const).map(([word, l]) => l.length > 0 && <div key={word} className="pl-g"><h3>{word}{l.length > more && ` · ${l.length}`}</h3>{l.slice(0, more).map((x) => <Mini key={x.t.id} x={x} s={s} />)}</div>)}
         </aside>
       </div>
     </div>

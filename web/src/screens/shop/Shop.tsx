@@ -67,7 +67,7 @@ function Screen({ project, tab, at, page, projects }: { project: string; tab: st
     <div className="scroll" {...place}>
       <Peek s={s} w={w}>
         <div className="page shop">
-          <header className={`sh-head${paused ? " paused" : ""}`}>
+          <header className={`sh-head${paused ? " paused" : ""}${at !== undefined || page !== undefined ? " deep" : ""}`}>
             <Menu position="bottom-start" offset={4} width={300}>
               <Menu.Target><button type="button" className="sh-proj" aria-label="Проект">{projects.find((p) => p.id === project)?.name ?? project}<IconChevronDown size={16} stroke={2} /></button></Menu.Target>
               <Menu.Dropdown><Projects projects={projects} project={project} tab={tab} />{applied && !paused && <Menu.Item className="sh-rest" leftSection={<IconPlayerPause size={15} />} onClick={pause}>Поставить на паузу</Menu.Item>}</Menu.Dropdown>
@@ -75,11 +75,11 @@ function Screen({ project, tab, at, page, projects }: { project: string; tab: st
             {word && <span className={`sh-word ${word.tone}`}>{word.word}</span>}
             <nav role="tablist" aria-label="Разделы мастерской">{tabs.map(([id, name]) => <Link key={id} role="tab" aria-selected={tab === id && !at && !page} to={shopPath(project, id)}>{!w && !id ? "Роадмап" : name}</Link>)}</nav>
             {w && !!s?.you.length && <Link to={`${shopPath(project, "boards")}?b=human`} className="sh-ask">{count(s.you.length, "вопрос", "вопроса", "вопросов")} вам</Link>}
-            <Link to={`${shopPath(project, "boards")}?new`} className="sh-new"><IconPlus size={16} stroke={2} />Задача</Link>
+            <Link to={`${shopPath(project, "boards")}?new`} className="sh-new" aria-label="Завести задачу"><IconPlus size={16} stroke={2} /><span>Задача</span></Link>
             {applied && <button type="button" className="sh-pause" onClick={pause}>{paused ? <><IconPlayerPlay size={15} />Снять паузу</> : <><IconPlayerPause size={15} />Пауза</>}</button>}
           </header>
           {onBoards.error ? <Failed error={onBoards.error} retry={() => void onBoards.refetch()} /> : !(s && def && boards) ? <div className="sh-wait" />
-            : at !== undefined || page !== undefined ? w && (here ? <PlacePage at={here} s={s} w={w} home={home} /> : <RecordPage f={feat} page={page ?? ""} at={w.places.find((p) => feat && (feat.place === p.path || feat.place.startsWith(`${p.path}/`)))} s={s} w={w} home={home} title={name} />)
+            : at !== undefined || page !== undefined ? w && (here ? <PlacePage at={here} s={s} w={w} home={home} title={name} /> : <RecordPage f={feat} page={page ?? ""} at={w.places.find((p) => feat && (feat.place === p.path || feat.place.startsWith(`${p.path}/`)))} s={s} w={w} home={home} title={name} />)
             : tab === "boards" ? <Boards s={s} boards={boards} def={def} hands={hands} numbers={numbers} points={points} home={home} project={project} />
             : tab === "people" ? <People s={s} hands={hands} def={def} project={project} />
             : tab === "numbers" ? onBook.error ? <Failed error={onBook.error} retry={() => void onBook.refetch()} /> : onBook.data && <Numbers numbers={numbers} points={points} now={onBook.data.now} s={s} def={def} />
