@@ -1,5 +1,5 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow, type OutputOf, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, buildsList, hireGet, type HireKeep, type HireOrder, invite, keeperState, lateHost, type MachineKind, type MachineRow, type OutputOf, type SessionRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { type ReactNode, useState } from "react";
@@ -88,7 +88,7 @@ function MachineCard({ m }: { m: MachineRow }) {
   const tended = keeperOn(m), down = hostDown(m);
   const keeper = useCall(keeperState, tended ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
-  const scripts = m.kind === "scripts";
+  const scripts = m.kind === "scripts", late = lateHost(m, useCall(buildsList, {}, { quiet: true }).data);
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
@@ -96,6 +96,7 @@ function MachineCard({ m }: { m: MachineRow }) {
         <NameLink onClick={() => go(`/machine/${m.name}`)}>{m.name}</NameLink>
       </Group>
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>{down ? "Host не на связи" : "без связи"} {ago(m.since)}</Text>}
+      {late && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>{late}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {hostWord(m, keeper.data)}</Text>}

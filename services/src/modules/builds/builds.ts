@@ -1,7 +1,7 @@
 // Выпуски: сборки по номеру и строка флота — какая сборка стоит и какие машины закреплены на другой. Сам ничего не собирает: собирает CI.
 // Сборка называет файл каждой части машины по отпечатку кода и программы, на которых часть работает; файлы частей и программ лежат в R2
 // по отпечатку содержимого — что уже лежит, второй раз не грузится.
-import { Refusal, buildsLink, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan, partOf, type BuildFile, type BuildProgram, type Plan } from "@sb/protocol";
+import { Refusal, buildsLink, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan, dueOf, lateHost, type MachineRow, partOf, type BuildFile, type BuildProgram, type Plan } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -33,6 +33,14 @@ export const keeperFile = (os: string, arch = os === "darwin" ? "arm64" : "amd64
 const filesOf = (b: Stored) => JSON.parse(b.files) as BuildFile[];
 /** Ссылка на скачивание файла по отпечатку содержимого. */
 const getLink = (ctx: Pick<Ctx, "env" | "fleet">, sha256: string) => link(ctx.env, "GET", contentKey(ctx.fleet, sha256));
+
+/** Строки машин со словами о тех, кто на связи, а назначенной сборки не поставил. */
+export async function withLate(env: Env, fleet: string, machines: MachineRow[]): Promise<MachineRow[]> {
+  const d = db(env, fleet), row = (await d.first<FleetRow>("SELECT stable, pins FROM fleet WHERE one = 1"))!, at = { stable: row.stable, pins: JSON.parse(row.pins) as Record<string, number> };
+  const due = [...new Set(machines.map((m) => dueOf(at, m.name)))];
+  const builds = (await d.all<Stored>("SELECT * FROM builds WHERE build IN (SELECT value FROM json_each(?))", JSON.stringify(due))).map((b) => ({ build: b.build, parts: filesOf(b) }));
+  return machines.map((m) => { const late = lateHost(m, { ...at, builds }); return late ? { ...m, late } : m; });
+}
 
 /** Файл Keeper стоящей сборки со ссылкой на скачивание. */
 export async function keeperLink(c: Pick<Ctx, "env" | "fleet">, os: string, arch?: string): Promise<{ build: number; file: string; url: string; sha256: string }> {
