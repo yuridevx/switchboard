@@ -145,6 +145,10 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "второе падение: код 1: упал нарочно") || res["os"] != runtime.GOOS+" "+runtime.GOARCH || res["build"] != float64(0) {
 		t.Fatalf("состояние: %v", res)
 	}
+	// чьё: закреплено, дизайн «Машина для скриптов» — Host упал, а скрипты работают: их исполняет Keeper
+	if r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": "echo жив", "wait": 600})); r["state"] != "done" || r["out"] != "жив\n" {
+		t.Fatalf("скрипт при упавшем Host: %v", r)
+	}
 	// тот же план ещё раз — failed остаётся: решает новая сборка
 	s.planned() // тот же план
 	s.planned() // барьер: план выше исполнен

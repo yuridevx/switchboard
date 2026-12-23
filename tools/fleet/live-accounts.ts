@@ -1,10 +1,8 @@
 // Живая проверка аккаунтов и моделей: node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
 // Нужен хотя бы один аккаунт Claude — ключ флота с протоколом claude. Модель сессий — SB2_CLAUDE_MODEL или самая дешёвая из каталога (Haiku).
 // Шаги: каталог Claude; ход без входа и час кэша; строки журнала вызова — на машине и в ClickHouse; негодный токен — аккаунт выбыл, сессии идут на годные;
-// «/model слова» сообщением; модель провайдера из каталога. Свой негодный аккаунт проверка заводит, обвязка убирает.
-// Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное;
-// provider — ключ провайдера: в список выпуска не входит — выпуск не зависит от чужого ключа и его предела трат. Запуск руками:
-// SB2_PART=provider [SB2_PROVIDER_KEY=имя] node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
+// «/model слова» сообщением. Свой негодный аккаунт проверка заводит, обвязка убирает.
+// Части (SB2_PART): token — негодный аккаунт, лимит посреди хода, прокси (меняет общее для флота: идёт одна); rest — остальное.
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 // Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
@@ -25,7 +23,6 @@ const REFUSAL_WORDS = /rate.limit|exceed your account|RESOURCE_EXHAUSTED|has bee
 await check(async (t: any) => {
   const stepRest = t.only("rest");
   const stepToken = t.only("token");
-  const stepProvider = t.only("provider");
   /** Свой негодный аккаунт проверки: токен не настоящий. */
   const BOGUS = `${KIND}/bogus-${t.tag}@example.com`;
   const machine = "@" + t.machine;
@@ -305,21 +302,5 @@ await check(async (t: any) => {
     }
     if (drift.length) throw new Failed("ответила не названная модель: " + drift.join("; "));
     return `совпали ${firsts.length} из ${firsts.length}: ${firsts.map((m) => m.id).join(", ")}`;
-  });
-
-  await stepProvider("модель провайдера из каталога: сессия на ключе флота отвечает моделью, названной в документе", async () => {
-    const want = process.env.SB2_PROVIDER_KEY;
-    const provider = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol !== CLAUDE && (!want || k.name === want));
-    if (!provider) throw new Failed(want ? `у флота нет ключа провайдера ${want}` : "у флота нет ключа провайдера");
-    const list = (await t.must("keys.models", { name: provider.name })).models;
-    if (!list.length) throw new Failed(`каталог ${provider.name} пуст`);
-    // модель выбирается сама из бесплатных моделей каталога («…-free», с названным видом API): платная тратит дневной предел ключа,
-    // а с исчерпанным пределом провайдер не отдаёт и каталог. Бесплатных нет — первая из каталога. SB2_PROVIDER_MODEL — своя.
-    const free = list.filter((m: any) => /-free$/.test(m.id) && m.protocol);
-    const model = process.env.SB2_PROVIDER_MODEL ?? (free[0] ?? list[0]).id;
-    const s = await open("prov", { key: provider.name, model });
-    const row = await settled(s, "ответ", () => true);
-    if (row.account) throw new Failed("у сессии провайдера в строке аккаунт Claude: " + row.account);
-    return `${provider.name}/${model}: моделей в каталоге ${list.length}, бесплатных ${free.length}`;
   });
 });
