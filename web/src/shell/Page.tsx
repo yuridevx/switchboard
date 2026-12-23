@@ -55,7 +55,7 @@ export function StepUrl() {
   return null;
 }
 
-type Props = { opened: boolean; onClose: () => void; title: ReactNode; /** имя шага в адресе */ name?: string; /** узкая колонка формы или вся ширина (таблицы) */ wide?: boolean; children: ReactNode };
+type Props = { opened: boolean; onClose: () => void; title: ReactNode; /** имя шага в адресе */ name?: string; /** узкая колонка формы или вся ширина (таблицы) */ wide?: boolean; whole?: boolean; children: ReactNode };
 
 /** Лист страницы: шапка с «Назад» и заголовком, под ней — содержимое колонкой. */
 const Sheet = ({ step, title, whole, wide, onBack, children }: { step?: string; title: ReactNode; whole?: boolean; wide?: boolean; onBack: () => void; children: ReactNode }) => (
@@ -72,14 +72,14 @@ export function Page(p: Props) {
   return p.opened ? <Open {...p} /> : null;
 }
 
-function Open({ onClose, title, name = "step", wide, children }: Props) {
+function Open({ onClose, title, name = "step", wide, whole, children }: Props) {
   const routed = useInRouterContext();
   const [host] = useState(() => document.getElementById(HOST));
   useEffect(() => {
     useSteps.setState((s) => ({ n: s.n + 1 }));
     return () => useSteps.setState((s) => ({ n: s.n - 1 }));
   }, []);
-  const body = <Sheet step={name} title={title} wide={wide} onBack={onClose}>{children}</Sheet>;
+  const body = <Sheet step={name} title={title} whole={whole} wide={wide} onBack={onClose}>{children}</Sheet>;
   return <>{routed && <Url name={name} onClose={onClose} />}{host ? createPortal(body, host) : body}</>;
 }
 
@@ -100,7 +100,7 @@ export function Steps() {
   const close = () => useAsked.setState({ asked: null });
   if (!asked) return null;
   return (
-    <Page opened onClose={close} title={asked.title} name={asked.name ?? "confirm"}>
+    <Page opened whole onClose={close} title={asked.title} name={asked.name ?? "confirm"}>
       <div style={{ fontSize: 14, display: "flex", flexDirection: "column", gap: 8 }}>{typeof asked.body === "function" ? asked.body(close) : asked.body}</div>
       {asked.confirm && (
         <Group mt="md" gap="sm">

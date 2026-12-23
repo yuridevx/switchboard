@@ -40,7 +40,7 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   usePending.getState().put(o.key, o.label);
   notifications.show({
     id, autoClose: false, withCloseButton: false,
-    message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
+    message: <Group justify="space-between" wrap="nowrap" gap="sm"><Text size="sm" className="clamp2" style={{ minWidth: 0 }}>{o.label}</Text><Button size="compact-xs" variant="default" style={{ flex: "none" }} onClick={() => (clearTimeout(timer), done())}>Отменить</Button></Group>,
   });
 }
 

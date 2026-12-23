@@ -232,6 +232,7 @@ const late = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined &
 function Book({ numbers, now, def, project }: { numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
   // главное число проекта — первой строкой и крупнее, каким бы ни был его снимок
   const rank = (n: BookNumber) => (n.main ? -1 : n.value === undefined || late(n, now) ? 1 : n.out ? 0 : 2);
+  if (!numbers.length) return <Text className="muted">Чисел нет</Text>;
   return (
     <div className="wlist" role="table" aria-label="Книга метрик">
       {[...numbers].sort((a, b) => rank(a) - rank(b)).map((n) => {
@@ -273,7 +274,7 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
         <div className="wrow wkv" data-project><span>{name}</span><b>мастерская</b><span className="fnote"><span className="mono">{a.repo} · {a.commit.slice(0, 7)}</span> · применено {day(a.at)} {hhmm(a.at)}</span></div>
         <div className="wrow wkv" data-persist><span>Непрерывный режим</span><b>{def.persist ? "свой текст" : "текст флота"}</b>{def.persist && <span className="fnote mono">{def.persist}</span>}</div>
       </section>
-      <section aria-label="Роли">
+      {Object.keys(def.roles).length > 0 && <section aria-label="Роли">
         <h2>Роли</h2>
         {Object.entries(def.roles).map(([role, r]) => (
           <div key={role} className="wrow wrole" data-role={role}>
@@ -286,7 +287,7 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
             <span className="fwhen mono">{r.model}</span>
           </div>
         ))}
-      </section>
+      </section>}
       {connections && connections.length > 0 && (
         <section aria-label="Базы">
           <h2>Базы</h2>
@@ -360,7 +361,7 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
         <header className={`fhead${defRead.data?.paused ? " paused" : ""}`}>
           <h1>Мастерская</h1>
           {projects.length > 1
-            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => v && go(path(v))} />
+            ? <Select size="xs" w={230} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => v && go(path(v))} />
             : <Text fw={600}>{name}</Text>}
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы мастерской">
             {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
