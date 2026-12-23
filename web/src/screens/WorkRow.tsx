@@ -6,6 +6,7 @@ import { IconChevronDown, IconChevronRight, IconFolder, IconFolderOpen, IconGrip
 import { type CSSProperties, memo, type PointerEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
+import { haltSays } from "../lib/names.tsx";
 import { type St, ST_WORD, StateMark } from "../lib/state.tsx";
 import { hhmm } from "../lib/time.ts";
 import { askWord, isFolder } from "../lib/work.ts";
@@ -29,7 +30,8 @@ export function saysOf(s: SessionRow, st: St): string | undefined {
     case "limit": return "сброс лимита";
     case "rest": return s.rest?.text || s.now?.text;
     case "off": return "нет связи";
-    case "asleep": case "stopped": case "idle": return undefined;
+    case "stopped": return s.halt && !isFolder(s) ? haltSays(s.halt) : undefined;
+    case "asleep": case "idle": return undefined;
   }
 }
 const DAY = 24 * 60;

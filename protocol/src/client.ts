@@ -125,7 +125,7 @@ export function socketLink(o: {
       if (!accepted) ((accepted = true), o.onState?.("open"));
       o.onFrame(f);
     });
-    s.addEventListener("close", (e: { reason?: string }) => {
+    s.addEventListener("close", (e: { reason?: string; code?: number }) => {
       if (ws !== s) return;
       ws = null;
       stopPing();
@@ -136,7 +136,7 @@ export function socketLink(o: {
         return;
       }
       if (e.reason === "access") return connect(true);
-      lost();
+      lost(e.reason || `закрыто с той стороны, код ${e.code ?? "не назван"}`);
     });
     s.addEventListener("error", () => {});
   };
