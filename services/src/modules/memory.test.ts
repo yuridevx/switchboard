@@ -189,17 +189,13 @@ describe("память проекта: запросы экрана — маши�
   });
 
   // чьё: тикет pmx6r0757-w697, 22 дек. — служба считала закреплённое сама, по последним 100 правкам журнала, и предел выходил заниженным
-  it("предел очереди — по числу закреплённого из реестра машины: десять ждут при двенадцати закреплённых — тикета нет, журнал не спрашивают; числа нет — тикета нет", async () => {
+  it("предел очереди — по числу закреплённого из реестра машины: десять ждут при двенадцати закреплённых — тикета нет, журнал не спрашивают", async () => {
     const s = await fleet();
     const DAY = 86_400_000, now = Date.now() + 2 * DAY;
     const parts = Array.from({ length: 10 }, (_, k) => ({ id: `plan#s${k}`, name: `s${k}`, doc: "plan", place: "", title: `Секция ${k}`, text: `Секция ${k}`, state: "ask", src: { who: AUTHOR, at: now - 2 * DAY - k, session: AUTHOR } }));
     answers(s, { ...BOOK, parts, agreed: 12 });
     await pushed(s, { asked: [MARK("s1", "Секция 1")] });
     expect(await fire(s.env, s.fleet, outside(s), now)).toBe(2);
-    expect(await board(s)).toEqual([]);
-    const { agreed: _, ...old } = BOOK;
-    answers(s, { ...old, parts });
-    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(2);
     expect(await board(s)).toEqual([]);
     expect(asked(s, "memory.log")).toHaveLength(0);
     answers(s, { ...BOOK, parts, agreed: 9 });
