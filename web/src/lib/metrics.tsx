@@ -9,7 +9,7 @@ import { day, duration, hhmm } from "./time.ts";
 const MIN = 60_000, HOUR = 60 * MIN;
 /** Периоды рядов: Host отдаёт числа раз в минуту, служба хранит их 7 дней. */
 export const SERIES_PERIODS: Array<[id: string, label: string, ms: number]> = [["1h", "Час", HOUR], ["24h", "Сутки", 24 * HOUR], ["7d", "7 дней", 7 * 24 * HOUR]];
-const ms = (n: number) => (n >= 1000 ? duration(n) : `${Math.round(n)} мс`);
+export const ms = (n: number) => (n >= 1000 ? duration(n) : `${Math.round(n)} мс`);
 
 export type SeriesPoint = {
   at: number; t: string;

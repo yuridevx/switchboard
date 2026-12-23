@@ -7,18 +7,16 @@ import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { sayWord } from "../api.ts";
 import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
-import { hostLine, SERIES_PERIODS } from "../lib/metrics.tsx";
+import { hostLine, ms, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { usePages } from "../lib/pages.ts";
 import { right, StackTable } from "../lib/StackTable.tsx";
-import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
+import { ago, byDay, day, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { TabsPage } from "./Fleet.tsx";
 
-const ms = (n: number) => (n >= 1000 ? duration(n) : `${n} мс`);
 /** Отказ словами: причина по-русски, код — мелко рядом. Строка report — ошибка, пойманная на месте. */
 const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : sayWord(r.word).toLowerCase());
-const PART_OF: Record<string, string> = { web: "страница", host: "Host", keeper: "Keeper" };
 
 /** Путь отказанного запроса: причина первой строкой, отрезки по частям — подписанной полосой; отказ — у последней части. */
 function Path({ r }: { r: ObsRow }) {
@@ -203,7 +201,7 @@ function Health() {
           {d.reports.length > 0 && (
             <div className="card">
               <Text fw={600}>Ошибки страницы и Host</Text>
-              {d.reports.slice(0, 5).map((r, i) => <div key={i} className="line"><Text size="xs" className="muted" style={{ whiteSpace: "nowrap" }}>{hhmm(r.at)}</Text><Text size="sm" className="grow" c={r.level === "error" ? "red" : "orange"} style={{ overflowWrap: "anywhere" }}>{r.msg}</Text><Text size="xs" className="muted">{PART_OF[r.part] ?? r.part}</Text></div>)}
+              {d.reports.slice(0, 5).map((r, i) => <div key={i} className="line"><Text size="xs" className="muted" style={{ whiteSpace: "nowrap" }}>{hhmm(r.at)}</Text><Text size="sm" className="grow" c={r.level === "error" ? "red" : "orange"} style={{ overflowWrap: "anywhere" }}>{r.msg}</Text><Text size="xs" className="muted">{partWord(r.part)}</Text></div>)}
             </div>
           )}
         </div>
