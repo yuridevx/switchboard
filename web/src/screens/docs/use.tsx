@@ -21,6 +21,7 @@ const Phone = () => <IconDeviceMobile size={13} stroke={1.7} role="img" aria-lab
 
 /** Раздел записи фичи: кто, сколько раз и в скольких днях, где споткнулись. Счёта ещё нет или запись не о фиче — нет и раздела. */
 export function Used({ id }: { id: string }) {
+  // без счёта строки просто нет: полосе отказов о нём говорить на каждой записи незачем
   const { data } = useCall(useGet, {}, { quiet: true }), all = useAll(), r = data?.rows.find((x) => x.page === id);
   if (!data?.of || !r) return null;
   return (

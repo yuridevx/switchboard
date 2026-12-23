@@ -9,10 +9,10 @@ import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, useDocs } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Record<LogWhat, string> = { drew: "нарисовал", gone: "убрал" };
+const WHAT: Record<LogWhat, string> = { drew: "записал", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 
-/** Строки журнала по дням. У строки: кто, что нарисовал или убрал, ссылка на документ и на разговор. own — журнал одного документа: его имя в строках не нужно. */
+/** Строки журнала по дням. У строки: кто, что записал или убрал, ссылка на документ и на разговор. own — журнал одного документа: его имя в строках не нужно. */
 export function LogRows({ log, more, own }: { log: LogEntry[]; /** сколько строк постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
   const t = useDocs();
   if (!log.length) return <div className="hole" data-log-none>В журнале пока ничего нет.</div>;
